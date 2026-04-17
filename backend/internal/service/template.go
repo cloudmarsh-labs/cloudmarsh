@@ -1,0 +1,719 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"lakehouse-platform/backend/internal/config"
+	"lakehouse-platform/backend/internal/domain"
+)
+
+type ArtifactTemplateService struct {
+	cfg config.Config
+}
+
+func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {
+	return &ArtifactTemplateService{
+		cfg: cfg,
+	}
+}
+
+func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (domain.ArtifactPreview, error) {
+	sql, err := s.buildSQL(job, source, table)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+
+	resources := s.ResourceRefs(job)
+
+	flinkDeploymentYAML := s.buildGeneratedFlinkDeployment(job)
+	if strings.TrimSpace(job.FlinkDeploymentOverride) != "" {
+		flinkDeploymentYAML = job.FlinkDeploymentOverride
+	}
+
+	cronJobYAML := s.buildGeneratedCronJob(job)
+	if job.Schedule.Enabled && shouldUseCronJobOverride(job.CronJobOverride) {
+		cronJobYAML = job.CronJobOverride
+	}
+
+	return domain.ArtifactPreview{
+		SQL:                 sql,
+		FlinkDeploymentYAML: flinkDeploymentYAML,
+		CronJobYAML:         cronJobYAML,
+		Resources:           resources,
+	}, nil
+}
+
+func (s *ArtifactTemplateService) BuildConfigMapYAML(job domain.SyncJob, preview domain.ArtifactPreview) string {
+	return fmt.Sprintf(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+%s
+data:
+  statements.sql: |
+%s
+  flinkdeployment.yaml: |
+%s
+`,
+		preview.Resources.ConfigMapName,
+		s.cfg.KubernetesNamespace,
+		s.resourceLabelsYAML(job, 4),
+		indentYAML(preview.SQL, 4),
+		indentYAML(preview.FlinkDeploymentYAML, 4),
+	)
+}
+
+func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.ArtifactResources {
+	baseName := s.resourceBaseName(job)
+	return domain.ArtifactResources{
+		Namespace:            s.cfg.KubernetesNamespace,
+		BaseName:             baseName,
+		ConfigMapName:        k8sJoinedName(baseName, "artifacts", 52),
+		FlinkDeploymentName:  baseName,
+		CronJobName:          k8sJoinedName(baseName, "scheduler", 52),
+		JobManagerPodPrefix:  k8sJoinedName(baseName, "jm", 58),
+		TaskManagerPodPrefix: k8sJoinedName(baseName, "tm", 58),
+		LabelSelector:        fmt.Sprintf("app.kubernetes.io/part-of=lakehouse-platform,lakehouse-platform/job-id=%s", job.ID),
+	}
+}
+
+func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if job.SQLMode == domain.SQLModeCustom && job.SQLOverride != "" {
+		return job.SQLOverride, nil
+	}
+
+	if err := validateJobSourceCompatibility(source); err != nil {
+		return "", err
+	}
+
+	modeVerb := "INSERT OVERWRITE"
+	cdcOp := "OVERWRITE"
+	if job.SyncMode == domain.SyncModeIncremental {
+		modeVerb = "INSERT INTO"
+		cdcOp = "UPSERT"
+	}
+
+	snapshotTableName := sourceSnapshotTableName(job, table)
+
+	return fmt.Sprintf(`CREATE CATALOG %s WITH (
+  'type' = 'iceberg',
+  'catalog-type' = 'rest',
+  'uri' = '%s',
+  'warehouse' = '%s',
+  'io-impl' = 'org.apache.iceberg.aws.s3.S3FileIO',
+  'rest.auth.type' = 'basic',
+  'rest.auth.basic.username' = '%s',
+  'rest.auth.basic.password' = '%s',
+  's3.endpoint' = '%s',
+  's3.path-style-access' = '%s',
+  's3.access-key-id' = '%s',
+  's3.secret-access-key' = '%s'
+);
+
+DROP TABLE IF EXISTS default_catalog.default_database.%s;
+CREATE TABLE default_catalog.default_database.%s (
+%s
+) WITH (
+%s
+);
+
+USE CATALOG %s;
+CREATE DATABASE IF NOT EXISTS %s;
+USE %s;
+
+CREATE TABLE IF NOT EXISTS %s (
+%s,
+  data_source STRING,
+  ingest_ts TIMESTAMP_LTZ(3),
+  cdc_op STRING,
+  cdc_op_ts TIMESTAMP(3),
+  window_start TIMESTAMP_LTZ(3),
+  window_end TIMESTAMP_LTZ(3),
+  batch_id STRING,
+  dt STRING
+) WITH (
+  'format-version' = '2',
+  'write.target-file-size-bytes' = '268435456',
+  'write.distribution-mode' = 'hash'
+);
+
+%s %s
+WITH snap AS (
+SELECT
+%s,
+  CURRENT_TIMESTAMP AS processed_at
+FROM default_catalog.default_database.%s
+)
+SELECT
+%s,
+  CAST('%s.%s.%s' AS STRING) AS data_source,
+  processed_at AS ingest_ts,
+  '%s' AS cdc_op,
+  CAST(processed_at AS TIMESTAMP(3)) AS cdc_op_ts,
+  processed_at - INTERVAL '30' MINUTE AS window_start,
+  processed_at AS window_end,
+  DATE_FORMAT(processed_at, 'yyyyMMddHHmmss') AS batch_id,
+  DATE_FORMAT(processed_at, 'yyyy-MM-dd') AS dt
+FROM snap;
+`,
+		job.TargetCatalog,
+		s.cfg.AmoroRestURI,
+		s.cfg.AmoroWarehouse,
+		s.cfg.AmoroUsername,
+		s.cfg.AmoroPassword,
+		s.cfg.S3Endpoint,
+		s.cfg.S3PathStyleAccess,
+		s.cfg.S3AccessKey,
+		s.cfg.S3SecretKey,
+		snapshotTableName,
+		snapshotTableName,
+		strings.Join(sourceColumnDefs(table, source), ",\n"),
+		strings.Join(sourceConnectorOptions(source, table), ",\n"),
+		job.TargetCatalog,
+		job.TargetDatabase,
+		job.TargetDatabase,
+		job.TargetTable,
+		strings.Join(sinkColumnDefs(table), ",\n"),
+		modeVerb,
+		job.TargetTable,
+		strings.Join(sourceSelects(table), ",\n"),
+		snapshotTableName,
+		strings.Join(sinkSelects(table), ",\n"),
+		source.Type,
+		source.DatabaseName,
+		table.TableName,
+		cdcOp,
+	), nil
+}
+
+func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
+	resources := s.ResourceRefs(job)
+	return fmt.Sprintf(`apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+%s
+spec:
+  image: %s
+  flinkVersion: v1_20
+  serviceAccount: %s
+  jobManager:
+    resource:
+      cpu: %s
+      memory: "%s"
+  taskManager:
+    replicas: %d
+    resource:
+      cpu: %s
+      memory: "%s"
+  flinkConfiguration:
+    table.local-time-zone: Asia/Shanghai
+    table.exec.resource.default-parallelism: "%d"
+    execution.runtime-mode: BATCH
+    env.java.opts.all: "-Duser.timezone=Asia/Shanghai"
+    env.java.opts.taskmanager: "-Xms12g -Xmx12g -XX:+UseG1GC"
+    high-availability:
+      type: kubernetes
+      storageDir: %s
+    state.checkpoints.dir: %s
+    state.savepoints.dir: %s
+    execution.checkpointing.interval: "%s"
+    s3.endpoint: %s
+    s3.path.style.access: "%s"
+    s3.access-key: %s
+    s3.secret-key: %s
+    restart-strategy.type: fixed-delay
+    restart-strategy.fixed-delay.attempts: "10"
+    restart-strategy.fixed-delay.delay: "10s"
+  podTemplate:
+    metadata:
+      labels:
+%s
+    spec:
+      volumes:
+        - name: sql
+          configMap:
+            name: %s
+        - name: shared-jars
+          persistentVolumeClaim:
+            claimName: %s
+      initContainers:
+        - name: fetch-deps
+          image: %s
+          imagePullPolicy: Always
+          command: ["/bin/sh","-lc"]
+          args:
+            - |
+              set -eux
+              SHARED_ROOT=/shared
+              USRLIB_DIR=${SHARED_ROOT}/usrlib
+              COREJARS_DIR=${SHARED_ROOT}/corejars
+              PLUGINS_DIR=${SHARED_ROOT}/plugins
+              S3_PRESTO_DIR=${PLUGINS_DIR}/s3-fs-presto
+              mkdir -p "${USRLIB_DIR}" "${COREJARS_DIR}" "${S3_PRESTO_DIR}"
+              download_if_missing() {
+                target="$1"
+                url="$2"
+                if [ -f "$target" ]; then
+                  echo "Reuse cached $(basename "$target")"
+                else
+                  tmp="${target}.downloading"
+                  rm -f "$tmp"
+                  echo "Downloading $(basename "$target")"
+                  wget -O "$tmp" "$url"
+                  mv "$tmp" "$target"
+                fi
+              }
+              download_if_missing "${USRLIB_DIR}/flink-sql-runner-example.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/iceberg-flink-runtime.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/iceberg-aws-bundle.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/mysql-connector-j.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/clickhouse-jdbc.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/flink-connector-jdbc-clickhouse.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/hadoop-client-api.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/hadoop-client-runtime.jar" "%s"
+              download_if_missing "${S3_PRESTO_DIR}/flink-s3-fs-presto.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/flink-connector-jdbc.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/httpcore5.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/httpclient5.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/httpcore5-h2.jar" "%s"
+          volumeMounts:
+            - name: shared-jars
+              mountPath: /shared
+      containers:
+        - name: flink-main-container
+          env:
+            - name: TZ
+              value: "Asia/Shanghai"
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+            - name: shared-jars
+              mountPath: /opt/flink/usrlib
+              subPath: usrlib
+            - name: shared-jars
+              mountPath: /opt/flink/lib/flink-connector-jdbc.jar
+              subPath: corejars/flink-connector-jdbc.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/flink-connector-jdbc-clickhouse.jar
+              subPath: corejars/flink-connector-jdbc-clickhouse.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/clickhouse-jdbc.jar
+              subPath: corejars/clickhouse-jdbc.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/iceberg-flink-runtime.jar
+              subPath: corejars/iceberg-flink-runtime.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/iceberg-aws-bundle.jar
+              subPath: corejars/iceberg-aws-bundle.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/mysql-connector-j.jar
+              subPath: corejars/mysql-connector-j.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/hadoop-client-api.jar
+              subPath: corejars/hadoop-client-api.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/hadoop-client-runtime.jar
+              subPath: corejars/hadoop-client-runtime.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/httpcore5.jar
+              subPath: corejars/httpcore5.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/httpclient5.jar
+              subPath: corejars/httpclient5.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/httpcore5-h2.jar
+              subPath: corejars/httpcore5-h2.jar
+            - name: shared-jars
+              mountPath: /opt/flink/plugins/s3-fs-presto
+              subPath: plugins/s3-fs-presto
+  job:
+    jarURI: local:///opt/flink/usrlib/flink-sql-runner-example.jar
+    entryClass: org.apache.flink.examples.SqlRunner
+    args:
+      - /sql/statements.sql
+    parallelism: %d
+    upgradeMode: savepoint
+    state: running
+`, resources.FlinkDeploymentName,
+		s.cfg.KubernetesNamespace,
+		s.resourceLabelsYAML(job, 4),
+		s.cfg.KubernetesFlinkImage,
+		s.cfg.KubernetesFlinkSA,
+		job.Resources.JobManagerCPU,
+		job.Resources.JobManagerMemory,
+		job.Resources.TaskManagerReplicas,
+		job.Resources.TaskManagerCPU,
+		job.Resources.TaskManagerMemory,
+		job.Resources.Parallelism,
+		s.flinkHAStorageDir(job),
+		s.flinkCheckpointDir(job),
+		s.flinkSavepointDir(job),
+		s.checkpointInterval(job),
+		s.cfg.S3Endpoint,
+		s.cfg.S3PathStyleAccess,
+		s.cfg.S3AccessKey,
+		s.cfg.S3SecretKey,
+		s.resourceLabelsYAML(job, 8),
+		resources.ConfigMapName,
+		s.cfg.FlinkJarsPVC,
+		s.cfg.FetchDepsImage,
+		s.cfg.FlinkRunnerJarURL,
+		s.cfg.IcebergRuntimeJarURL,
+		s.cfg.IcebergAWSBundleJarURL,
+		s.cfg.MySQLDriverJarURL,
+		s.cfg.ClickHouseDriverJarURL,
+		s.cfg.ClickHouseFlinkJarURL,
+		s.cfg.HadoopClientAPIJarURL,
+		s.cfg.HadoopClientRuntimeJarURL,
+		s.cfg.S3PrestoPluginJarURL,
+		s.cfg.FlinkJDBCConnectorJarURL,
+		s.cfg.HTTPCore5JarURL,
+		s.cfg.HTTPClient5JarURL,
+		s.cfg.HTTPCore5H2JarURL,
+		job.Resources.Parallelism)
+}
+
+func (s *ArtifactTemplateService) buildGeneratedCronJob(job domain.SyncJob) string {
+	if !job.Schedule.Enabled {
+		return "# scheduling disabled\n"
+	}
+	resources := s.ResourceRefs(job)
+	return fmt.Sprintf(`apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+%s
+spec:
+  schedule: "%s"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+%s
+        spec:
+          serviceAccountName: %s
+          restartPolicy: Never
+          containers:
+            - name: trigger
+              image: %s
+              env:
+                - name: TZ
+                  value: "Asia/Shanghai"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  echo "[$(date)] Deleting old FlinkDeployment..."
+                  kubectl delete flinkdeployment %s -n %s --ignore-not-found=true
+                  echo "[$(date)] Waiting for cleanup..."
+                  sleep 15
+                  echo "[$(date)] Creating new FlinkDeployment..."
+                  kubectl apply -f /opt/flink-deployment/flinkdeployment.yaml
+                  echo "[$(date)] Done."
+              volumeMounts:
+                - name: flinkdeployment-artifact
+                  mountPath: /opt/flink-deployment
+          volumes:
+            - name: flinkdeployment-artifact
+              configMap:
+                name: %s
+                items:
+                  - key: flinkdeployment.yaml
+                    path: flinkdeployment.yaml
+`, resources.CronJobName, s.cfg.KubernetesNamespace, s.resourceLabelsYAML(job, 4), job.Schedule.Cron, s.resourceLabelsYAML(job, 10), s.cfg.KubernetesCronJobSA, s.cfg.KubernetesKubectlImage, resources.FlinkDeploymentName, s.cfg.KubernetesNamespace, resources.ConfigMapName)
+}
+
+func (s *ArtifactTemplateService) configMapName(job domain.SyncJob) string {
+	return s.ResourceRefs(job).ConfigMapName
+}
+
+func (s *ArtifactTemplateService) flinkDeploymentName(job domain.SyncJob) string {
+	return s.ResourceRefs(job).FlinkDeploymentName
+}
+
+func (s *ArtifactTemplateService) cronJobName(job domain.SyncJob) string {
+	return s.ResourceRefs(job).CronJobName
+}
+
+func shouldUseCronJobOverride(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return trimmed != "" && !strings.HasPrefix(trimmed, "#")
+}
+
+func (s *ArtifactTemplateService) flinkHAStorageDir(job domain.SyncJob) string {
+	return fmt.Sprintf("%s/ha/%s", strings.TrimRight(s.cfg.FlinkStateRoot, "/"), s.flinkDeploymentName(job))
+}
+
+func (s *ArtifactTemplateService) flinkCheckpointDir(job domain.SyncJob) string {
+	return fmt.Sprintf("%s/checkpoints/%s", strings.TrimRight(s.cfg.FlinkStateRoot, "/"), s.flinkDeploymentName(job))
+}
+
+func (s *ArtifactTemplateService) flinkSavepointDir(job domain.SyncJob) string {
+	return fmt.Sprintf("%s/savepoints/%s", strings.TrimRight(s.cfg.FlinkStateRoot, "/"), s.flinkDeploymentName(job))
+}
+
+func (s *ArtifactTemplateService) checkpointInterval(job domain.SyncJob) string {
+	if job.SyncMode == domain.SyncModeIncremental {
+		return "60s"
+	}
+	return "120s"
+}
+
+func validateJobSourceCompatibility(source domain.SourceInstance) error {
+	if source.Type != domain.SourceTypeClickHouse {
+		return nil
+	}
+
+	protocol := strings.ToLower(strings.TrimSpace(source.Protocol))
+	if protocol == "" || protocol == string(domain.ClickHouseProtocolHTTP) {
+		return nil
+	}
+
+	return errors.New("ClickHouse native 协议当前仅支持连接测试和探表，任务发布请改用 HTTP 协议端口")
+}
+
+func sourceSnapshotTableName(job domain.SyncJob, table domain.SourceTable) string {
+	return sqlIdentifier(fmt.Sprintf("%s_%s_snapshot", job.ID, table.TableName))
+}
+
+func sourceColumnDefs(table domain.SourceTable, source domain.SourceInstance) []string {
+	defs := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(column.Name), mapSourceType(source.Type, column.DataType)))
+	}
+	return defs
+}
+
+func sinkColumnDefs(table domain.SourceTable) []string {
+	defs := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(column.Name), mapSinkType(column.DataType)))
+	}
+	return defs
+}
+
+func sourceSelects(table domain.SourceTable) []string {
+	selects := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		selects = append(selects, fmt.Sprintf("  %s AS %s", normalizeSelectExpr(column), quoteColumn(column.Name)))
+	}
+	return selects
+}
+
+func sinkSelects(table domain.SourceTable) []string {
+	selects := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		selects = append(selects, fmt.Sprintf("  %s", quoteColumn(column.Name)))
+	}
+	return selects
+}
+
+func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTable) []string {
+	options := []string{
+		"  'connector' = 'jdbc'",
+		fmt.Sprintf("  'url' = '%s'", buildSourceJDBCURL(source)),
+		fmt.Sprintf("  'table-name' = '%s'", table.TableName),
+		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
+		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
+	}
+
+	switch source.Type {
+	case domain.SourceTypeClickHouse:
+		options = append(options,
+			"  'driver' = 'com.clickhouse.jdbc.ClickHouseDriver'",
+			"  'scan.fetch-size' = '10000'",
+		)
+	default:
+		options = append(options,
+			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
+			"  'scan.fetch-size' = '2000'",
+		)
+		if partitionColumn := findPartitionColumn(table); partitionColumn != "" {
+			options = append(options,
+				fmt.Sprintf("  'scan.partition.column' = '%s'", partitionColumn),
+				"  'scan.partition.num' = '2'",
+				"  'scan.partition.lower-bound' = '0'",
+				"  'scan.partition.upper-bound' = '10000000'",
+			)
+		}
+	}
+
+	return options
+}
+
+func buildSourceJDBCURL(source domain.SourceInstance) string {
+	switch source.Type {
+	case domain.SourceTypeClickHouse:
+		return fmt.Sprintf("jdbc:clickhouse://%s:%d/%s", source.Host, source.Port, source.DatabaseName)
+	default:
+		return fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&tinyInt1isBit=false", source.Host, source.Port, source.DatabaseName)
+	}
+}
+
+func normalizeSelectExpr(column domain.SourceColumn) string {
+	ref := quoteColumn(column.Name)
+	if isStringType(column.DataType) {
+		return fmt.Sprintf("TRIM(CAST(%s AS STRING))", ref)
+	}
+	return ref
+}
+
+func findPartitionColumn(table domain.SourceTable) string {
+	for _, column := range table.Columns {
+		if column.IsPrimaryKey && isNumericType(column.DataType) {
+			return column.Name
+		}
+	}
+	for _, column := range table.Columns {
+		if isNumericType(column.DataType) {
+			return column.Name
+		}
+	}
+	return ""
+}
+
+func mapSourceType(sourceType domain.SourceType, dataType string) string {
+	normalized := strings.ToLower(strings.TrimSpace(dataType))
+	switch {
+	case strings.Contains(normalized, "bigint"):
+		return "BIGINT"
+	case strings.Contains(normalized, "int"):
+		return "INT"
+	case strings.Contains(normalized, "double"), strings.Contains(normalized, "float"):
+		return "DOUBLE"
+	case strings.Contains(normalized, "decimal"), strings.Contains(normalized, "numeric"):
+		return "DECIMAL(20, 6)"
+	case strings.Contains(normalized, "bool"), strings.Contains(normalized, "tinyint(1)"):
+		return "BOOLEAN"
+	case strings.Contains(normalized, "timestamp"), strings.Contains(normalized, "datetime"):
+		return "TIMESTAMP(3)"
+	case strings.Contains(normalized, "date"):
+		return "DATE"
+	default:
+		if sourceType == domain.SourceTypeClickHouse && strings.Contains(normalized, "datetime64") {
+			return "TIMESTAMP(3)"
+		}
+		return "STRING"
+	}
+}
+
+func mapSinkType(dataType string) string {
+	return mapSourceType(domain.SourceTypeMySQL, dataType)
+}
+
+func isStringType(dataType string) bool {
+	normalized := strings.ToLower(dataType)
+	return strings.Contains(normalized, "char") || strings.Contains(normalized, "text") || strings.Contains(normalized, "string") || strings.Contains(normalized, "json")
+}
+
+func isNumericType(dataType string) bool {
+	normalized := strings.ToLower(dataType)
+	return strings.Contains(normalized, "int") || strings.Contains(normalized, "decimal") || strings.Contains(normalized, "numeric") || strings.Contains(normalized, "double") || strings.Contains(normalized, "float")
+}
+
+func quoteColumn(name string) string {
+	return fmt.Sprintf("`%s`", strings.ReplaceAll(name, "`", "``"))
+}
+
+func escapeSQLString(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
+}
+
+func sqlIdentifier(value string) string {
+	normalized := strings.ToLower(value)
+	normalized = regexp.MustCompile(`[^a-z0-9_]+`).ReplaceAllString(normalized, "_")
+	normalized = strings.Trim(normalized, "_")
+	if normalized == "" {
+		return "lakehouse_snapshot"
+	}
+	if len(normalized) > 63 {
+		return normalized[:63]
+	}
+	return normalized
+}
+
+func indentYAML(value string, spaces int) string {
+	padding := strings.Repeat(" ", spaces)
+	lines := strings.Split(strings.TrimRight(value, "\n"), "\n")
+	for index, line := range lines {
+		lines[index] = padding + line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func k8sName(value string) string {
+	normalized := strings.ToLower(value)
+	normalized = regexp.MustCompile(`[^a-z0-9-]+`).ReplaceAllString(normalized, "-")
+	normalized = strings.Trim(normalized, "-")
+	if normalized == "" {
+		return "lakehouse-job"
+	}
+	if len(normalized) > 53 {
+		return normalized[:53]
+	}
+	return normalized
+}
+
+func k8sJoinedName(base, suffix string, maxLen int) string {
+	joined := k8sName(strings.Trim(strings.Join([]string{base, suffix}, "-"), "-"))
+	if maxLen <= 0 || len(joined) <= maxLen {
+		return joined
+	}
+	return strings.Trim(joined[:maxLen], "-")
+}
+
+func (s *ArtifactTemplateService) resourceBaseName(job domain.SyncJob) string {
+	namePart := trimK8sToken(k8sName(job.Name), 28)
+	if namePart == "" {
+		namePart = "lakehouse-job"
+	}
+	suffix := shortK8sSuffix(job.ID)
+	return k8sJoinedName(namePart, suffix, 40)
+}
+
+func (s *ArtifactTemplateService) resourceLabelsYAML(job domain.SyncJob, spaces int) string {
+	padding := strings.Repeat(" ", spaces)
+	safeName := s.resourceBaseName(job)
+	return strings.Join([]string{
+		fmt.Sprintf("%sapp.kubernetes.io/name: lakehouse-platform", padding),
+		fmt.Sprintf("%sapp.kubernetes.io/part-of: lakehouse-platform", padding),
+		fmt.Sprintf("%sapp.kubernetes.io/managed-by: lakehouse-platform-api", padding),
+		fmt.Sprintf("%slakehouse-platform/job-id: %q", padding, job.ID),
+		fmt.Sprintf("%slakehouse-platform/job-name: %q", padding, safeName),
+	}, "\n")
+}
+
+func shortK8sSuffix(value string) string {
+	cleaned := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(value), "")
+	if cleaned == "" {
+		return "runtime"
+	}
+	if len(cleaned) > 8 {
+		return cleaned[len(cleaned)-8:]
+	}
+	return cleaned
+}
+
+func trimK8sToken(value string, maxLen int) string {
+	value = strings.Trim(value, "-")
+	if maxLen <= 0 || len(value) <= maxLen {
+		return value
+	}
+	return strings.Trim(value[:maxLen], "-")
+}

@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: lakehouse-platform-api
+spec:
+  selector:
+    app: lakehouse-platform-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lakehouse-platform-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lakehouse-platform-api
+  template:
+    metadata:
+      labels:
+        app: lakehouse-platform-api
+    spec:
+      serviceAccountName: lakehouse-platform-runtime
+      containers:
+        - name: lakehouse-platform-api
+          image: registry.example.invalid/lakehouse/lakehouse-platform-backend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+          envFrom:
+            - configMapRef:
+                name: lakehouse-platform-config
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1
+              memory: 1Gi

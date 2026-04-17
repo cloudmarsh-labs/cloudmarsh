@@ -1,0 +1,138 @@
+export type SourceType = 'mysql' | 'clickhouse'
+export type ClickHouseProtocol = 'http' | 'native'
+export type SyncMode = 'overwrite' | 'incremental'
+export type SQLMode = 'template' | 'custom'
+export type JobStatus = 'draft' | 'published' | 'paused'
+
+export interface SourceInstance {
+  id: string
+  name: string
+  type: SourceType
+  protocol?: ClickHouseProtocol
+  host: string
+  port: number
+  databaseName: string
+  username: string
+  status: string
+  lastTestedAt?: string
+  createdAt: string
+}
+
+export interface SourceColumn {
+  name: string
+  dataType: string
+  nullable: boolean
+  isPrimaryKey: boolean
+}
+
+export interface SourceIndex {
+  name: string
+  type: string
+  columns: string[]
+  unique: boolean
+}
+
+export interface SourceTable {
+  id: string
+  sourceId: string
+  databaseName: string
+  tableName: string
+  primaryKey: string
+  updateColumn: string
+  columns: SourceColumn[]
+  indexes: SourceIndex[]
+  lastDiscoveredAt: string
+}
+
+export interface ScheduleSpec {
+  enabled: boolean
+  cron: string
+}
+
+export interface ResourceSpec {
+  jobManagerCpu: string
+  jobManagerMemory: string
+  taskManagerCpu: string
+  taskManagerMemory: string
+  taskManagerReplicas: number
+  parallelism: number
+}
+
+export interface SyncJob {
+  id: string
+  name: string
+  sourceId: string
+  sourceTableId: string
+  targetCatalog: string
+  targetDatabase: string
+  targetTable: string
+  syncMode: SyncMode
+  sqlMode: SQLMode
+  status: JobStatus
+  schedule: ScheduleSpec
+  resources: ResourceSpec
+  sqlOverride?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ArtifactPreview {
+  sql: string
+  flinkDeploymentYaml: string
+  cronJobYaml: string
+  resources: ArtifactResources
+}
+
+export interface ArtifactResources {
+  namespace: string
+  baseName: string
+  configMapName: string
+  flinkDeploymentName: string
+  cronJobName: string
+  jobManagerPodPrefix: string
+  taskManagerPodPrefix: string
+  labelSelector: string
+}
+
+export interface AISQLSuggestion {
+  currentSql: string
+  generatedSql: string
+}
+
+export interface RuntimeLogSnapshot {
+  podName: string
+  container: string
+  content: string
+  collectedAt: string
+}
+
+export interface JobMonitor {
+  jobId: string
+  jobName: string
+  status: JobStatus
+  namespace: string
+  serviceName: string
+  serviceUrl: string
+  available: boolean
+  schedule: ScheduleSpec
+  updatedAt: string
+}
+
+export interface JobRelease {
+  id: string
+  jobId: string
+  version: number
+  sql: string
+  flinkDeploymentYaml: string
+  cronJobYaml: string
+  createdAt: string
+}
+
+export interface DashboardSummary {
+  sourceCount: number
+  tableCount: number
+  jobCount: number
+  publishedJobs: number
+  scheduledJobs: number
+  releaseCount: number
+}

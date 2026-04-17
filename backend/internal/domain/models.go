@@ -1,0 +1,187 @@
+package domain
+
+import "time"
+
+type SourceType string
+
+const (
+	SourceTypeMySQL      SourceType = "mysql"
+	SourceTypeClickHouse SourceType = "clickhouse"
+)
+
+type ClickHouseProtocol string
+
+const (
+	ClickHouseProtocolHTTP   ClickHouseProtocol = "http"
+	ClickHouseProtocolNative ClickHouseProtocol = "native"
+)
+
+type SyncMode string
+
+const (
+	SyncModeOverwrite   SyncMode = "overwrite"
+	SyncModeIncremental SyncMode = "incremental"
+)
+
+type SQLMode string
+
+const (
+	SQLModeTemplate SQLMode = "template"
+	SQLModeCustom   SQLMode = "custom"
+)
+
+type JobStatus string
+
+const (
+	JobStatusDraft     JobStatus = "draft"
+	JobStatusPublished JobStatus = "published"
+	JobStatusPaused    JobStatus = "paused"
+)
+
+type AppUser struct {
+	ID           string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Username     string    `gorm:"type:varchar(64);uniqueIndex;not null" json:"username"`
+	DisplayName  string    `gorm:"type:varchar(128);not null" json:"displayName"`
+	PasswordHash string    `gorm:"type:text;not null" json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type SourceInstance struct {
+	ID           string     `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Name         string     `gorm:"type:varchar(128);not null" json:"name"`
+	Type         SourceType `gorm:"type:varchar(32);index;not null" json:"type"`
+	Protocol     string     `gorm:"type:varchar(32)" json:"protocol,omitempty"`
+	Host         string     `gorm:"type:varchar(255);not null" json:"host"`
+	Port         int        `gorm:"not null" json:"port"`
+	DatabaseName string     `gorm:"type:varchar(128);not null" json:"databaseName"`
+	Username     string     `gorm:"type:varchar(128);not null" json:"username"`
+	Password     string     `gorm:"type:text;not null" json:"-"`
+	Status       string     `gorm:"type:varchar(32);not null" json:"status"`
+	LastTestedAt *time.Time `json:"lastTestedAt,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+}
+
+type SourceColumn struct {
+	Name         string `json:"name"`
+	DataType     string `json:"dataType"`
+	Nullable     bool   `json:"nullable"`
+	IsPrimaryKey bool   `json:"isPrimaryKey"`
+}
+
+type SourceIndex struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+}
+
+type SourceTable struct {
+	ID               string         `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	SourceID         string         `gorm:"type:varchar(64);index;not null" json:"sourceId"`
+	DatabaseName     string         `gorm:"type:varchar(128);not null" json:"databaseName"`
+	TableName        string         `gorm:"type:varchar(128);index;not null" json:"tableName"`
+	PrimaryKey       string         `gorm:"type:varchar(128)" json:"primaryKey"`
+	UpdateColumn     string         `gorm:"type:varchar(128)" json:"updateColumn"`
+	Columns          []SourceColumn `gorm:"type:jsonb;serializer:json" json:"columns"`
+	Indexes          []SourceIndex  `gorm:"type:jsonb;serializer:json" json:"indexes"`
+	LastDiscoveredAt time.Time      `json:"lastDiscoveredAt"`
+	CreatedAt        time.Time      `json:"createdAt"`
+	UpdatedAt        time.Time      `json:"updatedAt"`
+}
+
+type ScheduleSpec struct {
+	Enabled bool   `json:"enabled"`
+	Cron    string `json:"cron"`
+}
+
+type ResourceSpec struct {
+	JobManagerCPU       string `json:"jobManagerCpu"`
+	JobManagerMemory    string `json:"jobManagerMemory"`
+	TaskManagerCPU      string `json:"taskManagerCpu"`
+	TaskManagerMemory   string `json:"taskManagerMemory"`
+	TaskManagerReplicas int    `json:"taskManagerReplicas"`
+	Parallelism         int    `json:"parallelism"`
+}
+
+type SyncJob struct {
+	ID                      string       `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Name                    string       `gorm:"type:varchar(128);index;not null" json:"name"`
+	SourceID                string       `gorm:"type:varchar(64);index;not null" json:"sourceId"`
+	SourceTableID           string       `gorm:"type:varchar(64);index;not null" json:"sourceTableId"`
+	TargetCatalog           string       `gorm:"type:varchar(64);not null" json:"targetCatalog"`
+	TargetDatabase          string       `gorm:"type:varchar(128);not null" json:"targetDatabase"`
+	TargetTable             string       `gorm:"type:varchar(128);not null" json:"targetTable"`
+	SyncMode                SyncMode     `gorm:"type:varchar(32);not null" json:"syncMode"`
+	SQLMode                 SQLMode      `gorm:"type:varchar(32);not null" json:"sqlMode"`
+	Status                  JobStatus    `gorm:"type:varchar(32);not null" json:"status"`
+	Schedule                ScheduleSpec `gorm:"type:jsonb;serializer:json" json:"schedule"`
+	Resources               ResourceSpec `gorm:"type:jsonb;serializer:json" json:"resources"`
+	SQLOverride             string       `gorm:"type:text" json:"sqlOverride,omitempty"`
+	FlinkDeploymentOverride string       `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
+	CronJobOverride         string       `gorm:"type:text" json:"cronJobOverride,omitempty"`
+	CreatedAt               time.Time    `json:"createdAt"`
+	UpdatedAt               time.Time    `json:"updatedAt"`
+}
+
+type ArtifactResources struct {
+	Namespace            string `json:"namespace"`
+	BaseName             string `json:"baseName"`
+	ConfigMapName        string `json:"configMapName"`
+	FlinkDeploymentName  string `json:"flinkDeploymentName"`
+	CronJobName          string `json:"cronJobName"`
+	JobManagerPodPrefix  string `json:"jobManagerPodPrefix"`
+	TaskManagerPodPrefix string `json:"taskManagerPodPrefix"`
+	LabelSelector        string `json:"labelSelector"`
+}
+
+type ArtifactPreview struct {
+	SQL                 string            `json:"sql"`
+	FlinkDeploymentYAML string            `json:"flinkDeploymentYaml"`
+	CronJobYAML         string            `json:"cronJobYaml"`
+	Resources           ArtifactResources `json:"resources"`
+}
+
+type AISQLSuggestion struct {
+	CurrentSQL   string `json:"currentSql"`
+	GeneratedSQL string `json:"generatedSql"`
+}
+
+type RuntimeLogSnapshot struct {
+	PodName     string    `json:"podName"`
+	Container   string    `json:"container"`
+	Content     string    `json:"content"`
+	CollectedAt time.Time `json:"collectedAt"`
+}
+
+type JobMonitor struct {
+	JobID       string       `json:"jobId"`
+	JobName     string       `json:"jobName"`
+	Status      JobStatus    `json:"status"`
+	Namespace   string       `json:"namespace"`
+	ServiceName string       `json:"serviceName"`
+	ServiceURL  string       `json:"serviceUrl"`
+	Available   bool         `json:"available"`
+	Schedule    ScheduleSpec `json:"schedule"`
+	UpdatedAt   time.Time    `json:"updatedAt"`
+}
+
+type JobRelease struct {
+	ID                  string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	JobID               string    `gorm:"type:varchar(64);index;not null" json:"jobId"`
+	Version             int       `gorm:"not null" json:"version"`
+	SQL                 string    `gorm:"type:text;not null" json:"sql"`
+	FlinkDeploymentYAML string    `gorm:"type:text;not null" json:"flinkDeploymentYaml"`
+	CronJobYAML         string    `gorm:"type:text;not null" json:"cronJobYaml"`
+	CreatedAt           time.Time `json:"createdAt"`
+}
+
+type DashboardSummary struct {
+	SourceCount   int `json:"sourceCount"`
+	TableCount    int `json:"tableCount"`
+	JobCount      int `json:"jobCount"`
+	PublishedJobs int `json:"publishedJobs"`
+	ScheduledJobs int `json:"scheduledJobs"`
+	ReleaseCount  int `json:"releaseCount"`
+}

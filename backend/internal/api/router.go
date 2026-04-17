@@ -1,0 +1,85 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"lakehouse-platform/backend/internal/service"
+	"lakehouse-platform/backend/internal/store"
+)
+
+type Handler struct {
+	auth    *service.AuthService
+	sources *service.SourceService
+	jobs    *service.JobService
+	repo    *store.Repository
+}
+
+func NewRouter(auth *service.AuthService, sources *service.SourceService, jobs *service.JobService, repo *store.Repository) *gin.Engine {
+	handler := &Handler{
+		auth:    auth,
+		sources: sources,
+		jobs:    jobs,
+		repo:    repo,
+	}
+
+	router := gin.New()
+	router.Use(gin.Logger(), gin.Recovery(), cors())
+
+	v1 := router.Group("/api/v1")
+	{
+		v1.GET("/health", handler.health)
+		v1.POST("/auth/login", handler.login)
+
+		secured := v1.Group("/")
+		secured.Use(authMiddleware(auth))
+		secured.GET("/auth/me", handler.me)
+		secured.GET("/dashboard", handler.dashboard)
+
+		secured.GET("/sources", handler.listSources)
+		secured.POST("/sources", handler.createSource)
+		secured.PUT("/sources/:id", handler.updateSource)
+		secured.DELETE("/sources/:id", handler.deleteSource)
+		secured.POST("/sources/:id/test", handler.testSource)
+		secured.POST("/sources/:id/discover", handler.discoverSource)
+		secured.GET("/sources/:id/tables", handler.listSourceTables)
+
+		secured.GET("/jobs", handler.listJobs)
+		secured.GET("/jobs/monitors", handler.listJobMonitors)
+		secured.POST("/jobs", handler.createJob)
+		secured.GET("/jobs/:id", handler.getJob)
+		secured.GET("/jobs/:id/monitor", handler.getJobMonitor)
+		secured.GET("/jobs/:id/runtime-logs", handler.jobRuntimeLogs)
+		secured.GET("/jobs/:id/dashboard", handler.proxyJobDashboard)
+		secured.GET("/jobs/:id/dashboard/*proxyPath", handler.proxyJobDashboard)
+		secured.DELETE("/jobs/:id", handler.deleteJob)
+		secured.PUT("/jobs/:id", handler.updateJob)
+		secured.PUT("/jobs/:id/artifacts", handler.updateJobArtifacts)
+		secured.DELETE("/jobs/:id/artifacts", handler.resetJobArtifacts)
+		secured.POST("/jobs/:id/ai-sql", handler.generateJobAISQL)
+		secured.PUT("/jobs/:id/ai-sql", handler.applyJobAISQL)
+		secured.POST("/jobs/:id/preview", handler.previewJob)
+		secured.POST("/jobs/:id/release", handler.releaseJob)
+		secured.POST("/jobs/:id/schedule/sync", handler.syncJobSchedule)
+		secured.DELETE("/jobs/:id/runtime", handler.deleteJobRuntime)
+		secured.GET("/jobs/:id/releases", handler.listJobReleases)
+		secured.POST("/jobs/:id/releases/:releaseId/rollback", handler.rollbackJobRelease)
+		secured.DELETE("/jobs/:id/releases/:releaseId", handler.deleteJobRelease)
+	}
+
+	return router
+}
+
+func cors() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}

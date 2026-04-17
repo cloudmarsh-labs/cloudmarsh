@@ -1,0 +1,1041 @@
+<template>
+  <section class="admin-page">
+    <div class="admin-toolbar">
+      <div>
+        <h3>同步任务管理</h3>
+      </div>
+      <button class="primary-button" type="button" @click="openCreateDrawer">创建同步任务</button>
+    </div>
+
+    <PanelCard title="任务列表">
+      <div class="table-actions">
+        <button class="ghost-button" @click="loadJobs">刷新列表</button>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>任务名</th>
+              <th>目标表</th>
+              <th>模式</th>
+              <th>调度</th>
+              <th>状态</th>
+              <th>更新时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="job in jobs" :key="job.id">
+              <td><strong>{{ job.name }}</strong></td>
+              <td>{{ job.targetDatabase }}.{{ job.targetTable }}</td>
+              <td>{{ job.syncMode }}</td>
+              <td>{{ job.schedule.enabled ? job.schedule.cron : '单次执行' }}</td>
+              <td><span class="badge status-badge" :class="job.status">{{ job.status }}</span></td>
+              <td>{{ formatDate(job.updatedAt) }}</td>
+              <td>
+                <div class="table-row-actions">
+                  <button class="ghost-button small" @click="openDetailDrawer(job.id)">查看详情</button>
+                  <button class="ghost-button small" :disabled="logLoading" @click="openRuntimeLogs(job)">
+                    {{ logLoading && runtimeLogJob?.id === job.id ? '日志加载中...' : '运行日志' }}
+                  </button>
+                  <button
+                    class="ghost-button small"
+                    :disabled="deletingJobId === job.id"
+                    @click="deleteJob(job)"
+                  >
+                    {{ deletingJobId === job.id ? '删除中...' : '删除任务' }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="!jobs.length" class="muted">当前还没有同步任务，先创建一个任务。</p>
+    </PanelCard>
+
+    <div v-if="message" class="notice-banner" :class="message.type">
+      {{ message.text }}
+    </div>
+
+    <ToastStack :items="toasts" @dismiss="dismissToast" />
+
+    <SlideDrawer :open="createOpen" title="创建同步任务" @close="closeCreateDrawer">
+      <form class="form-grid" @submit.prevent="submitJob">
+        <label>
+          <span>任务名</span>
+          <input v-model="form.name" required placeholder="users-sync" />
+        </label>
+        <label>
+          <span>数据源</span>
+          <select v-model="form.sourceId" @change="handleSourceChange">
+            <option value="" disabled>请选择数据源</option>
+            <option v-for="source in sources" :key="source.id" :value="source.id">
+              {{ source.name }}
+            </option>
+          </select>
+        </label>
+        <label>
+          <span>源表</span>
+          <select v-model="form.sourceTableId">
+            <option value="" disabled>请选择源表</option>
+            <option v-for="table in tables" :key="table.id" :value="table.id">
+              {{ table.tableName }}
+            </option>
+          </select>
+        </label>
+        <label>
+          <span>目标 Catalog</span>
+          <input v-model="form.targetCatalog" required />
+        </label>
+        <label>
+          <span>目标库</span>
+          <input v-model="form.targetDatabase" required />
+        </label>
+        <label>
+          <span>目标表</span>
+          <input v-model="form.targetTable" required />
+        </label>
+        <label>
+          <span>同步模式</span>
+          <select v-model="form.syncMode">
+            <option value="overwrite">全量覆盖</option>
+            <option value="incremental">增量同步</option>
+          </select>
+        </label>
+        <label>
+          <span>SQL 模式</span>
+          <select v-model="form.sqlMode">
+            <option value="template">模板生成</option>
+            <option value="custom">自定义 SQL</option>
+          </select>
+        </label>
+        <label>
+          <span>并行度</span>
+          <input v-model.number="form.resources.parallelism" type="number" min="1" />
+        </label>
+        <label>
+          <span>TaskManager 副本</span>
+          <input v-model.number="form.resources.taskManagerReplicas" type="number" min="1" />
+        </label>
+        <section class="config-section full-row">
+          <button class="section-toggle" type="button" @click="createScheduleOpen = !createScheduleOpen">
+            <span>调度配置</span>
+            <span>{{ createScheduleOpen ? '收起' : '展开' }}</span>
+          </button>
+          <div v-if="createScheduleOpen" class="schedule-panel">
+            <label class="checkbox-row">
+              <input v-model="form.schedule.enabled" type="checkbox" />
+              <span>启用 Cron 调度</span>
+            </label>
+            <label v-if="form.schedule.enabled">
+              <span>Cron 表达式</span>
+              <input v-model="form.schedule.cron" placeholder="0 * * * *" />
+            </label>
+            <p class="muted">默认不启用。只有你打开调度并填写 Cron 后，发布时才会额外创建 CronJob。</p>
+          </div>
+        </section>
+        <label class="full-row" v-if="form.sqlMode === 'custom'">
+          <span>自定义 SQL</span>
+          <textarea v-model="form.sqlOverride" rows="8" placeholder="输入自定义 Flink SQL" />
+        </label>
+        <div class="form-actions full-row">
+          <button class="primary-button" type="submit">保存任务</button>
+          <button class="ghost-button" type="button" @click="closeCreateDrawer">取消</button>
+        </div>
+      </form>
+    </SlideDrawer>
+
+    <SlideDrawer :open="detailOpen" title="任务详情与发布" @close="closeDetailDrawer">
+      <div v-if="activeJob" class="stack">
+        <section class="list-card stack">
+          <div class="panel-head">
+            <div>
+              <h3>基础配置</h3>
+              <p class="muted">任务先按单次执行维护，后续需要定时调度时再打开调度配置。</p>
+            </div>
+          </div>
+          <form class="form-grid" @submit.prevent="saveJobConfig">
+            <label>
+              <span>任务名</span>
+              <input v-model="detailForm.name" required />
+            </label>
+            <label>
+              <span>目标 Catalog</span>
+              <input v-model="detailForm.targetCatalog" required />
+            </label>
+            <label>
+              <span>目标库</span>
+              <input v-model="detailForm.targetDatabase" required />
+            </label>
+            <label>
+              <span>目标表</span>
+              <input v-model="detailForm.targetTable" required />
+            </label>
+            <label>
+              <span>同步模式</span>
+              <select v-model="detailForm.syncMode">
+                <option value="overwrite">全量覆盖</option>
+                <option value="incremental">增量同步</option>
+              </select>
+            </label>
+            <label>
+              <span>并行度</span>
+              <input v-model.number="detailForm.resources.parallelism" type="number" min="1" />
+            </label>
+            <label>
+              <span>TaskManager 副本</span>
+              <input v-model.number="detailForm.resources.taskManagerReplicas" type="number" min="1" />
+            </label>
+            <section class="config-section full-row">
+              <button class="section-toggle" type="button" @click="detailScheduleOpen = !detailScheduleOpen">
+                <span>调度配置</span>
+                <span>{{ detailScheduleOpen ? '收起' : detailForm.schedule.enabled ? '已启用' : '未启用' }}</span>
+              </button>
+              <div v-if="detailScheduleOpen" class="schedule-panel">
+                <label class="checkbox-row">
+                  <input v-model="detailForm.schedule.enabled" type="checkbox" />
+                  <span>启用 Cron 调度</span>
+                </label>
+                <label v-if="detailForm.schedule.enabled">
+                  <span>Cron 表达式</span>
+                  <input v-model="detailForm.schedule.cron" placeholder="0 * * * *" />
+                </label>
+                <p class="muted">保存任务配置时会直接创建、更新或删除 CronJob；完整发布仍然用于下发 FlinkDeployment 与版本记录。</p>
+              </div>
+            </section>
+            <div class="form-actions full-row">
+              <button class="primary-button" type="submit" :disabled="jobSaving">
+                {{ jobSaving ? '保存中...' : '保存任务配置' }}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <div class="detail-grid">
+          <div>
+            <span class="detail-label">任务名</span>
+            <strong>{{ activeJob.name }}</strong>
+          </div>
+          <div>
+            <span class="detail-label">目标表</span>
+            <strong>{{ activeJob.targetDatabase }}.{{ activeJob.targetTable }}</strong>
+          </div>
+          <div>
+            <span class="detail-label">同步模式</span>
+            <strong>{{ activeJob.syncMode }}</strong>
+          </div>
+          <div>
+            <span class="detail-label">调度</span>
+            <strong>{{ activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
+          </div>
+        </div>
+
+        <section v-if="artifact" class="list-card stack">
+          <div class="panel-head">
+            <div>
+              <h3>Kubernetes 资源</h3>
+              <p class="muted">发布后可按这些名字或前缀快速定位资源。</p>
+            </div>
+          </div>
+          <div class="resource-grid">
+            <div>
+              <span class="detail-label">Namespace</span>
+              <strong>{{ artifact.resources.namespace }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">资源前缀</span>
+              <strong>{{ artifact.resources.baseName }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">FlinkDeployment</span>
+              <strong>{{ artifact.resources.flinkDeploymentName }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">ConfigMap</span>
+              <strong>{{ artifact.resources.configMapName }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">CronJob</span>
+              <strong>{{ activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">Pod 前缀</span>
+              <strong>{{ artifact.resources.jobManagerPodPrefix }} / {{ artifact.resources.taskManagerPodPrefix }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <div class="button-row">
+          <button class="ghost-button" :disabled="aiGenerating" @click="generateAISQL">
+            {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
+          </button>
+          <button class="ghost-button" @click="previewArtifacts">重新生成预览</button>
+          <button class="primary-button" @click="releaseJob">发布到 K8s</button>
+          <button class="danger-button" :disabled="runtimeDeleting" @click="deleteRuntime">
+            {{ runtimeDeleting ? '下线中...' : '下线并清理资源' }}
+          </button>
+        </div>
+
+        <div v-if="drawerMessage" class="notice-banner" :class="drawerMessage.type">
+          {{ drawerMessage.text }}
+        </div>
+
+        <ArtifactViewer
+          v-if="artifact"
+          :artifact="artifact"
+          :editable="true"
+          :saving="artifactSaving"
+          @save="saveArtifacts"
+          @reset="resetArtifacts"
+        />
+
+        <div class="stack">
+          <p class="muted">历史版本由平台数据库维护，默认最多保留最近 10 条。</p>
+          <article v-for="release in releases" :key="release.id" class="list-card stack">
+            <div class="list-row">
+              <strong>v{{ release.version }}</strong>
+              <span>{{ formatDate(release.createdAt) }}</span>
+            </div>
+            <div class="button-row">
+              <button
+                class="ghost-button small"
+                :disabled="rollingBackReleaseId === release.id"
+                @click="rollbackRelease(release.id)"
+              >
+                {{ rollingBackReleaseId === release.id ? '回滚中...' : '回滚到此版本并发布' }}
+              </button>
+              <button
+                class="ghost-button small"
+                :disabled="deletingReleaseId === release.id"
+                @click="deleteRelease(release)"
+              >
+                {{ deletingReleaseId === release.id ? '删除中...' : '删除历史版本' }}
+              </button>
+            </div>
+          </article>
+          <p v-if="!releases.length" class="muted">当前还没有发布版本。</p>
+        </div>
+      </div>
+    </SlideDrawer>
+
+    <OverlayModal :open="aiPreviewOpen" title="AI SQL 草稿确认" @close="closeAIPreview">
+      <div v-if="aiSuggestion" class="stack">
+        <div class="detail-grid">
+          <div>
+            <span class="detail-label">新增行</span>
+            <strong>{{ aiDiffSummary.added }}</strong>
+          </div>
+          <div>
+            <span class="detail-label">删除行</span>
+            <strong>{{ aiDiffSummary.removed }}</strong>
+          </div>
+        </div>
+        <p class="muted">AI 草稿不会自动覆盖当前 SQL，确认后才会写入编辑器。</p>
+        <section class="diff-card">
+          <header class="diff-header">
+            <strong>变更对比</strong>
+          </header>
+          <div class="diff-code">
+            <div
+              v-for="(line, index) in aiDiffLines"
+              :key="`${index}-${line.type}`"
+              class="diff-line"
+              :class="`diff-line-${line.type}`"
+            >
+              <span class="diff-marker">{{ diffMarker(line.type) }}</span>
+              <code>{{ line.text || ' ' }}</code>
+            </div>
+          </div>
+        </section>
+        <section class="diff-card">
+          <header class="diff-header">
+            <strong>AI 完整 SQL</strong>
+          </header>
+          <pre class="artifact-preview compact-preview">{{ aiSuggestion.generatedSql }}</pre>
+        </section>
+        <div class="form-actions">
+          <button class="primary-button" :disabled="aiApplying" @click="applyAISQL">
+            {{ aiApplying ? '应用中...' : '确认应用到编辑器' }}
+          </button>
+          <button class="ghost-button" type="button" @click="closeAIPreview">暂不应用</button>
+        </div>
+      </div>
+    </OverlayModal>
+
+    <OverlayModal :open="logOpen" title="运行日志" size="wide" @close="closeLogModal">
+      <div class="stack">
+        <div class="panel-head">
+          <div>
+            <h3>FlinkDeployment 日志</h3>
+            <p class="muted">
+              <template v-if="runtimeLogs">
+                任务: {{ runtimeLogJob?.name ?? '-' }} · Pod: {{ runtimeLogs.podName }} · {{ formatDate(runtimeLogs.collectedAt) }}
+              </template>
+              <template v-else>选择任务后手动拉取最新日志。</template>
+            </p>
+          </div>
+          <button class="ghost-button" :disabled="logLoading" @click="refreshRuntimeLogs">
+            {{ logLoading ? '刷新中...' : '手动刷新' }}
+          </button>
+        </div>
+        <pre class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
+      </div>
+    </OverlayModal>
+
+    <ConfirmDialog
+      :open="confirmDialog.open"
+      :title="confirmDialog.title"
+      :message="confirmDialog.message"
+      :confirm-label="confirmDialog.confirmLabel"
+      @confirm="resolveConfirmation(true)"
+      @cancel="resolveConfirmation(false)"
+    />
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { api } from '../api/client'
+import ArtifactViewer from '../components/ArtifactViewer.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+import OverlayModal from '../components/OverlayModal.vue'
+import PanelCard from '../components/PanelCard.vue'
+import SlideDrawer from '../components/SlideDrawer.vue'
+import ToastStack from '../components/ToastStack.vue'
+import type {
+  AISQLSuggestion,
+  ArtifactPreview,
+  JobRelease,
+  ResourceSpec,
+  RuntimeLogSnapshot,
+  ScheduleSpec,
+  SourceInstance,
+  SourceTable,
+  SQLMode,
+  SyncJob,
+  SyncMode
+} from '../types/domain'
+
+interface JobForm {
+  name: string
+  sourceId: string
+  sourceTableId: string
+  targetCatalog: string
+  targetDatabase: string
+  targetTable: string
+  syncMode: SyncMode
+  sqlMode: SQLMode
+  schedule: ScheduleSpec
+  resources: ResourceSpec
+  sqlOverride: string
+}
+
+interface DiffLine {
+  type: 'context' | 'add' | 'remove'
+  text: string
+}
+
+const jobs = ref<SyncJob[]>([])
+const sources = ref<SourceInstance[]>([])
+const tables = ref<SourceTable[]>([])
+const releases = ref<JobRelease[]>([])
+const artifact = ref<ArtifactPreview | null>(null)
+const activeJob = ref<SyncJob | null>(null)
+const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
+const drawerMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null)
+const createOpen = ref(false)
+const detailOpen = ref(false)
+const logOpen = ref(false)
+const artifactSaving = ref(false)
+const jobSaving = ref(false)
+const aiGenerating = ref(false)
+const aiApplying = ref(false)
+const aiPreviewOpen = ref(false)
+const runtimeDeleting = ref(false)
+const rollingBackReleaseId = ref<string | null>(null)
+const deletingReleaseId = ref<string | null>(null)
+const deletingJobId = ref<string | null>(null)
+const aiSuggestion = ref<AISQLSuggestion | null>(null)
+const createScheduleOpen = ref(false)
+const detailScheduleOpen = ref(false)
+const logLoading = ref(false)
+const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
+const runtimeLogJob = ref<SyncJob | null>(null)
+const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
+const confirmDialog = reactive({
+  open: false,
+  title: '确认操作',
+  message: '',
+  confirmLabel: '确认'
+})
+
+let confirmResolver: ((value: boolean) => void) | null = null
+
+const form = reactive<JobForm>({
+  name: '',
+  sourceId: '',
+  sourceTableId: '',
+  targetCatalog: 'lakehouse',
+  targetDatabase: 'default_database',
+  targetTable: '',
+  syncMode: 'overwrite',
+  sqlMode: 'template',
+  schedule: {
+    enabled: false,
+    cron: ''
+  },
+  resources: {
+    jobManagerCpu: '1',
+    jobManagerMemory: '2048m',
+    taskManagerCpu: '1',
+    taskManagerMemory: '4096m',
+    taskManagerReplicas: 1,
+    parallelism: 1
+  },
+  sqlOverride: ''
+})
+
+const detailForm = reactive<Omit<JobForm, 'sourceId' | 'sourceTableId' | 'sqlMode' | 'sqlOverride'>>({
+  name: '',
+  targetCatalog: '',
+  targetDatabase: '',
+  targetTable: '',
+  syncMode: 'overwrite',
+  schedule: {
+    enabled: false,
+    cron: ''
+  },
+  resources: {
+    jobManagerCpu: '1',
+    jobManagerMemory: '2048m',
+    taskManagerCpu: '1',
+    taskManagerMemory: '4096m',
+    taskManagerReplicas: 1,
+    parallelism: 1
+  }
+})
+
+const aiDiffLines = computed<DiffLine[]>(() => {
+  if (!aiSuggestion.value) {
+    return []
+  }
+  return buildDiff(aiSuggestion.value.currentSql, aiSuggestion.value.generatedSql)
+})
+
+const aiDiffSummary = computed(() => {
+  let added = 0
+  let removed = 0
+  for (const line of aiDiffLines.value) {
+    if (line.type === 'add') added += 1
+    if (line.type === 'remove') removed += 1
+  }
+  return { added, removed }
+})
+
+function formatDate(value?: string) {
+  return value ? new Date(value).toLocaleString('zh-CN') : '-'
+}
+
+function diffMarker(type: DiffLine['type']) {
+  if (type === 'add') return '+'
+  if (type === 'remove') return '-'
+  return ' '
+}
+
+function openCreateDrawer() {
+  createScheduleOpen.value = false
+  createOpen.value = true
+}
+
+function pushToast(type: 'success' | 'error' | 'info', title: string, text: string) {
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  toasts.value = [...toasts.value, { id, type, title, text }]
+  window.setTimeout(() => dismissToast(id), 3200)
+}
+
+function dismissToast(id: string) {
+  toasts.value = toasts.value.filter((item) => item.id !== id)
+}
+
+function closeCreateDrawer() {
+  createOpen.value = false
+  createScheduleOpen.value = false
+}
+
+async function openDetailDrawer(id: string) {
+  detailOpen.value = true
+  drawerMessage.value = null
+  artifact.value = null
+  try {
+    const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
+    activeJob.value = job
+    syncDetailForm(job)
+    detailScheduleOpen.value = job.schedule.enabled
+    releases.value = jobReleases
+    await previewArtifacts()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '加载任务失败'
+    }
+  }
+}
+
+function closeDetailDrawer() {
+  detailOpen.value = false
+  aiPreviewOpen.value = false
+  aiSuggestion.value = null
+}
+
+function closeLogModal() {
+  logOpen.value = false
+}
+
+function closeAIPreview() {
+  aiPreviewOpen.value = false
+  aiSuggestion.value = null
+}
+
+async function loadSources() {
+  sources.value = await api.listSources()
+  if (!form.sourceId && sources.value.length > 0) {
+    form.sourceId = sources.value[0].id
+    await loadTables()
+  }
+}
+
+async function loadTables() {
+  if (!form.sourceId) {
+    tables.value = []
+    return
+  }
+  tables.value = await api.listSourceTables(form.sourceId)
+  if (!form.sourceTableId && tables.value.length > 0) {
+    form.sourceTableId = tables.value[0].id
+    if (!form.targetTable) {
+      form.targetTable = tables.value[0].tableName
+    }
+  }
+}
+
+async function handleSourceChange() {
+  form.sourceTableId = ''
+  form.targetTable = ''
+  await loadTables()
+}
+
+async function loadJobs() {
+  jobs.value = await api.listJobs()
+}
+
+function requestConfirmation(options: { title: string; message: string; confirmLabel: string }) {
+  confirmDialog.title = options.title
+  confirmDialog.message = options.message
+  confirmDialog.confirmLabel = options.confirmLabel
+  confirmDialog.open = true
+
+  return new Promise<boolean>((resolve) => {
+    confirmResolver = resolve
+  })
+}
+
+function resolveConfirmation(result: boolean) {
+  confirmDialog.open = false
+  if (confirmResolver) {
+    confirmResolver(result)
+    confirmResolver = null
+  }
+}
+
+async function deleteJob(job: SyncJob) {
+  const confirmed = await requestConfirmation({
+    title: '删除同步任务',
+    message: `确认删除任务“${job.name}”吗？这会同时清理已发布的运行资源和版本记录。`,
+    confirmLabel: '确认删除'
+  })
+  if (!confirmed) {
+    return
+  }
+
+  deletingJobId.value = job.id
+  try {
+    await api.deleteJob(job.id)
+    if (activeJob.value?.id === job.id) {
+      closeDetailDrawer()
+      activeJob.value = null
+      artifact.value = null
+      releases.value = []
+    }
+    message.value = { type: 'success', text: `任务已删除：${job.name}` }
+    pushToast('success', '任务已删除', `已完成 ${job.name} 的删除与资源清理。`)
+    await loadJobs()
+  } catch (error) {
+    message.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '删除任务失败'
+    }
+    pushToast('error', '删除任务失败', error instanceof Error ? error.message : '删除任务失败')
+  } finally {
+    deletingJobId.value = null
+  }
+}
+
+async function submitJob() {
+  try {
+    const job = await api.createJob(form)
+    message.value = { type: 'success', text: '同步任务已创建。' }
+    pushToast('success', '任务已创建', `已创建任务 ${job.name}。`)
+    closeCreateDrawer()
+    await loadJobs()
+    await openDetailDrawer(job.id)
+  } catch (error) {
+    message.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '创建失败'
+    }
+    pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
+  }
+}
+
+function syncDetailForm(job: SyncJob) {
+  detailForm.name = job.name
+  detailForm.targetCatalog = job.targetCatalog
+  detailForm.targetDatabase = job.targetDatabase
+  detailForm.targetTable = job.targetTable
+  detailForm.syncMode = job.syncMode
+  detailForm.schedule.enabled = job.schedule.enabled
+  detailForm.schedule.cron = job.schedule.cron ?? ''
+  detailForm.resources.jobManagerCpu = job.resources.jobManagerCpu
+  detailForm.resources.jobManagerMemory = job.resources.jobManagerMemory
+  detailForm.resources.taskManagerCpu = job.resources.taskManagerCpu
+  detailForm.resources.taskManagerMemory = job.resources.taskManagerMemory
+  detailForm.resources.taskManagerReplicas = job.resources.taskManagerReplicas
+  detailForm.resources.parallelism = job.resources.parallelism
+}
+
+async function previewArtifacts() {
+  if (!activeJob.value) return
+  try {
+    artifact.value = await api.previewJob(activeJob.value.id)
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '生成预览失败'
+    }
+    pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
+  }
+}
+
+async function saveArtifacts(nextArtifact: ArtifactPreview) {
+  if (!activeJob.value) return
+  artifactSaving.value = true
+  try {
+    artifact.value = await api.updateJobArtifacts(activeJob.value.id, {
+      sql: nextArtifact.sql,
+      flinkDeploymentYaml: nextArtifact.flinkDeploymentYaml,
+      cronJobYaml: nextArtifact.cronJobYaml
+    })
+    drawerMessage.value = { type: 'success', text: '产物修改已保存。' }
+    pushToast('success', '产物已保存', 'SQL 和 YAML 修改已经保存。')
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '保存失败'
+    }
+    pushToast('error', '保存产物失败', error instanceof Error ? error.message : '保存失败')
+  } finally {
+    artifactSaving.value = false
+  }
+}
+
+async function resetArtifacts() {
+  if (!activeJob.value) return
+  artifactSaving.value = true
+  try {
+    artifact.value = await api.resetJobArtifacts(activeJob.value.id)
+    drawerMessage.value = { type: 'success', text: '已恢复生成产物。' }
+    pushToast('success', '已恢复产物', '已切回平台生成的默认产物。')
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '恢复失败'
+    }
+    pushToast('error', '恢复产物失败', error instanceof Error ? error.message : '恢复失败')
+  } finally {
+    artifactSaving.value = false
+  }
+}
+
+async function releaseJob() {
+  if (!activeJob.value) return
+  try {
+    await api.releaseJob(activeJob.value.id)
+    drawerMessage.value = { type: 'success', text: '发布成功，版本记录已更新并已下发到 Kubernetes。' }
+    pushToast('success', '发布成功', '任务资源已经成功下发到 Kubernetes。')
+    await openDetailDrawer(activeJob.value.id)
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '发布失败'
+    }
+    pushToast('error', '发布失败', error instanceof Error ? error.message : '发布失败')
+  }
+}
+
+async function saveJobConfig() {
+  if (!activeJob.value) return
+  jobSaving.value = true
+  const previousSchedule = {
+    enabled: activeJob.value.schedule.enabled,
+    cron: activeJob.value.schedule.cron ?? ''
+  }
+  try {
+    const job = await api.updateJob(activeJob.value.id, {
+      name: detailForm.name,
+      targetCatalog: detailForm.targetCatalog,
+      targetDatabase: detailForm.targetDatabase,
+      targetTable: detailForm.targetTable,
+      syncMode: detailForm.syncMode,
+      schedule: {
+        enabled: detailForm.schedule.enabled,
+        cron: detailForm.schedule.enabled ? detailForm.schedule.cron : ''
+      },
+      resources: { ...detailForm.resources }
+    })
+    activeJob.value = job
+    syncDetailForm(job)
+
+    const scheduleChanged =
+      previousSchedule.enabled !== job.schedule.enabled ||
+      (job.schedule.enabled && previousSchedule.cron !== (job.schedule.cron ?? ''))
+
+    if (scheduleChanged) {
+      try {
+        artifact.value = await api.syncJobSchedule(job.id)
+        if (job.schedule.enabled) {
+          drawerMessage.value = { type: 'success', text: '任务配置已保存，CronJob 资源已同步到 Kubernetes。' }
+          pushToast('success', '调度已启用', 'CronJob 资源已创建或更新，同时预览已刷新。')
+        } else {
+          drawerMessage.value = { type: 'success', text: '任务配置已保存，CronJob 资源已从 Kubernetes 删除。' }
+          pushToast('success', '调度已关闭', 'CronJob 资源已删除，同时预览已切换为 disabled。')
+        }
+      } catch (error) {
+        await previewArtifacts()
+        const text = error instanceof Error ? error.message : '调度资源同步失败'
+        drawerMessage.value = { type: 'error', text: `任务配置已保存，但调度资源同步失败：${text}` }
+        pushToast('error', '调度同步失败', text)
+        await loadJobs()
+        return
+      }
+    } else {
+      drawerMessage.value = { type: 'success', text: '任务基础配置已保存。' }
+      pushToast('success', '配置已保存', '任务基础信息和调度配置已更新。')
+      await previewArtifacts()
+    }
+
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '保存任务失败'
+    }
+    pushToast('error', '保存配置失败', error instanceof Error ? error.message : '保存任务失败')
+  } finally {
+    jobSaving.value = false
+  }
+}
+
+async function deleteRuntime() {
+  if (!activeJob.value) return
+
+  const confirmed = await requestConfirmation({
+    title: '下线并清理资源',
+    message: `确认下线并清理任务“${activeJob.value.name}”的 K8s 运行资源吗？任务配置和历史版本会保留。`,
+    confirmLabel: '确认清理'
+  })
+  if (!confirmed) {
+    return
+  }
+
+  runtimeDeleting.value = true
+  try {
+    await api.deleteJobRuntime(activeJob.value.id)
+    drawerMessage.value = { type: 'success', text: 'Kubernetes 运行资源已清理，任务保留在平台中。' }
+    pushToast('success', '资源已清理', '当前任务对应的 Kubernetes 运行资源已删除。')
+    await openDetailDrawer(activeJob.value.id)
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '清理失败'
+    }
+    pushToast('error', '清理资源失败', error instanceof Error ? error.message : '清理失败')
+  } finally {
+    runtimeDeleting.value = false
+  }
+}
+
+async function rollbackRelease(releaseId: string) {
+  if (!activeJob.value) return
+  rollingBackReleaseId.value = releaseId
+  try {
+    await api.rollbackJobRelease(activeJob.value.id, releaseId)
+    drawerMessage.value = { type: 'success', text: '历史版本已回滚并重新发布到 Kubernetes。' }
+    pushToast('success', '回滚成功', '历史版本已经重新发布到 Kubernetes。')
+    await openDetailDrawer(activeJob.value.id)
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '回滚失败'
+    }
+    pushToast('error', '回滚失败', error instanceof Error ? error.message : '回滚失败')
+  } finally {
+    rollingBackReleaseId.value = null
+  }
+}
+
+async function deleteRelease(release: JobRelease) {
+  if (!activeJob.value) return
+
+  const confirmed = await requestConfirmation({
+    title: '删除历史版本',
+    message: `确认删除历史版本 v${release.version} 吗？删除后将无法再回滚到这个版本。`,
+    confirmLabel: '确认删除'
+  })
+  if (!confirmed) {
+    return
+  }
+
+  deletingReleaseId.value = release.id
+  try {
+    await api.deleteJobRelease(activeJob.value.id, release.id)
+    drawerMessage.value = { type: 'success', text: '历史版本已删除。' }
+    pushToast('success', '历史版本已删除', '该版本记录已经移除。')
+    releases.value = await api.listJobReleases(activeJob.value.id)
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '删除历史版本失败'
+    }
+    pushToast('error', '删除历史版本失败', error instanceof Error ? error.message : '删除历史版本失败')
+  } finally {
+    deletingReleaseId.value = null
+  }
+}
+
+async function generateAISQL() {
+  if (!activeJob.value) return
+  aiGenerating.value = true
+  try {
+    aiSuggestion.value = await api.generateJobAISQL(activeJob.value.id)
+    aiPreviewOpen.value = true
+    pushToast('info', 'AI 草稿已生成', '请先确认差异，再决定是否应用。')
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : 'AI 生成失败'
+    }
+    pushToast('error', 'AI 生成失败', error instanceof Error ? error.message : 'AI 生成失败')
+  } finally {
+    aiGenerating.value = false
+  }
+}
+
+async function applyAISQL() {
+  if (!activeJob.value || !aiSuggestion.value) return
+  aiApplying.value = true
+  try {
+    artifact.value = await api.applyJobAISQL(activeJob.value.id, {
+      sql: aiSuggestion.value.generatedSql
+    })
+    drawerMessage.value = { type: 'success', text: 'AI SQL 已写入当前编辑器，你可以继续人工调整后再发布。' }
+    pushToast('success', 'AI SQL 已应用', '已经写入编辑器，可继续人工调整。')
+    closeAIPreview()
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '应用 AI SQL 失败'
+    }
+    pushToast('error', '应用 AI SQL 失败', error instanceof Error ? error.message : '应用 AI SQL 失败')
+  } finally {
+    aiApplying.value = false
+  }
+}
+
+async function openRuntimeLogs(job?: SyncJob) {
+  runtimeLogJob.value = job ?? activeJob.value
+  logOpen.value = true
+  await refreshRuntimeLogs()
+}
+
+async function refreshRuntimeLogs() {
+  if (!runtimeLogJob.value) return
+  logLoading.value = true
+  try {
+    runtimeLogs.value = await api.jobRuntimeLogs(runtimeLogJob.value.id)
+  } catch (error) {
+    pushToast('error', '获取日志失败', error instanceof Error ? error.message : '获取日志失败')
+  } finally {
+    logLoading.value = false
+  }
+}
+
+function buildDiff(currentSQL: string, generatedSQL: string): DiffLine[] {
+  const currentLines = currentSQL.split('\n')
+  const generatedLines = generatedSQL.split('\n')
+  const dp: number[][] = Array.from({ length: currentLines.length + 1 }, () =>
+    Array.from({ length: generatedLines.length + 1 }, () => 0)
+  )
+
+  for (let i = currentLines.length - 1; i >= 0; i -= 1) {
+    for (let j = generatedLines.length - 1; j >= 0; j -= 1) {
+      if (currentLines[i] === generatedLines[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1
+      } else {
+        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1])
+      }
+    }
+  }
+
+  const diff: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < currentLines.length && j < generatedLines.length) {
+    if (currentLines[i] === generatedLines[j]) {
+      diff.push({ type: 'context', text: currentLines[i] })
+      i += 1
+      j += 1
+      continue
+    }
+    if (dp[i + 1][j] >= dp[i][j + 1]) {
+      diff.push({ type: 'remove', text: currentLines[i] })
+      i += 1
+      continue
+    }
+    diff.push({ type: 'add', text: generatedLines[j] })
+    j += 1
+  }
+
+  while (i < currentLines.length) {
+    diff.push({ type: 'remove', text: currentLines[i] })
+    i += 1
+  }
+  while (j < generatedLines.length) {
+    diff.push({ type: 'add', text: generatedLines[j] })
+    j += 1
+  }
+
+  return diff
+}
+
+onMounted(async () => {
+  await Promise.all([loadSources(), loadJobs()])
+})
+</script>

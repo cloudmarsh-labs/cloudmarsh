@@ -1,0 +1,417 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	apimachineryyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
+	"lakehouse-platform/backend/internal/config"
+	"lakehouse-platform/backend/internal/domain"
+)
+
+type KubernetesReleaseService struct {
+	client    dynamic.Interface
+	core      kubernetes.Interface
+	namespace string
+	initErr   error
+}
+
+func NewKubernetesReleaseService(cfg config.Config) *KubernetesReleaseService {
+	clientConfig, err := loadKubernetesConfig(cfg)
+	if err != nil {
+		return &KubernetesReleaseService{
+			namespace: cfg.KubernetesNamespace,
+			initErr:   err,
+		}
+	}
+
+	client, err := dynamic.NewForConfig(clientConfig)
+	if err != nil {
+		return &KubernetesReleaseService{
+			namespace: cfg.KubernetesNamespace,
+			initErr:   err,
+		}
+	}
+	coreClient, err := kubernetes.NewForConfig(clientConfig)
+	if err != nil {
+		return &KubernetesReleaseService{
+			namespace: cfg.KubernetesNamespace,
+			initErr:   err,
+		}
+	}
+
+	return &KubernetesReleaseService{
+		client:    client,
+		core:      coreClient,
+		namespace: cfg.KubernetesNamespace,
+	}
+}
+
+func (s *KubernetesReleaseService) Apply(ctx context.Context, configMapYAML string, preview domain.ArtifactPreview) error {
+	if s.initErr != nil {
+		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	if err := s.applyManifest(ctx, configMapYAML); err != nil {
+		return fmt.Errorf("apply configmap: %w", err)
+	}
+	if err := s.applyManifest(ctx, preview.FlinkDeploymentYAML); err != nil {
+		return fmt.Errorf("apply flinkdeployment: %w", err)
+	}
+
+	if hasEnabledCronJob(preview.CronJobYAML) {
+		if err := s.applyManifest(ctx, preview.CronJobYAML); err != nil {
+			return fmt.Errorf("apply cronjob: %w", err)
+		}
+	} else if err := s.deleteIfExists(
+		ctx,
+		schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"},
+		s.namespace,
+		preview.Resources.CronJobName,
+	); err != nil {
+		return fmt.Errorf("delete disabled cronjob: %w", err)
+	}
+
+	return nil
+}
+
+func (s *KubernetesReleaseService) ApplySchedule(ctx context.Context, configMapYAML string, preview domain.ArtifactPreview) error {
+	if s.initErr != nil {
+		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	namespace := preview.Resources.Namespace
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+
+	if hasEnabledCronJob(preview.CronJobYAML) {
+		if err := s.applyManifest(ctx, configMapYAML); err != nil {
+			return fmt.Errorf("apply schedule configmap: %w", err)
+		}
+		if err := s.applyManifest(ctx, preview.CronJobYAML); err != nil {
+			return fmt.Errorf("apply schedule cronjob: %w", err)
+		}
+		return nil
+	}
+
+	if err := s.deleteIfExists(
+		ctx,
+		schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"},
+		namespace,
+		preview.Resources.CronJobName,
+	); err != nil {
+		return fmt.Errorf("delete disabled cronjob: %w", err)
+	}
+	return nil
+}
+
+func (s *KubernetesReleaseService) Delete(ctx context.Context, resources domain.ArtifactResources) error {
+	if s.initErr != nil {
+		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	namespace := resources.Namespace
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+
+	if err := s.deleteIfExists(
+		ctx,
+		schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"},
+		namespace,
+		resources.CronJobName,
+	); err != nil {
+		return fmt.Errorf("delete cronjob: %w", err)
+	}
+	if err := s.deleteLabeledResources(
+		ctx,
+		schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"},
+		namespace,
+		resources.LabelSelector,
+	); err != nil {
+		return fmt.Errorf("delete cron jobs: %w", err)
+	}
+	if err := s.deleteIfExists(
+		ctx,
+		schema.GroupVersionResource{Group: "flink.apache.org", Version: "v1beta1", Resource: "flinkdeployments"},
+		namespace,
+		resources.FlinkDeploymentName,
+	); err != nil {
+		return fmt.Errorf("delete flinkdeployment: %w", err)
+	}
+	if err := s.deleteIfExists(
+		ctx,
+		schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"},
+		namespace,
+		resources.ConfigMapName,
+	); err != nil {
+		return fmt.Errorf("delete configmap: %w", err)
+	}
+
+	return nil
+}
+
+func (s *KubernetesReleaseService) RuntimeLogs(ctx context.Context, resources domain.ArtifactResources) (domain.RuntimeLogSnapshot, error) {
+	if s.initErr != nil {
+		return domain.RuntimeLogSnapshot{}, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	namespace := resources.Namespace
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+
+	pod, err := s.selectFlinkLogPod(ctx, namespace, resources)
+	if err != nil {
+		return domain.RuntimeLogSnapshot{}, err
+	}
+
+	tailLines := int64(400)
+	req := s.core.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
+		Container: "flink-main-container",
+		TailLines: &tailLines,
+	})
+	stream, err := req.Stream(ctx)
+	if err != nil {
+		return domain.RuntimeLogSnapshot{}, err
+	}
+	defer stream.Close()
+
+	body, err := io.ReadAll(stream)
+	if err != nil {
+		return domain.RuntimeLogSnapshot{}, err
+	}
+
+	return domain.RuntimeLogSnapshot{
+		PodName:     pod.Name,
+		Container:   "flink-main-container",
+		Content:     string(body),
+		CollectedAt: metav1.Now().Time,
+	}, nil
+}
+
+func (s *KubernetesReleaseService) ServiceExists(ctx context.Context, namespace, serviceName string) (bool, error) {
+	if s.initErr != nil {
+		return false, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+	_, err := s.core.CoreV1().Services(namespace).Get(ctx, serviceName, metav1.GetOptions{})
+	if err == nil {
+		return true, nil
+	}
+	if k8serrors.IsNotFound(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (s *KubernetesReleaseService) ProxyServiceHTTP(
+	ctx context.Context,
+	namespace string,
+	serviceName string,
+	targetPath string,
+	writer http.ResponseWriter,
+	request *http.Request,
+) error {
+	if s.initErr != nil {
+		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+	if strings.TrimSpace(targetPath) == "" {
+		targetPath = "/"
+	}
+	if !strings.HasPrefix(targetPath, "/") {
+		targetPath = "/" + targetPath
+	}
+
+	targetURL := &url.URL{
+		Scheme: "http",
+		Host:   fmt.Sprintf("%s.%s.svc.cluster.local:8081", serviceName, namespace),
+	}
+
+	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	originalDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		originalDirector(req)
+		req.URL.Path = targetPath
+		req.URL.RawPath = targetPath
+		req.Host = targetURL.Host
+		req.Header.Del("Authorization")
+	}
+	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
+		http.Error(rw, fmt.Sprintf("proxy flink dashboard failed: %v", err), http.StatusBadGateway)
+	}
+
+	proxy.ServeHTTP(writer, request.WithContext(ctx))
+	return nil
+}
+
+func loadKubernetesConfig(cfg config.Config) (*rest.Config, error) {
+	if inCluster, err := rest.InClusterConfig(); err == nil {
+		return inCluster, nil
+	}
+	if cfg.KubeConfigPath != "" {
+		return clientcmd.BuildConfigFromFlags("", cfg.KubeConfigPath)
+	}
+	return nil, errors.New("neither in-cluster config nor KUBECONFIG is available")
+}
+
+func (s *KubernetesReleaseService) applyManifest(ctx context.Context, manifest string) error {
+	decoder := apimachineryyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(manifest), 4096)
+	for {
+		var item map[string]any
+		if err := decoder.Decode(&item); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if len(item) == 0 {
+			continue
+		}
+
+		obj := &unstructured.Unstructured{Object: item}
+		if obj.GetNamespace() == "" {
+			obj.SetNamespace(s.namespace)
+		}
+
+		gvr, err := gvrFor(obj.GroupVersionKind())
+		if err != nil {
+			return err
+		}
+
+		resource := s.client.Resource(gvr).Namespace(obj.GetNamespace())
+		existing, err := resource.Get(ctx, obj.GetName(), metav1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
+			if _, err := resource.Create(ctx, obj, metav1.CreateOptions{}); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+
+		obj.SetResourceVersion(existing.GetResourceVersion())
+		if _, err := resource.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *KubernetesReleaseService) deleteIfExists(
+	ctx context.Context,
+	gvr schema.GroupVersionResource,
+	namespace string,
+	name string,
+) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+
+	resource := s.client.Resource(gvr).Namespace(namespace)
+	err := resource.Delete(ctx, name, metav1.DeleteOptions{})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+func (s *KubernetesReleaseService) deleteLabeledResources(
+	ctx context.Context,
+	gvr schema.GroupVersionResource,
+	namespace string,
+	labelSelector string,
+) error {
+	if strings.TrimSpace(labelSelector) == "" {
+		return nil
+	}
+
+	resource := s.client.Resource(gvr).Namespace(namespace)
+	list, err := resource.List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	if err != nil {
+		return err
+	}
+	for _, item := range list.Items {
+		if err := resource.Delete(ctx, item.GetName(), metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasEnabledCronJob(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return trimmed != "" && !strings.HasPrefix(trimmed, "#")
+}
+
+func (s *KubernetesReleaseService) selectFlinkLogPod(
+	ctx context.Context,
+	namespace string,
+	resources domain.ArtifactResources,
+) (corev1.Pod, error) {
+	pods, err := s.core.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: resources.LabelSelector,
+	})
+	if err != nil {
+		return corev1.Pod{}, err
+	}
+	if len(pods.Items) == 0 {
+		return corev1.Pod{}, errors.New("未找到运行中的 Flink Pod")
+	}
+
+	var fallback *corev1.Pod
+	for index := range pods.Items {
+		pod := &pods.Items[index]
+		if pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending {
+			continue
+		}
+		if fallback == nil {
+			fallback = pod
+		}
+		if strings.Contains(pod.Name, "-jm-") || strings.HasPrefix(pod.Name, resources.JobManagerPodPrefix) {
+			return *pod, nil
+		}
+	}
+	if fallback != nil {
+		return *fallback, nil
+	}
+	return pods.Items[0], nil
+}
+
+func gvrFor(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
+	switch {
+	case gvk.Group == "" && gvk.Version == "v1" && gvk.Kind == "ConfigMap":
+		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"}, nil
+	case gvk.Group == "batch" && gvk.Version == "v1" && gvk.Kind == "CronJob":
+		return schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"}, nil
+	case gvk.Group == "flink.apache.org" && gvk.Version == "v1beta1" && gvk.Kind == "FlinkDeployment":
+		return schema.GroupVersionResource{Group: "flink.apache.org", Version: "v1beta1", Resource: "flinkdeployments"}, nil
+	default:
+		return schema.GroupVersionResource{}, fmt.Errorf("unsupported resource kind: %s", gvk.String())
+	}
+}

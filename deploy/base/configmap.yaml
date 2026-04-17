@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lakehouse-platform-config
+data:
+  APP_PORT: "8080"
+  DB_HOST: pgsql-postgresql-hl.postgres.svc
+  DB_PORT: "5432"
+  DB_NAME: lakehouse_platform
+  DB_USER: postgres
+  DB_PASSWORD: REPLACE_ME
+  DB_SSLMODE: disable
+  DB_TIMEZONE: Asia/Shanghai
+  JWT_ISSUER: lakehouse-platform
+  JWT_EXPIRE_HOURS: "12"
+  JWT_SECRET: REPLACE_ME
+  ADMIN_USERNAME: admin
+  ADMIN_DISPLAY_NAME: 管理员
+  ADMIN_PASSWORD: REPLACE_ME
+  K8S_RELEASE_NAMESPACE: lakehouse
+  K8S_FLINK_IMAGE: registry.example.invalid/apache/flink:1.20.3-java17
+  K8S_KUBECTL_IMAGE: registry.example.invalid/bitnami/kubectl:latest
+  K8S_RELEASE_SERVICE_ACCOUNT: lakehouse-platform-runtime
+  K8S_FLINK_SERVICE_ACCOUNT: lakehouse-platform-runtime
+  K8S_CRONJOB_SERVICE_ACCOUNT: lakehouse-platform-runtime
+  AMORO_REST_URI: http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest
+  AMORO_WAREHOUSE: catalog-amoro
+  AMORO_USERNAME: admin
+  AMORO_PASSWORD: REPLACE_ME
+  S3_ENDPOINT: http://minio-hl.minio-tenant.svc.cluster.local:9000
+  S3_PATH_STYLE_ACCESS: "true"
+  S3_ACCESS_KEY: REPLACE_ME
+  S3_SECRET_KEY: REPLACE_ME
+  FLINK_STATE_ROOT: s3://flink-state/flink
+  FLINK_JARS_PVC: flink-jars-pvc
+  FETCH_DEPS_IMAGE: registry.example.invalid/library/busybox:latest
+  FLINK_RUNNER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-sql-runner-example-1.2.0.jar
+  ICEBERG_RUNTIME_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-flink-runtime-1.20-1.10.1.jar
+  ICEBERG_AWS_BUNDLE_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-aws-bundle-1.10.1.jar
+  MYSQL_DRIVER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/mysql-connector-j-8.4.0.jar
+  CLICKHOUSE_DRIVER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/clickhouse-jdbc-0.6.0.jar
+  CLICKHOUSE_FLINK_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-clickhouse-4.0-SNAPSHOT.jar
+  HADOOP_CLIENT_API_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-api-3.3.6.jar
+  HADOOP_CLIENT_RUNTIME_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-runtime-3.3.6.jar
+  S3_PRESTO_PLUGIN_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-s3-fs-presto-1.20.3.jar
+  FLINK_JDBC_CONNECTOR_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar
+  HTTPCORE5_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar
+  HTTPCLIENT5_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar
+  HTTPCORE5_H2_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-h2-5.2.4.jar
+  AI_API_BASE_URL: https://svc-d86c4393.example.invalid/v1/chat/completions
+  AI_API_KEY: REPLACE_ME
+  AI_MODEL: 商业旗舰模型-千问Max
+  AI_ENABLE_SEARCH: "true"

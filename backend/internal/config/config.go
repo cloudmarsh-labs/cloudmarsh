@@ -1,0 +1,246 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	Port                      int
+	DatabaseDSN               string
+	JWTSecret                 string
+	JWTIssuer                 string
+	JWTExpireHours            int
+	BootstrapUsername         string
+	BootstrapPassword         string
+	BootstrapDisplayName      string
+	KubernetesNamespace       string
+	KubernetesFlinkImage      string
+	KubernetesKubectlImage    string
+	KubernetesServiceAccount  string
+	KubernetesFlinkSA         string
+	KubernetesCronJobSA       string
+	KubeConfigPath            string
+	AmoroRestURI              string
+	AmoroWarehouse            string
+	AmoroUsername             string
+	AmoroPassword             string
+	S3Endpoint                string
+	S3PathStyleAccess         string
+	S3AccessKey               string
+	S3SecretKey               string
+	FlinkStateRoot            string
+	FlinkJarsPVC              string
+	FetchDepsImage            string
+	FlinkRunnerJarURL         string
+	IcebergRuntimeJarURL      string
+	IcebergAWSBundleJarURL    string
+	MySQLDriverJarURL         string
+	ClickHouseDriverJarURL    string
+	ClickHouseFlinkJarURL     string
+	HadoopClientAPIJarURL     string
+	HadoopClientRuntimeJarURL string
+	S3PrestoPluginJarURL      string
+	FlinkJDBCConnectorJarURL  string
+	HTTPCore5JarURL           string
+	HTTPClient5JarURL         string
+	HTTPCore5H2JarURL         string
+	AIAPIBaseURL              string
+	AIAPIKey                  string
+	AIModel                   string
+	AIEnableSearch            bool
+}
+
+func Load() Config {
+	port := envInt("APP_PORT", 8080)
+	jwtSecret := firstNonEmpty(os.Getenv("JWT_SECRET"), "lakehouse-platform-dev-secret-2026-change-me")
+	jwtIssuer := firstNonEmpty(os.Getenv("JWT_ISSUER"), "lakehouse-platform")
+	jwtExpireHours := envInt("JWT_EXPIRE_HOURS", 12)
+	bootstrapUsername := firstNonEmpty(os.Getenv("ADMIN_USERNAME"), "admin")
+	bootstrapPassword := firstNonEmpty(os.Getenv("ADMIN_PASSWORD"), "Admin@123456")
+	bootstrapDisplayName := firstNonEmpty(os.Getenv("ADMIN_DISPLAY_NAME"), "管理员")
+	kubernetesNamespace := firstNonEmpty(os.Getenv("K8S_RELEASE_NAMESPACE"), "lakehouse-platform")
+	kubernetesFlinkImage := firstNonEmpty(os.Getenv("K8S_FLINK_IMAGE"), "registry.example.invalid/apache/flink:1.20.3-java17")
+	kubernetesKubectlImage := firstNonEmpty(os.Getenv("K8S_KUBECTL_IMAGE"), "registry.example.invalid/bitnami/kubectl:latest")
+	kubernetesServiceAccount := firstNonEmpty(os.Getenv("K8S_RELEASE_SERVICE_ACCOUNT"), "lakehouse-platform-runtime")
+	kubernetesFlinkSA := firstNonEmpty(os.Getenv("K8S_FLINK_SERVICE_ACCOUNT"), kubernetesServiceAccount)
+	kubernetesCronJobSA := firstNonEmpty(os.Getenv("K8S_CRONJOB_SERVICE_ACCOUNT"), kubernetesServiceAccount)
+	kubeConfigPath := firstNonEmpty(os.Getenv("KUBECONFIG"))
+	amoroRestURI := firstNonEmpty(os.Getenv("AMORO_REST_URI"), "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest")
+	amoroWarehouse := firstNonEmpty(os.Getenv("AMORO_WAREHOUSE"), "catalog-amoro")
+	amoroUsername := firstNonEmpty(os.Getenv("AMORO_USERNAME"), "admin")
+	amoroPassword := firstNonEmpty(os.Getenv("AMORO_PASSWORD"), "ARkQ4xgVVpP5nBNT3dGr")
+	s3Endpoint := firstNonEmpty(os.Getenv("S3_ENDPOINT"), "http://minio-hl.minio-tenant.svc.cluster.local:9000")
+	s3PathStyleAccess := firstNonEmpty(os.Getenv("S3_PATH_STYLE_ACCESS"), "true")
+	s3AccessKey := firstNonEmpty(os.Getenv("S3_ACCESS_KEY"), "PEIFEfJE79czeGX9O6IA")
+	s3SecretKey := firstNonEmpty(os.Getenv("S3_SECRET_KEY"), "Y1taWgLqjm6WC6YF2quG2F5XleCGPVIkly2PzWni")
+	flinkStateRoot := firstNonEmpty(os.Getenv("FLINK_STATE_ROOT"), "s3://flink-state/flink")
+	flinkJarsPVC := firstNonEmpty(os.Getenv("FLINK_JARS_PVC"), "flink-jars-pvc")
+	fetchDepsImage := firstNonEmpty(os.Getenv("FETCH_DEPS_IMAGE"), "registry.example.invalid/library/busybox:latest")
+	flinkRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_RUNNER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-sql-runner-example-1.2.0.jar")
+	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-flink-runtime-1.20-1.10.1.jar")
+	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-aws-bundle-1.10.1.jar")
+	mySQLDriverJarURL := firstNonEmpty(os.Getenv("MYSQL_DRIVER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/mysql-connector-j-8.4.0.jar")
+	clickHouseDriverJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_DRIVER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/clickhouse-jdbc-0.6.0.jar")
+	clickHouseFlinkJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_FLINK_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-clickhouse-4.0-SNAPSHOT.jar")
+	hadoopClientAPIJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_API_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-api-3.3.6.jar")
+	hadoopClientRuntimeJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_RUNTIME_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-runtime-3.3.6.jar")
+	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-s3-fs-presto-1.20.3.jar")
+	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar")
+	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar")
+	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar")
+	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-h2-5.2.4.jar")
+	aiAPIBaseURL := firstNonEmpty(os.Getenv("AI_API_BASE_URL"), "https://svc-d86c4393.example.invalid/v1/chat/completions")
+	aiAPIKey := firstNonEmpty(os.Getenv("AI_API_KEY"), "")
+	aiModel := firstNonEmpty(os.Getenv("AI_MODEL"), "商业旗舰模型-千问Max")
+	aiEnableSearch := strings.EqualFold(firstNonEmpty(os.Getenv("AI_ENABLE_SEARCH"), "true"), "true")
+
+	if dsn := firstNonEmpty(
+		os.Getenv("DATABASE_URL"),
+		os.Getenv("DB_DSN"),
+	); dsn != "" {
+		return Config{
+			Port:                      port,
+			DatabaseDSN:               dsn,
+			JWTSecret:                 jwtSecret,
+			JWTIssuer:                 jwtIssuer,
+			JWTExpireHours:            jwtExpireHours,
+			BootstrapUsername:         bootstrapUsername,
+			BootstrapPassword:         bootstrapPassword,
+			BootstrapDisplayName:      bootstrapDisplayName,
+			KubernetesNamespace:       kubernetesNamespace,
+			KubernetesFlinkImage:      kubernetesFlinkImage,
+			KubernetesKubectlImage:    kubernetesKubectlImage,
+			KubernetesServiceAccount:  kubernetesServiceAccount,
+			KubernetesFlinkSA:         kubernetesFlinkSA,
+			KubernetesCronJobSA:       kubernetesCronJobSA,
+			KubeConfigPath:            kubeConfigPath,
+			AmoroRestURI:              amoroRestURI,
+			AmoroWarehouse:            amoroWarehouse,
+			AmoroUsername:             amoroUsername,
+			AmoroPassword:             amoroPassword,
+			S3Endpoint:                s3Endpoint,
+			S3PathStyleAccess:         s3PathStyleAccess,
+			S3AccessKey:               s3AccessKey,
+			S3SecretKey:               s3SecretKey,
+			FlinkStateRoot:            flinkStateRoot,
+			FlinkJarsPVC:              flinkJarsPVC,
+			FetchDepsImage:            fetchDepsImage,
+			FlinkRunnerJarURL:         flinkRunnerJarURL,
+			IcebergRuntimeJarURL:      icebergRuntimeJarURL,
+			IcebergAWSBundleJarURL:    icebergAWSBundleJarURL,
+			MySQLDriverJarURL:         mySQLDriverJarURL,
+			ClickHouseDriverJarURL:    clickHouseDriverJarURL,
+			ClickHouseFlinkJarURL:     clickHouseFlinkJarURL,
+			HadoopClientAPIJarURL:     hadoopClientAPIJarURL,
+			HadoopClientRuntimeJarURL: hadoopClientRuntimeJarURL,
+			S3PrestoPluginJarURL:      s3PrestoPluginJarURL,
+			FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
+			HTTPCore5JarURL:           httpCore5JarURL,
+			HTTPClient5JarURL:         httpClient5JarURL,
+			HTTPCore5H2JarURL:         httpCore5H2JarURL,
+			AIAPIBaseURL:              aiAPIBaseURL,
+			AIAPIKey:                  aiAPIKey,
+			AIModel:                   aiModel,
+			AIEnableSearch:            aiEnableSearch,
+		}
+	}
+
+	host := firstNonEmpty(os.Getenv("DB_HOST"), os.Getenv("POSTGRES_HOST"), os.Getenv("PGHOST"), "127.0.0.1")
+	dbPort := envIntAny([]string{"DB_PORT", "POSTGRES_PORT", "PGPORT"}, 5432)
+	user := firstNonEmpty(os.Getenv("DB_USER"), os.Getenv("POSTGRES_USER"), os.Getenv("PGUSER"), "postgres")
+	password := firstNonEmpty(os.Getenv("DB_PASSWORD"), os.Getenv("POSTGRES_PASSWORD"), os.Getenv("PGPASSWORD"), "postgres")
+	name := firstNonEmpty(os.Getenv("DB_NAME"), os.Getenv("POSTGRES_DB"), os.Getenv("PGDATABASE"), "lakehouse_platform")
+	sslMode := firstNonEmpty(os.Getenv("DB_SSLMODE"), os.Getenv("POSTGRES_SSLMODE"), "disable")
+	timeZone := firstNonEmpty(os.Getenv("DB_TIMEZONE"), "Asia/Shanghai")
+
+	return Config{
+		Port:                      port,
+		JWTSecret:                 jwtSecret,
+		JWTIssuer:                 jwtIssuer,
+		JWTExpireHours:            jwtExpireHours,
+		BootstrapUsername:         bootstrapUsername,
+		BootstrapPassword:         bootstrapPassword,
+		BootstrapDisplayName:      bootstrapDisplayName,
+		KubernetesNamespace:       kubernetesNamespace,
+		KubernetesFlinkImage:      kubernetesFlinkImage,
+		KubernetesKubectlImage:    kubernetesKubectlImage,
+		KubernetesServiceAccount:  kubernetesServiceAccount,
+		KubernetesFlinkSA:         kubernetesFlinkSA,
+		KubernetesCronJobSA:       kubernetesCronJobSA,
+		KubeConfigPath:            kubeConfigPath,
+		AmoroRestURI:              amoroRestURI,
+		AmoroWarehouse:            amoroWarehouse,
+		AmoroUsername:             amoroUsername,
+		AmoroPassword:             amoroPassword,
+		S3Endpoint:                s3Endpoint,
+		S3PathStyleAccess:         s3PathStyleAccess,
+		S3AccessKey:               s3AccessKey,
+		S3SecretKey:               s3SecretKey,
+		FlinkStateRoot:            flinkStateRoot,
+		FlinkJarsPVC:              flinkJarsPVC,
+		FetchDepsImage:            fetchDepsImage,
+		FlinkRunnerJarURL:         flinkRunnerJarURL,
+		IcebergRuntimeJarURL:      icebergRuntimeJarURL,
+		IcebergAWSBundleJarURL:    icebergAWSBundleJarURL,
+		MySQLDriverJarURL:         mySQLDriverJarURL,
+		ClickHouseDriverJarURL:    clickHouseDriverJarURL,
+		ClickHouseFlinkJarURL:     clickHouseFlinkJarURL,
+		HadoopClientAPIJarURL:     hadoopClientAPIJarURL,
+		HadoopClientRuntimeJarURL: hadoopClientRuntimeJarURL,
+		S3PrestoPluginJarURL:      s3PrestoPluginJarURL,
+		FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
+		HTTPCore5JarURL:           httpCore5JarURL,
+		HTTPClient5JarURL:         httpClient5JarURL,
+		HTTPCore5H2JarURL:         httpCore5H2JarURL,
+		AIAPIBaseURL:              aiAPIBaseURL,
+		AIAPIKey:                  aiAPIKey,
+		AIModel:                   aiModel,
+		AIEnableSearch:            aiEnableSearch,
+		DatabaseDSN: fmt.Sprintf(
+			"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
+			host,
+			dbPort,
+			user,
+			password,
+			name,
+			sslMode,
+			timeZone,
+		),
+	}
+}
+
+func envInt(key string, fallback int) int {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envIntAny(keys []string, fallback int) int {
+	for _, key := range keys {
+		if value := os.Getenv(key); value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err == nil {
+				return parsed
+			}
+		}
+	}
+	return fallback
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}

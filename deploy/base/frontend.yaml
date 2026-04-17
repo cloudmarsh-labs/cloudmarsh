@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: lakehouse-platform-web
+spec:
+  selector:
+    app: lakehouse-platform-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      nodePort: 32363
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lakehouse-platform-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lakehouse-platform-web
+  template:
+    metadata:
+      labels:
+        app: lakehouse-platform-web
+    spec:
+      containers:
+        - name: lakehouse-platform-web
+          image: registry.example.invalid/lakehouse/lakehouse-platform-frontend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 80
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
