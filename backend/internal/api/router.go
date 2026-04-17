@@ -45,6 +45,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.GET("/admin/users", handler.listUsers)
 		secured.POST("/admin/users", handler.createUser)
 		secured.PUT("/admin/users/:id", handler.updateUser)
+		secured.DELETE("/admin/users/:id", handler.deleteUser)
 
 		secured.GET("/sources", handler.listSources)
 		secured.POST("/sources", handler.createSource)

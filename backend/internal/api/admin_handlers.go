@@ -135,3 +135,17 @@ func (h *Handler) updateUser(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, user)
 }
+
+func (h *Handler) deleteUser(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	if err := h.admin.DeleteUser(authContext, c.Param("id")); err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

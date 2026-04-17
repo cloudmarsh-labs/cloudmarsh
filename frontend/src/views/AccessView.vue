@@ -106,6 +106,14 @@
                 <td>
                   <div class="table-row-actions">
                     <button class="ghost-button small" type="button" @click="openEditUserModal(user)">编辑</button>
+                    <button
+                      class="ghost-button small danger-button"
+                      type="button"
+                      :disabled="user.id === authState.user?.id"
+                      @click="confirmDeleteUser(user)"
+                    >
+                      删除
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -509,6 +517,26 @@ async function confirmDeleteTenant(tenant: TenantSummary) {
     await api.deleteTenant(tenant.id)
     pushToast('success', '租户已删除', `已移除租户 ${tenant.name}。`)
     await loadTenants()
+  } catch (error) {
+    showMessage('error', error)
+  }
+}
+
+async function confirmDeleteUser(user: ManagedUser) {
+  const confirmed = await requestConfirmation({
+    title: '删除账号',
+    message: `确认删除账号“${user.displayName}（${user.username}）”吗？删除后会移除该账号及其成员关系。`,
+    confirmLabel: '删除账号'
+  })
+  if (!confirmed) return
+
+  try {
+    await api.deleteUser(user.id)
+    if (editingUserId.value === user.id) {
+      closeUserModal()
+    }
+    pushToast('success', '账号已删除', `已删除账号 ${user.username}。`)
+    await loadUsers()
   } catch (error) {
     showMessage('error', error)
   }

@@ -31,6 +31,23 @@ func (r *Repository) UpdateUser(user domain.AppUser) error {
 	return normalizeNotFound(r.db.Save(&user).Error, "user")
 }
 
+func (r *Repository) DeleteUser(userID string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", userID).Delete(&domain.UserTenantMembership{}).Error; err != nil {
+			return err
+		}
+
+		result := tx.Delete(&domain.AppUser{}, "id = ?", userID)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+}
+
 func (r *Repository) GetUserByUsername(username string) (domain.AppUser, error) {
 	var user domain.AppUser
 	if err := r.db.First(&user, "username = ?", username).Error; err != nil {

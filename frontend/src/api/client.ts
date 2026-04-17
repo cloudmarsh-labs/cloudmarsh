@@ -235,6 +235,11 @@ export const api = {
       body: JSON.stringify(payload)
     })
   },
+  deleteUser(id: string) {
+    return request<void>(`/admin/users/${id}`, {
+      method: 'DELETE'
+    })
+  },
   listSources() {
     return request<SourceInstance[]>('/sources')
   },

@@ -394,6 +394,31 @@ func (s *AdminService) UpdateUser(auth AuthContext, userID string, input UpdateU
 	return users[0], nil
 }
 
+func (s *AdminService) DeleteUser(auth AuthContext, userID string) error {
+	if err := requireTenantAdmin(auth); err != nil {
+		return err
+	}
+	if strings.TrimSpace(userID) == "" {
+		return errors.New("用户 ID 不能为空")
+	}
+	if auth.User.ID == userID {
+		return errors.New("当前登录账号不允许删除自己")
+	}
+
+	user, err := s.store.GetUserByID(userID)
+	if err != nil {
+		return err
+	}
+
+	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
+		if _, err := s.store.GetMembership(user.ID, auth.CurrentTenantID); err != nil {
+			return errors.New("只能删除当前租户内的成员")
+		}
+	}
+
+	return s.store.DeleteUser(user.ID)
+}
+
 func (s *AdminService) buildManagedUsers(auth AuthContext, users []domain.AppUser) ([]ManagedUser, error) {
 	userIDs := make([]string, 0, len(users))
 	for _, user := range users {
