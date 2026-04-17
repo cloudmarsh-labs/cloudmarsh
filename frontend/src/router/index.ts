@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { isAuthenticated } from '../auth'
+import { canManageAccess, isAuthenticated, isSuperAdmin } from '../auth'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -29,7 +29,8 @@ const router = createRouter({
       component: () => import('../views/SourcesView.vue'),
       meta: {
         title: '数据源管理',
-        subtitle: '维护连接、测试连通性并执行探表'
+        subtitle: '维护连接、测试连通性并执行探表',
+        requiresSourceAdmin: true
       }
     },
     {
@@ -58,6 +59,16 @@ const router = createRouter({
         title: '任务监控详情',
         subtitle: '切换任务实例并内嵌查看 Flink Dashboard'
       }
+    },
+    {
+      path: '/access',
+      name: 'access',
+      component: () => import('../views/AccessView.vue'),
+      meta: {
+        title: '租户与权限',
+        subtitle: '管理租户空间、用户账号和成员分配',
+        requiresAccessAdmin: true
+      }
     }
   ]
 })
@@ -72,6 +83,14 @@ router.beforeEach((to) => {
 
   if (!isAuthenticated()) {
     return '/login'
+  }
+
+  if (to.meta.requiresAccessAdmin && !canManageAccess()) {
+    return '/'
+  }
+
+  if (to.meta.requiresSourceAdmin && !isSuperAdmin()) {
+    return '/'
   }
 
   return true

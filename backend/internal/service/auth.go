@@ -31,11 +31,28 @@ type AuthUser struct {
 	DisplayName string `json:"displayName"`
 }
 
+type AuthTenant struct {
+	ID   string            `json:"id"`
+	Code string            `json:"code"`
+	Name string            `json:"name"`
+	Role domain.TenantRole `json:"role"`
+}
+
+type AuthContext struct {
+	User              AuthUser          `json:"user"`
+	GlobalRole        domain.GlobalRole `json:"globalRole"`
+	CurrentTenantID   string            `json:"currentTenantId"`
+	CurrentTenantCode string            `json:"currentTenantCode"`
+	CurrentTenantName string            `json:"currentTenantName"`
+	CurrentTenantRole domain.TenantRole `json:"currentTenantRole"`
+	Tenants           []AuthTenant      `json:"tenants"`
+}
+
 type LoginResult struct {
-	Token     string   `json:"token"`
-	ExpiresAt string   `json:"expiresAt"`
-	User      AuthUser `json:"user"`
-	TokenType string   `json:"tokenType"`
+	Token     string `json:"token"`
+	ExpiresAt string `json:"expiresAt"`
+	TokenType string `json:"tokenType"`
+	AuthContext
 }
 
 type AuthClaims struct {
@@ -48,32 +65,59 @@ func NewAuthService(store *store.Repository, cfg config.Config) *AuthService {
 }
 
 func (s *AuthService) EnsureBootstrapUser() error {
-	if _, err := s.store.GetUserByUsername(s.cfg.BootstrapUsername); err == nil {
-		return nil
-	} else if !strings.Contains(strings.ToLower(err.Error()), "not found") {
+	now := time.Now()
+	if _, err := s.store.EnsureTenant(domain.Tenant{
+		ID:          domain.PlatformTenantID,
+		Code:        "platform",
+		Name:        "平台空间",
+		Description: "平台内部资源默认归属空间",
+		BuiltIn:     true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}); err != nil {
+		return fmt.Errorf("ensure platform tenant: %w", err)
+	}
+
+	user, err := s.store.GetUserByUsername(s.cfg.BootstrapUsername)
+	switch {
+	case err == nil:
+		if user.GlobalRole != domain.GlobalRoleSuperAdmin {
+			user.GlobalRole = domain.GlobalRoleSuperAdmin
+			user.UpdatedAt = time.Now()
+			if err := s.store.UpdateUser(user); err != nil {
+				return fmt.Errorf("upgrade bootstrap admin role: %w", err)
+			}
+		}
+	case strings.Contains(strings.ToLower(err.Error()), "not found"):
+		if err := ValidateStrongPassword(s.cfg.BootstrapPassword); err != nil {
+			return fmt.Errorf("bootstrap admin password is too weak: %w", err)
+		}
+
+		passwordHash, hashErr := bcrypt.GenerateFromPassword([]byte(s.cfg.BootstrapPassword), bcrypt.DefaultCost)
+		if hashErr != nil {
+			return fmt.Errorf("hash bootstrap admin password: %w", hashErr)
+		}
+
+		user, err = s.store.CreateUser(domain.AppUser{
+			ID:           store.NewID("usr"),
+			Username:     s.cfg.BootstrapUsername,
+			DisplayName:  s.cfg.BootstrapDisplayName,
+			GlobalRole:   domain.GlobalRoleSuperAdmin,
+			PasswordHash: string(passwordHash),
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+		if err != nil {
+			return fmt.Errorf("create bootstrap admin user: %w", err)
+		}
+	default:
 		return err
 	}
 
-	if err := ValidateStrongPassword(s.cfg.BootstrapPassword); err != nil {
-		return fmt.Errorf("bootstrap admin password is too weak: %w", err)
+	if err := s.store.EnsureMembership(user.ID, domain.PlatformTenantID, domain.TenantRoleAdmin); err != nil {
+		return fmt.Errorf("ensure bootstrap admin platform membership: %w", err)
 	}
 
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(s.cfg.BootstrapPassword), bcrypt.DefaultCost)
-	if err != nil {
-		return fmt.Errorf("hash bootstrap admin password: %w", err)
-	}
-
-	_, err = s.store.CreateUser(domain.AppUser{
-		ID:           store.NewID("usr"),
-		Username:     s.cfg.BootstrapUsername,
-		DisplayName:  s.cfg.BootstrapDisplayName,
-		PasswordHash: string(passwordHash),
-		CreatedAt:    time.Now(),
-		UpdatedAt:    time.Now(),
-	})
-	if err != nil {
-		return fmt.Errorf("create bootstrap admin user: %w", err)
-	}
 	return nil
 }
 
@@ -87,25 +131,80 @@ func (s *AuthService) Login(input LoginInput) (LoginResult, error) {
 		return LoginResult{}, errors.New("用户名或密码错误")
 	}
 
+	authContext, err := s.CurrentContext(user.ID, "")
+	if err != nil {
+		return LoginResult{}, err
+	}
+
 	token, expiresAt, err := s.signToken(user)
 	if err != nil {
 		return LoginResult{}, err
 	}
 
 	return LoginResult{
-		Token:     token,
-		ExpiresAt: expiresAt.Format(time.RFC3339),
-		User:      toAuthUser(user),
-		TokenType: "Bearer",
+		Token:       token,
+		ExpiresAt:   expiresAt.Format(time.RFC3339),
+		TokenType:   "Bearer",
+		AuthContext: authContext,
 	}, nil
 }
 
-func (s *AuthService) CurrentUser(userID string) (AuthUser, error) {
+func (s *AuthService) CurrentContext(userID string, requestedTenantID string) (AuthContext, error) {
 	user, err := s.store.GetUserByID(userID)
 	if err != nil {
-		return AuthUser{}, err
+		return AuthContext{}, err
 	}
-	return toAuthUser(user), nil
+
+	memberships, err := s.store.ListUserMemberships(user.ID)
+	if err != nil {
+		return AuthContext{}, err
+	}
+	if len(memberships) == 0 {
+		return AuthContext{}, errors.New("当前账号尚未分配租户，请联系管理员")
+	}
+
+	tenantIDs := make([]string, 0, len(memberships))
+	roleByTenantID := make(map[string]domain.TenantRole, len(memberships))
+	for _, membership := range memberships {
+		tenantIDs = append(tenantIDs, membership.TenantID)
+		roleByTenantID[membership.TenantID] = membership.Role
+	}
+
+	tenants, err := s.store.ListTenantsByIDs(tenantIDs)
+	if err != nil {
+		return AuthContext{}, err
+	}
+
+	tenantByID := make(map[string]domain.Tenant, len(tenants))
+	authTenants := make([]AuthTenant, 0, len(tenants))
+	for _, tenant := range tenants {
+		tenantByID[tenant.ID] = tenant
+		authTenants = append(authTenants, AuthTenant{
+			ID:   tenant.ID,
+			Code: tenant.Code,
+			Name: tenant.Name,
+			Role: roleByTenantID[tenant.ID],
+		})
+	}
+	if len(authTenants) == 0 {
+		return AuthContext{}, errors.New("当前账号没有可用租户")
+	}
+
+	currentTenantID := pickCurrentTenantID(strings.TrimSpace(requestedTenantID), authTenants, user.GlobalRole)
+	currentTenant, ok := tenantByID[currentTenantID]
+	if !ok {
+		return AuthContext{}, errors.New("当前租户不可用")
+	}
+
+	return AuthContext{
+		User:              toAuthUser(user),
+		GlobalRole:        user.GlobalRole,
+		CurrentTenantID:   currentTenant.ID,
+		CurrentTenantCode: currentTenant.Code,
+		CurrentTenantName: currentTenant.Name,
+		CurrentTenantRole: roleByTenantID[currentTenant.ID],
+		Tenants:           authTenants,
+	}, nil
 }
 
 func (s *AuthService) ParseToken(token string) (*AuthClaims, error) {
@@ -161,6 +260,13 @@ func ValidateStrongPassword(password string) error {
 	}
 }
 
+func (c AuthContext) TenantScope() (string, domain.ResourceScope) {
+	if c.CurrentTenantID == domain.PlatformTenantID {
+		return c.CurrentTenantID, domain.ResourceScopePlatformInternal
+	}
+	return c.CurrentTenantID, domain.ResourceScopeTenantPrivate
+}
+
 func (s *AuthService) signToken(user domain.AppUser) (string, time.Time, error) {
 	now := time.Now()
 	expiresAt := now.Add(time.Duration(s.cfg.JWTExpireHours) * time.Hour)
@@ -187,4 +293,24 @@ func toAuthUser(user domain.AppUser) AuthUser {
 		Username:    user.Username,
 		DisplayName: user.DisplayName,
 	}
+}
+
+func pickCurrentTenantID(requestedTenantID string, tenants []AuthTenant, globalRole domain.GlobalRole) string {
+	if requestedTenantID != "" {
+		for _, tenant := range tenants {
+			if tenant.ID == requestedTenantID {
+				return requestedTenantID
+			}
+		}
+	}
+
+	if globalRole == domain.GlobalRoleSuperAdmin {
+		for _, tenant := range tenants {
+			if tenant.ID == domain.PlatformTenantID {
+				return tenant.ID
+			}
+		}
+	}
+
+	return tenants[0].ID
 }

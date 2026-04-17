@@ -10,7 +10,52 @@ import type {
   SourceTable,
   SyncJob
 } from '../types/domain'
-import { clearSession, type AuthUser, authState } from '../auth'
+import { clearSession, authState, type AuthContext } from '../auth'
+
+export interface TenantSummary {
+  id: string
+  code: string
+  name: string
+  description: string
+  builtIn: boolean
+  memberCount: number
+  sourceCount: number
+  jobCount: number
+}
+
+export interface UserMembershipSummary {
+  tenantId: string
+  tenantCode: string
+  tenantName: string
+  role: 'admin' | 'member'
+}
+
+export interface ManagedUser {
+  id: string
+  username: string
+  displayName: string
+  globalRole: 'user' | 'super_admin'
+  createdAt: string
+  memberships: UserMembershipSummary[]
+}
+
+export interface UsableSource {
+  id: string
+  name: string
+  type: 'mysql' | 'clickhouse'
+  databaseName: string
+  scope: string
+}
+
+export interface UsableSourceTable {
+  id: string
+  sourceId: string
+  databaseName: string
+  tableName: string
+  primaryKey: string
+  updateColumn: string
+  scope: string
+}
 
 export interface CreateSourcePayload {
   name: string
@@ -42,14 +87,51 @@ export interface LoginPayload {
 export interface LoginResponse {
   token: string
   expiresAt: string
-  user: AuthUser
   tokenType: string
+  user: AuthContext['user']
+  globalRole: AuthContext['globalRole']
+  currentTenantId: string
+  currentTenantCode: string
+  currentTenantName: string
+  currentTenantRole: AuthContext['currentTenantRole']
+  tenants: AuthContext['tenants']
 }
 
 export interface UpdateArtifactsPayload {
   sql: string
   flinkDeploymentYaml: string
   cronJobYaml: string
+}
+
+export interface CreateTenantPayload {
+  code: string
+  name: string
+  description: string
+}
+
+export interface UpdateTenantPayload {
+  name: string
+  description: string
+}
+
+export interface MembershipPayload {
+  tenantId: string
+  role: 'admin' | 'member'
+}
+
+export interface CreateUserPayload {
+  username: string
+  displayName: string
+  password: string
+  globalRole: 'user' | 'super_admin'
+  memberships: MembershipPayload[]
+}
+
+export interface UpdateUserPayload {
+  displayName: string
+  password?: string
+  globalRole: 'user' | 'super_admin'
+  memberships: MembershipPayload[]
 }
 
 export interface ApplyAISQLPayload {
@@ -75,6 +157,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   }
   if (authState.token) {
     headers.set('Authorization', `Bearer ${authState.token}`)
+  }
+  if (authState.currentTenantId) {
+    headers.set('X-Tenant-ID', authState.currentTenantId)
   }
 
   const response = await fetch(`${API_BASE}${path}`, {
@@ -110,10 +195,45 @@ export const api = {
     })
   },
   currentUser() {
-    return request<AuthUser>('/auth/me')
+    return request<AuthContext>('/auth/me')
   },
   getDashboard() {
     return request<DashboardSummary>('/dashboard')
+  },
+  listTenants() {
+    return request<TenantSummary[]>('/admin/tenants')
+  },
+  createTenant(payload: CreateTenantPayload) {
+    return request<TenantSummary>('/admin/tenants', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+  },
+  updateTenant(id: string, payload: UpdateTenantPayload) {
+    return request<TenantSummary>(`/admin/tenants/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+  },
+  deleteTenant(id: string) {
+    return request<void>(`/admin/tenants/${id}`, {
+      method: 'DELETE'
+    })
+  },
+  listUsers() {
+    return request<ManagedUser[]>('/admin/users')
+  },
+  createUser(payload: CreateUserPayload) {
+    return request<ManagedUser>('/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+  },
+  updateUser(id: string, payload: UpdateUserPayload) {
+    return request<ManagedUser>(`/admin/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
   },
   listSources() {
     return request<SourceInstance[]>('/sources')
@@ -150,6 +270,12 @@ export const api = {
   },
   listJobs() {
     return request<SyncJob[]>('/jobs')
+  },
+  listUsableSources() {
+    return request<UsableSource[]>('/jobs/catalog/sources')
+  },
+  listUsableSourceTables(id: string) {
+    return request<UsableSourceTable[]>(`/jobs/catalog/sources/${id}/tables`)
   },
   listJobMonitors() {
     return request<JobMonitor[]>('/jobs/monitors')

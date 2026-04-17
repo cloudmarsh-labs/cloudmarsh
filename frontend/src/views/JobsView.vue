@@ -68,21 +68,22 @@
         </label>
         <label>
           <span>数据源</span>
-          <select v-model="form.sourceId" @change="handleSourceChange">
-            <option value="" disabled>请选择数据源</option>
-            <option v-for="source in sources" :key="source.id" :value="source.id">
-              {{ source.name }}
-            </option>
-          </select>
+          <SearchSelect
+            v-model="form.sourceId"
+            :options="sourceOptions"
+            placeholder="请选择数据源"
+            searchable
+            @change="handleSourceChange"
+          />
         </label>
         <label>
           <span>源表</span>
-          <select v-model="form.sourceTableId">
-            <option value="" disabled>请选择源表</option>
-            <option v-for="table in tables" :key="table.id" :value="table.id">
-              {{ table.tableName }}
-            </option>
-          </select>
+          <SearchSelect
+            v-model="form.sourceTableId"
+            :options="tableOptions"
+            placeholder="请选择源表"
+            searchable
+          />
         </label>
         <label>
           <span>目标 Catalog</span>
@@ -98,17 +99,11 @@
         </label>
         <label>
           <span>同步模式</span>
-          <select v-model="form.syncMode">
-            <option value="overwrite">全量覆盖</option>
-            <option value="incremental">增量同步</option>
-          </select>
+          <SearchSelect v-model="form.syncMode" :options="syncModeOptions" placeholder="选择同步模式" />
         </label>
         <label>
           <span>SQL 模式</span>
-          <select v-model="form.sqlMode">
-            <option value="template">模板生成</option>
-            <option value="custom">自定义 SQL</option>
-          </select>
+          <SearchSelect v-model="form.sqlMode" :options="sqlModeOptions" placeholder="选择 SQL 模式" />
         </label>
         <label>
           <span>并行度</span>
@@ -174,10 +169,11 @@
             </label>
             <label>
               <span>同步模式</span>
-              <select v-model="detailForm.syncMode">
-                <option value="overwrite">全量覆盖</option>
-                <option value="incremental">增量同步</option>
-              </select>
+              <SearchSelect
+                v-model="detailForm.syncMode"
+                :options="syncModeOptions"
+                placeholder="选择同步模式"
+              />
             </label>
             <label>
               <span>并行度</span>
@@ -401,6 +397,7 @@ import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import PanelCard from '../components/PanelCard.vue'
+import SearchSelect from '../components/SearchSelect.vue'
 import SlideDrawer from '../components/SlideDrawer.vue'
 import ToastStack from '../components/ToastStack.vue'
 import type {
@@ -410,12 +407,11 @@ import type {
   ResourceSpec,
   RuntimeLogSnapshot,
   ScheduleSpec,
-  SourceInstance,
-  SourceTable,
   SQLMode,
   SyncJob,
   SyncMode
 } from '../types/domain'
+import type { UsableSource, UsableSourceTable } from '../api/client'
 
 interface JobForm {
   name: string
@@ -437,8 +433,8 @@ interface DiffLine {
 }
 
 const jobs = ref<SyncJob[]>([])
-const sources = ref<SourceInstance[]>([])
-const tables = ref<SourceTable[]>([])
+const sources = ref<UsableSource[]>([])
+const tables = ref<UsableSourceTable[]>([])
 const releases = ref<JobRelease[]>([])
 const artifact = ref<ArtifactPreview | null>(null)
 const activeJob = ref<SyncJob | null>(null)
@@ -523,6 +519,32 @@ const aiDiffLines = computed<DiffLine[]>(() => {
   return buildDiff(aiSuggestion.value.currentSql, aiSuggestion.value.generatedSql)
 })
 
+const sourceOptions = computed(() =>
+  sources.value.map((source) => ({
+    label: formatSourceOption(source),
+    value: source.id,
+    keywords: [source.name]
+  }))
+)
+
+const tableOptions = computed(() =>
+  tables.value.map((table) => ({
+    label: formatTableOption(table),
+    value: table.id,
+    keywords: [table.tableName]
+  }))
+)
+
+const syncModeOptions = [
+  { label: '全量覆盖', value: 'overwrite' },
+  { label: '增量同步', value: 'incremental' }
+] as const
+
+const sqlModeOptions = [
+  { label: '模板生成', value: 'template' },
+  { label: '自定义 SQL', value: 'custom' }
+] as const
+
 const aiDiffSummary = computed(() => {
   let added = 0
   let removed = 0
@@ -598,7 +620,7 @@ function closeAIPreview() {
 }
 
 async function loadSources() {
-  sources.value = await api.listSources()
+  sources.value = await api.listUsableSources()
   if (!form.sourceId && sources.value.length > 0) {
     form.sourceId = sources.value[0].id
     await loadTables()
@@ -610,13 +632,21 @@ async function loadTables() {
     tables.value = []
     return
   }
-  tables.value = await api.listSourceTables(form.sourceId)
+  tables.value = await api.listUsableSourceTables(form.sourceId)
   if (!form.sourceTableId && tables.value.length > 0) {
     form.sourceTableId = tables.value[0].id
     if (!form.targetTable) {
       form.targetTable = tables.value[0].tableName
     }
   }
+}
+
+function formatSourceOption(source: UsableSource) {
+  return source.name
+}
+
+function formatTableOption(table: UsableSourceTable) {
+  return table.tableName
 }
 
 async function handleSourceChange() {

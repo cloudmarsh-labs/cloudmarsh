@@ -11,14 +11,16 @@ import (
 
 type Handler struct {
 	auth    *service.AuthService
+	admin   *service.AdminService
 	sources *service.SourceService
 	jobs    *service.JobService
 	repo    *store.Repository
 }
 
-func NewRouter(auth *service.AuthService, sources *service.SourceService, jobs *service.JobService, repo *store.Repository) *gin.Engine {
+func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, repo *store.Repository) *gin.Engine {
 	handler := &Handler{
 		auth:    auth,
+		admin:   admin,
 		sources: sources,
 		jobs:    jobs,
 		repo:    repo,
@@ -36,6 +38,13 @@ func NewRouter(auth *service.AuthService, sources *service.SourceService, jobs *
 		secured.Use(authMiddleware(auth))
 		secured.GET("/auth/me", handler.me)
 		secured.GET("/dashboard", handler.dashboard)
+		secured.GET("/admin/tenants", handler.listTenants)
+		secured.POST("/admin/tenants", handler.createTenant)
+		secured.PUT("/admin/tenants/:id", handler.updateTenant)
+		secured.DELETE("/admin/tenants/:id", handler.deleteTenant)
+		secured.GET("/admin/users", handler.listUsers)
+		secured.POST("/admin/users", handler.createUser)
+		secured.PUT("/admin/users/:id", handler.updateUser)
 
 		secured.GET("/sources", handler.listSources)
 		secured.POST("/sources", handler.createSource)
@@ -46,6 +55,8 @@ func NewRouter(auth *service.AuthService, sources *service.SourceService, jobs *
 		secured.GET("/sources/:id/tables", handler.listSourceTables)
 
 		secured.GET("/jobs", handler.listJobs)
+		secured.GET("/jobs/catalog/sources", handler.listUsableSources)
+		secured.GET("/jobs/catalog/sources/:id/tables", handler.listUsableSourceTables)
 		secured.GET("/jobs/monitors", handler.listJobMonitors)
 		secured.POST("/jobs", handler.createJob)
 		secured.GET("/jobs/:id", handler.getJob)
@@ -74,7 +85,7 @@ func NewRouter(auth *service.AuthService, sources *service.SourceService, jobs *
 func cors() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tenant-ID")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)

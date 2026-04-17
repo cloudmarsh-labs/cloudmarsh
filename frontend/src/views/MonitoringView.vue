@@ -1,6 +1,6 @@
 <template>
   <section class="monitor-console">
-    <PanelCard title="任务监控">
+    <PanelCard class="monitor-toolbar-card" title="任务监控">
       <div class="monitor-console-head">
         <div class="monitor-console-copy">
           <h3>{{ selectedMonitor?.jobName ?? '选择任务实例' }}</h3>
@@ -8,11 +8,13 @@
         <div class="monitor-console-actions">
           <label class="monitor-picker">
             <span>任务实例</span>
-            <select v-model="selectedJobId" @change="handleSelectionChange">
-              <option v-for="monitor in monitors" :key="monitor.jobId" :value="monitor.jobId">
-                {{ monitor.jobName }} · {{ monitor.available ? '可访问' : '未就绪' }}
-              </option>
-            </select>
+            <SearchSelect
+              v-model="selectedJobId"
+              :options="monitorOptions"
+              placeholder="选择任务实例"
+              searchable
+              @change="handleSelectionChange"
+            />
           </label>
           <button class="ghost-button" type="button" @click="reloadMonitors">刷新</button>
           <button class="primary-button" type="button" :disabled="!selectedMonitor?.available" @click="reloadDashboard">
@@ -34,7 +36,7 @@
       <p v-else-if="!selectedMonitor" class="notice-banner error">当前还没有可展示的任务实例。</p>
     </PanelCard>
 
-    <PanelCard title="Flink Dashboard">
+    <PanelCard class="monitor-dashboard-card" title="Flink Dashboard">
       <div class="monitor-dashboard-shell">
         <iframe
           v-if="selectedMonitor?.available"
@@ -57,6 +59,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api/client'
 import PanelCard from '../components/PanelCard.vue'
+import SearchSelect from '../components/SearchSelect.vue'
 import type { JobMonitor } from '../types/domain'
 
 const route = useRoute()
@@ -68,6 +71,14 @@ const errorMessage = ref('')
 
 const selectedMonitor = computed(() => monitors.value.find((item) => item.jobId === selectedJobId.value) ?? null)
 const dashboardURL = computed(() => `/api/v1/jobs/${selectedJobId.value}/dashboard/`)
+const monitorOptions = computed(() =>
+  monitors.value.map((monitor) => ({
+    label: monitor.jobName,
+    value: monitor.jobId,
+    description: monitor.available ? '实例可访问' : '实例未就绪',
+    keywords: [monitor.namespace, monitor.serviceName]
+  }))
+)
 
 function pickInitialJobId(items: JobMonitor[]) {
   const routeJobId = String(route.params.jobId ?? '')

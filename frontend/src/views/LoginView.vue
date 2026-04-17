@@ -12,7 +12,7 @@
       <form class="login-form" @submit.prevent="submitLogin">
         <label>
           <span>账号</span>
-          <input v-model.trim="form.username" autocomplete="username" required placeholder="admin" />
+          <input v-model.trim="form.username" autocomplete="username" required placeholder="请输入账号" />
         </label>
 
         <label>
@@ -59,7 +59,15 @@ async function submitLogin() {
   submitting.value = true
   try {
     const result = await api.login(form)
-    setSession(result.token, result.user)
+    setSession(result.token, {
+      user: result.user,
+      globalRole: result.globalRole,
+      currentTenantId: result.currentTenantId,
+      currentTenantCode: result.currentTenantCode,
+      currentTenantName: result.currentTenantName,
+      currentTenantRole: result.currentTenantRole,
+      tenants: result.tenants
+    })
     await router.replace('/')
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登录失败'

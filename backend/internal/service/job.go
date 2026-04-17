@@ -57,27 +57,32 @@ func NewJobService(store *store.Repository, templates *ArtifactTemplateService, 
 	return &JobService{store: store, templates: templates, releaser: releaser, ai: ai}
 }
 
-func (s *JobService) List() ([]domain.SyncJob, error) {
-	return s.store.ListJobs()
+func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
+	return s.store.ListJobs(auth.CurrentTenantID)
 }
 
-func (s *JobService) Create(input CreateJobInput) (domain.SyncJob, error) {
-	if _, err := s.store.GetSource(input.SourceID); err != nil {
+func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, input.SourceID)
+	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	if _, err := s.store.GetTable(input.SourceID, input.SourceTableID); err != nil {
+	if _, err := s.store.GetUsableTable(auth.CurrentTenantID, input.SourceID, input.SourceTableID); err != nil {
 		return domain.SyncJob{}, err
 	}
 
 	now := time.Now()
+	tenantID, scope := auth.TenantScope()
 	schedule := normalizeSchedule(input.Schedule)
 	if err := validateSchedule(schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
 	job := domain.SyncJob{
 		ID:                      store.NewID("job"),
+		TenantID:                tenantID,
+		ResourceScope:           scope,
+		CreatedBy:               auth.User.ID,
 		Name:                    input.Name,
-		SourceID:                input.SourceID,
+		SourceID:                source.ID,
 		SourceTableID:           input.SourceTableID,
 		TargetCatalog:           input.TargetCatalog,
 		TargetDatabase:          input.TargetDatabase,
@@ -96,8 +101,8 @@ func (s *JobService) Create(input CreateJobInput) (domain.SyncJob, error) {
 	return s.store.CreateJob(job)
 }
 
-func (s *JobService) Update(id string, input UpdateJobInput) (domain.SyncJob, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (domain.SyncJob, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
@@ -120,32 +125,32 @@ func (s *JobService) Update(id string, input UpdateJobInput) (domain.SyncJob, er
 	return job, nil
 }
 
-func (s *JobService) Get(id string) (domain.SyncJob, error) {
-	return s.store.GetJob(id)
+func (s *JobService) Get(auth AuthContext, id string) (domain.SyncJob, error) {
+	return s.store.GetJob(auth.CurrentTenantID, id)
 }
 
-func (s *JobService) Preview(id string) (domain.ArtifactPreview, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) Preview(auth AuthContext, id string) (domain.ArtifactPreview, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	return s.buildPreview(job)
+	return s.buildPreview(auth, job)
 }
 
-func (s *JobService) buildPreview(job domain.SyncJob) (domain.ArtifactPreview, error) {
-	source, err := s.store.GetSource(job.SourceID)
+func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	table, err := s.store.GetTable(job.SourceID, job.SourceTableID)
+	table, err := s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 	return s.templates.Build(job, source, table)
 }
 
-func (s *JobService) UpdateArtifacts(id string, input UpdateJobArtifactsInput) (domain.ArtifactPreview, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJobArtifactsInput) (domain.ArtifactPreview, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -158,7 +163,7 @@ func (s *JobService) UpdateArtifacts(id string, input UpdateJobArtifactsInput) (
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	preview, err := s.buildPreview(job)
+	preview, err := s.buildPreview(auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -169,8 +174,8 @@ func (s *JobService) UpdateArtifacts(id string, input UpdateJobArtifactsInput) (
 	return preview, nil
 }
 
-func (s *JobService) ResetArtifacts(id string) (domain.ArtifactPreview, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.ArtifactPreview, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -183,7 +188,7 @@ func (s *JobService) ResetArtifacts(id string) (domain.ArtifactPreview, error) {
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	preview, err := s.buildPreview(job)
+	preview, err := s.buildPreview(auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -194,12 +199,12 @@ func (s *JobService) ResetArtifacts(id string) (domain.ArtifactPreview, error) {
 	return preview, nil
 }
 
-func (s *JobService) Release(id string) (domain.JobRelease, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	preview, err := s.Preview(id)
+	preview, err := s.Preview(auth, id)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -207,31 +212,35 @@ func (s *JobService) Release(id string) (domain.JobRelease, error) {
 		return domain.JobRelease{}, err
 	}
 
-	release := domain.JobRelease{
-		ID:        store.NewID("rel"),
-		JobID:     job.ID,
-		CreatedAt: time.Now(),
-	}
 	version, err := s.store.NextReleaseVersion(job.ID)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	release.Version = version
-	release.SQL = preview.SQL
-	release.FlinkDeploymentYAML = preview.FlinkDeploymentYAML
-	release.CronJobYAML = preview.CronJobYAML
+
+	release := domain.JobRelease{
+		ID:                  store.NewID("rel"),
+		JobID:               job.ID,
+		TenantID:            job.TenantID,
+		ResourceScope:       job.ResourceScope,
+		CreatedBy:           auth.User.ID,
+		Version:             version,
+		SQL:                 preview.SQL,
+		FlinkDeploymentYAML: preview.FlinkDeploymentYAML,
+		CronJobYAML:         preview.CronJobYAML,
+		CreatedAt:           time.Now(),
+	}
 	job.Status = domain.JobStatusPublished
 	job.UpdatedAt = time.Now()
 	return s.store.RecordRelease(job, release)
 }
 
-func (s *JobService) SyncSchedule(id string) (domain.ArtifactPreview, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) SyncSchedule(auth AuthContext, id string) (domain.ArtifactPreview, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 
-	preview, err := s.buildPreview(job)
+	preview, err := s.buildPreview(auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -243,20 +252,20 @@ func (s *JobService) SyncSchedule(id string) (domain.ArtifactPreview, error) {
 	return preview, nil
 }
 
-func (s *JobService) GenerateAISQLSuggestion(id string) (domain.AISQLSuggestion, error) {
+func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string) (domain.AISQLSuggestion, error) {
 	if s.ai == nil {
 		return domain.AISQLSuggestion{}, errors.New("AI SQL 服务未启用")
 	}
 
-	job, err := s.store.GetJob(id)
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
-	source, err := s.store.GetSource(job.SourceID)
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
-	table, err := s.store.GetTable(job.SourceID, job.SourceTableID)
+	table, err := s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
@@ -277,8 +286,8 @@ func (s *JobService) GenerateAISQLSuggestion(id string) (domain.AISQLSuggestion,
 	}, nil
 }
 
-func (s *JobService) ApplyAISQL(id string, input ApplyAISQLInput) (domain.ArtifactPreview, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInput) (domain.ArtifactPreview, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -289,7 +298,7 @@ func (s *JobService) ApplyAISQL(id string, input ApplyAISQLInput) (domain.Artifa
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = input.SQL
 	job.UpdatedAt = time.Now()
-	preview, err := s.buildPreview(job)
+	preview, err := s.buildPreview(auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -299,8 +308,8 @@ func (s *JobService) ApplyAISQL(id string, input ApplyAISQLInput) (domain.Artifa
 	return preview, nil
 }
 
-func (s *JobService) DeleteRuntime(id string) error {
-	job, err := s.store.GetJob(id)
+func (s *JobService) DeleteRuntime(auth AuthContext, id string) error {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return err
 	}
@@ -314,12 +323,12 @@ func (s *JobService) DeleteRuntime(id string) error {
 	return s.store.UpdateJob(job)
 }
 
-func (s *JobService) RollbackRelease(id, releaseID string) (domain.JobRelease, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (domain.JobRelease, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	release, err := s.store.GetRelease(id, releaseID)
+	release, err := s.store.GetRelease(auth.CurrentTenantID, id, releaseID)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -349,6 +358,9 @@ func (s *JobService) RollbackRelease(id, releaseID string) (domain.JobRelease, e
 	rollbackRelease := domain.JobRelease{
 		ID:                  store.NewID("rel"),
 		JobID:               job.ID,
+		TenantID:            job.TenantID,
+		ResourceScope:       job.ResourceScope,
+		CreatedBy:           auth.User.ID,
 		Version:             version,
 		SQL:                 preview.SQL,
 		FlinkDeploymentYAML: preview.FlinkDeploymentYAML,
@@ -359,22 +371,22 @@ func (s *JobService) RollbackRelease(id, releaseID string) (domain.JobRelease, e
 	return s.store.RecordRelease(job, rollbackRelease)
 }
 
-func (s *JobService) Releases(id string) ([]domain.JobRelease, error) {
-	if _, err := s.store.GetJob(id); err != nil {
+func (s *JobService) Releases(auth AuthContext, id string) ([]domain.JobRelease, error) {
+	if _, err := s.store.GetJob(auth.CurrentTenantID, id); err != nil {
 		return nil, err
 	}
-	return s.store.ListReleases(id)
+	return s.store.ListReleases(auth.CurrentTenantID, id)
 }
 
-func (s *JobService) DeleteRelease(id, releaseID string) error {
-	if _, err := s.store.GetJob(id); err != nil {
+func (s *JobService) DeleteRelease(auth AuthContext, id, releaseID string) error {
+	if _, err := s.store.GetJob(auth.CurrentTenantID, id); err != nil {
 		return err
 	}
 	return normalizeStoreNotFound(s.store.DeleteRelease(id, releaseID), "release")
 }
 
-func (s *JobService) Delete(id string) error {
-	job, err := s.store.GetJob(id)
+func (s *JobService) Delete(auth AuthContext, id string) error {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return err
 	}
@@ -386,16 +398,16 @@ func (s *JobService) Delete(id string) error {
 	return normalizeStoreNotFound(s.store.DeleteJob(id), "job")
 }
 
-func (s *JobService) RuntimeLogs(id string) (domain.RuntimeLogSnapshot, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) RuntimeLogs(auth AuthContext, id string) (domain.RuntimeLogSnapshot, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.RuntimeLogSnapshot{}, err
 	}
 	return s.releaser.RuntimeLogs(context.Background(), s.templates.ResourceRefs(job))
 }
 
-func (s *JobService) Monitors() ([]domain.JobMonitor, error) {
-	jobs, err := s.store.ListJobs()
+func (s *JobService) Monitors(auth AuthContext) ([]domain.JobMonitor, error) {
+	jobs, err := s.store.ListJobs(auth.CurrentTenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -426,8 +438,8 @@ func (s *JobService) Monitors() ([]domain.JobMonitor, error) {
 	return monitors, nil
 }
 
-func (s *JobService) Monitor(id string) (domain.JobMonitor, error) {
-	job, err := s.store.GetJob(id)
+func (s *JobService) Monitor(auth AuthContext, id string) (domain.JobMonitor, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobMonitor{}, err
 	}
@@ -452,8 +464,8 @@ func (s *JobService) Monitor(id string) (domain.JobMonitor, error) {
 	}, nil
 }
 
-func (s *JobService) ProxyDashboard(id string, path string, writer http.ResponseWriter, request *http.Request) error {
-	job, err := s.store.GetJob(id)
+func (s *JobService) ProxyDashboard(auth AuthContext, id string, path string, writer http.ResponseWriter, request *http.Request) error {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return err
 	}

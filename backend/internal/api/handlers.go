@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 
@@ -30,22 +29,22 @@ func (h *Handler) login(c *gin.Context) {
 }
 
 func (h *Handler) me(c *gin.Context) {
-	userID, ok := c.Get(currentUserIDKey)
-	if !ok {
-		writeError(c, http.StatusUnauthorized, errors.New("未登录或登录已失效"))
-		return
-	}
-
-	user, err := h.auth.CurrentUser(userID.(string))
+	authContext, err := mustAuthContext(c)
 	if err != nil {
-		writeError(c, statusForError(err), err)
+		writeError(c, http.StatusUnauthorized, err)
 		return
 	}
-	c.JSON(http.StatusOK, user)
+	c.JSON(http.StatusOK, authContext)
 }
 
 func (h *Handler) dashboard(c *gin.Context) {
-	summary, err := h.repo.DashboardSummary()
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	summary, err := h.repo.DashboardSummary(authContext.CurrentTenantID)
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -54,7 +53,13 @@ func (h *Handler) dashboard(c *gin.Context) {
 }
 
 func (h *Handler) listSources(c *gin.Context) {
-	sources, err := h.sources.List()
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	sources, err := h.sources.List(authContext)
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -63,12 +68,18 @@ func (h *Handler) listSources(c *gin.Context) {
 }
 
 func (h *Handler) createSource(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
 	var input service.CreateSourceInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	source, err := h.sources.Create(input)
+	source, err := h.sources.Create(authContext, input)
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -77,12 +88,18 @@ func (h *Handler) createSource(c *gin.Context) {
 }
 
 func (h *Handler) updateSource(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
 	var input service.UpdateSourceInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	source, err := h.sources.Update(c.Param("id"), input)
+	source, err := h.sources.Update(authContext, c.Param("id"), input)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -91,7 +108,13 @@ func (h *Handler) updateSource(c *gin.Context) {
 }
 
 func (h *Handler) deleteSource(c *gin.Context) {
-	if err := h.sources.Delete(c.Param("id")); err != nil {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	if err := h.sources.Delete(authContext, c.Param("id")); err != nil {
 		writeError(c, statusForError(err), err)
 		return
 	}
@@ -99,7 +122,13 @@ func (h *Handler) deleteSource(c *gin.Context) {
 }
 
 func (h *Handler) testSource(c *gin.Context) {
-	source, err := h.sources.Test(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	source, err := h.sources.Test(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -108,7 +137,13 @@ func (h *Handler) testSource(c *gin.Context) {
 }
 
 func (h *Handler) discoverSource(c *gin.Context) {
-	tables, err := h.sources.Discover(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	tables, err := h.sources.Discover(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -117,7 +152,13 @@ func (h *Handler) discoverSource(c *gin.Context) {
 }
 
 func (h *Handler) listSourceTables(c *gin.Context) {
-	tables, err := h.sources.ListTables(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	tables, err := h.sources.ListTables(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -126,7 +167,13 @@ func (h *Handler) listSourceTables(c *gin.Context) {
 }
 
 func (h *Handler) listJobs(c *gin.Context) {
-	jobs, err := h.jobs.List()
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	jobs, err := h.jobs.List(authContext)
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -134,8 +181,44 @@ func (h *Handler) listJobs(c *gin.Context) {
 	c.JSON(http.StatusOK, jobs)
 }
 
+func (h *Handler) listUsableSources(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	sources, err := h.sources.ListUsable(authContext)
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, sources)
+}
+
+func (h *Handler) listUsableSourceTables(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	tables, err := h.sources.ListUsableTables(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, tables)
+}
+
 func (h *Handler) listJobMonitors(c *gin.Context) {
-	monitors, err := h.jobs.Monitors()
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	monitors, err := h.jobs.Monitors(authContext)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -144,12 +227,18 @@ func (h *Handler) listJobMonitors(c *gin.Context) {
 }
 
 func (h *Handler) createJob(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
 	var input service.CreateJobInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	job, err := h.jobs.Create(input)
+	job, err := h.jobs.Create(authContext, input)
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -158,12 +247,18 @@ func (h *Handler) createJob(c *gin.Context) {
 }
 
 func (h *Handler) updateJob(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
 	var input service.UpdateJobInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	job, err := h.jobs.Update(c.Param("id"), input)
+	job, err := h.jobs.Update(authContext, c.Param("id"), input)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -172,7 +267,13 @@ func (h *Handler) updateJob(c *gin.Context) {
 }
 
 func (h *Handler) getJob(c *gin.Context) {
-	job, err := h.jobs.Get(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	job, err := h.jobs.Get(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, http.StatusNotFound, err)
 		return
@@ -181,7 +282,13 @@ func (h *Handler) getJob(c *gin.Context) {
 }
 
 func (h *Handler) getJobMonitor(c *gin.Context) {
-	monitor, err := h.jobs.Monitor(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	monitor, err := h.jobs.Monitor(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -190,7 +297,13 @@ func (h *Handler) getJobMonitor(c *gin.Context) {
 }
 
 func (h *Handler) deleteJob(c *gin.Context) {
-	if err := h.jobs.Delete(c.Param("id")); err != nil {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	if err := h.jobs.Delete(authContext, c.Param("id")); err != nil {
 		writeError(c, statusForError(err), err)
 		return
 	}
@@ -198,7 +311,13 @@ func (h *Handler) deleteJob(c *gin.Context) {
 }
 
 func (h *Handler) jobRuntimeLogs(c *gin.Context) {
-	logs, err := h.jobs.RuntimeLogs(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	logs, err := h.jobs.RuntimeLogs(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -211,20 +330,32 @@ func (h *Handler) proxyJobDashboard(c *gin.Context) {
 	if proxyPath == "" {
 		proxyPath = "/"
 	}
-	if err := h.jobs.ProxyDashboard(c.Param("id"), proxyPath, c.Writer, c.Request); err != nil {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	if err := h.jobs.ProxyDashboard(authContext, c.Param("id"), proxyPath, c.Writer, c.Request); err != nil {
 		writeError(c, statusForError(err), err)
 		return
 	}
 }
 
 func (h *Handler) updateJobArtifacts(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
 	var input service.UpdateJobArtifactsInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
 
-	preview, err := h.jobs.UpdateArtifacts(c.Param("id"), input)
+	preview, err := h.jobs.UpdateArtifacts(authContext, c.Param("id"), input)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -233,7 +364,13 @@ func (h *Handler) updateJobArtifacts(c *gin.Context) {
 }
 
 func (h *Handler) resetJobArtifacts(c *gin.Context) {
-	preview, err := h.jobs.ResetArtifacts(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	preview, err := h.jobs.ResetArtifacts(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -242,7 +379,13 @@ func (h *Handler) resetJobArtifacts(c *gin.Context) {
 }
 
 func (h *Handler) generateJobAISQL(c *gin.Context) {
-	suggestion, err := h.jobs.GenerateAISQLSuggestion(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	suggestion, err := h.jobs.GenerateAISQLSuggestion(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -251,13 +394,19 @@ func (h *Handler) generateJobAISQL(c *gin.Context) {
 }
 
 func (h *Handler) applyJobAISQL(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
 	var input service.ApplyAISQLInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
 
-	preview, err := h.jobs.ApplyAISQL(c.Param("id"), input)
+	preview, err := h.jobs.ApplyAISQL(authContext, c.Param("id"), input)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -266,7 +415,13 @@ func (h *Handler) applyJobAISQL(c *gin.Context) {
 }
 
 func (h *Handler) previewJob(c *gin.Context) {
-	preview, err := h.jobs.Preview(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	preview, err := h.jobs.Preview(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -275,7 +430,13 @@ func (h *Handler) previewJob(c *gin.Context) {
 }
 
 func (h *Handler) releaseJob(c *gin.Context) {
-	release, err := h.jobs.Release(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	release, err := h.jobs.Release(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -284,7 +445,13 @@ func (h *Handler) releaseJob(c *gin.Context) {
 }
 
 func (h *Handler) syncJobSchedule(c *gin.Context) {
-	preview, err := h.jobs.SyncSchedule(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	preview, err := h.jobs.SyncSchedule(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -293,7 +460,13 @@ func (h *Handler) syncJobSchedule(c *gin.Context) {
 }
 
 func (h *Handler) deleteJobRuntime(c *gin.Context) {
-	if err := h.jobs.DeleteRuntime(c.Param("id")); err != nil {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	if err := h.jobs.DeleteRuntime(authContext, c.Param("id")); err != nil {
 		writeError(c, statusForError(err), err)
 		return
 	}
@@ -301,7 +474,13 @@ func (h *Handler) deleteJobRuntime(c *gin.Context) {
 }
 
 func (h *Handler) listJobReleases(c *gin.Context) {
-	releases, err := h.jobs.Releases(c.Param("id"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	releases, err := h.jobs.Releases(authContext, c.Param("id"))
 	if err != nil {
 		writeError(c, http.StatusNotFound, err)
 		return
@@ -310,7 +489,13 @@ func (h *Handler) listJobReleases(c *gin.Context) {
 }
 
 func (h *Handler) rollbackJobRelease(c *gin.Context) {
-	release, err := h.jobs.RollbackRelease(c.Param("id"), c.Param("releaseId"))
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	release, err := h.jobs.RollbackRelease(authContext, c.Param("id"), c.Param("releaseId"))
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -319,7 +504,13 @@ func (h *Handler) rollbackJobRelease(c *gin.Context) {
 }
 
 func (h *Handler) deleteJobRelease(c *gin.Context) {
-	if err := h.jobs.DeleteRelease(c.Param("id"), c.Param("releaseId")); err != nil {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	if err := h.jobs.DeleteRelease(authContext, c.Param("id"), c.Param("releaseId")); err != nil {
 		writeError(c, statusForError(err), err)
 		return
 	}
@@ -346,6 +537,18 @@ func statusForError(err error) int {
 	}
 	if strings.Contains(message, "cron 表达式") {
 		return http.StatusBadRequest
+	}
+	if strings.Contains(message, "权限不足") || strings.Contains(message, "只能管理当前租户内的成员") {
+		return http.StatusForbidden
+	}
+	if strings.Contains(message, "当前账号尚未分配租户") || strings.Contains(message, "当前租户不可用") || strings.Contains(message, "当前账号没有可用租户") {
+		return http.StatusForbidden
+	}
+	if strings.Contains(message, "不能为空") || strings.Contains(message, "请至少分配一个租户") || strings.Contains(message, "密码") {
+		return http.StatusBadRequest
+	}
+	if strings.Contains(message, "用户名已存在") || strings.Contains(message, "租户下仍有成员或资源") || strings.Contains(message, "内置租户不允许删除") {
+		return http.StatusConflict
 	}
 	if strings.Contains(message, "未找到运行中的 flink pod") {
 		return http.StatusNotFound

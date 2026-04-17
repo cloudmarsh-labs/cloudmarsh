@@ -10,6 +10,8 @@ import (
 )
 
 const currentUserIDKey = "currentUserID"
+const currentAuthContextKey = "currentAuthContext"
+const tenantHeader = "X-Tenant-ID"
 
 func authMiddleware(auth *service.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -41,7 +43,14 @@ func authMiddleware(auth *service.AuthService) gin.HandlerFunc {
 			return
 		}
 
+		authContext, err := auth.CurrentContext(claims.Subject, c.GetHeader(tenantHeader))
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+
 		c.Set(currentUserIDKey, claims.Subject)
+		c.Set(currentAuthContextKey, authContext)
 		c.Next()
 	}
 }

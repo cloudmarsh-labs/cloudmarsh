@@ -31,6 +31,8 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 func Migrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(
 		&domain.AppUser{},
+		&domain.Tenant{},
+		&domain.UserTenantMembership{},
 		&domain.SourceInstance{},
 		&domain.SourceTable{},
 		&domain.SyncJob{},
@@ -39,7 +41,10 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 
-	return migrateLegacySourceCredentials(db)
+	if err := migrateLegacySourceCredentials(db); err != nil {
+		return err
+	}
+	return backfillMultiTenantDefaults(db)
 }
 
 func ping(db *sql.DB) error {
@@ -54,6 +59,30 @@ func migrateLegacySourceCredentials(db *gorm.DB) error {
 	for _, statement := range statements {
 		if err := db.Exec(statement).Error; err != nil {
 			return fmt.Errorf("run legacy migration %q: %w", statement, err)
+		}
+	}
+
+	return nil
+}
+
+func backfillMultiTenantDefaults(db *gorm.DB) error {
+	statements := []string{
+		fmt.Sprintf(
+			`INSERT INTO tenants (id, code, name, description, built_in, created_at, updated_at)
+			 VALUES ('%s', 'platform', '平台空间', '平台内部资源默认归属空间', true, NOW(), NOW())
+			 ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, name = EXCLUDED.name, description = EXCLUDED.description, built_in = EXCLUDED.built_in, updated_at = NOW();`,
+			domain.PlatformTenantID,
+		),
+		`UPDATE app_users SET global_role = COALESCE(NULLIF(global_role, ''), 'user');`,
+		fmt.Sprintf(`UPDATE source_instances SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE source_tables SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE sync_jobs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE job_releases SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+	}
+
+	for _, statement := range statements {
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("run multi-tenant migration %q: %w", statement, err)
 		}
 	}
 

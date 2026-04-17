@@ -32,12 +32,13 @@ var serveCmd = &cobra.Command{
 		if err := auth.EnsureBootstrapUser(); err != nil {
 			return err
 		}
+		admin := service.NewAdminService(repo)
 		templates := service.NewArtifactTemplateService(cfg)
 		releaser := service.NewKubernetesReleaseService(cfg)
 		ai := service.NewAISQLService(cfg)
 		sources := service.NewSourceService(repo)
 		jobs := service.NewJobService(repo, templates, releaser, ai)
-		router := api.NewRouter(auth, sources, jobs, repo)
+		router := api.NewRouter(auth, admin, sources, jobs, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		log.Printf("lakehouse-platform backend listening on %s", address)

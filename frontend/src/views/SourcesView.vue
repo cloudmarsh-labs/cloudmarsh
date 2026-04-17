@@ -60,17 +60,15 @@
         </label>
         <label>
           <span>类型</span>
-          <select v-model="form.type">
-            <option value="mysql">MySQL</option>
-            <option value="clickhouse">ClickHouse</option>
-          </select>
+          <SearchSelect v-model="form.type" :options="sourceTypeOptions" placeholder="选择类型" />
         </label>
         <label v-if="form.type === 'clickhouse'">
           <span>协议</span>
-          <select v-model="form.protocol">
-            <option value="http">HTTP</option>
-            <option value="native">native</option>
-          </select>
+          <SearchSelect
+            v-model="form.protocol"
+            :options="clickhouseProtocolOptions"
+            placeholder="选择协议"
+          />
         </label>
         <label>
           <span>主机</span>
@@ -180,6 +178,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import PanelCard from '../components/PanelCard.vue'
+import SearchSelect from '../components/SearchSelect.vue'
 import SlideDrawer from '../components/SlideDrawer.vue'
 import { api, type CreateSourcePayload, type UpdateSourcePayload } from '../api/client'
 import type { ClickHouseProtocol, SourceIndex, SourceInstance, SourceTable } from '../types/domain'
@@ -211,6 +210,16 @@ const form = reactive<UpdateSourcePayload>({
   username: '',
   password: ''
 })
+
+const sourceTypeOptions = [
+  { label: 'MySQL', value: 'mysql' },
+  { label: 'ClickHouse', value: 'clickhouse', keywords: ['ck'] }
+]
+
+const clickhouseProtocolOptions = [
+  { label: 'HTTP', value: 'http' },
+  { label: 'native', value: 'native' }
+]
 
 function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '未测试'

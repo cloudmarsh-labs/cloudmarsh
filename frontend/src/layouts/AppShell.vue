@@ -5,27 +5,15 @@
         <div class="brand-mark">LH</div>
         <div class="brand-copy">
           <h1>Lakehouse</h1>
-          <p>Platform Console</p>
+          <p>管理台</p>
         </div>
       </div>
 
       <nav class="nav">
         <p class="nav-section">工作台</p>
-        <RouterLink to="/" class="nav-link">
-          <span class="nav-link-title">概览</span>
-          <span class="nav-link-note">平台总览</span>
-        </RouterLink>
-        <RouterLink to="/sources" class="nav-link">
-          <span class="nav-link-title">数据源</span>
-          <span class="nav-link-note">连接与探表</span>
-        </RouterLink>
-        <RouterLink to="/jobs" class="nav-link">
-          <span class="nav-link-title">同步任务</span>
-          <span class="nav-link-note">发布与回滚</span>
-        </RouterLink>
-        <RouterLink to="/monitoring" class="nav-link">
-          <span class="nav-link-title">任务监控</span>
-          <span class="nav-link-note">Flink Dashboard</span>
+        <RouterLink v-for="item in navItems" :key="item.to" :to="item.to" class="nav-link">
+          <span class="nav-link-title">{{ item.title }}</span>
+          <span class="nav-link-note">{{ item.note }}</span>
         </RouterLink>
       </nav>
     </aside>
@@ -33,14 +21,27 @@
     <main class="content">
       <header class="page-header panel-shell">
         <div class="page-heading">
-          <p class="page-breadcrumb">Lakehouse Platform / {{ pageTitle }}</p>
+          <p class="page-breadcrumb">平台 / {{ pageTitle }}</p>
           <h2>{{ pageTitle }}</h2>
           <p class="page-subtitle">{{ pageSubtitle }}</p>
         </div>
         <div class="header-actions">
-          <div class="header-chip subtle-chip">
-            <span class="status-dot"></span>
-            <span>Control Plane</span>
+          <div class="header-context">
+            <div class="header-chip subtle-chip">
+              <span class="status-dot"></span>
+              <span>{{ authState.currentTenantName || '当前空间' }}</span>
+            </div>
+
+            <label v-if="authState.tenants.length > 0" class="tenant-switcher">
+              <span>切换空间</span>
+              <SearchSelect
+                :model-value="authState.currentTenantId"
+                :options="tenantOptions"
+                placeholder="选择空间"
+                searchable
+                @change="handleTenantChange"
+              />
+            </label>
           </div>
 
           <div class="user-menu" @mouseenter="menuOpen = true" @mouseleave="menuOpen = false">
@@ -76,18 +77,70 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { authState, clearSession } from '../auth'
+import { api } from '../api/client'
+import { authState, canManageAccess, clearSession, isSuperAdmin, setCurrentTenant, updateAuthContext } from '../auth'
+import SearchSelect from '../components/SearchSelect.vue'
 
 const router = useRouter()
 const route = useRoute()
 const menuOpen = ref(false)
 
+const navItems = computed(() => {
+  const items = [{ to: '/', title: '概览', note: '平台总览' }]
+
+  if (isSuperAdmin()) {
+    items.push({ to: '/sources', title: '数据源', note: '连接与探表' })
+  }
+
+  items.push(
+    { to: '/jobs', title: '同步任务', note: '发布与回滚' },
+    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard' }
+  )
+
+  if (canManageAccess()) {
+    items.push({ to: '/access', title: '租户与权限', note: '空间与成员管理' })
+  }
+
+  return items
+})
+
 const pageTitle = computed(() => String(route.meta.title ?? '湖仓平台'))
 const pageSubtitle = computed(() => String(route.meta.subtitle ?? ''))
 const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 'U').toUpperCase())
+const tenantOptions = computed(() =>
+  authState.tenants.map((tenant) => ({
+    label: tenant.name,
+    value: tenant.id,
+    keywords: [tenant.code]
+  }))
+)
+
+onMounted(async () => {
+  if (!authState.token) return
+
+  try {
+    const context = await api.currentUser()
+    updateAuthContext(context)
+  } catch {
+    // request helper already handles invalid session
+  }
+})
+
+async function handleTenantChange(value: string | number | null) {
+  const tenantId = value == null ? '' : String(value)
+  if (!tenantId || tenantId === authState.currentTenantId) return
+
+  setCurrentTenant(tenantId)
+  try {
+    const context = await api.currentUser()
+    updateAuthContext(context)
+  } finally {
+    window.location.reload()
+  }
+}
 
 async function logout() {
   menuOpen.value = false
