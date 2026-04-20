@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -92,7 +93,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		Status:                  domain.JobStatusDraft,
 		Schedule:                schedule,
 		Resources:               input.Resources,
-		SQLOverride:             input.SQLOverride,
+		SQLOverride:             stripManagedBootstrapSQL(input.SQLOverride),
 		FlinkDeploymentOverride: "",
 		CronJobOverride:         "",
 		CreatedAt:               now,
@@ -155,8 +156,9 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 		return domain.ArtifactPreview{}, err
 	}
 
+	cleanSQL := stripManagedBootstrapSQL(input.SQL)
 	job.SQLMode = domain.SQLModeCustom
-	job.SQLOverride = input.SQL
+	job.SQLOverride = cleanSQL
 	job.FlinkDeploymentOverride = input.FlinkDeploymentYAML
 	job.CronJobOverride = input.CronJobYAML
 	job.UpdatedAt = time.Now()
@@ -295,8 +297,9 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 		return domain.ArtifactPreview{}, errors.New("AI SQL 草稿为空，无法应用")
 	}
 
+	cleanSQL := stripManagedBootstrapSQL(input.SQL)
 	job.SQLMode = domain.SQLModeCustom
-	job.SQLOverride = input.SQL
+	job.SQLOverride = cleanSQL
 	job.UpdatedAt = time.Now()
 	preview, err := s.buildPreview(auth, job)
 	if err != nil {
@@ -306,6 +309,12 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 		return domain.ArtifactPreview{}, err
 	}
 	return preview, nil
+}
+
+func stripManagedBootstrapSQL(sql string) string {
+	cleaned := regexp.MustCompile(`(?is)-- lakehouse-platform bootstrap:start[\s\S]*?-- lakehouse-platform bootstrap:end\s*`).ReplaceAllString(sql, "")
+	cleaned = regexp.MustCompile(`(?im)^\s*-- lakehouse-platform bootstrap:(?:start|end)\s*$`).ReplaceAllString(cleaned, "")
+	return strings.TrimSpace(cleaned)
 }
 
 func (s *JobService) DeleteRuntime(auth AuthContext, id string) error {

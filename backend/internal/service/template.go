@@ -84,22 +84,30 @@ func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.Artifa
 
 func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
 	if job.SQLMode == domain.SQLModeCustom && job.SQLOverride != "" {
-		return job.SQLOverride, nil
+		userSQL := strings.TrimSpace(job.SQLOverride)
+		return s.buildCustomSQLWithManagedBootstrap(job, source, table, userSQL), nil
 	}
 
 	if err := validateJobSourceCompatibility(source); err != nil {
 		return "", err
 	}
 
-	modeVerb := "INSERT OVERWRITE"
-	cdcOp := "OVERWRITE"
-	if job.SyncMode == domain.SyncModeIncremental {
-		modeVerb = "INSERT INTO"
-		cdcOp = "UPSERT"
-	}
+	bootstrapSQL := s.buildManagedBootstrapSQL(job, source, table)
+	userSQL := s.buildGeneratedUserSQL(job, source, table)
+	return bootstrapSQL + "\n\n" + userSQL, nil
+}
 
+func (s *ArtifactTemplateService) buildManagedBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) string {
 	snapshotTableName := sourceSnapshotTableName(job, table)
+	sections := []string{
+		s.buildManagedCatalogBootstrapSQL(job),
+		s.buildManagedSourceBootstrapSQL(source, table, snapshotTableName),
+		s.buildManagedContextBootstrapSQL(job),
+	}
+	return wrapManagedBootstrapSQL(sections)
+}
 
+func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQL(job domain.SyncJob) string {
 	return fmt.Sprintf(`CREATE CATALOG %s WITH (
   'type' = 'iceberg',
   'catalog-type' = 'rest',
@@ -113,20 +121,78 @@ func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.Sou
   's3.path-style-access' = '%s',
   's3.access-key-id' = '%s',
   's3.secret-access-key' = '%s'
-);
+);`,
+		job.TargetCatalog,
+		s.cfg.AmoroRestURI,
+		s.cfg.AmoroWarehouse,
+		s.cfg.AmoroUsername,
+		s.cfg.AmoroPassword,
+		s.cfg.S3Endpoint,
+		s.cfg.S3PathStyleAccess,
+		s.cfg.S3AccessKey,
+		s.cfg.S3SecretKey,
+	)
+}
 
-DROP TABLE IF EXISTS default_catalog.default_database.%s;
+func (s *ArtifactTemplateService) buildManagedSourceBootstrapSQL(source domain.SourceInstance, table domain.SourceTable, snapshotTableName string) string {
+	return fmt.Sprintf(`DROP TABLE IF EXISTS default_catalog.default_database.%s;
 CREATE TABLE default_catalog.default_database.%s (
 %s
 ) WITH (
 %s
-);
+);`,
+		snapshotTableName,
+		snapshotTableName,
+		strings.Join(sourceColumnDefs(table, source), ",\n"),
+		strings.Join(sourceConnectorOptions(source, table), ",\n"),
+	)
+}
 
-USE CATALOG %s;
+func (s *ArtifactTemplateService) buildManagedContextBootstrapSQL(job domain.SyncJob) string {
+	return fmt.Sprintf(`USE CATALOG %s;
 CREATE DATABASE IF NOT EXISTS %s;
-USE %s;
+USE %s;`,
+		job.TargetCatalog,
+		job.TargetDatabase,
+		job.TargetDatabase,
+	)
+}
 
-CREATE TABLE IF NOT EXISTS %s (
+func (s *ArtifactTemplateService) buildCustomSQLWithManagedBootstrap(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, userSQL string) string {
+	if !shouldInjectManagedBootstrap(userSQL) || isSelfManagedCustomSQL(userSQL, job.TargetCatalog) {
+		return userSQL
+	}
+
+	snapshotTableName := resolveCustomSQLSnapshotTableName(job, table, userSQL)
+	sections := make([]string, 0, 3)
+	if !hasCreateCatalogStatement(userSQL, job.TargetCatalog) {
+		sections = append(sections, s.buildManagedCatalogBootstrapSQL(job))
+	}
+	if !hasCreateSnapshotTableStatement(userSQL, snapshotTableName) {
+		sections = append(sections, s.buildManagedSourceBootstrapSQL(source, table, snapshotTableName))
+	}
+	if contextSection := buildManagedContextSectionIfMissing(userSQL, job.TargetCatalog, job.TargetDatabase); contextSection != "" {
+		sections = append(sections, contextSection)
+	}
+
+	bootstrapSQL := wrapManagedBootstrapSQL(sections)
+	if bootstrapSQL == "" {
+		return userSQL
+	}
+	return bootstrapSQL + "\n\n" + userSQL
+}
+
+func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) string {
+	modeVerb := "INSERT OVERWRITE"
+	cdcOp := "OVERWRITE"
+	if job.SyncMode == domain.SyncModeIncremental {
+		modeVerb = "INSERT INTO"
+		cdcOp = "UPSERT"
+	}
+
+	snapshotTableName := sourceSnapshotTableName(job, table)
+
+	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 %s,
   data_source STRING,
   ingest_ts TIMESTAMP_LTZ(3),
@@ -161,22 +227,6 @@ SELECT
   DATE_FORMAT(processed_at, 'yyyy-MM-dd') AS dt
 FROM snap;
 `,
-		job.TargetCatalog,
-		s.cfg.AmoroRestURI,
-		s.cfg.AmoroWarehouse,
-		s.cfg.AmoroUsername,
-		s.cfg.AmoroPassword,
-		s.cfg.S3Endpoint,
-		s.cfg.S3PathStyleAccess,
-		s.cfg.S3AccessKey,
-		s.cfg.S3SecretKey,
-		snapshotTableName,
-		snapshotTableName,
-		strings.Join(sourceColumnDefs(table, source), ",\n"),
-		strings.Join(sourceConnectorOptions(source, table), ",\n"),
-		job.TargetCatalog,
-		job.TargetDatabase,
-		job.TargetDatabase,
 		job.TargetTable,
 		strings.Join(sinkColumnDefs(table), ",\n"),
 		modeVerb,
@@ -188,7 +238,7 @@ FROM snap;
 		source.DatabaseName,
 		table.TableName,
 		cdcOp,
-	), nil
+	)
 }
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
@@ -238,13 +288,39 @@ spec:
 %s
     spec:
       volumes:
-        - name: sql
+        - name: sql-template
           configMap:
             name: %s
+        - name: rendered-sql
+          emptyDir: {}
         - name: shared-jars
           persistentVolumeClaim:
             claimName: %s
       initContainers:
+        - name: render-sql
+          image: %s
+          imagePullPolicy: Always
+          command: ["/bin/sh", "-lc"]
+          args:
+            - |
+              set -eux
+              WINDOW_START="${WINDOW_START:-1970-01-01 00:00:00}"
+              WINDOW_END="${WINDOW_END:-2099-12-31 23:59:59}"
+
+              sed \
+                -e "s|\${WINDOW_START}|${WINDOW_START}|g" \
+                -e "s|\${WINDOW_END}|${WINDOW_END}|g" \
+                /sql-template/statements.sql > /rendered-sql/statements.sql
+
+              echo "WINDOW_START=${WINDOW_START}"
+              echo "WINDOW_END=${WINDOW_END}"
+              cat /rendered-sql/statements.sql
+          volumeMounts:
+            - name: sql-template
+              mountPath: /sql-template
+              readOnly: true
+            - name: rendered-sql
+              mountPath: /rendered-sql
         - name: fetch-deps
           image: %s
           imagePullPolicy: Always
@@ -293,8 +369,8 @@ spec:
             - name: TZ
               value: "Asia/Shanghai"
           volumeMounts:
-            - name: sql
-              mountPath: /sql
+            - name: rendered-sql
+              mountPath: /rendered-sql
               readOnly: true
             - name: shared-jars
               mountPath: /opt/flink/usrlib
@@ -339,7 +415,7 @@ spec:
     jarURI: local:///opt/flink/usrlib/flink-sql-runner-example.jar
     entryClass: org.apache.flink.examples.SqlRunner
     args:
-      - /sql/statements.sql
+      - /rendered-sql/statements.sql
     parallelism: %d
     upgradeMode: savepoint
     state: running
@@ -365,6 +441,7 @@ spec:
 		s.resourceLabelsYAML(job, 8),
 		resources.ConfigMapName,
 		s.cfg.FlinkJarsPVC,
+		s.cfg.FetchDepsImage,
 		s.cfg.FetchDepsImage,
 		s.cfg.FlinkRunnerJarURL,
 		s.cfg.IcebergRuntimeJarURL,
@@ -488,8 +565,108 @@ func validateJobSourceCompatibility(source domain.SourceInstance) error {
 	return errors.New("ClickHouse native 协议当前仅支持连接测试和探表，任务发布请改用 HTTP 协议端口")
 }
 
+func shouldInjectManagedBootstrap(sql string) bool {
+	normalized := strings.TrimSpace(sql)
+	if normalized == "" {
+		return false
+	}
+	return !strings.Contains(strings.ToLower(normalized), strings.ToLower("-- lakehouse-platform bootstrap:start"))
+}
+
+func isSelfManagedCustomSQL(sql string, targetCatalog string) bool {
+	return hasAnyCreateCatalogStatement(sql) || hasCreateCatalogStatement(sql, targetCatalog)
+}
+
+func wrapManagedBootstrapSQL(sections []string) string {
+	trimmed := make([]string, 0, len(sections))
+	for _, section := range sections {
+		section = strings.TrimSpace(section)
+		if section != "" {
+			trimmed = append(trimmed, section)
+		}
+	}
+	if len(trimmed) == 0 {
+		return ""
+	}
+	return "-- lakehouse-platform bootstrap:start\n" + strings.Join(trimmed, "\n\n") + "\n-- lakehouse-platform bootstrap:end"
+}
+
+func buildManagedContextSectionIfMissing(sql string, targetCatalog string, targetDatabase string) string {
+	statements := make([]string, 0, 3)
+	if !hasUseCatalogStatement(sql, targetCatalog) {
+		statements = append(statements, fmt.Sprintf("USE CATALOG %s;", targetCatalog))
+	}
+	if !hasCreateDatabaseStatement(sql, targetDatabase) {
+		statements = append(statements, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s;", targetDatabase))
+	}
+	if !hasUseDatabaseStatement(sql, targetDatabase) {
+		statements = append(statements, fmt.Sprintf("USE %s;", targetDatabase))
+	}
+	return strings.Join(statements, "\n")
+}
+
+func hasCreateCatalogStatement(sql string, catalog string) bool {
+	return matchSQLStatement(sql, `\bcreate\s+catalog\s+(?:if\s+not\s+exists\s+)?%s\b`, catalog)
+}
+
+func hasAnyCreateCatalogStatement(sql string) bool {
+	return regexp.MustCompile(`(?is)\bcreate\s+catalog\b`).MatchString(sql)
+}
+
+func hasCreateSnapshotTableStatement(sql string, table string) bool {
+	qualifiedTable := `(?:default_catalog\s*\.\s*default_database\s*\.\s*)?%s`
+	return matchSQLStatement(sql, `\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?`+qualifiedTable+`\b`, table)
+}
+
+func hasUseCatalogStatement(sql string, catalog string) bool {
+	return matchSQLStatement(sql, `(?:^|[;\n\r])\s*use\s+catalog\s+%s\b`, catalog)
+}
+
+func hasCreateDatabaseStatement(sql string, database string) bool {
+	return matchSQLStatement(sql, `\bcreate\s+database\s+(?:if\s+not\s+exists\s+)?%s\b`, database)
+}
+
+func hasUseDatabaseStatement(sql string, database string) bool {
+	return matchSQLStatement(sql, `(?:^|[;\n\r])\s*use\s+%s\b`, database)
+}
+
+func matchSQLStatement(sql string, pattern string, identifier string) bool {
+	identifierPattern := sqlIdentifierPattern(identifier)
+	return regexp.MustCompile(`(?is)` + fmt.Sprintf(pattern, identifierPattern)).MatchString(sql)
+}
+
+func sqlIdentifierPattern(identifier string) string {
+	escaped := regexp.QuoteMeta(identifier)
+	return fmt.Sprintf("(?:`%s`|%s)", escaped, escaped)
+}
+
 func sourceSnapshotTableName(job domain.SyncJob, table domain.SourceTable) string {
 	return sqlIdentifier(fmt.Sprintf("%s_%s_snapshot", job.ID, table.TableName))
+}
+
+func resolveCustomSQLSnapshotTableName(job domain.SyncJob, table domain.SourceTable, sql string) string {
+	if referenced := extractReferencedSnapshotTableName(sql); referenced != "" {
+		return referenced
+	}
+	return sourceSnapshotTableName(job, table)
+}
+
+func extractReferencedSnapshotTableName(sql string) string {
+	patterns := []*regexp.Regexp{
+		regexp.MustCompile("(?is)\\bdefault_catalog\\s*\\.\\s*default_database\\s*\\.\\s*`?([a-zA-Z0-9_]+_snapshot)`?"),
+		regexp.MustCompile("(?is)\\b(?:from|join)\\s+`?([a-zA-Z0-9_]+_snapshot)`?\\b"),
+	}
+	for _, pattern := range patterns {
+		matches := pattern.FindStringSubmatch(sql)
+		if len(matches) > 1 {
+			return stripQuotedIdentifier(matches[1])
+		}
+	}
+	return ""
+}
+
+func stripQuotedIdentifier(value string) string {
+	return strings.Trim(strings.TrimSpace(value), "`")
 }
 
 func sourceColumnDefs(table domain.SourceTable, source domain.SourceInstance) []string {

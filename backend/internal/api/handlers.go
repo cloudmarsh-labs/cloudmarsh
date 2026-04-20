@@ -550,6 +550,9 @@ func statusForError(err error) int {
 	if strings.Contains(message, "用户名已存在") || strings.Contains(message, "租户下仍有成员或资源") || strings.Contains(message, "内置租户不允许删除") {
 		return http.StatusConflict
 	}
+	if strings.Contains(message, "任务仍有运行资源") || strings.Contains(message, "状态变为 paused") {
+		return http.StatusConflict
+	}
 	if strings.Contains(message, "未找到运行中的 flink pod") {
 		return http.StatusNotFound
 	}

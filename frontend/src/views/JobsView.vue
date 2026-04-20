@@ -41,6 +41,7 @@
                   <button
                     class="ghost-button small"
                     :disabled="deletingJobId === job.id"
+                    title="删除任务并清理运行资源"
                     @click="deleteJob(job)"
                   >
                     {{ deletingJobId === job.id ? '删除中...' : '删除任务' }}
@@ -681,7 +682,7 @@ function resolveConfirmation(result: boolean) {
 async function deleteJob(job: SyncJob) {
   const confirmed = await requestConfirmation({
     title: '删除同步任务',
-    message: `确认删除任务“${job.name}”吗？这会同时清理已发布的运行资源和版本记录。`,
+    message: `确认删除任务“${job.name}”吗？这会自动清理对应的 FlinkDeployment、CronJob、ConfigMap 以及历史版本记录，但不会删除 namespace。`,
     confirmLabel: '确认删除'
   })
   if (!confirmed) {
@@ -698,7 +699,7 @@ async function deleteJob(job: SyncJob) {
       releases.value = []
     }
     message.value = { type: 'success', text: `任务已删除：${job.name}` }
-    pushToast('success', '任务已删除', `已完成 ${job.name} 的删除与资源清理。`)
+    pushToast('success', '任务已删除', `已删除 ${job.name}，并自动清理对应运行资源。`)
     await loadJobs()
   } catch (error) {
     message.value = {
@@ -744,10 +745,37 @@ function syncDetailForm(job: SyncJob) {
   detailForm.resources.parallelism = job.resources.parallelism
 }
 
+function normalizeArtifactForDisplay(
+  job: SyncJob,
+  preview: ArtifactPreview,
+  preferredSQL?: string
+) {
+  const runtimePreviewSQL = stripManagedBootstrapSQL(preview.sql)
+  if (job.sqlMode !== 'custom') {
+    return {
+      ...preview,
+      sql: runtimePreviewSQL
+    }
+  }
+
+  const displaySQL = stripManagedBootstrapSQL(preferredSQL ?? job.sqlOverride ?? runtimePreviewSQL)
+  return {
+    ...preview,
+    sql: displaySQL
+  }
+}
+
+function stripManagedBootstrapSQL(sql: string) {
+  return sql
+    .replace(/-- lakehouse-platform bootstrap:start[\s\S]*?-- lakehouse-platform bootstrap:end\s*/gi, '')
+    .trim()
+}
+
 async function previewArtifacts() {
   if (!activeJob.value) return
   try {
-    artifact.value = await api.previewJob(activeJob.value.id)
+    const preview = await api.previewJob(activeJob.value.id)
+    artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
   } catch (error) {
     drawerMessage.value = {
       type: 'error',
@@ -761,11 +789,17 @@ async function saveArtifacts(nextArtifact: ArtifactPreview) {
   if (!activeJob.value) return
   artifactSaving.value = true
   try {
-    artifact.value = await api.updateJobArtifacts(activeJob.value.id, {
+    const preview = await api.updateJobArtifacts(activeJob.value.id, {
       sql: nextArtifact.sql,
       flinkDeploymentYaml: nextArtifact.flinkDeploymentYaml,
       cronJobYaml: nextArtifact.cronJobYaml
     })
+    activeJob.value = {
+      ...activeJob.value,
+      sqlMode: 'custom',
+      sqlOverride: nextArtifact.sql
+    }
+    artifact.value = normalizeArtifactForDisplay(activeJob.value, preview, nextArtifact.sql)
     drawerMessage.value = { type: 'success', text: '产物修改已保存。' }
     pushToast('success', '产物已保存', 'SQL 和 YAML 修改已经保存。')
     await loadJobs()
@@ -784,7 +818,13 @@ async function resetArtifacts() {
   if (!activeJob.value) return
   artifactSaving.value = true
   try {
-    artifact.value = await api.resetJobArtifacts(activeJob.value.id)
+    const preview = await api.resetJobArtifacts(activeJob.value.id)
+    activeJob.value = {
+      ...activeJob.value,
+      sqlMode: 'template',
+      sqlOverride: ''
+    }
+    artifact.value = preview
     drawerMessage.value = { type: 'success', text: '已恢复生成产物。' }
     pushToast('success', '已恢复产物', '已切回平台生成的默认产物。')
     await loadJobs()
@@ -845,7 +885,8 @@ async function saveJobConfig() {
 
     if (scheduleChanged) {
       try {
-        artifact.value = await api.syncJobSchedule(job.id)
+        const preview = await api.syncJobSchedule(job.id)
+        artifact.value = normalizeArtifactForDisplay(job, preview)
         if (job.schedule.enabled) {
           drawerMessage.value = { type: 'success', text: '任务配置已保存，CronJob 资源已同步到 Kubernetes。' }
           pushToast('success', '调度已启用', 'CronJob 资源已创建或更新，同时预览已刷新。')
@@ -981,9 +1022,16 @@ async function applyAISQL() {
   if (!activeJob.value || !aiSuggestion.value) return
   aiApplying.value = true
   try {
-    artifact.value = await api.applyJobAISQL(activeJob.value.id, {
-      sql: aiSuggestion.value.generatedSql
+    const appliedSQL = aiSuggestion.value.generatedSql
+    const preview = await api.applyJobAISQL(activeJob.value.id, {
+      sql: appliedSQL
     })
+    activeJob.value = {
+      ...activeJob.value,
+      sqlMode: 'custom',
+      sqlOverride: appliedSQL
+    }
+    artifact.value = normalizeArtifactForDisplay(activeJob.value, preview, appliedSQL)
     drawerMessage.value = { type: 'success', text: 'AI SQL 已写入当前编辑器，你可以继续人工调整后再发布。' }
     pushToast('success', 'AI SQL 已应用', '已经写入编辑器，可继续人工调整。')
     closeAIPreview()
