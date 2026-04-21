@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +17,9 @@ import (
 )
 
 type AISQLService struct {
-	cfg    config.Config
-	client *http.Client
+	cfg          config.Config
+	client       *http.Client
+	streamClient *http.Client
 }
 
 type aiMessage struct {
@@ -48,10 +51,11 @@ func NewAISQLService(cfg config.Config) *AISQLService {
 		client: &http.Client{
 			Timeout: 120 * time.Second,
 		},
+		streamClient: &http.Client{},
 	}
 }
 
-func (s *AISQLService) Generate(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, baselineSQL string) (string, error) {
+func (s *AISQLService) Generate(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, baselineSQL string, userPrompt string) (string, error) {
 	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
 		return "", errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
 	}
@@ -67,7 +71,7 @@ func (s *AISQLService) Generate(job domain.SyncJob, source domain.SourceInstance
 			},
 			{
 				Role:    "user",
-				Content: s.buildUserPrompt(job, source, table, baselineSQL),
+				Content: s.buildUserPrompt(job, source, table, baselineSQL, userPrompt),
 			},
 		},
 	}
@@ -125,7 +129,212 @@ func (s *AISQLService) Generate(job domain.SyncJob, source domain.SourceInstance
 	return sql, nil
 }
 
-func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, baselineSQL string) string {
+func (s *AISQLService) AnalyzeRuntimeLogs(job domain.SyncJob, logs domain.RuntimeLogSnapshot, userPrompt string) (domain.RuntimeLogAnalysis, error) {
+	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
+		return domain.RuntimeLogAnalysis{}, errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
+	}
+
+	payload := aiRequest{
+		Model:        s.cfg.AIModel,
+		Stream:       false,
+		EnableSearch: false,
+		Messages: []aiMessage{
+			{
+				Role:    "system",
+				Content: aiLogSystemPrompt(),
+			},
+			{
+				Role:    "user",
+				Content: s.buildLogAnalysisPrompt(job, logs, userPrompt),
+			},
+		},
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, fmt.Errorf("marshal ai request: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, s.cfg.AIAPIBaseURL, bytes.NewReader(body))
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, fmt.Errorf("create ai request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", s.cfg.AIAPIKey))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, fmt.Errorf("request ai service: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, fmt.Errorf("read ai response: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		return domain.RuntimeLogAnalysis{}, fmt.Errorf("ai service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	payloadBody := normalizeAIResponseBody(respBody)
+
+	var parsed aiResponse
+	if err := json.Unmarshal(payloadBody, &parsed); err != nil {
+		return domain.RuntimeLogAnalysis{}, fmt.Errorf("decode ai response: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return domain.RuntimeLogAnalysis{}, errors.New(parsed.Error.Message)
+	}
+	if len(parsed.Choices) == 0 {
+		return domain.RuntimeLogAnalysis{}, errors.New("ai response has no choices")
+	}
+
+	content, err := extractAIContent(parsed.Choices[0].Message.Content)
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, err
+	}
+
+	summary := strings.TrimSpace(content)
+	if summary == "" {
+		return domain.RuntimeLogAnalysis{}, errors.New("ai returned empty analysis")
+	}
+
+	return domain.RuntimeLogAnalysis{
+		Summary:    summary,
+		AnalyzedAt: time.Now(),
+		Model:      s.cfg.AIModel,
+		UserPrompt: strings.TrimSpace(userPrompt),
+	}, nil
+}
+
+func (s *AISQLService) StreamRuntimeLogAnalysis(
+	ctx context.Context,
+	job domain.SyncJob,
+	logs domain.RuntimeLogSnapshot,
+	userPrompt string,
+	writer io.Writer,
+	flush func(),
+) error {
+	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
+		return errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
+	}
+
+	payload := aiRequest{
+		Model:        s.cfg.AIModel,
+		Stream:       true,
+		EnableSearch: false,
+		Messages: []aiMessage{
+			{
+				Role:    "system",
+				Content: aiLogSystemPrompt(),
+			},
+			{
+				Role:    "user",
+				Content: s.buildLogAnalysisPrompt(job, logs, userPrompt),
+			},
+		},
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal ai request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.AIAPIBaseURL, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create ai request: %w", err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", s.cfg.AIAPIKey))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.streamClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("request ai service: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		respBody, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return fmt.Errorf("read ai response: %w", readErr)
+		}
+		return fmt.Errorf("ai service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+
+	var fallback strings.Builder
+	sawSSEPayload := false
+	wroteContent := false
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+
+		if strings.HasPrefix(line, "data:") {
+			sawSSEPayload = true
+			payloadLine := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if payloadLine == "" || payloadLine == "[DONE]" {
+				continue
+			}
+
+			delta, err := extractAIStreamContent([]byte(payloadLine))
+			if err != nil {
+				return err
+			}
+			if delta == "" {
+				continue
+			}
+
+			if _, err := io.WriteString(writer, delta); err != nil {
+				return fmt.Errorf("write analysis stream: %w", err)
+			}
+			wroteContent = true
+			flush()
+			continue
+		}
+
+		if !sawSSEPayload {
+			if fallback.Len() > 0 {
+				fallback.WriteByte('\n')
+			}
+			fallback.WriteString(line)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read ai stream: %w", err)
+	}
+
+	if wroteContent {
+		return nil
+	}
+
+	if fallback.Len() > 0 {
+		content, err := parseAIResponseContent([]byte(fallback.String()))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(content) == "" {
+			return errors.New("ai returned empty analysis")
+		}
+		if _, err := io.WriteString(writer, strings.TrimSpace(content)); err != nil {
+			return fmt.Errorf("write fallback analysis: %w", err)
+		}
+		flush()
+		return nil
+	}
+
+	return errors.New("ai returned empty analysis")
+}
+
+func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, baselineSQL string, userPrompt string) string {
 	var columns []string
 	for _, column := range table.Columns {
 		pk := "false"
@@ -135,17 +344,18 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 		columns = append(columns, fmt.Sprintf("- %s | %s | nullable=%t | pk=%s", column.Name, column.DataType, column.Nullable, pk))
 	}
 
-	return fmt.Sprintf(`请基于以下上下文生成一份可直接用于 Flink SqlRunner 的完整 statements.sql。
+	return fmt.Sprintf(`请基于“当前 SQL 草稿”进行修改和增强，输出一份新的可执行 Flink SQL。
 
 要求：
-1. 严格参考我现有生产风格生成，不要输出解释，不要输出 Markdown 代码块，只返回 SQL。
-2. 结果必须包含完整的 CREATE CATALOG、source snapshot DDL、sink DDL、INSERT 语句。
-3. 不要使用 SET。
-4. 必须保留生产规范里的公共字段：
+1. 严格参考当前 SQL 的结构和用户补充要求进行修改，不要输出解释，不要输出 Markdown 代码块，只返回 SQL。
+2. 优先做“在原 SQL 基础上的增量调整”，不要无关重写。
+3. 如果当前 SQL 里没有 catalog/source bootstrap，不要自行补充 CREATE CATALOG、平台注入段、敏感连接信息。
+4. 不要使用 SET。
+5. 必须保留生产规范里的公共字段：
    data_source, ingest_ts, cdc_op, cdc_op_ts, window_start, window_end, batch_id, dt
-5. 全量覆盖使用 INSERT OVERWRITE；增量同步使用 INSERT INTO。
-6. MySQL 源使用 com.mysql.cj.jdbc.Driver；ClickHouse 源使用 com.clickhouse.jdbc.ClickHouseDriver。
-7. 生成结果要尽量沿用当前基础模板，但按生产规范优化字段类型、清洗与元数据注入。
+6. 全量覆盖使用 INSERT OVERWRITE；增量同步使用 INSERT INTO。
+7. MySQL 源使用 com.mysql.cj.jdbc.Driver；ClickHouse 源使用 com.clickhouse.jdbc.ClickHouseDriver。
+8. 生成结果要尽量沿用当前 SQL 的命名、结构、风格，但按生产规范优化字段类型、清洗与元数据处理。
 
 任务信息：
 - source_type: %s
@@ -160,7 +370,10 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 源表字段：
 %s
 
-当前基础 SQL：
+用户补充要求：
+%s
+
+当前 SQL 草稿：
 %s
 `,
 		source.Type,
@@ -172,6 +385,7 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 		job.TargetTable,
 		job.SyncMode,
 		strings.Join(columns, "\n"),
+		defaultUserPrompt(userPrompt, "未提供额外要求，请按当前平台最佳实践生成。"),
 		baselineSQL,
 	)
 }
@@ -190,6 +404,49 @@ func aiSystemPrompt() string {
 - ClickHouse 用 JDBC URL 和 com.clickhouse.jdbc.ClickHouseDriver
 - 尽量做 TRIM、CAST、时间字段兼容处理
 - 返回结果必须是可直接执行的 SQL`
+}
+
+func aiLogSystemPrompt() string {
+	return `你是一个企业数据平台里的 Flink 运行日志分析助手。
+
+请根据用户给出的日志和上下文，输出简洁明确的分析结果，要求：
+- 不要复述整段日志
+- 优先指出根因、影响、修复建议
+- 如果信息不足，要明确说缺什么
+- 输出纯文本，不要 Markdown 代码块`
+}
+
+func (s *AISQLService) buildLogAnalysisPrompt(job domain.SyncJob, logs domain.RuntimeLogSnapshot, userPrompt string) string {
+	return fmt.Sprintf(`请分析下面这份 Flink 运行日志。
+
+任务信息：
+- job_name: %s
+- sync_mode: %s
+- pod_name: %s
+- container: %s
+- collected_at: %s
+
+用户补充要求：
+%s
+
+日志内容：
+%s
+`,
+		job.Name,
+		job.SyncMode,
+		logs.PodName,
+		logs.Container,
+		logs.CollectedAt.Format(time.RFC3339),
+		defaultUserPrompt(userPrompt, "请优先分析报错根因、影响范围以及修复建议。"),
+		logs.Content,
+	)
+}
+
+func defaultUserPrompt(value string, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(value)
 }
 
 func extractAIContent(raw any) (string, error) {
@@ -212,6 +469,47 @@ func extractAIContent(raw any) (string, error) {
 	default:
 		return "", errors.New("unsupported ai response content")
 	}
+}
+
+func extractAIStreamContent(payload []byte) (string, error) {
+	var parsed map[string]any
+	if err := json.Unmarshal(payload, &parsed); err != nil {
+		return "", fmt.Errorf("decode ai stream payload: %w", err)
+	}
+
+	if errValue, ok := parsed["error"].(map[string]any); ok {
+		if message, _ := errValue["message"].(string); strings.TrimSpace(message) != "" {
+			return "", errors.New(message)
+		}
+	}
+
+	choices, ok := parsed["choices"].([]any)
+	if !ok || len(choices) == 0 {
+		return "", nil
+	}
+
+	choice, _ := choices[0].(map[string]any)
+	if choice == nil {
+		return "", nil
+	}
+
+	if delta, ok := choice["delta"].(map[string]any); ok {
+		if content, exists := delta["content"]; exists {
+			return extractAIContent(content)
+		}
+	}
+
+	if text, _ := choice["text"].(string); text != "" {
+		return text, nil
+	}
+
+	if message, ok := choice["message"].(map[string]any); ok {
+		if content, exists := message["content"]; exists {
+			return extractAIContent(content)
+		}
+	}
+
+	return "", nil
 }
 
 func cleanGeneratedSQL(value string) string {
@@ -245,4 +543,25 @@ func normalizeAIResponseBody(body []byte) []byte {
 		return body
 	}
 	return []byte(last)
+}
+
+func parseAIResponseContent(body []byte) (string, error) {
+	payloadBody := normalizeAIResponseBody(body)
+
+	var parsed aiResponse
+	if err := json.Unmarshal(payloadBody, &parsed); err != nil {
+		return "", fmt.Errorf("decode ai response: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return "", errors.New(parsed.Error.Message)
+	}
+	if len(parsed.Choices) == 0 {
+		return "", errors.New("ai response has no choices")
+	}
+
+	content, err := extractAIContent(parsed.Choices[0].Message.Content)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(content), nil
 }

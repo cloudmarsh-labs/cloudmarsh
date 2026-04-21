@@ -264,7 +264,7 @@
         </section>
 
         <div class="button-row">
-          <button class="ghost-button" :disabled="aiGenerating" @click="generateAISQL">
+          <button class="ghost-button" :disabled="aiGenerating" @click="openAIPrompt">
             {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
           </button>
           <button class="ghost-button" @click="previewArtifacts">重新生成预览</button>
@@ -360,6 +360,27 @@
       </div>
     </OverlayModal>
 
+    <OverlayModal :open="aiPromptOpen" title="AI 生成 SQL" @close="closeAIPrompt">
+      <div class="stack">
+        <p class="muted">输入你希望 AI 重点关注的生成要求，比如同步策略、字段处理方式、目标表结构约束等。</p>
+        <label>
+          <span>补充要求</span>
+          <textarea
+            v-model="aiUserPrompt"
+            class="artifact-editor compact-editor"
+            rows="8"
+            placeholder="例如：按我当前业务表 business_group 的生产风格生成，时间字段兼容 0000-00-00 00:00:00，保留 overwrite 模式。"
+          />
+        </label>
+        <div class="form-actions">
+          <button class="primary-button" :disabled="aiGenerating" @click="generateAISQL">
+            {{ aiGenerating ? 'AI 生成中...' : '开始生成' }}
+          </button>
+          <button class="ghost-button" type="button" @click="closeAIPrompt">取消</button>
+        </div>
+      </div>
+    </OverlayModal>
+
     <OverlayModal :open="logOpen" title="运行日志" size="wide" @close="closeLogModal">
       <div class="stack">
         <div class="panel-head">
@@ -376,7 +397,19 @@
             {{ logLoading ? '刷新中...' : '手动刷新' }}
           </button>
         </div>
-        <pre class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
+        <div class="log-preview-shell">
+          <pre class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
+          <button class="log-ai-button" :disabled="logAnalysisLoading || !runtimeLogJob" @click="analyzeRuntimeLogs">
+            {{ logAnalysisLoading ? 'AI 分析中...' : 'AI 分析' }}
+          </button>
+          <section v-if="logAnalysisVisible" class="log-ai-panel">
+            <div class="log-ai-panel-head">
+              <strong>AI 分析</strong>
+              <button class="log-ai-close" type="button" @click="dismissLogAnalysis">收起</button>
+            </div>
+            <pre class="log-ai-content">{{ logAnalysisStreamingText || (logAnalysisLoading ? 'AI 正在读取日志并生成分析...' : '') }}</pre>
+          </section>
+        </div>
       </div>
     </OverlayModal>
 
@@ -392,7 +425,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api } from '../api/client'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -448,6 +481,7 @@ const artifactSaving = ref(false)
 const jobSaving = ref(false)
 const aiGenerating = ref(false)
 const aiApplying = ref(false)
+const aiPromptOpen = ref(false)
 const aiPreviewOpen = ref(false)
 const runtimeDeleting = ref(false)
 const rollingBackReleaseId = ref<string | null>(null)
@@ -458,7 +492,10 @@ const createScheduleOpen = ref(false)
 const detailScheduleOpen = ref(false)
 const logLoading = ref(false)
 const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
+const logAnalysisLoading = ref(false)
+const logAnalysisStreamingText = ref('')
 const runtimeLogJob = ref<SyncJob | null>(null)
+const aiUserPrompt = ref('')
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const confirmDialog = reactive({
   open: false,
@@ -468,6 +505,7 @@ const confirmDialog = reactive({
 })
 
 let confirmResolver: ((value: boolean) => void) | null = null
+let logAnalysisAbortController: AbortController | null = null
 
 const form = reactive<JobForm>({
   name: '',
@@ -483,10 +521,10 @@ const form = reactive<JobForm>({
     cron: ''
   },
   resources: {
-    jobManagerCpu: '1',
-    jobManagerMemory: '2048m',
-    taskManagerCpu: '1',
-    taskManagerMemory: '4096m',
+    jobManagerCpu: '',
+    jobManagerMemory: '1024m',
+    taskManagerCpu: '',
+    taskManagerMemory: '1024m',
     taskManagerReplicas: 1,
     parallelism: 1
   },
@@ -504,10 +542,10 @@ const detailForm = reactive<Omit<JobForm, 'sourceId' | 'sourceTableId' | 'sqlMod
     cron: ''
   },
   resources: {
-    jobManagerCpu: '1',
-    jobManagerMemory: '2048m',
-    taskManagerCpu: '1',
-    taskManagerMemory: '4096m',
+    jobManagerCpu: '',
+    jobManagerMemory: '1024m',
+    taskManagerCpu: '',
+    taskManagerMemory: '1024m',
     taskManagerReplicas: 1,
     parallelism: 1
   }
@@ -555,6 +593,10 @@ const aiDiffSummary = computed(() => {
   }
   return { added, removed }
 })
+
+const logAnalysisVisible = computed(
+  () => logAnalysisLoading.value || logAnalysisStreamingText.value.trim().length > 0
+)
 
 function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '-'
@@ -612,12 +654,22 @@ function closeDetailDrawer() {
 }
 
 function closeLogModal() {
+  dismissLogAnalysis()
   logOpen.value = false
 }
 
 function closeAIPreview() {
   aiPreviewOpen.value = false
   aiSuggestion.value = null
+}
+
+function openAIPrompt() {
+  aiUserPrompt.value = ''
+  aiPromptOpen.value = true
+}
+
+function closeAIPrompt() {
+  aiPromptOpen.value = false
 }
 
 async function loadSources() {
@@ -1004,7 +1056,11 @@ async function generateAISQL() {
   if (!activeJob.value) return
   aiGenerating.value = true
   try {
-    aiSuggestion.value = await api.generateJobAISQL(activeJob.value.id)
+    aiSuggestion.value = await api.generateJobAISQL(activeJob.value.id, {
+      userPrompt: aiUserPrompt.value,
+      currentSql: artifact.value?.sql ?? ''
+    })
+    aiPromptOpen.value = false
     aiPreviewOpen.value = true
     pushToast('info', 'AI 草稿已生成', '请先确认差异，再决定是否应用。')
   } catch (error) {
@@ -1049,6 +1105,7 @@ async function applyAISQL() {
 
 async function openRuntimeLogs(job?: SyncJob) {
   runtimeLogJob.value = job ?? activeJob.value
+  dismissLogAnalysis()
   logOpen.value = true
   await refreshRuntimeLogs()
 }
@@ -1063,6 +1120,56 @@ async function refreshRuntimeLogs() {
   } finally {
     logLoading.value = false
   }
+}
+
+async function analyzeRuntimeLogs() {
+  if (!runtimeLogJob.value) return
+  if (logAnalysisAbortController) {
+    logAnalysisAbortController.abort()
+  }
+  const controller = new AbortController()
+  logAnalysisAbortController = controller
+  logAnalysisLoading.value = true
+  logAnalysisStreamingText.value = ''
+  try {
+    const content = await api.streamJobRuntimeLogAnalysis(
+      runtimeLogJob.value.id,
+      {
+        userPrompt: ''
+      },
+      {
+        signal: controller.signal,
+        onChunk(chunk) {
+          logAnalysisStreamingText.value += chunk
+        }
+      }
+    )
+    if (logAnalysisAbortController === controller && !logAnalysisStreamingText.value.trim()) {
+      logAnalysisStreamingText.value = content.trim()
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      return
+    }
+    pushToast('error', 'AI 分析失败', error instanceof Error ? error.message : 'AI 分析失败')
+  } finally {
+    if (logAnalysisAbortController === controller) {
+      logAnalysisAbortController = null
+      logAnalysisLoading.value = false
+    }
+    if (controller.signal.aborted && logAnalysisAbortController === null) {
+      logAnalysisLoading.value = false
+    }
+  }
+}
+
+function dismissLogAnalysis() {
+  if (logAnalysisAbortController) {
+    logAnalysisAbortController.abort()
+    logAnalysisAbortController = null
+  }
+  logAnalysisLoading.value = false
+  logAnalysisStreamingText.value = ''
 }
 
 function buildDiff(currentSQL: string, generatedSQL: string): DiffLine[] {
@@ -1115,5 +1222,9 @@ function buildDiff(currentSQL: string, generatedSQL: string): DiffLine[] {
 
 onMounted(async () => {
   await Promise.all([loadSources(), loadJobs()])
+})
+
+onBeforeUnmount(() => {
+  dismissLogAnalysis()
 })
 </script>

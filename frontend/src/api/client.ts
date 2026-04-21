@@ -5,6 +5,7 @@ import type {
   DashboardSummary,
   JobMonitor,
   JobRelease,
+  RuntimeLogAnalysis,
   RuntimeLogSnapshot,
   SourceInstance,
   SourceTable,
@@ -138,6 +139,15 @@ export interface ApplyAISQLPayload {
   sql: string
 }
 
+export interface GenerateAISQLPayload {
+  userPrompt: string
+  currentSql: string
+}
+
+export interface AnalyzeRuntimeLogsPayload {
+  userPrompt: string
+}
+
 export interface UpdateJobPayload {
   name: string
   targetCatalog: string
@@ -150,7 +160,7 @@ export interface UpdateJobPayload {
 
 const API_BASE = '/api/v1'
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+function buildRequestHeaders(options?: RequestInit): Headers {
   const headers = new Headers(options?.headers ?? {})
   if (!headers.has('Content-Type') && options?.body) {
     headers.set('Content-Type', 'application/json')
@@ -161,6 +171,24 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (authState.currentTenantId) {
     headers.set('X-Tenant-ID', authState.currentTenantId)
   }
+  return headers
+}
+
+async function parseRequestError(response: Response, path: string): Promise<Error> {
+  const body = (await response.json().catch(() => ({ error: response.statusText }))) as {
+    error?: string
+  }
+  if (response.status === 401 && path !== '/auth/login') {
+    clearSession()
+    if (window.location.pathname !== '/login') {
+      window.location.href = '/login'
+    }
+  }
+  return new Error(body.error ?? 'Request failed')
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers = buildRequestHeaders(options)
 
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -168,16 +196,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   })
 
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({ error: response.statusText }))) as {
-      error?: string
-    }
-    if (response.status === 401 && path !== '/auth/login') {
-      clearSession()
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login'
-      }
-    }
-    throw new Error(body.error ?? 'Request failed')
+    throw await parseRequestError(response, path)
   }
 
   if (response.status === 204) {
@@ -300,6 +319,63 @@ export const api = {
   jobRuntimeLogs(id: string) {
     return request<RuntimeLogSnapshot>(`/jobs/${id}/runtime-logs`)
   },
+  analyzeJobRuntimeLogs(id: string, payload: AnalyzeRuntimeLogsPayload) {
+    return request<RuntimeLogAnalysis>(`/jobs/${id}/runtime-logs/ai-analysis`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+  },
+  async streamJobRuntimeLogAnalysis(
+    id: string,
+    payload: AnalyzeRuntimeLogsPayload,
+    options: {
+      signal?: AbortSignal
+      onChunk?: (chunk: string) => void
+    } = {}
+  ) {
+    const path = `/jobs/${id}/runtime-logs/ai-analysis/stream`
+    const response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      headers: buildRequestHeaders({
+        body: JSON.stringify(payload)
+      }),
+      signal: options.signal
+    })
+
+    if (!response.ok) {
+      throw await parseRequestError(response, path)
+    }
+
+    if (!response.body) {
+      throw new Error('当前浏览器不支持流式响应')
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let content = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) {
+        break
+      }
+      const chunk = decoder.decode(value, { stream: true })
+      if (!chunk) {
+        continue
+      }
+      content += chunk
+      options.onChunk?.(chunk)
+    }
+
+    const tail = decoder.decode()
+    if (tail) {
+      content += tail
+      options.onChunk?.(tail)
+    }
+
+    return content
+  },
   deleteJob(id: string) {
     return request<void>(`/jobs/${id}`, {
       method: 'DELETE'
@@ -322,9 +398,10 @@ export const api = {
       method: 'DELETE'
     })
   },
-  generateJobAISQL(id: string) {
+  generateJobAISQL(id: string, payload: GenerateAISQLPayload) {
     return request<AISQLSuggestion>(`/jobs/${id}/ai-sql`, {
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify(payload)
     })
   },
   applyJobAISQL(id: string, payload: ApplyAISQLPayload) {

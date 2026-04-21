@@ -889,6 +889,87 @@ textarea:focus {
 .log-preview {
   min-height: 480px;
   max-height: 70vh;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.log-preview-shell {
+  position: relative;
+}
+
+.log-ai-button {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2;
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  border-radius: 999px;
+  padding: 10px 16px;
+  background: rgba(14, 165, 233, 0.18);
+  color: #e0f2fe;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 24px rgba(8, 47, 73, 0.34);
+}
+
+.log-ai-button:hover {
+  background: rgba(14, 165, 233, 0.28);
+  color: #f8fdff;
+}
+
+.log-ai-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.log-ai-panel {
+  position: absolute;
+  right: 18px;
+  bottom: 70px;
+  z-index: 2;
+  width: min(560px, calc(100% - 36px));
+  max-height: min(420px, 64vh);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 18px;
+  background: rgba(9, 20, 35, 0.94);
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.36);
+  overflow: hidden;
+}
+
+.log-ai-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  color: #f8fafc;
+}
+
+.log-ai-close {
+  border: none;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.72);
+  cursor: pointer;
+  font: inherit;
+}
+
+.log-ai-close:hover {
+  color: #f8fafc;
+}
+
+.log-ai-content {
+  margin: 0;
+  padding: 14px;
+  max-height: 360px;
+  overflow: auto;
+  color: #d7e4f3;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+  background: transparent;
 }
 
 .toast-stack {

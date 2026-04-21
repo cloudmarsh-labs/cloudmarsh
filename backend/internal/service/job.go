@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -52,6 +53,15 @@ type UpdateJobArtifactsInput struct {
 
 type ApplyAISQLInput struct {
 	SQL string `json:"sql"`
+}
+
+type GenerateAISQLInput struct {
+	UserPrompt string `json:"userPrompt"`
+	CurrentSQL string `json:"currentSql"`
+}
+
+type AnalyzeRuntimeLogsInput struct {
+	UserPrompt string `json:"userPrompt"`
 }
 
 func NewJobService(store *store.Repository, templates *ArtifactTemplateService, releaser *KubernetesReleaseService, ai *AISQLService) *JobService {
@@ -254,7 +264,7 @@ func (s *JobService) SyncSchedule(auth AuthContext, id string) (domain.ArtifactP
 	return preview, nil
 }
 
-func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string) (domain.AISQLSuggestion, error) {
+func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string, input GenerateAISQLInput) (domain.AISQLSuggestion, error) {
 	if s.ai == nil {
 		return domain.AISQLSuggestion{}, errors.New("AI SQL 服务未启用")
 	}
@@ -272,18 +282,21 @@ func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string) (domai
 		return domain.AISQLSuggestion{}, err
 	}
 
-	baselinePreview, err := s.templates.Build(job, source, table)
+	baselineSQL, err := s.baselineSQLForAI(job, source, table)
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
+	if strings.TrimSpace(input.CurrentSQL) != "" {
+		baselineSQL = stripManagedBootstrapSQL(input.CurrentSQL)
+	}
 
-	generatedSQL, err := s.ai.Generate(job, source, table, baselinePreview.SQL)
+	generatedSQL, err := s.ai.Generate(job, source, table, baselineSQL, input.UserPrompt)
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
 
 	return domain.AISQLSuggestion{
-		CurrentSQL:   baselinePreview.SQL,
+		CurrentSQL:   baselineSQL,
 		GeneratedSQL: generatedSQL,
 	}, nil
 }
@@ -315,6 +328,18 @@ func stripManagedBootstrapSQL(sql string) string {
 	cleaned := regexp.MustCompile(`(?is)-- lakehouse-platform bootstrap:start[\s\S]*?-- lakehouse-platform bootstrap:end\s*`).ReplaceAllString(sql, "")
 	cleaned = regexp.MustCompile(`(?im)^\s*-- lakehouse-platform bootstrap:(?:start|end)\s*$`).ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
+}
+
+func (s *JobService) baselineSQLForAI(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
+		return stripManagedBootstrapSQL(job.SQLOverride), nil
+	}
+
+	baselinePreview, err := s.templates.Build(job, source, table)
+	if err != nil {
+		return "", err
+	}
+	return stripManagedBootstrapSQL(baselinePreview.SQL), nil
 }
 
 func (s *JobService) DeleteRuntime(auth AuthContext, id string) error {
@@ -413,6 +438,49 @@ func (s *JobService) RuntimeLogs(auth AuthContext, id string) (domain.RuntimeLog
 		return domain.RuntimeLogSnapshot{}, err
 	}
 	return s.releaser.RuntimeLogs(context.Background(), s.templates.ResourceRefs(job))
+}
+
+func (s *JobService) AnalyzeRuntimeLogs(auth AuthContext, id string, input AnalyzeRuntimeLogsInput) (domain.RuntimeLogAnalysis, error) {
+	if s.ai == nil {
+		return domain.RuntimeLogAnalysis{}, errors.New("AI SQL 服务未启用")
+	}
+
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, err
+	}
+
+	logs, err := s.releaser.RuntimeLogs(context.Background(), s.templates.ResourceRefs(job))
+	if err != nil {
+		return domain.RuntimeLogAnalysis{}, err
+	}
+
+	return s.ai.AnalyzeRuntimeLogs(job, logs, input.UserPrompt)
+}
+
+func (s *JobService) StreamRuntimeLogAnalysis(
+	ctx context.Context,
+	auth AuthContext,
+	id string,
+	input AnalyzeRuntimeLogsInput,
+	writer io.Writer,
+	flush func(),
+) error {
+	if s.ai == nil {
+		return errors.New("AI SQL 服务未启用")
+	}
+
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return err
+	}
+
+	logs, err := s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
+	if err != nil {
+		return err
+	}
+
+	return s.ai.StreamRuntimeLogAnalysis(ctx, job, logs, input.UserPrompt, writer, flush)
 }
 
 func (s *JobService) Monitors(auth AuthContext) ([]domain.JobMonitor, error) {

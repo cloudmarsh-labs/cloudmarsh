@@ -106,6 +106,13 @@ export interface RuntimeLogSnapshot {
   collectedAt: string
 }
 
+export interface RuntimeLogAnalysis {
+  summary: string
+  analyzedAt: string
+  model: string
+  userPrompt?: string
+}
+
 export interface JobMonitor {
   jobId: string
   jobName: string

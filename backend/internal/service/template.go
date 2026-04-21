@@ -256,19 +256,22 @@ spec:
   serviceAccount: %s
   jobManager:
     resource:
-      cpu: %s
-      memory: "%s"
+      memory: "1024m"
   taskManager:
     replicas: %d
     resource:
-      cpu: %s
-      memory: "%s"
+      memory: "1024m"
   flinkConfiguration:
     table.local-time-zone: Asia/Shanghai
-    table.exec.resource.default-parallelism: "%d"
     execution.runtime-mode: BATCH
+    parallelism.default: "1"
+    table.exec.resource.default-parallelism: "1"
+    taskmanager.numberOfTaskSlots: "8"
+    taskmanager.slot.timeout: "5 min"
+    slot.request.timeout: "5 min"
+    jobmanager.scheduler: Default
+    execution.batch.adaptive.auto-parallelism.enabled: "false"
     env.java.opts.all: "-Duser.timezone=Asia/Shanghai"
-    env.java.opts.taskmanager: "-Xms12g -Xmx12g -XX:+UseG1GC"
     high-availability:
       type: kubernetes
       storageDir: %s
@@ -280,7 +283,7 @@ spec:
     s3.access-key: %s
     s3.secret-key: %s
     restart-strategy.type: fixed-delay
-    restart-strategy.fixed-delay.attempts: "10"
+    restart-strategy.fixed-delay.attempts: "1"
     restart-strategy.fixed-delay.delay: "10s"
   podTemplate:
     metadata:
@@ -424,12 +427,7 @@ spec:
 		s.resourceLabelsYAML(job, 4),
 		s.cfg.KubernetesFlinkImage,
 		s.cfg.KubernetesFlinkSA,
-		job.Resources.JobManagerCPU,
-		job.Resources.JobManagerMemory,
 		job.Resources.TaskManagerReplicas,
-		job.Resources.TaskManagerCPU,
-		job.Resources.TaskManagerMemory,
-		job.Resources.Parallelism,
 		s.flinkHAStorageDir(job),
 		s.flinkCheckpointDir(job),
 		s.flinkSavepointDir(job),

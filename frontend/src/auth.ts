@@ -40,6 +40,7 @@ interface AuthState {
 const TOKEN_KEY = 'lakehouse-platform-token'
 const CONTEXT_KEY = 'lakehouse-platform-auth-context'
 const COOKIE_KEY = 'lakehouse-platform-token'
+const TENANT_COOKIE_KEY = 'lakehouse-platform-tenant'
 
 function syncTokenCookie(token: string) {
   if (token) {
@@ -47,6 +48,14 @@ function syncTokenCookie(token: string) {
     return
   }
   document.cookie = `${COOKIE_KEY}=; Path=/; Max-Age=0; SameSite=Lax`
+}
+
+function syncTenantCookie(tenantId: string) {
+  if (tenantId) {
+    document.cookie = `${TENANT_COOKIE_KEY}=${encodeURIComponent(tenantId)}; Path=/; SameSite=Lax`
+    return
+  }
+  document.cookie = `${TENANT_COOKIE_KEY}=; Path=/; Max-Age=0; SameSite=Lax`
 }
 
 function loadContext(): AuthContext | null {
@@ -75,6 +84,7 @@ export const authState = reactive<AuthState>({
 })
 
 syncTokenCookie(authState.token)
+syncTenantCookie(authState.currentTenantId)
 
 export function setSession(token: string, context: AuthContext) {
   authState.token = token
@@ -92,6 +102,7 @@ export function updateAuthContext(context: AuthContext) {
   authState.currentTenantRole = context.currentTenantRole
   authState.tenants = context.tenants
   window.localStorage.setItem(CONTEXT_KEY, JSON.stringify(context))
+  syncTenantCookie(context.currentTenantId)
 }
 
 export function setCurrentTenant(tenantId: string) {
@@ -117,6 +128,7 @@ export function clearSession() {
   window.localStorage.removeItem(TOKEN_KEY)
   window.localStorage.removeItem(CONTEXT_KEY)
   syncTokenCookie('')
+  syncTenantCookie('')
 }
 
 export function isAuthenticated() {

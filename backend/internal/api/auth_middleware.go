@@ -12,6 +12,7 @@ import (
 const currentUserIDKey = "currentUserID"
 const currentAuthContextKey = "currentAuthContext"
 const tenantHeader = "X-Tenant-ID"
+const tenantCookie = "lakehouse-platform-tenant"
 
 func authMiddleware(auth *service.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -43,7 +44,17 @@ func authMiddleware(auth *service.AuthService) gin.HandlerFunc {
 			return
 		}
 
-		authContext, err := auth.CurrentContext(claims.Subject, c.GetHeader(tenantHeader))
+		requestedTenantID := strings.TrimSpace(c.GetHeader(tenantHeader))
+		if requestedTenantID == "" {
+			if cookieTenant, err := c.Cookie(tenantCookie); err == nil {
+				requestedTenantID = strings.TrimSpace(cookieTenant)
+			}
+		}
+		if requestedTenantID == "" {
+			requestedTenantID = strings.TrimSpace(c.Query("tenant_id"))
+		}
+
+		authContext, err := auth.CurrentContext(claims.Subject, requestedTenantID)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return

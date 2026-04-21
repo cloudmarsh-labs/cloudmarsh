@@ -58,6 +58,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api/client'
+import { authState } from '../auth'
 import PanelCard from '../components/PanelCard.vue'
 import SearchSelect from '../components/SearchSelect.vue'
 import type { JobMonitor } from '../types/domain'
@@ -89,6 +90,13 @@ function pickInitialJobId(items: JobMonitor[]) {
   return preferred?.jobId ?? items[0]?.jobId ?? ''
 }
 
+async function syncRouteToVisibleMonitor(items: JobMonitor[], nextJobId: string) {
+  const routeJobId = String(route.params.jobId ?? '')
+  if (routeJobId && !items.some((item) => item.jobId === routeJobId)) {
+    await router.replace(nextJobId ? `/monitoring/${nextJobId}` : '/monitoring')
+  }
+}
+
 async function loadMonitors() {
   errorMessage.value = ''
   try {
@@ -98,6 +106,7 @@ async function loadMonitors() {
     if (!selectedJobId.value || !items.some((item) => item.jobId === selectedJobId.value)) {
       selectedJobId.value = nextJobId
     }
+    await syncRouteToVisibleMonitor(items, nextJobId)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '加载监控实例失败'
   }
@@ -126,7 +135,20 @@ watch(
     if (routeJobId && routeJobId !== selectedJobId.value) {
       selectedJobId.value = routeJobId
       reloadDashboard()
+      return
     }
+    if (!routeJobId && selectedJobId.value) {
+      reloadDashboard()
+    }
+  }
+)
+
+watch(
+  () => authState.currentTenantId,
+  async () => {
+    selectedJobId.value = ''
+    monitors.value = []
+    await loadMonitors()
   }
 )
 

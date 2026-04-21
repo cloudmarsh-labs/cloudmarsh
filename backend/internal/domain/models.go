@@ -207,6 +207,13 @@ type RuntimeLogSnapshot struct {
 	CollectedAt time.Time `json:"collectedAt"`
 }
 
+type RuntimeLogAnalysis struct {
+	Summary    string    `json:"summary"`
+	AnalyzedAt time.Time `json:"analyzedAt"`
+	Model      string    `json:"model"`
+	UserPrompt string    `json:"userPrompt,omitempty"`
+}
+
 type JobMonitor struct {
 	JobID       string       `json:"jobId"`
 	JobName     string       `json:"jobName"`
