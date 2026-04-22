@@ -118,13 +118,19 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 		return domain.SyncJob{}, err
 	}
 
+	nextSchedule := normalizeSchedule(input.Schedule)
+	scheduleChanged := job.Schedule.Enabled != nextSchedule.Enabled || job.Schedule.Cron != nextSchedule.Cron
+
 	job.Name = input.Name
 	job.TargetCatalog = input.TargetCatalog
 	job.TargetDatabase = input.TargetDatabase
 	job.TargetTable = input.TargetTable
 	job.SyncMode = input.SyncMode
-	job.Schedule = normalizeSchedule(input.Schedule)
+	job.Schedule = nextSchedule
 	job.Resources = input.Resources
+	if scheduleChanged {
+		job.CronJobOverride = ""
+	}
 	job.UpdatedAt = time.Now()
 
 	if err := validateSchedule(job.Schedule); err != nil {

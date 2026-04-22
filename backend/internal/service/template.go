@@ -471,6 +471,7 @@ metadata:
 %s
 spec:
   schedule: "%s"
+  timeZone: "Asia/Shanghai"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

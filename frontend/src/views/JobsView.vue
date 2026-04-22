@@ -9,8 +9,29 @@
 
     <PanelCard title="任务列表">
       <div class="table-actions">
-        <button class="ghost-button" @click="loadJobs">刷新列表</button>
+        <label class="job-search" aria-label="搜索同步任务">
+          <span class="job-search-icon">⌕</span>
+          <input
+            v-model="jobSearchTerm"
+            class="job-search-input"
+            type="text"
+            placeholder="搜索任务名 / Job ID / 目标表"
+          />
+          <button
+            v-if="jobSearchTerm"
+            class="job-search-clear"
+            type="button"
+            aria-label="清空搜索"
+            @click="jobSearchTerm = ''"
+          >
+            清空
+          </button>
+        </label>
+        <button class="ghost-button job-refresh-button" @click="loadJobs">刷新列表</button>
       </div>
+      <p v-if="jobSearchTerm" class="muted search-hint">
+        共匹配 {{ filteredJobs.length }} 个任务
+      </p>
       <div class="admin-table-wrap">
         <table class="admin-table">
           <thead>
@@ -25,7 +46,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="job in jobs" :key="job.id">
+            <tr v-for="job in filteredJobs" :key="job.id">
               <td><strong>{{ job.name }}</strong></td>
               <td>{{ job.targetDatabase }}.{{ job.targetTable }}</td>
               <td>{{ job.syncMode }}</td>
@@ -53,6 +74,7 @@
         </table>
       </div>
       <p v-if="!jobs.length" class="muted">当前还没有同步任务，先创建一个任务。</p>
+      <p v-else-if="!filteredJobs.length" class="muted">没有找到匹配的任务，试试输入任务名、`job-` 前缀或目标表。</p>
     </PanelCard>
 
     <div v-if="message" class="notice-banner" :class="message.type">
@@ -496,6 +518,7 @@ const logAnalysisLoading = ref(false)
 const logAnalysisStreamingText = ref('')
 const runtimeLogJob = ref<SyncJob | null>(null)
 const aiUserPrompt = ref('')
+const jobSearchTerm = ref('')
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const confirmDialog = reactive({
   open: false,
@@ -592,6 +615,25 @@ const aiDiffSummary = computed(() => {
     if (line.type === 'remove') removed += 1
   }
   return { added, removed }
+})
+
+const filteredJobs = computed(() => {
+  const keyword = jobSearchTerm.value.trim().toLowerCase()
+  if (!keyword) {
+    return jobs.value
+  }
+
+  return jobs.value.filter((job) => {
+    const haystacks = [
+      job.id,
+      job.name,
+      job.targetCatalog,
+      job.targetDatabase,
+      job.targetTable,
+      `${job.targetDatabase}.${job.targetTable}`
+    ]
+    return haystacks.some((item) => item?.toLowerCase().includes(keyword))
+  })
 })
 
 const logAnalysisVisible = computed(
@@ -1228,3 +1270,100 @@ onBeforeUnmount(() => {
   dismissLogAnalysis()
 })
 </script>
+
+<style scoped>
+.table-actions {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.job-search {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: min(100%, 15rem);
+  max-width: 18rem;
+  flex: 0 1 18rem;
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94));
+  box-shadow:
+    0 8px 18px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.job-search:focus-within {
+  border-color: rgba(14, 116, 144, 0.28);
+  box-shadow:
+    0 14px 34px rgba(14, 116, 144, 0.12),
+    0 0 0 4px rgba(34, 211, 238, 0.12);
+}
+
+.job-search-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  color: rgba(14, 116, 144, 0.86);
+  font-size: 0.98rem;
+  line-height: 1;
+}
+
+.job-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #0f172a;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.job-search-input::placeholder {
+  color: #94a3b8;
+}
+
+.job-search-clear {
+  border: none;
+  border-radius: 999px;
+  background: rgba(14, 116, 144, 0.08);
+  color: #0f766e;
+  padding: 0.28rem 0.62rem;
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.job-refresh-button {
+  margin-left: auto;
+}
+
+.job-search-clear:hover {
+  background: rgba(14, 116, 144, 0.14);
+  transform: translateY(-1px);
+}
+
+.search-hint {
+  margin-top: -0.15rem;
+}
+
+@media (max-width: 720px) {
+  .table-actions {
+    flex-wrap: wrap;
+  }
+
+  .job-search {
+    min-width: 100%;
+    flex-basis: 100%;
+  }
+
+  .job-refresh-button {
+    margin-left: 0;
+  }
+}
+</style>

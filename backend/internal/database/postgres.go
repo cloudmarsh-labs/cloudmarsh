@@ -44,7 +44,10 @@ func Migrate(db *gorm.DB) error {
 	if err := migrateLegacySourceCredentials(db); err != nil {
 		return err
 	}
-	return backfillMultiTenantDefaults(db)
+	if err := backfillMultiTenantDefaults(db); err != nil {
+		return err
+	}
+	return nil
 }
 
 func ping(db *sql.DB) error {
