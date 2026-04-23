@@ -266,7 +266,9 @@ spec:
     execution.runtime-mode: BATCH
     parallelism.default: "1"
     table.exec.resource.default-parallelism: "1"
-    taskmanager.numberOfTaskSlots: "8"
+    kubernetes.jobmanager.cpu.amount: "0.5"
+    kubernetes.taskmanager.cpu.amount: "0.5"
+    taskmanager.numberOfTaskSlots: "1"
     taskmanager.slot.timeout: "5 min"
     slot.request.timeout: "5 min"
     jobmanager.scheduler: Default
@@ -767,16 +769,30 @@ func findPartitionColumn(table domain.SourceTable) string {
 func mapSourceType(sourceType domain.SourceType, dataType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(dataType))
 	switch {
+	case sourceType == domain.SourceTypeMySQL && strings.Contains(normalized, "tinyint(1)"):
+		return "TINYINT"
+	case strings.Contains(normalized, "bool"):
+		return "BOOLEAN"
+	case sourceType == domain.SourceTypeMySQL && isMySQLUnsignedBigIntType(normalized):
+		return "DECIMAL(20, 0)"
+	case sourceType == domain.SourceTypeMySQL && isMySQLUnsignedIntType(normalized):
+		return "BIGINT"
+	case sourceType == domain.SourceTypeMySQL && isMySQLUnsignedSmallIntType(normalized):
+		return "INT"
+	case sourceType == domain.SourceTypeMySQL && isMySQLUnsignedTinyIntType(normalized):
+		return "SMALLINT"
 	case strings.Contains(normalized, "bigint"):
 		return "BIGINT"
+	case strings.Contains(normalized, "smallint"):
+		return "SMALLINT"
+	case strings.Contains(normalized, "tinyint"):
+		return "TINYINT"
 	case strings.Contains(normalized, "int"):
 		return "INT"
 	case strings.Contains(normalized, "double"), strings.Contains(normalized, "float"):
 		return "DOUBLE"
 	case strings.Contains(normalized, "decimal"), strings.Contains(normalized, "numeric"):
 		return "DECIMAL(20, 6)"
-	case strings.Contains(normalized, "bool"), strings.Contains(normalized, "tinyint(1)"):
-		return "BOOLEAN"
 	case strings.Contains(normalized, "timestamp"), strings.Contains(normalized, "datetime"):
 		return "TIMESTAMP(3)"
 	case strings.Contains(normalized, "date"):
@@ -791,6 +807,30 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 
 func mapSinkType(dataType string) string {
 	return mapSourceType(domain.SourceTypeMySQL, dataType)
+}
+
+func isMySQLUnsignedTinyIntType(normalized string) bool {
+	return strings.Contains(normalized, "unsigned") &&
+		strings.Contains(normalized, "tinyint") &&
+		!strings.Contains(normalized, "tinyint(1)")
+}
+
+func isMySQLUnsignedSmallIntType(normalized string) bool {
+	return strings.Contains(normalized, "unsigned") &&
+		(strings.Contains(normalized, "smallint") || strings.Contains(normalized, "mediumint"))
+}
+
+func isMySQLUnsignedIntType(normalized string) bool {
+	return strings.Contains(normalized, "unsigned") &&
+		strings.Contains(normalized, "int") &&
+		!strings.Contains(normalized, "tinyint") &&
+		!strings.Contains(normalized, "smallint") &&
+		!strings.Contains(normalized, "mediumint") &&
+		!strings.Contains(normalized, "bigint")
+}
+
+func isMySQLUnsignedBigIntType(normalized string) bool {
+	return strings.Contains(normalized, "unsigned") && strings.Contains(normalized, "bigint")
 }
 
 func isStringType(dataType string) bool {
