@@ -62,6 +62,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.POST("/jobs", handler.createJob)
 		secured.GET("/jobs/:id", handler.getJob)
 		secured.GET("/jobs/:id/monitor", handler.getJobMonitor)
+		secured.GET("/jobs/:id/runs", handler.getJobRuns)
 		secured.GET("/jobs/:id/runtime-logs", handler.jobRuntimeLogs)
 		secured.POST("/jobs/:id/runtime-logs/ai-analysis", handler.analyzeJobRuntimeLogs)
 		secured.POST("/jobs/:id/runtime-logs/ai-analysis/stream", handler.streamJobRuntimeLogAnalysis)

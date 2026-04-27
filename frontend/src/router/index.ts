@@ -43,6 +43,15 @@ const router = createRouter({
       }
     },
     {
+      path: '/jobs/:jobId/runs',
+      name: 'job-runs',
+      component: () => import('../views/JobRunsView.vue'),
+      meta: {
+        title: '任务详情',
+        subtitle: '查看最近 20 次同步执行记录'
+      }
+    },
+    {
       path: '/monitoring',
       name: 'monitoring',
       component: () => import('../views/MonitoringView.vue'),

@@ -3,6 +3,7 @@ export type ClickHouseProtocol = 'http' | 'native'
 export type SyncMode = 'overwrite' | 'incremental'
 export type SQLMode = 'template' | 'custom'
 export type JobStatus = 'draft' | 'published' | 'paused'
+export type JobRunStatus = 'running' | 'success' | 'failed' | 'canceled'
 
 export interface SourceInstance {
   id: string
@@ -72,8 +73,30 @@ export interface SyncJob {
   schedule: ScheduleSpec
   resources: ResourceSpec
   sqlOverride?: string
+  lastRun?: JobRun
   createdAt: string
   updatedAt: string
+}
+
+export interface JobRun {
+  id: string
+  jobId: string
+  runKey: string
+  status: JobRunStatus
+  triggeredAt: string
+  startedAt?: string
+  finishedAt?: string
+  flinkJobId?: string
+  flinkJobName?: string
+  kubernetesJobName?: string
+  errorSummary?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface JobRunOverview {
+  recentRuns: JobRun[]
+  refreshedAt: string
 }
 
 export interface ArtifactPreview {

@@ -61,6 +61,15 @@ const (
 	JobStatusPaused    JobStatus = "paused"
 )
 
+type JobRunStatus string
+
+const (
+	JobRunStatusRunning  JobRunStatus = "running"
+	JobRunStatusSuccess  JobRunStatus = "success"
+	JobRunStatusFailed   JobRunStatus = "failed"
+	JobRunStatusCanceled JobRunStatus = "canceled"
+)
+
 type AppUser struct {
 	ID           string     `gorm:"primaryKey;type:varchar(64)" json:"id"`
 	Username     string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"username"`
@@ -173,8 +182,32 @@ type SyncJob struct {
 	SQLOverride             string        `gorm:"type:text" json:"sqlOverride,omitempty"`
 	FlinkDeploymentOverride string        `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
 	CronJobOverride         string        `gorm:"type:text" json:"cronJobOverride,omitempty"`
+	LastRun                 *JobRun       `gorm:"-" json:"lastRun,omitempty"`
 	CreatedAt               time.Time     `json:"createdAt"`
 	UpdatedAt               time.Time     `json:"updatedAt"`
+}
+
+type JobRun struct {
+	ID                string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	JobID             string        `gorm:"type:varchar(64);index;not null" json:"jobId"`
+	TenantID          string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope     ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	RunKey            string        `gorm:"type:varchar(255);not null;uniqueIndex:idx_job_run_key" json:"runKey"`
+	Status            JobRunStatus  `gorm:"type:varchar(32);not null" json:"status"`
+	TriggeredAt       time.Time     `json:"triggeredAt"`
+	StartedAt         *time.Time    `json:"startedAt,omitempty"`
+	FinishedAt        *time.Time    `json:"finishedAt,omitempty"`
+	FlinkJobID        string        `gorm:"type:varchar(128)" json:"flinkJobId,omitempty"`
+	FlinkJobName      string        `gorm:"type:varchar(255)" json:"flinkJobName,omitempty"`
+	KubernetesJobName string        `gorm:"type:varchar(255)" json:"kubernetesJobName,omitempty"`
+	ErrorSummary      string        `gorm:"type:text" json:"errorSummary,omitempty"`
+	CreatedAt         time.Time     `json:"createdAt"`
+	UpdatedAt         time.Time     `json:"updatedAt"`
+}
+
+type JobRunOverview struct {
+	RecentRuns  []JobRun  `json:"recentRuns"`
+	RefreshedAt time.Time `json:"refreshedAt"`
 }
 
 type ArtifactResources struct {

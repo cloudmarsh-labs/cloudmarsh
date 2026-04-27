@@ -36,6 +36,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.SourceInstance{},
 		&domain.SourceTable{},
 		&domain.SyncJob{},
+		&domain.JobRun{},
 		&domain.JobRelease{},
 	); err != nil {
 		return err
@@ -80,6 +81,7 @@ func backfillMultiTenantDefaults(db *gorm.DB) error {
 		fmt.Sprintf(`UPDATE source_instances SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE source_tables SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE sync_jobs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE job_runs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE job_releases SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
 	}
 

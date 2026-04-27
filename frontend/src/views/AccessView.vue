@@ -105,14 +105,21 @@
                 <td>{{ formatDate(user.createdAt) }}</td>
                 <td>
                   <div class="table-row-actions">
-                    <button class="ghost-button small" type="button" @click="openEditUserModal(user)">编辑</button>
+                    <button
+                      class="ghost-button small"
+                      type="button"
+                      :disabled="!canEditUser(user)"
+                      @click="openEditUserModal(user)"
+                    >
+                      编辑
+                    </button>
                     <button
                       class="ghost-button small danger-button"
                       type="button"
-                      :disabled="user.id === authState.user?.id"
+                      :disabled="!canDeleteUser(user)"
                       @click="confirmDeleteUser(user)"
                     >
-                      删除
+                      {{ isSuperAdmin ? '删除' : '移出' }}
                     </button>
                   </div>
                 </td>
@@ -351,6 +358,16 @@ const tenantRoleOptions = [
   { label: '管理员', value: 'admin' }
 ] as const
 
+function canEditUser(user: ManagedUser) {
+  return isSuperAdmin.value || user.globalRole !== 'super_admin'
+}
+
+function canDeleteUser(user: ManagedUser) {
+  if (user.id === authState.user?.id) return false
+  if (user.globalRole === 'super_admin') return false
+  return true
+}
+
 onMounted(async () => {
   await Promise.all([loadUsers(), loadTenants()])
 })
@@ -381,8 +398,9 @@ function formatDate(value: string) {
 }
 
 function formatMemberships(user: ManagedUser) {
-  if (!user.memberships.length) return '-'
-  return user.memberships
+  const memberships = user.memberships ?? []
+  if (!memberships.length) return '-'
+  return memberships
     .map((membership) => `${membership.tenantName} · ${membership.role === 'admin' ? '管理员' : '成员'}`)
     .join(' ; ')
 }
@@ -442,8 +460,9 @@ function openCreateUserModal() {
 
 function openEditUserModal(user: ManagedUser) {
   editingUserId.value = user.id
-  const memberships = user.memberships.length
-    ? user.memberships.map((membership) => createMembershipRow(membership.tenantId, membership.role))
+  const userMemberships = user.memberships ?? []
+  const memberships = userMemberships.length
+    ? userMemberships.map((membership) => createMembershipRow(membership.tenantId, membership.role))
     : [createMembershipRow(authState.currentTenantId, 'member')]
 
   Object.assign(userForm, {
@@ -523,10 +542,16 @@ async function confirmDeleteTenant(tenant: TenantSummary) {
 }
 
 async function confirmDeleteUser(user: ManagedUser) {
+  const title = isSuperAdmin.value ? '删除账号' : '移出成员'
+  const confirmLabel = isSuperAdmin.value ? '删除账号' : '移出当前租户'
+  const messageText = isSuperAdmin.value
+    ? `确认删除账号“${user.displayName}（${user.username}）”吗？删除后会移除该账号及其成员关系。`
+    : `确认将“${user.displayName}（${user.username}）”移出当前租户吗？账号本身和其他租户成员关系会保留。`
+
   const confirmed = await requestConfirmation({
-    title: '删除账号',
-    message: `确认删除账号“${user.displayName}（${user.username}）”吗？删除后会移除该账号及其成员关系。`,
-    confirmLabel: '删除账号'
+    title,
+    message: messageText,
+    confirmLabel
   })
   if (!confirmed) return
 
@@ -535,7 +560,11 @@ async function confirmDeleteUser(user: ManagedUser) {
     if (editingUserId.value === user.id) {
       closeUserModal()
     }
-    pushToast('success', '账号已删除', `已删除账号 ${user.username}。`)
+    pushToast(
+      'success',
+      isSuperAdmin.value ? '账号已删除' : '成员已移出',
+      isSuperAdmin.value ? `已删除账号 ${user.username}。` : `已将 ${user.username} 移出当前租户。`
+    )
     await loadUsers()
   } catch (error) {
     showMessage('error', error)

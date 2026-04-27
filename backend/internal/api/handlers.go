@@ -297,6 +297,21 @@ func (h *Handler) getJobMonitor(c *gin.Context) {
 	c.JSON(http.StatusOK, monitor)
 }
 
+func (h *Handler) getJobRuns(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	overview, err := h.jobs.RunOverview(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, overview)
+}
+
 func (h *Handler) deleteJob(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

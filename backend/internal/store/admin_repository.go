@@ -149,3 +149,14 @@ func (r *Repository) UpdateUserMembership(userID, tenantID string, role domain.T
 	membership.UpdatedAt = time.Now()
 	return r.db.Save(&membership).Error
 }
+
+func (r *Repository) DeleteUserMembership(userID, tenantID string) error {
+	result := r.db.Delete(&domain.UserTenantMembership{}, "user_id = ? AND tenant_id = ?", userID, tenantID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

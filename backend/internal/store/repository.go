@@ -10,7 +10,10 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
-const maxJobReleaseHistory = 10
+const (
+	maxJobReleaseHistory = 10
+	maxJobRunHistory     = 20
+)
 
 type Repository struct {
 	db *gorm.DB
@@ -271,6 +274,17 @@ func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 	return jobs, nil
 }
 
+func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {
+	var jobs []domain.SyncJob
+	if err := r.db.Model(&domain.SyncJob{}).
+		Where("status = ?", domain.JobStatusPublished).
+		Order("updated_at desc").
+		Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+
 func (r *Repository) CreateJob(job domain.SyncJob) (domain.SyncJob, error) {
 	if err := r.db.Create(&job).Error; err != nil {
 		return domain.SyncJob{}, err
@@ -293,6 +307,9 @@ func (r *Repository) UpdateJob(job domain.SyncJob) error {
 
 func (r *Repository) DeleteJob(jobID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRun{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRelease{}).Error; err != nil {
 			return err
 		}
@@ -312,6 +329,96 @@ func (r *Repository) AddRelease(release domain.JobRelease) (domain.JobRelease, e
 		return domain.JobRelease{}, err
 	}
 	return release, nil
+}
+
+func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
+		var existing domain.JobRun
+		err := tx.Where("job_id = ? AND run_key = ?", run.JobID, run.RunKey).First(&existing).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			if err := tx.Create(&run).Error; err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			existing.Status = run.Status
+			existing.TriggeredAt = run.TriggeredAt
+			existing.StartedAt = run.StartedAt
+			existing.FinishedAt = run.FinishedAt
+			existing.FlinkJobID = run.FlinkJobID
+			existing.FlinkJobName = run.FlinkJobName
+			existing.KubernetesJobName = run.KubernetesJobName
+			existing.ErrorSummary = run.ErrorSummary
+			existing.UpdatedAt = run.UpdatedAt
+			if err := tx.Save(&existing).Error; err != nil {
+				return err
+			}
+			run = existing
+		}
+		return trimJobRunHistory(tx, run.JobID, maxJobRunHistory)
+	}); err != nil {
+		return domain.JobRun{}, err
+	}
+	return run, nil
+}
+
+func (r *Repository) ListJobRuns(tenantID, jobID string, limit int) ([]domain.JobRun, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+
+	var runs []domain.JobRun
+	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
+		Where("job_id = ?", jobID).
+		Order("triggered_at desc").
+		Order("created_at desc").
+		Limit(limit).
+		Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
+func (r *Repository) GetLatestJobRunForJob(jobID string) (*domain.JobRun, error) {
+	var run domain.JobRun
+	if err := r.db.Model(&domain.JobRun{}).
+		Where("job_id = ?", jobID).
+		Order("triggered_at desc").
+		Order("created_at desc").
+		First(&run).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (r *Repository) LatestJobRunsByJobIDs(tenantID string, jobIDs []string) (map[string]domain.JobRun, error) {
+	result := make(map[string]domain.JobRun)
+	if len(jobIDs) == 0 {
+		return result, nil
+	}
+
+	var runs []domain.JobRun
+	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
+		Where("job_id IN ?", jobIDs).
+		Order("job_id asc").
+		Order("triggered_at desc").
+		Order("created_at desc").
+		Find(&runs).Error; err != nil {
+		return nil, err
+	}
+
+	for _, run := range runs {
+		if _, exists := result[run.JobID]; exists {
+			continue
+		}
+		result[run.JobID] = run
+	}
+	return result, nil
 }
 
 func (r *Repository) RecordRelease(job domain.SyncJob, release domain.JobRelease) (domain.JobRelease, error) {
@@ -361,6 +468,26 @@ func (r *Repository) DeleteRelease(jobID, releaseID string) error {
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+func trimJobRunHistory(tx *gorm.DB, jobID string, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+
+	var staleIDs []string
+	if err := tx.Model(&domain.JobRun{}).
+		Where("job_id = ?", jobID).
+		Order("triggered_at desc").
+		Order("created_at desc").
+		Offset(keep).
+		Pluck("id", &staleIDs).Error; err != nil {
+		return err
+	}
+	if len(staleIDs) == 0 {
+		return nil
+	}
+	return tx.Delete(&domain.JobRun{}, "id IN ?", staleIDs).Error
 }
 
 func (r *Repository) NextReleaseVersion(jobID string) (int, error) {

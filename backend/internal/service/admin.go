@@ -333,6 +333,9 @@ func (s *AdminService) UpdateUser(auth AuthContext, userID string, input UpdateU
 		if _, err := s.store.GetMembership(user.ID, auth.CurrentTenantID); err != nil {
 			return ManagedUser{}, errors.New("只能管理当前租户内的成员")
 		}
+		if user.GlobalRole == domain.GlobalRoleSuperAdmin {
+			return ManagedUser{}, errors.New("租户管理员不能修改超级管理员账号")
+		}
 	}
 
 	displayName := strings.TrimSpace(input.DisplayName)
@@ -409,11 +412,15 @@ func (s *AdminService) DeleteUser(auth AuthContext, userID string) error {
 	if err != nil {
 		return err
 	}
+	if user.GlobalRole == domain.GlobalRoleSuperAdmin {
+		return errors.New("超级管理员账号不允许直接删除")
+	}
 
 	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
 		if _, err := s.store.GetMembership(user.ID, auth.CurrentTenantID); err != nil {
 			return errors.New("只能删除当前租户内的成员")
 		}
+		return s.store.DeleteUserMembership(user.ID, auth.CurrentTenantID)
 	}
 
 	return s.store.DeleteUser(user.ID)
@@ -469,6 +476,9 @@ func (s *AdminService) buildManagedUsers(auth AuthContext, users []domain.AppUse
 	result := make([]ManagedUser, 0, len(users))
 	for _, user := range users {
 		visibleMemberships := membershipMap[user.ID]
+		if visibleMemberships == nil {
+			visibleMemberships = []UserMembershipSummary{}
+		}
 		if auth.GlobalRole != domain.GlobalRoleSuperAdmin && len(visibleMemberships) == 0 {
 			continue
 		}

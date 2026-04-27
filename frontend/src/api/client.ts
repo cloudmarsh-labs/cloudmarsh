@@ -4,6 +4,7 @@ import type {
   ClickHouseProtocol,
   DashboardSummary,
   JobMonitor,
+  JobRunOverview,
   JobRelease,
   RuntimeLogAnalysis,
   RuntimeLogSnapshot,
@@ -312,6 +313,9 @@ export const api = {
   },
   getJob(id: string) {
     return request<SyncJob>(`/jobs/${id}`)
+  },
+  getJobRuns(id: string) {
+    return request<JobRunOverview>(`/jobs/${id}/runs`)
   },
   getJobMonitor(id: string) {
     return request<JobMonitor>(`/jobs/${id}/monitor`)

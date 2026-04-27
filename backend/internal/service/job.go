@@ -19,6 +19,7 @@ type JobService struct {
 	templates *ArtifactTemplateService
 	releaser  *KubernetesReleaseService
 	ai        *AISQLService
+	runs      *JobRunTrackerService
 }
 
 type CreateJobInput struct {
@@ -65,11 +66,26 @@ type AnalyzeRuntimeLogsInput struct {
 }
 
 func NewJobService(store *store.Repository, templates *ArtifactTemplateService, releaser *KubernetesReleaseService, ai *AISQLService) *JobService {
-	return &JobService{store: store, templates: templates, releaser: releaser, ai: ai}
+	runs := NewJobRunTrackerService(store, releaser, templates)
+	return &JobService{store: store, templates: templates, releaser: releaser, ai: ai, runs: runs}
+}
+
+func (s *JobService) StartRunTracker(ctx context.Context) {
+	if s.runs == nil {
+		return
+	}
+	s.runs.StartBackgroundSync(ctx)
 }
 
 func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
-	return s.store.ListJobs(auth.CurrentTenantID)
+	jobs, err := s.store.ListJobs(auth.CurrentTenantID)
+	if err != nil {
+		return nil, err
+	}
+	if s.runs == nil {
+		return jobs, nil
+	}
+	return s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
 }
 
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
@@ -143,7 +159,20 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 }
 
 func (s *JobService) Get(auth AuthContext, id string) (domain.SyncJob, error) {
-	return s.store.GetJob(auth.CurrentTenantID, id)
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if s.runs != nil {
+		jobs, err := s.runs.AttachLatestRuns(auth.CurrentTenantID, []domain.SyncJob{job})
+		if err != nil {
+			return domain.SyncJob{}, err
+		}
+		if len(jobs) > 0 {
+			job = jobs[0]
+		}
+	}
+	return job, nil
 }
 
 func (s *JobService) Preview(auth AuthContext, id string) (domain.ArtifactPreview, error) {
@@ -249,7 +278,14 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 	}
 	job.Status = domain.JobStatusPublished
 	job.UpdatedAt = time.Now()
-	return s.store.RecordRelease(job, release)
+	savedRelease, err := s.store.RecordRelease(job, release)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if s.runs != nil {
+		_ = s.runs.RecordManualRelease(job, savedRelease.ID)
+	}
+	return savedRelease, nil
 }
 
 func (s *JobService) SyncSchedule(auth AuthContext, id string) (domain.ArtifactPreview, error) {
@@ -268,6 +304,26 @@ func (s *JobService) SyncSchedule(auth AuthContext, id string) (domain.ArtifactP
 	}
 
 	return preview, nil
+}
+
+func (s *JobService) RunOverview(auth AuthContext, id string) (domain.JobRunOverview, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return domain.JobRunOverview{}, err
+	}
+	if s.runs != nil {
+		s.runs.SyncJobBestEffort(context.Background(), job)
+		return s.runs.BuildOverview(auth.CurrentTenantID, job)
+	}
+
+	runs, err := s.store.ListJobRuns(auth.CurrentTenantID, job.ID, 20)
+	if err != nil {
+		return domain.JobRunOverview{}, err
+	}
+	return domain.JobRunOverview{
+		RecentRuns:  runs,
+		RefreshedAt: time.Now(),
+	}, nil
 }
 
 func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string, input GenerateAISQLInput) (domain.AISQLSuggestion, error) {
@@ -408,7 +464,14 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 		CreatedAt:           time.Now(),
 	}
 
-	return s.store.RecordRelease(job, rollbackRelease)
+	savedRelease, err := s.store.RecordRelease(job, rollbackRelease)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if s.runs != nil {
+		_ = s.runs.RecordManualRelease(job, savedRelease.ID)
+	}
+	return savedRelease, nil
 }
 
 func (s *JobService) Releases(auth AuthContext, id string) ([]domain.JobRelease, error) {

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log"
 
@@ -38,6 +39,7 @@ var serveCmd = &cobra.Command{
 		ai := service.NewAISQLService(cfg)
 		sources := service.NewSourceService(repo)
 		jobs := service.NewJobService(repo, templates, releaser, ai)
+		jobs.StartRunTracker(context.Background())
 		router := api.NewRouter(auth, admin, sources, jobs, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)

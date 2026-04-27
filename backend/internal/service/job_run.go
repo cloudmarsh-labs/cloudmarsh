@@ -1,0 +1,280 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"lakehouse-platform/backend/internal/domain"
+	"lakehouse-platform/backend/internal/store"
+)
+
+const defaultJobRunSyncInterval = 30 * time.Second
+const observedRunMatchLeeway = 2 * time.Minute
+
+type JobRunTrackerService struct {
+	store     *store.Repository
+	releaser  *KubernetesReleaseService
+	templates *ArtifactTemplateService
+	interval  time.Duration
+}
+
+func NewJobRunTrackerService(
+	store *store.Repository,
+	releaser *KubernetesReleaseService,
+	templates *ArtifactTemplateService,
+) *JobRunTrackerService {
+	return &JobRunTrackerService{
+		store:     store,
+		releaser:  releaser,
+		templates: templates,
+		interval:  defaultJobRunSyncInterval,
+	}
+}
+
+func (s *JobRunTrackerService) StartBackgroundSync(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(s.interval)
+		defer ticker.Stop()
+
+		_ = s.SyncAll(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = s.SyncAll(ctx)
+			}
+		}
+	}()
+}
+
+func (s *JobRunTrackerService) SyncAll(ctx context.Context) error {
+	jobs, err := s.store.ListJobsForRunSync()
+	if err != nil {
+		return err
+	}
+	for _, job := range jobs {
+		if err := s.SyncJob(ctx, job); err != nil {
+			continue
+		}
+	}
+	return nil
+}
+
+func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) error {
+	if job.Status != domain.JobStatusPublished {
+		return nil
+	}
+
+	latestRun, err := s.store.GetLatestJobRunForJob(job.ID)
+	if err != nil {
+		return err
+	}
+
+	shouldObserveManualRun := latestRun != nil && isManualRun(*latestRun) && latestRun.Status == domain.JobRunStatusRunning
+	if !job.Schedule.Enabled && !shouldObserveManualRun {
+		return nil
+	}
+
+	resources := s.templates.ResourceRefs(job)
+	cronRuns := make([]CronTriggeredJob, 0, 20)
+	if job.Schedule.Enabled {
+		cronRuns, err = s.releaser.ListCronTriggeredJobs(ctx, resources.Namespace, resources.CronJobName)
+		if err != nil {
+			return err
+		}
+	}
+
+	if len(cronRuns) == 0 && !shouldObserveManualRun {
+		return nil
+	}
+
+	serviceName := k8sJoinedName(resources.FlinkDeploymentName, "rest", 63)
+	observed, _ := s.releaser.ObserveLatestFlinkJob(ctx, resources.Namespace, serviceName)
+
+	if shouldObserveManualRun && observed != nil {
+		manualRun := *latestRun
+		if shouldApplyObservedToRun(manualRun, observed) {
+			applyObservedJobToRun(&manualRun, observed)
+			if _, err := s.store.SaveJobRun(manualRun); err != nil {
+				return err
+			}
+		}
+	}
+
+	for index, trigger := range cronRuns {
+		if index >= 20 {
+			break
+		}
+
+		now := time.Now()
+		run := domain.JobRun{
+			ID:                store.NewID("run"),
+			JobID:             job.ID,
+			TenantID:          job.TenantID,
+			ResourceScope:     job.ResourceScope,
+			RunKey:            trigger.Name,
+			Status:            statusFromCronTrigger(trigger),
+			TriggeredAt:       trigger.TriggeredAt,
+			StartedAt:         trigger.StartedAt,
+			FinishedAt:        trigger.FinishedAt,
+			KubernetesJobName: trigger.Name,
+			ErrorSummary:      trigger.FailureReason,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		}
+
+		if index == 0 && !trigger.Failed && observed != nil && shouldApplyObservedToTrigger(trigger, observed, latestRun) {
+			applyObservedJobToRun(&run, observed)
+		}
+
+		if _, err := s.store.SaveJobRun(run); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (s *JobRunTrackerService) SyncJobBestEffort(ctx context.Context, job domain.SyncJob) {
+	_ = s.SyncJob(ctx, job)
+}
+
+func (s *JobRunTrackerService) RecordManualRelease(job domain.SyncJob, releaseID string) error {
+	now := time.Now()
+	run := domain.JobRun{
+		ID:            store.NewID("run"),
+		JobID:         job.ID,
+		TenantID:      job.TenantID,
+		ResourceScope: job.ResourceScope,
+		RunKey:        manualRunKey(releaseID),
+		Status:        domain.JobRunStatusRunning,
+		TriggeredAt:   now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+
+	if _, err := s.store.SaveJobRun(run); err != nil {
+		return err
+	}
+
+	s.SyncJobBestEffort(context.Background(), job)
+	return nil
+}
+
+func (s *JobRunTrackerService) AttachLatestRuns(tenantID string, jobs []domain.SyncJob) ([]domain.SyncJob, error) {
+	jobIDs := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		jobIDs = append(jobIDs, job.ID)
+	}
+
+	latestRuns, err := s.store.LatestJobRunsByJobIDs(tenantID, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	for index := range jobs {
+		run, exists := latestRuns[jobs[index].ID]
+		if !exists {
+			continue
+		}
+		runCopy := run
+		jobs[index].LastRun = &runCopy
+	}
+
+	return jobs, nil
+}
+
+func (s *JobRunTrackerService) BuildOverview(tenantID string, job domain.SyncJob) (domain.JobRunOverview, error) {
+	runs, err := s.store.ListJobRuns(tenantID, job.ID, 20)
+	if err != nil {
+		return domain.JobRunOverview{}, err
+	}
+
+	return domain.JobRunOverview{
+		RecentRuns:  runs,
+		RefreshedAt: time.Now(),
+	}, nil
+}
+
+func statusFromCronTrigger(trigger CronTriggeredJob) domain.JobRunStatus {
+	if trigger.Failed {
+		return domain.JobRunStatusFailed
+	}
+	if trigger.FinishedAt != nil {
+		return domain.JobRunStatusSuccess
+	}
+	return domain.JobRunStatusRunning
+}
+
+func statusFromFlinkState(state string) domain.JobRunStatus {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "FINISHED":
+		return domain.JobRunStatusSuccess
+	case "FAILED":
+		return domain.JobRunStatusFailed
+	case "CANCELED":
+		return domain.JobRunStatusCanceled
+	default:
+		return domain.JobRunStatusRunning
+	}
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func manualRunKey(releaseID string) string {
+	return "manual:" + strings.TrimSpace(releaseID)
+}
+
+func isManualRun(run domain.JobRun) bool {
+	return strings.HasPrefix(strings.TrimSpace(run.RunKey), "manual:")
+}
+
+func applyObservedJobToRun(run *domain.JobRun, observed *FlinkObservedJob) {
+	if run == nil || observed == nil {
+		return
+	}
+
+	run.Status = statusFromFlinkState(observed.State)
+	run.FlinkJobID = observed.JobID
+	run.FlinkJobName = observed.JobName
+	run.ErrorSummary = firstNonEmptyString(observed.ErrorSummary, run.ErrorSummary)
+	if observed.StartedAt != nil {
+		run.StartedAt = observed.StartedAt
+	}
+	if observed.FinishedAt != nil {
+		run.FinishedAt = observed.FinishedAt
+	}
+	run.UpdatedAt = time.Now()
+}
+
+func shouldApplyObservedToRun(run domain.JobRun, observed *FlinkObservedJob) bool {
+	if observed == nil {
+		return false
+	}
+	if strings.TrimSpace(run.FlinkJobID) != "" && strings.TrimSpace(run.FlinkJobID) == strings.TrimSpace(observed.JobID) {
+		return true
+	}
+	if observed.StartedAt == nil {
+		return false
+	}
+	return !observed.StartedAt.Add(observedRunMatchLeeway).Before(run.TriggeredAt)
+}
+
+func shouldApplyObservedToTrigger(trigger CronTriggeredJob, observed *FlinkObservedJob, latestRun *domain.JobRun) bool {
+	if observed == nil {
+		return false
+	}
+	if latestRun != nil && isManualRun(*latestRun) && latestRun.TriggeredAt.After(trigger.TriggeredAt) {
+		return false
+	}
+	return shouldApplyObservedToRun(domain.JobRun{TriggeredAt: trigger.TriggeredAt}, observed)
+}

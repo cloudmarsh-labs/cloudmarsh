@@ -32,30 +32,47 @@
       <p v-if="jobSearchTerm" class="muted search-hint">
         共匹配 {{ filteredJobs.length }} 个任务
       </p>
-      <div class="admin-table-wrap">
-        <table class="admin-table">
+      <div class="admin-table-wrap job-table-wrap">
+        <table class="admin-table job-admin-table">
           <thead>
             <tr>
-              <th>任务名</th>
-              <th>目标表</th>
-              <th>模式</th>
-              <th>调度</th>
-              <th>状态</th>
-              <th>更新时间</th>
-              <th>操作</th>
+              <th class="job-col-name">任务名</th>
+              <th class="job-col-target">目标表</th>
+              <th class="job-col-mode">模式</th>
+              <th class="job-col-schedule">调度</th>
+              <th class="job-col-status">状态</th>
+              <th class="job-col-last-run">最近运行</th>
+              <th class="job-col-updated">更新时间</th>
+              <th class="job-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="job in filteredJobs" :key="job.id">
-              <td><strong>{{ job.name }}</strong></td>
-              <td>{{ job.targetDatabase }}.{{ job.targetTable }}</td>
+              <td class="job-name-cell">
+                <strong class="job-name-text">{{ job.name }}</strong>
+              </td>
+              <td class="job-target-cell">
+                <span class="job-code-text">{{ job.targetDatabase }}.{{ job.targetTable }}</span>
+              </td>
               <td>{{ job.syncMode }}</td>
-              <td>{{ job.schedule.enabled ? job.schedule.cron : '单次执行' }}</td>
+              <td class="job-schedule-cell">
+                <span class="job-schedule-text">{{ job.schedule.enabled ? job.schedule.cron : '单次执行' }}</span>
+              </td>
               <td><span class="badge status-badge" :class="job.status">{{ job.status }}</span></td>
-              <td>{{ formatDate(job.updatedAt) }}</td>
-              <td>
-                <div class="table-row-actions">
-                  <button class="ghost-button small" @click="openDetailDrawer(job.id)">查看详情</button>
+              <td class="job-last-run-cell">
+                <div v-if="job.lastRun" class="run-status-inline">
+                  <span class="run-pill" :class="runStatusClass(job.lastRun.status)">
+                    <span class="run-pill-dot"></span>
+                    {{ runStatusLabel(job.lastRun.status) }}
+                  </span>
+                </div>
+                <span v-else class="muted">暂无记录</span>
+              </td>
+              <td class="job-updated-cell">{{ formatDate(job.updatedAt) }}</td>
+              <td class="job-actions-cell">
+                <div class="table-row-actions job-row-actions">
+                  <button class="ghost-button small" @click="openConfigDrawer(job.id)">配置任务</button>
+                  <button class="ghost-button small" @click="openJobRunsModal(job.id)">任务详情</button>
                   <button class="ghost-button small" :disabled="logLoading" @click="openRuntimeLogs(job)">
                     {{ logLoading && runtimeLogJob?.id === job.id ? '日志加载中...' : '运行日志' }}
                   </button>
@@ -164,7 +181,7 @@
       </form>
     </SlideDrawer>
 
-    <SlideDrawer :open="detailOpen" title="任务详情与发布" @close="closeDetailDrawer">
+    <SlideDrawer :open="detailOpen" title="配置任务与发布" @close="closeDetailDrawer">
       <div v-if="activeJob" class="stack">
         <section class="list-card stack">
           <div class="panel-head">
@@ -435,6 +452,62 @@
       </div>
     </OverlayModal>
 
+    <OverlayModal :open="jobRunsOpen" title="任务详情" size="wide" @close="closeJobRunsModal">
+      <div class="stack job-runs-modal-body">
+        <div class="job-runs-modal-head">
+          <div>
+            <h3>{{ jobRunsJob?.name ?? '任务详情' }}</h3>
+            <p class="muted">
+              <template v-if="jobRunsJob">
+                {{ jobRunsJob.targetDatabase }}.{{ jobRunsJob.targetTable }} ·
+                {{ jobRunsJob.schedule.enabled ? jobRunsJob.schedule.cron : '未启用调度' }}
+              </template>
+              <template v-else>查看最近 20 次同步执行记录。</template>
+            </p>
+          </div>
+          <button class="primary-button" type="button" :disabled="jobRunsLoading || !jobRunsJob" @click="refreshJobRunsModal">
+            {{ jobRunsLoading ? '刷新中...' : '刷新详情' }}
+          </button>
+        </div>
+
+        <p v-if="jobRunsOverview" class="run-refresh-note">更新于 {{ formatDate(jobRunsOverview.refreshedAt) }}</p>
+        <p v-if="jobRunsError" class="notice-banner error">{{ jobRunsError }}</p>
+
+        <div v-if="jobRunsOverview?.recentRuns.length" class="admin-table-wrap job-runs-modal-table-wrap">
+          <table class="admin-table job-runs-table">
+            <thead>
+              <tr>
+                <th>结果</th>
+                <th>触发时间</th>
+                <th>开始时间</th>
+                <th>结束时间</th>
+                <th>Flink Job ID</th>
+                <th>K8s Job</th>
+                <th>错误摘要</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="run in jobRunsOverview.recentRuns" :key="run.id">
+                <td>
+                  <span class="run-pill" :class="runStatusClass(run.status)">
+                    <span class="run-pill-dot"></span>
+                    {{ runStatusLabel(run.status) }}
+                  </span>
+                </td>
+                <td>{{ formatDate(run.triggeredAt) }}</td>
+                <td>{{ formatDate(run.startedAt) }}</td>
+                <td>{{ formatDate(run.finishedAt) }}</td>
+                <td class="job-runs-mono">{{ run.flinkJobId || '-' }}</td>
+                <td class="job-runs-mono">{{ run.kubernetesJobName || '-' }}</td>
+                <td class="job-runs-error">{{ run.errorSummary || '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else-if="!jobRunsLoading" class="muted">当前还没有采集到执行记录。</p>
+      </div>
+    </OverlayModal>
+
     <ConfirmDialog
       :open="confirmDialog.open"
       :title="confirmDialog.title"
@@ -447,7 +520,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api/client'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -459,6 +532,8 @@ import ToastStack from '../components/ToastStack.vue'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
+  JobRun,
+  JobRunOverview,
   JobRelease,
   ResourceSpec,
   RuntimeLogSnapshot,
@@ -499,6 +574,7 @@ const drawerMessage = ref<{ type: 'success' | 'error'; text: string } | null>(nu
 const createOpen = ref(false)
 const detailOpen = ref(false)
 const logOpen = ref(false)
+const jobRunsOpen = ref(false)
 const artifactSaving = ref(false)
 const jobSaving = ref(false)
 const aiGenerating = ref(false)
@@ -513,6 +589,10 @@ const aiSuggestion = ref<AISQLSuggestion | null>(null)
 const createScheduleOpen = ref(false)
 const detailScheduleOpen = ref(false)
 const logLoading = ref(false)
+const jobRunsLoading = ref(false)
+const jobRunsOverview = ref<JobRunOverview | null>(null)
+const jobRunsJob = ref<SyncJob | null>(null)
+const jobRunsError = ref('')
 const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
 const logAnalysisLoading = ref(false)
 const logAnalysisStreamingText = ref('')
@@ -644,6 +724,17 @@ function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '-'
 }
 
+function runStatusLabel(status: JobRun['status']) {
+  if (status === 'success') return '成功'
+  if (status === 'failed') return '失败'
+  if (status === 'canceled') return '已取消'
+  return '运行中'
+}
+
+function runStatusClass(status: JobRun['status']) {
+  return `run-status-${status}`
+}
+
 function diffMarker(type: DiffLine['type']) {
   if (type === 'add') return '+'
   if (type === 'remove') return '-'
@@ -693,6 +784,39 @@ function closeDetailDrawer() {
   detailOpen.value = false
   aiPreviewOpen.value = false
   aiSuggestion.value = null
+}
+
+function openConfigDrawer(id: string) {
+  void openDetailDrawer(id)
+}
+
+async function loadJobRunsModal(id: string) {
+  jobRunsLoading.value = true
+  jobRunsError.value = ''
+  try {
+    const [job, overview] = await Promise.all([api.getJob(id), api.getJobRuns(id)])
+    jobRunsJob.value = job
+    jobRunsOverview.value = overview
+  } catch (error) {
+    jobRunsError.value = error instanceof Error ? error.message : '加载任务详情失败'
+  } finally {
+    jobRunsLoading.value = false
+  }
+}
+
+async function openJobRunsModal(id: string) {
+  jobRunsOpen.value = true
+  jobRunsOverview.value = null
+  await loadJobRunsModal(id)
+}
+
+function closeJobRunsModal() {
+  jobRunsOpen.value = false
+}
+
+async function refreshJobRunsModal() {
+  if (!jobRunsJob.value) return
+  await loadJobRunsModal(jobRunsJob.value.id)
 }
 
 function closeLogModal() {
@@ -791,6 +915,11 @@ async function deleteJob(job: SyncJob) {
       activeJob.value = null
       artifact.value = null
       releases.value = []
+    }
+    if (jobRunsJob.value?.id === job.id) {
+      closeJobRunsModal()
+      jobRunsJob.value = null
+      jobRunsOverview.value = null
     }
     message.value = { type: 'success', text: `任务已删除：${job.name}` }
     pushToast('success', '任务已删除', `已删除 ${job.name}，并自动清理对应运行资源。`)
@@ -1266,16 +1395,108 @@ onMounted(async () => {
   await Promise.all([loadSources(), loadJobs()])
 })
 
+watch(jobRunsOpen, (open) => {
+  if (typeof window === 'undefined') return
+  if (open) {
+    window.addEventListener('keydown', handleJobRunsKeydown)
+    return
+  }
+  window.removeEventListener('keydown', handleJobRunsKeydown)
+})
+
 onBeforeUnmount(() => {
   dismissLogAnalysis()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleJobRunsKeydown)
+  }
 })
+
+function handleJobRunsKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && jobRunsOpen.value) {
+    closeJobRunsModal()
+  }
+}
 </script>
 
 <style scoped>
+.job-table-wrap {
+  overflow-x: auto;
+}
+
+.job-admin-table {
+  min-width: 1250px;
+}
+
+.job-col-name {
+  min-width: 180px;
+}
+
+.job-col-target {
+  min-width: 210px;
+}
+
+.job-col-schedule {
+  min-width: 170px;
+}
+
+.job-col-last-run,
+.job-col-updated {
+  min-width: 132px;
+}
+
+.job-col-actions {
+  width: 1%;
+  min-width: 360px;
+  position: sticky;
+  right: 0;
+  z-index: 3;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 1) 18%);
+  box-shadow: -18px 0 24px rgba(15, 23, 42, 0.08);
+}
+
+.job-name-text,
+.job-code-text,
+.job-schedule-text {
+  display: inline-block;
+  word-break: break-word;
+}
+
+.job-code-text {
+  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+  font-size: 0.82rem;
+  color: #334155;
+}
+
+.job-actions-cell {
+  width: 1%;
+  white-space: nowrap;
+  container-type: inline-size;
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background:
+    linear-gradient(90deg, rgba(248, 250, 252, 0.94), rgba(255, 255, 255, 1) 20%);
+  box-shadow: -18px 0 24px rgba(15, 23, 42, 0.08);
+}
+
+.job-row-actions {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  min-width: 340px;
+}
+
+.job-row-actions :deep(button) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .table-actions {
+  display: flex;
   justify-content: flex-start;
   align-items: center;
   gap: 0.9rem;
+  flex-wrap: wrap;
 }
 
 .job-search {
@@ -1352,6 +1573,111 @@ onBeforeUnmount(() => {
   margin-top: -0.15rem;
 }
 
+.job-runs-modal-body {
+  gap: 1rem;
+}
+
+.job-runs-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.run-refresh-note {
+  margin: -0.2rem 0 0;
+  color: #64748b;
+  font-size: 0.82rem;
+}
+
+.run-status-inline {
+  display: grid;
+  gap: 0.38rem;
+}
+
+.run-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  padding: 0.42rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.run-pill-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 0.18rem rgba(255, 255, 255, 0.42);
+}
+
+.run-status-running {
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(14, 165, 233, 0.2);
+  color: #0369a1;
+}
+
+.run-status-success {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.22);
+  color: #047857;
+}
+
+.run-status-failed {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.2);
+  color: #b91c1c;
+}
+
+.run-status-canceled {
+  background: rgba(148, 163, 184, 0.18);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #475569;
+}
+
+.job-runs-modal-table-wrap {
+  max-height: min(60vh, 680px);
+}
+
+.job-runs-table {
+  min-width: 1080px;
+}
+
+.job-runs-mono {
+  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+  font-size: 0.8rem;
+  color: #334155;
+}
+
+.job-runs-error {
+  min-width: 280px;
+  white-space: normal;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.job-admin-table tbody tr:hover .job-actions-cell {
+  background:
+    linear-gradient(90deg, rgba(239, 249, 255, 0.96), rgba(255, 255, 255, 1) 24%);
+}
+
+@container (max-width: 26rem) {
+  .job-row-actions {
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .job-row-actions :deep(button) {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 @media (max-width: 720px) {
   .table-actions {
     flex-wrap: wrap;
@@ -1364,6 +1690,15 @@ onBeforeUnmount(() => {
 
   .job-refresh-button {
     margin-left: 0;
+  }
+
+  .job-runs-modal-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .job-row-actions {
+    min-width: 0;
   }
 }
 </style>
