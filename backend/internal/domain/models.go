@@ -64,10 +64,12 @@ const (
 type JobRunStatus string
 
 const (
-	JobRunStatusRunning  JobRunStatus = "running"
-	JobRunStatusSuccess  JobRunStatus = "success"
-	JobRunStatusFailed   JobRunStatus = "failed"
-	JobRunStatusCanceled JobRunStatus = "canceled"
+	JobRunStatusDeploying JobRunStatus = "deploying"
+	JobRunStatusRunning   JobRunStatus = "running"
+	JobRunStatusSuccess   JobRunStatus = "success"
+	JobRunStatusFailed    JobRunStatus = "failed"
+	JobRunStatusCanceled  JobRunStatus = "canceled"
+	JobRunStatusOffline   JobRunStatus = "offline"
 )
 
 type AppUser struct {

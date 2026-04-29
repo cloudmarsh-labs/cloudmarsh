@@ -82,9 +82,11 @@ function formatDate(value?: string) {
 }
 
 function runStatusLabel(status: JobRun['status']) {
+  if (status === 'deploying') return '发布中'
   if (status === 'success') return '成功'
   if (status === 'failed') return '失败'
   if (status === 'canceled') return '已取消'
+  if (status === 'offline') return '已下线'
   return '运行中'
 }
 
@@ -184,6 +186,12 @@ onMounted(loadData)
   color: #0369a1;
 }
 
+.run-status-deploying {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.24);
+  color: #b45309;
+}
+
 .run-status-success {
   background: rgba(16, 185, 129, 0.14);
   border-color: rgba(16, 185, 129, 0.22);
@@ -199,6 +207,12 @@ onMounted(loadData)
 .run-status-canceled {
   background: rgba(148, 163, 184, 0.18);
   border-color: rgba(148, 163, 184, 0.24);
+  color: #475569;
+}
+
+.run-status-offline {
+  background: rgba(100, 116, 139, 0.14);
+  border-color: rgba(100, 116, 139, 0.24);
   color: #475569;
 }
 

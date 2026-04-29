@@ -725,9 +725,11 @@ function formatDate(value?: string) {
 }
 
 function runStatusLabel(status: JobRun['status']) {
+  if (status === 'deploying') return '发布中'
   if (status === 'success') return '成功'
   if (status === 'failed') return '失败'
   if (status === 'canceled') return '已取消'
+  if (status === 'offline') return '已下线'
   return '运行中'
 }
 
@@ -1066,8 +1068,8 @@ async function releaseJob() {
   if (!activeJob.value) return
   try {
     await api.releaseJob(activeJob.value.id)
-    drawerMessage.value = { type: 'success', text: '发布成功，版本记录已更新并已下发到 Kubernetes。' }
-    pushToast('success', '发布成功', '任务资源已经成功下发到 Kubernetes。')
+    drawerMessage.value = { type: 'success', text: '发布已提交，旧资源已清理，新资源正在拉起。' }
+    pushToast('success', '发布已提交', '旧资源已清理，新资源正在 Kubernetes 中拉起。')
     await openDetailDrawer(activeJob.value.id)
     await loadJobs()
   } catch (error) {
@@ -1158,8 +1160,8 @@ async function deleteRuntime() {
   runtimeDeleting.value = true
   try {
     await api.deleteJobRuntime(activeJob.value.id)
-    drawerMessage.value = { type: 'success', text: 'Kubernetes 运行资源已清理，任务保留在平台中。' }
-    pushToast('success', '资源已清理', '当前任务对应的 Kubernetes 运行资源已删除。')
+    drawerMessage.value = { type: 'success', text: '任务已下线，Kubernetes 运行资源已清理。' }
+    pushToast('success', '任务已下线', '当前任务对应的 Kubernetes 运行资源已删除。')
     await openDetailDrawer(activeJob.value.id)
     await loadJobs()
   } catch (error) {
@@ -1621,6 +1623,12 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   color: #0369a1;
 }
 
+.run-status-deploying {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.24);
+  color: #b45309;
+}
+
 .run-status-success {
   background: rgba(16, 185, 129, 0.14);
   border-color: rgba(16, 185, 129, 0.22);
@@ -1636,6 +1644,12 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 .run-status-canceled {
   background: rgba(148, 163, 184, 0.18);
   border-color: rgba(148, 163, 184, 0.24);
+  color: #475569;
+}
+
+.run-status-offline {
+  background: rgba(100, 116, 139, 0.14);
+  border-color: rgba(100, 116, 139, 0.24);
   color: #475569;
 }
 

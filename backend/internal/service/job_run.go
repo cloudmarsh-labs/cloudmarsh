@@ -11,6 +11,7 @@ import (
 
 const defaultJobRunSyncInterval = 30 * time.Second
 const observedRunMatchLeeway = 2 * time.Minute
+const manualDeployingTimeout = 15 * time.Minute
 
 type JobRunTrackerService struct {
 	store     *store.Repository
@@ -72,7 +73,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 		return err
 	}
 
-	shouldObserveManualRun := latestRun != nil && isManualRun(*latestRun) && latestRun.Status == domain.JobRunStatusRunning
+	shouldObserveManualRun := latestRun != nil && isManualRun(*latestRun) && isActiveRunStatus(latestRun.Status)
 	if !job.Schedule.Enabled && !shouldObserveManualRun {
 		return nil
 	}
@@ -100,6 +101,17 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 			if _, err := s.store.SaveJobRun(manualRun); err != nil {
 				return err
 			}
+		}
+	}
+	if shouldObserveManualRun && observed == nil && latestRun.Status == domain.JobRunStatusDeploying && time.Since(latestRun.TriggeredAt) > manualDeployingTimeout {
+		manualRun := *latestRun
+		manualRun.Status = domain.JobRunStatusFailed
+		now := time.Now()
+		manualRun.FinishedAt = &now
+		manualRun.ErrorSummary = "发布后长时间未观测到 Flink Job，请检查 Kubernetes 资源或运行日志"
+		manualRun.UpdatedAt = now
+		if _, err := s.store.SaveJobRun(manualRun); err != nil {
+			return err
 		}
 	}
 
@@ -149,7 +161,7 @@ func (s *JobRunTrackerService) RecordManualRelease(job domain.SyncJob, releaseID
 		TenantID:      job.TenantID,
 		ResourceScope: job.ResourceScope,
 		RunKey:        manualRunKey(releaseID),
-		Status:        domain.JobRunStatusRunning,
+		Status:        domain.JobRunStatusDeploying,
 		TriggeredAt:   now,
 		CreatedAt:     now,
 		UpdatedAt:     now,
@@ -159,8 +171,66 @@ func (s *JobRunTrackerService) RecordManualRelease(job domain.SyncJob, releaseID
 		return err
 	}
 
-	s.SyncJobBestEffort(context.Background(), job)
 	return nil
+}
+
+func (s *JobRunTrackerService) RecordManualReleaseFailure(job domain.SyncJob, releaseID string, reason string) error {
+	now := time.Now()
+	run := domain.JobRun{
+		ID:            store.NewID("run"),
+		JobID:         job.ID,
+		TenantID:      job.TenantID,
+		ResourceScope: job.ResourceScope,
+		RunKey:        manualRunKey(releaseID),
+		Status:        domain.JobRunStatusFailed,
+		TriggeredAt:   now,
+		FinishedAt:    &now,
+		ErrorSummary:  strings.TrimSpace(reason),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+
+	_, err := s.store.SaveJobRun(run)
+	return err
+}
+
+func (s *JobRunTrackerService) RecordManualReleaseRunning(job domain.SyncJob, releaseID string) error {
+	now := time.Now()
+	run := domain.JobRun{
+		ID:            store.NewID("run"),
+		JobID:         job.ID,
+		TenantID:      job.TenantID,
+		ResourceScope: job.ResourceScope,
+		RunKey:        manualRunKey(releaseID),
+		Status:        domain.JobRunStatusRunning,
+		TriggeredAt:   now,
+		StartedAt:     &now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+
+	_, err := s.store.SaveJobRun(run)
+	return err
+}
+
+func (s *JobRunTrackerService) RecordOffline(job domain.SyncJob, reason string) error {
+	now := time.Now()
+	run := domain.JobRun{
+		ID:            store.NewID("run"),
+		JobID:         job.ID,
+		TenantID:      job.TenantID,
+		ResourceScope: job.ResourceScope,
+		RunKey:        offlineRunKey(now),
+		Status:        domain.JobRunStatusOffline,
+		TriggeredAt:   now,
+		FinishedAt:    &now,
+		ErrorSummary:  strings.TrimSpace(reason),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+
+	_, err := s.store.SaveJobRun(run)
+	return err
 }
 
 func (s *JobRunTrackerService) AttachLatestRuns(tenantID string, jobs []domain.SyncJob) ([]domain.SyncJob, error) {
@@ -236,6 +306,14 @@ func manualRunKey(releaseID string) string {
 
 func isManualRun(run domain.JobRun) bool {
 	return strings.HasPrefix(strings.TrimSpace(run.RunKey), "manual:")
+}
+
+func offlineRunKey(at time.Time) string {
+	return "offline:" + at.UTC().Format("20060102150405.000000000")
+}
+
+func isActiveRunStatus(status domain.JobRunStatus) bool {
+	return status == domain.JobRunStatusDeploying || status == domain.JobRunStatusRunning
 }
 
 func applyObservedJobToRun(run *domain.JobRun, observed *FlinkObservedJob) {

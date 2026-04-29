@@ -11,14 +11,17 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	apimachineryyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
@@ -114,6 +117,20 @@ func (s *KubernetesReleaseService) Apply(ctx context.Context, configMapYAML stri
 	return nil
 }
 
+func (s *KubernetesReleaseService) Replace(ctx context.Context, configMapYAML string, preview domain.ArtifactPreview) error {
+	if s.initErr != nil {
+		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	if err := s.Delete(ctx, preview.Resources); err != nil {
+		return err
+	}
+	if err := s.waitForReplaceableResources(ctx, preview.Resources, 2*time.Minute); err != nil {
+		return err
+	}
+	return s.Apply(ctx, configMapYAML, preview)
+}
+
 func (s *KubernetesReleaseService) ApplySchedule(ctx context.Context, configMapYAML string, preview domain.ArtifactPreview) error {
 	if s.initErr != nil {
 		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
@@ -201,33 +218,52 @@ func (s *KubernetesReleaseService) RuntimeLogs(ctx context.Context, resources do
 		namespace = s.namespace
 	}
 
-	pod, err := s.selectFlinkLogPod(ctx, namespace, resources)
+	pods, err := s.selectFlinkLogPods(ctx, namespace, resources)
 	if err != nil {
 		return domain.RuntimeLogSnapshot{}, err
 	}
 
 	tailLines := int64(400)
-	req := s.core.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
-		Container: "flink-main-container",
-		TailLines: &tailLines,
-	})
-	stream, err := req.Stream(ctx)
-	if err != nil {
-		return domain.RuntimeLogSnapshot{}, err
-	}
-	defer stream.Close()
+	var lastErr error
+	for _, pod := range pods {
+		req := s.core.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
+			Container: "flink-main-container",
+			TailLines: &tailLines,
+		})
+		stream, err := req.Stream(ctx)
+		if err != nil {
+			lastErr = err
+			if k8serrors.IsNotFound(err) || strings.Contains(strings.ToLower(err.Error()), "not found") {
+				continue
+			}
+			if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "deadline exceeded") {
+				return domain.RuntimeLogSnapshot{}, errors.New("日志读取超时，请稍后重试")
+			}
+			continue
+		}
+		body, err := io.ReadAll(stream)
+		closeErr := stream.Close()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if closeErr != nil {
+			lastErr = closeErr
+			continue
+		}
 
-	body, err := io.ReadAll(stream)
-	if err != nil {
-		return domain.RuntimeLogSnapshot{}, err
+		return domain.RuntimeLogSnapshot{
+			PodName:     pod.Name,
+			Container:   "flink-main-container",
+			Content:     string(body),
+			CollectedAt: metav1.Now().Time,
+		}, nil
 	}
 
-	return domain.RuntimeLogSnapshot{
-		PodName:     pod.Name,
-		Container:   "flink-main-container",
-		Content:     string(body),
-		CollectedAt: metav1.Now().Time,
-	}, nil
+	if lastErr != nil {
+		return domain.RuntimeLogSnapshot{}, fmt.Errorf("没有可读取日志的当前 Pod: %w", lastErr)
+	}
+	return domain.RuntimeLogSnapshot{}, errors.New("当前 Deployment 暂无可读取日志的 Pod")
 }
 
 func (s *KubernetesReleaseService) ServiceExists(ctx context.Context, namespace, serviceName string) (bool, error) {
@@ -479,6 +515,87 @@ func (s *KubernetesReleaseService) deleteIfExists(
 	return nil
 }
 
+func (s *KubernetesReleaseService) resourceExists(
+	ctx context.Context,
+	gvr schema.GroupVersionResource,
+	namespace string,
+	name string,
+) (bool, error) {
+	if strings.TrimSpace(name) == "" {
+		return false, nil
+	}
+
+	_, err := s.client.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err == nil {
+		return true, nil
+	}
+	if k8serrors.IsNotFound(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (s *KubernetesReleaseService) waitForReplaceableResources(
+	ctx context.Context,
+	resources domain.ArtifactResources,
+	timeout time.Duration,
+) error {
+	namespace := resources.Namespace
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+
+	targets := []struct {
+		label string
+		gvr   schema.GroupVersionResource
+		name  string
+	}{
+		{
+			label: "flinkdeployment",
+			gvr:   schema.GroupVersionResource{Group: "flink.apache.org", Version: "v1beta1", Resource: "flinkdeployments"},
+			name:  resources.FlinkDeploymentName,
+		},
+		{
+			label: "configmap",
+			gvr:   schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"},
+			name:  resources.ConfigMapName,
+		},
+		{
+			label: "cronjob",
+			gvr:   schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"},
+			name:  resources.CronJobName,
+		},
+	}
+
+	deadline := time.Now().Add(timeout)
+	for {
+		pending := make([]string, 0, len(targets))
+		for _, target := range targets {
+			exists, err := s.resourceExists(ctx, target.gvr, namespace, target.name)
+			if err != nil {
+				return fmt.Errorf("check deleting %s: %w", target.label, err)
+			}
+			if exists {
+				pending = append(pending, target.label)
+			}
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("旧 Kubernetes 资源仍在删除中，请稍后重试: %s", strings.Join(pending, ", "))
+		}
+
+		timer := time.NewTimer(300 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (s *KubernetesReleaseService) deleteLabeledResources(
 	ctx context.Context,
 	gvr schema.GroupVersionResource,
@@ -507,38 +624,206 @@ func hasEnabledCronJob(value string) bool {
 	return trimmed != "" && !strings.HasPrefix(trimmed, "#")
 }
 
-func (s *KubernetesReleaseService) selectFlinkLogPod(
+func (s *KubernetesReleaseService) selectFlinkLogPods(
 	ctx context.Context,
 	namespace string,
 	resources domain.ArtifactResources,
-) (corev1.Pod, error) {
+) ([]corev1.Pod, error) {
+	pods, err := s.currentDeploymentPods(ctx, namespace, resources)
+	if err != nil {
+		return nil, err
+	}
+	if len(pods) == 0 {
+		pods, err = s.labeledFlinkPods(ctx, namespace, resources)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(pods) == 0 {
+		return nil, errors.New("未找到当前 FlinkDeployment 对应的 Pod")
+	}
+
+	candidates := make([]corev1.Pod, 0, len(pods))
+	for index := range pods {
+		pod := &pods[index]
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		candidates = append(candidates, *pod)
+	}
+	if len(candidates) == 0 {
+		return nil, errors.New("当前 FlinkDeployment 的 Pod 正在删除或重建，暂时没有可读取日志的 Pod")
+	}
+
+	sortFlinkLogPods(candidates, resources)
+	return candidates, nil
+}
+
+func (s *KubernetesReleaseService) currentDeploymentPods(
+	ctx context.Context,
+	namespace string,
+	resources domain.ArtifactResources,
+) ([]corev1.Pod, error) {
+	deployment, err := s.core.AppsV1().Deployments(namespace).Get(ctx, resources.FlinkDeploymentName, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	selector := labelsFromMap(deployment.Spec.Selector.MatchLabels)
+	if selector == "" {
+		return nil, nil
+	}
+
+	pods, matched, err := s.currentReplicaSetPods(ctx, namespace, *deployment, selector)
+	if err != nil {
+		return nil, err
+	}
+	if matched {
+		return pods, nil
+	}
+
+	podList, err := s.core.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, err
+	}
+	return podList.Items, nil
+}
+
+func (s *KubernetesReleaseService) currentReplicaSetPods(
+	ctx context.Context,
+	namespace string,
+	deployment appsv1.Deployment,
+	deploymentSelector string,
+) ([]corev1.Pod, bool, error) {
+	replicaSets, err := s.core.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{LabelSelector: deploymentSelector})
+	if err != nil {
+		return nil, false, err
+	}
+
+	ownedReplicaSets := make([]appsv1.ReplicaSet, 0, len(replicaSets.Items))
+	for _, replicaSet := range replicaSets.Items {
+		if replicaSet.DeletionTimestamp != nil {
+			continue
+		}
+		if !isOwnedBy(replicaSet.OwnerReferences, "Deployment", deployment.Name, string(deployment.UID)) {
+			continue
+		}
+		ownedReplicaSets = append(ownedReplicaSets, replicaSet)
+	}
+	if len(ownedReplicaSets) == 0 {
+		return nil, false, nil
+	}
+
+	sortReplicaSetsByFreshness(ownedReplicaSets)
+	for _, replicaSet := range ownedReplicaSets {
+		selector := labelsFromMap(replicaSet.Spec.Selector.MatchLabels)
+		if selector == "" {
+			continue
+		}
+		pods, err := s.core.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+		if err != nil {
+			return nil, false, err
+		}
+
+		matchedPods := make([]corev1.Pod, 0, len(pods.Items))
+		for _, pod := range pods.Items {
+			if !isOwnedBy(pod.OwnerReferences, "ReplicaSet", replicaSet.Name, string(replicaSet.UID)) {
+				continue
+			}
+			matchedPods = append(matchedPods, pod)
+		}
+		if len(matchedPods) > 0 {
+			return matchedPods, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func (s *KubernetesReleaseService) labeledFlinkPods(
+	ctx context.Context,
+	namespace string,
+	resources domain.ArtifactResources,
+) ([]corev1.Pod, error) {
 	pods, err := s.core.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: resources.LabelSelector,
 	})
 	if err != nil {
-		return corev1.Pod{}, err
+		return nil, err
 	}
-	if len(pods.Items) == 0 {
-		return corev1.Pod{}, errors.New("未找到运行中的 Flink Pod")
-	}
+	return pods.Items, nil
+}
 
-	var fallback *corev1.Pod
-	for index := range pods.Items {
-		pod := &pods.Items[index]
-		if pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending {
+func sortFlinkLogPods(pods []corev1.Pod, resources domain.ArtifactResources) {
+	sort.SliceStable(pods, func(i, j int) bool {
+		left := flinkLogPodRank(pods[i], resources)
+		right := flinkLogPodRank(pods[j], resources)
+		if left != right {
+			return left < right
+		}
+		return pods[i].CreationTimestamp.Time.After(pods[j].CreationTimestamp.Time)
+	})
+}
+
+func flinkLogPodRank(pod corev1.Pod, resources domain.ArtifactResources) int {
+	if pod.Status.Phase == corev1.PodRunning && isJobManagerPod(pod, resources) {
+		return 0
+	}
+	if pod.Status.Phase == corev1.PodRunning {
+		return 1
+	}
+	if isJobManagerPod(pod, resources) {
+		return 2
+	}
+	return 3
+}
+
+func labelsFromMap(values map[string]string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return labels.SelectorFromSet(labels.Set(values)).String()
+}
+
+func sortReplicaSetsByFreshness(replicaSets []appsv1.ReplicaSet) {
+	sort.SliceStable(replicaSets, func(i, j int) bool {
+		leftRevision := replicaSetRevision(replicaSets[i])
+		rightRevision := replicaSetRevision(replicaSets[j])
+		if leftRevision != rightRevision {
+			return leftRevision > rightRevision
+		}
+		return replicaSets[i].CreationTimestamp.Time.After(replicaSets[j].CreationTimestamp.Time)
+	})
+}
+
+func replicaSetRevision(replicaSet appsv1.ReplicaSet) int64 {
+	value := strings.TrimSpace(replicaSet.Annotations["deployment.kubernetes.io/revision"])
+	if value == "" {
+		return 0
+	}
+	revision, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return revision
+}
+
+func isOwnedBy(references []metav1.OwnerReference, kind string, name string, uid string) bool {
+	for _, reference := range references {
+		if reference.Kind != kind || reference.Name != name {
 			continue
 		}
-		if fallback == nil {
-			fallback = pod
+		if uid != "" && string(reference.UID) != uid {
+			continue
 		}
-		if strings.Contains(pod.Name, "-jm-") || strings.HasPrefix(pod.Name, resources.JobManagerPodPrefix) {
-			return *pod, nil
-		}
+		return true
 	}
-	if fallback != nil {
-		return *fallback, nil
-	}
-	return pods.Items[0], nil
+	return false
+}
+
+func isJobManagerPod(pod corev1.Pod, resources domain.ArtifactResources) bool {
+	return strings.Contains(pod.Name, "-jm-") || strings.HasPrefix(pod.Name, resources.JobManagerPodPrefix)
 }
 
 func gvrFor(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {

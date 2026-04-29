@@ -52,3 +52,27 @@ func TestShouldApplyObservedToRunAllowsMatchedFlinkJobID(t *testing.T) {
 		t.Fatalf("shouldApplyObservedToRun() = false, want true for matching flink job id")
 	}
 }
+
+func TestIsActiveRunStatusIncludesDeployingAndRunning(t *testing.T) {
+	activeStatuses := []domain.JobRunStatus{
+		domain.JobRunStatusDeploying,
+		domain.JobRunStatusRunning,
+	}
+	for _, status := range activeStatuses {
+		if !isActiveRunStatus(status) {
+			t.Fatalf("isActiveRunStatus(%q) = false, want true", status)
+		}
+	}
+
+	inactiveStatuses := []domain.JobRunStatus{
+		domain.JobRunStatusSuccess,
+		domain.JobRunStatusFailed,
+		domain.JobRunStatusCanceled,
+		domain.JobRunStatusOffline,
+	}
+	for _, status := range inactiveStatuses {
+		if isActiveRunStatus(status) {
+			t.Fatalf("isActiveRunStatus(%q) = true, want false", status)
+		}
+	}
+}

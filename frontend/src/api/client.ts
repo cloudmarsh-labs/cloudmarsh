@@ -207,6 +207,29 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return (await response.json()) as T
 }
 
+async function requestWithTimeout<T>(
+  path: string,
+  options: RequestInit | undefined,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await request<T>(path, {
+      ...options,
+      signal: controller.signal
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error(timeoutMessage)
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 export const api = {
   login(payload: LoginPayload) {
     return request<LoginResponse>('/auth/login', {
@@ -321,7 +344,12 @@ export const api = {
     return request<JobMonitor>(`/jobs/${id}/monitor`)
   },
   jobRuntimeLogs(id: string) {
-    return request<RuntimeLogSnapshot>(`/jobs/${id}/runtime-logs`)
+    return requestWithTimeout<RuntimeLogSnapshot>(
+      `/jobs/${id}/runtime-logs`,
+      undefined,
+      20000,
+      '日志加载超时，请稍后重试'
+    )
   },
   analyzeJobRuntimeLogs(id: string, payload: AnalyzeRuntimeLogsPayload) {
     return request<RuntimeLogAnalysis>(`/jobs/${id}/runtime-logs/ai-analysis`, {

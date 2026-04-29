@@ -3,7 +3,7 @@ export type ClickHouseProtocol = 'http' | 'native'
 export type SyncMode = 'overwrite' | 'incremental'
 export type SQLMode = 'template' | 'custom'
 export type JobStatus = 'draft' | 'published' | 'paused'
-export type JobRunStatus = 'running' | 'success' | 'failed' | 'canceled'
+export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
 
 export interface SourceInstance {
   id: string

@@ -255,9 +255,7 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	if err := s.releaser.Apply(context.Background(), s.templates.BuildConfigMapYAML(job, preview), preview); err != nil {
-		return domain.JobRelease{}, err
-	}
+	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
 
 	version, err := s.store.NextReleaseVersion(job.ID)
 	if err != nil {
@@ -283,8 +281,11 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 		return domain.JobRelease{}, err
 	}
 	if s.runs != nil {
-		_ = s.runs.RecordManualRelease(job, savedRelease.ID)
+		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
+	s.replaceRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
 	return savedRelease, nil
 }
 
@@ -416,7 +417,15 @@ func (s *JobService) DeleteRuntime(auth AuthContext, id string) error {
 
 	job.Status = domain.JobStatusPaused
 	job.UpdatedAt = time.Now()
-	return s.store.UpdateJob(job)
+	if err := s.store.UpdateJob(job); err != nil {
+		return err
+	}
+	if s.runs != nil {
+		if err := s.runs.RecordOffline(job, "已下线并清理 Kubernetes 运行资源"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (domain.JobRelease, error) {
@@ -442,9 +451,7 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 		CronJobYAML:         release.CronJobYAML,
 		Resources:           s.templates.ResourceRefs(job),
 	}
-	if err := s.releaser.Apply(context.Background(), s.templates.BuildConfigMapYAML(job, preview), preview); err != nil {
-		return domain.JobRelease{}, err
-	}
+	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
 
 	version, err := s.store.NextReleaseVersion(job.ID)
 	if err != nil {
@@ -469,9 +476,27 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 		return domain.JobRelease{}, err
 	}
 	if s.runs != nil {
-		_ = s.runs.RecordManualRelease(job, savedRelease.ID)
+		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
+	s.replaceRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
 	return savedRelease, nil
+}
+
+func (s *JobService) replaceRuntimeAsync(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) {
+	go func() {
+		if err := s.releaser.Replace(context.Background(), configMapYAML, preview); err != nil {
+			if s.runs != nil {
+				_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
+			}
+			return
+		}
+		if s.runs != nil {
+			_ = s.runs.RecordManualReleaseRunning(job, releaseID)
+			s.runs.SyncJobBestEffort(context.Background(), job)
+		}
+	}()
 }
 
 func (s *JobService) Releases(auth AuthContext, id string) ([]domain.JobRelease, error) {
@@ -506,7 +531,9 @@ func (s *JobService) RuntimeLogs(auth AuthContext, id string) (domain.RuntimeLog
 	if err != nil {
 		return domain.RuntimeLogSnapshot{}, err
 	}
-	return s.releaser.RuntimeLogs(context.Background(), s.templates.ResourceRefs(job))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
 }
 
 func (s *JobService) AnalyzeRuntimeLogs(auth AuthContext, id string, input AnalyzeRuntimeLogsInput) (domain.RuntimeLogAnalysis, error) {
@@ -519,7 +546,9 @@ func (s *JobService) AnalyzeRuntimeLogs(auth AuthContext, id string, input Analy
 		return domain.RuntimeLogAnalysis{}, err
 	}
 
-	logs, err := s.releaser.RuntimeLogs(context.Background(), s.templates.ResourceRefs(job))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	logs, err := s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
 	if err != nil {
 		return domain.RuntimeLogAnalysis{}, err
 	}
