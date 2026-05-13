@@ -1,0 +1,28 @@
+package service
+
+import (
+	"context"
+	"time"
+
+	"lakehouse-platform/backend/internal/domain"
+)
+
+const runtimeLogsTimeout = 20 * time.Second
+
+func (s *JobService) RuntimeLogs(auth AuthContext, id string) (domain.RuntimeLogSnapshot, error) {
+	job, err := s.getTenantJob(auth, id)
+	if err != nil {
+		return domain.RuntimeLogSnapshot{}, err
+	}
+	return s.runtimeLogsWithTimeout(job)
+}
+
+func (s *JobService) runtimeLogsWithTimeout(job domain.SyncJob) (domain.RuntimeLogSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeLogsTimeout)
+	defer cancel()
+	return s.runtimeLogsForJob(ctx, job)
+}
+
+func (s *JobService) runtimeLogsForJob(ctx context.Context, job domain.SyncJob) (domain.RuntimeLogSnapshot, error) {
+	return s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
+}

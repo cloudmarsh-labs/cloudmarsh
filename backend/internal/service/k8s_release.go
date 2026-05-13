@@ -34,12 +34,13 @@ import (
 )
 
 type CronTriggeredJob struct {
-	Name          string
-	TriggeredAt   time.Time
-	StartedAt     *time.Time
-	FinishedAt    *time.Time
-	Failed        bool
-	FailureReason string
+	Name              string
+	KubernetesJobName string
+	TriggeredAt       time.Time
+	StartedAt         *time.Time
+	FinishedAt        *time.Time
+	Failed            bool
+	FailureReason     string
 }
 
 type FlinkObservedJob struct {
@@ -266,6 +267,27 @@ func (s *KubernetesReleaseService) RuntimeLogs(ctx context.Context, resources do
 	return domain.RuntimeLogSnapshot{}, errors.New("当前 Deployment 暂无可读取日志的 Pod")
 }
 
+func (s *KubernetesReleaseService) RuntimePodEvents(ctx context.Context, resources domain.ArtifactResources) (string, error) {
+	if s.initErr != nil {
+		return "", fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	namespace := resources.Namespace
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+
+	pods, err := s.selectFlinkLogPods(ctx, namespace, resources)
+	if err != nil {
+		return "", err
+	}
+	if len(pods) == 0 {
+		return "未找到当前 FlinkDeployment 对应的 Pod 事件。", nil
+	}
+
+	return s.formatRuntimePodEvents(ctx, namespace, pods)
+}
+
 func (s *KubernetesReleaseService) ServiceExists(ctx context.Context, namespace, serviceName string) (bool, error) {
 	if s.initErr != nil {
 		return false, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
@@ -332,6 +354,7 @@ func (s *KubernetesReleaseService) ListCronTriggeredJobs(
 	ctx context.Context,
 	namespace string,
 	cronJobName string,
+	labelSelector string,
 ) ([]CronTriggeredJob, error) {
 	if s.initErr != nil {
 		return nil, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
@@ -343,7 +366,7 @@ func (s *KubernetesReleaseService) ListCronTriggeredJobs(
 		return []CronTriggeredJob{}, nil
 	}
 
-	jobs, err := s.core.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{})
+	jobs, err := s.listCronJobChildren(ctx, namespace, cronJobName, labelSelector)
 	if err != nil {
 		return nil, err
 	}
@@ -353,9 +376,11 @@ func (s *KubernetesReleaseService) ListCronTriggeredJobs(
 		if !ownedByCronJob(item.OwnerReferences, cronJobName) {
 			continue
 		}
+		triggeredAt := scheduledTimestampOf(item)
 		run := CronTriggeredJob{
-			Name:        item.Name,
-			TriggeredAt: scheduledTimestampOf(item),
+			Name:              scheduledRunKey(cronJobName, triggeredAt),
+			KubernetesJobName: item.Name,
+			TriggeredAt:       triggeredAt,
 		}
 		if item.Status.StartTime != nil {
 			startedAt := item.Status.StartTime.Time
@@ -376,10 +401,58 @@ func (s *KubernetesReleaseService) ListCronTriggeredJobs(
 		runs = append(runs, run)
 	}
 
+	lastSchedule, err := s.lastCronScheduleTime(ctx, namespace, cronJobName)
+	if err != nil {
+		return nil, err
+	}
+	if lastSchedule != nil && !hasCronRunNear(runs, *lastSchedule) {
+		runs = append(runs, CronTriggeredJob{
+			Name:        scheduledRunKey(cronJobName, *lastSchedule),
+			TriggeredAt: *lastSchedule,
+		})
+	}
+
 	sort.Slice(runs, func(i, j int) bool {
 		return runs[i].TriggeredAt.After(runs[j].TriggeredAt)
 	})
 	return runs, nil
+}
+
+func (s *KubernetesReleaseService) listCronJobChildren(
+	ctx context.Context,
+	namespace string,
+	cronJobName string,
+	labelSelector string,
+) (*batchv1.JobList, error) {
+	listOptions := metav1.ListOptions{}
+	if strings.TrimSpace(labelSelector) != "" {
+		listOptions.LabelSelector = labelSelector
+	}
+
+	jobs, err := s.core.BatchV1().Jobs(namespace).List(ctx, listOptions)
+	if err != nil {
+		return nil, err
+	}
+	if len(jobs.Items) > 0 || strings.TrimSpace(labelSelector) == "" {
+		return jobs, nil
+	}
+
+	return s.core.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{})
+}
+
+func (s *KubernetesReleaseService) lastCronScheduleTime(ctx context.Context, namespace string, cronJobName string) (*time.Time, error) {
+	cronJob, err := s.core.BatchV1().CronJobs(namespace).Get(ctx, cronJobName, metav1.GetOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if cronJob.Status.LastScheduleTime == nil {
+		return nil, nil
+	}
+	lastSchedule := cronJob.Status.LastScheduleTime.Time
+	return &lastSchedule, nil
 }
 
 func (s *KubernetesReleaseService) ObserveLatestFlinkJob(
@@ -755,6 +828,103 @@ func (s *KubernetesReleaseService) labeledFlinkPods(
 	return pods.Items, nil
 }
 
+func (s *KubernetesReleaseService) formatRuntimePodEvents(
+	ctx context.Context,
+	namespace string,
+	pods []corev1.Pod,
+) (string, error) {
+	const maxPods = 5
+	const maxEventsPerPod = 20
+
+	var sections []string
+	for index, pod := range pods {
+		if index >= maxPods {
+			break
+		}
+
+		events, err := s.podEvents(ctx, namespace, pod.Name)
+		if err != nil {
+			return "", err
+		}
+
+		var builder strings.Builder
+		builder.WriteString(fmt.Sprintf("Pod: %s\n", pod.Name))
+		builder.WriteString(fmt.Sprintf("Phase: %s\n", pod.Status.Phase))
+		if len(events) == 0 {
+			builder.WriteString("Events: 未查询到相关事件\n")
+			sections = append(sections, builder.String())
+			continue
+		}
+
+		builder.WriteString("Events:\n")
+		for eventIndex, event := range events {
+			if eventIndex >= maxEventsPerPod {
+				break
+			}
+			builder.WriteString(formatPodEvent(event))
+			builder.WriteByte('\n')
+		}
+		sections = append(sections, strings.TrimRight(builder.String(), "\n"))
+	}
+
+	if len(sections) == 0 {
+		return "未查询到当前 Pod 相关事件。", nil
+	}
+	return strings.Join(sections, "\n\n"), nil
+}
+
+func (s *KubernetesReleaseService) podEvents(ctx context.Context, namespace string, podName string) ([]corev1.Event, error) {
+	eventList, err := s.core.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", podName),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	events := eventList.Items
+	sort.SliceStable(events, func(i, j int) bool {
+		return eventTimestamp(events[i]).After(eventTimestamp(events[j]))
+	})
+	return events, nil
+}
+
+func formatPodEvent(event corev1.Event) string {
+	eventType := strings.TrimSpace(event.Type)
+	if eventType == "" {
+		eventType = "-"
+	}
+	reason := strings.TrimSpace(event.Reason)
+	if reason == "" {
+		reason = "-"
+	}
+	message := strings.TrimSpace(strings.ReplaceAll(event.Message, "\n", " "))
+	if message == "" {
+		message = "-"
+	}
+
+	return fmt.Sprintf(
+		"- time=%s type=%s reason=%s count=%d message=%s",
+		eventTimestamp(event).Format(time.RFC3339),
+		eventType,
+		reason,
+		event.Count,
+		message,
+	)
+}
+
+func eventTimestamp(event corev1.Event) time.Time {
+	if !event.EventTime.IsZero() {
+		return event.EventTime.Time
+	}
+	if !event.LastTimestamp.IsZero() {
+		return event.LastTimestamp.Time
+	}
+	if !event.FirstTimestamp.IsZero() {
+		return event.FirstTimestamp.Time
+	}
+	return event.CreationTimestamp.Time
+}
+
 func sortFlinkLogPods(pods []corev1.Pod, resources domain.ArtifactResources) {
 	sort.SliceStable(pods, func(i, j int) bool {
 		left := flinkLogPodRank(pods[i], resources)
@@ -842,6 +1012,15 @@ func gvrFor(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
 func ownedByCronJob(references []metav1.OwnerReference, cronJobName string) bool {
 	for _, reference := range references {
 		if reference.Kind == "CronJob" && reference.Name == cronJobName {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCronRunNear(runs []CronTriggeredJob, scheduleTime time.Time) bool {
+	for _, run := range runs {
+		if run.TriggeredAt.Sub(scheduleTime).Abs() <= time.Minute {
 			return true
 		}
 	}

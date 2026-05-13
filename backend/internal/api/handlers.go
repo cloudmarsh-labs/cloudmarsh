@@ -362,6 +362,65 @@ func (h *Handler) analyzeJobRuntimeLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, analysis)
 }
 
+func (h *Handler) diagnoseJob(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	var input service.AnalyzeRuntimeLogsInput
+	if err := c.ShouldBindJSON(&input); err != nil && err.Error() != "EOF" {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+
+	analysis, err := h.jobs.DiagnoseTask(authContext, c.Param("id"), input)
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, analysis)
+}
+
+func (h *Handler) streamDiagnoseJob(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	var input service.AnalyzeRuntimeLogsInput
+	if err := c.ShouldBindJSON(&input); err != nil && err.Error() != "EOF" {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		writeError(c, http.StatusInternalServerError, errors.New("streaming not supported"))
+		return
+	}
+
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("Cache-Control", "no-cache, no-transform")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+
+	err = h.jobs.StreamDiagnoseTask(c.Request.Context(), authContext, c.Param("id"), input, c.Writer, flusher.Flush)
+	if err == nil {
+		return
+	}
+
+	if !c.Writer.Written() {
+		writeError(c, statusForError(err), err)
+		return
+	}
+
+	_, _ = c.Writer.Write([]byte("\n\n[AI 诊断中断]\n" + strings.TrimSpace(err.Error())))
+	flusher.Flush()
+}
+
 func (h *Handler) streamJobRuntimeLogAnalysis(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

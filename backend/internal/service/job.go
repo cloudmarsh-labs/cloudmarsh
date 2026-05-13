@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -524,61 +523,6 @@ func (s *JobService) Delete(auth AuthContext, id string) error {
 	}
 
 	return normalizeStoreNotFound(s.store.DeleteJob(id), "job")
-}
-
-func (s *JobService) RuntimeLogs(auth AuthContext, id string) (domain.RuntimeLogSnapshot, error) {
-	job, err := s.store.GetJob(auth.CurrentTenantID, id)
-	if err != nil {
-		return domain.RuntimeLogSnapshot{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	return s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
-}
-
-func (s *JobService) AnalyzeRuntimeLogs(auth AuthContext, id string, input AnalyzeRuntimeLogsInput) (domain.RuntimeLogAnalysis, error) {
-	if s.ai == nil {
-		return domain.RuntimeLogAnalysis{}, errors.New("AI SQL 服务未启用")
-	}
-
-	job, err := s.store.GetJob(auth.CurrentTenantID, id)
-	if err != nil {
-		return domain.RuntimeLogAnalysis{}, err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	logs, err := s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
-	if err != nil {
-		return domain.RuntimeLogAnalysis{}, err
-	}
-
-	return s.ai.AnalyzeRuntimeLogs(job, logs, input.UserPrompt)
-}
-
-func (s *JobService) StreamRuntimeLogAnalysis(
-	ctx context.Context,
-	auth AuthContext,
-	id string,
-	input AnalyzeRuntimeLogsInput,
-	writer io.Writer,
-	flush func(),
-) error {
-	if s.ai == nil {
-		return errors.New("AI SQL 服务未启用")
-	}
-
-	job, err := s.store.GetJob(auth.CurrentTenantID, id)
-	if err != nil {
-		return err
-	}
-
-	logs, err := s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
-	if err != nil {
-		return err
-	}
-
-	return s.ai.StreamRuntimeLogAnalysis(ctx, job, logs, input.UserPrompt, writer, flush)
 }
 
 func (s *JobService) Monitors(auth AuthContext) ([]domain.JobMonitor, error) {

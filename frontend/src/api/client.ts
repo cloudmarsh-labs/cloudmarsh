@@ -149,6 +149,11 @@ export interface AnalyzeRuntimeLogsPayload {
   userPrompt: string
 }
 
+interface StreamTextOptions {
+  signal?: AbortSignal
+  onChunk?: (chunk: string) => void
+}
+
 export interface UpdateJobPayload {
   name: string
   targetCatalog: string
@@ -228,6 +233,49 @@ async function requestWithTimeout<T>(
   } finally {
     window.clearTimeout(timer)
   }
+}
+
+async function streamText(path: string, payload: unknown, options: StreamTextOptions = {}) {
+  const body = JSON.stringify(payload)
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    body,
+    headers: buildRequestHeaders({ body }),
+    signal: options.signal
+  })
+
+  if (!response.ok) {
+    throw await parseRequestError(response, path)
+  }
+
+  if (!response.body) {
+    throw new Error('当前浏览器不支持流式响应')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let content = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) {
+      break
+    }
+    const chunk = decoder.decode(value, { stream: true })
+    if (!chunk) {
+      continue
+    }
+    content += chunk
+    options.onChunk?.(chunk)
+  }
+
+  const tail = decoder.decode()
+  if (tail) {
+    content += tail
+    options.onChunk?.(tail)
+  }
+
+  return content
 }
 
 export const api = {
@@ -357,56 +405,21 @@ export const api = {
       body: JSON.stringify(payload)
     })
   },
+  diagnoseJob(id: string, payload: AnalyzeRuntimeLogsPayload) {
+    return request<RuntimeLogAnalysis>(`/jobs/${id}/ai-diagnosis`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+  },
+  streamDiagnoseJob(id: string, payload: AnalyzeRuntimeLogsPayload, options: StreamTextOptions = {}) {
+    return streamText(`/jobs/${id}/ai-diagnosis/stream`, payload, options)
+  },
   async streamJobRuntimeLogAnalysis(
     id: string,
     payload: AnalyzeRuntimeLogsPayload,
-    options: {
-      signal?: AbortSignal
-      onChunk?: (chunk: string) => void
-    } = {}
+    options: StreamTextOptions = {}
   ) {
-    const path = `/jobs/${id}/runtime-logs/ai-analysis/stream`
-    const response = await fetch(`${API_BASE}${path}`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      headers: buildRequestHeaders({
-        body: JSON.stringify(payload)
-      }),
-      signal: options.signal
-    })
-
-    if (!response.ok) {
-      throw await parseRequestError(response, path)
-    }
-
-    if (!response.body) {
-      throw new Error('当前浏览器不支持流式响应')
-    }
-
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let content = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) {
-        break
-      }
-      const chunk = decoder.decode(value, { stream: true })
-      if (!chunk) {
-        continue
-      }
-      content += chunk
-      options.onChunk?.(chunk)
-    }
-
-    const tail = decoder.decode()
-    if (tail) {
-      content += tail
-      options.onChunk?.(tail)
-    }
-
-    return content
+    return streamText(`/jobs/${id}/runtime-logs/ai-analysis/stream`, payload, options)
   },
   deleteJob(id: string) {
     return request<void>(`/jobs/${id}`, {

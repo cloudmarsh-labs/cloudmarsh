@@ -208,10 +208,10 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
   'write.distribution-mode' = 'hash'
 );
 
-%s %s
-WITH snap AS (
-SELECT
-%s,
+	%s %s
+	WITH snap AS (
+	SELECT
+	%s,
   CURRENT_TIMESTAMP AS processed_at
 FROM default_catalog.default_database.%s
 )
@@ -231,7 +231,7 @@ FROM snap;
 		strings.Join(sinkColumnDefs(table), ",\n"),
 		modeVerb,
 		job.TargetTable,
-		strings.Join(sourceSelects(table), ",\n"),
+		strings.Join(sourceSelects(table, source), ",\n"),
 		snapshotTableName,
 		strings.Join(sinkSelects(table), ",\n"),
 		source.Type,
@@ -305,12 +305,17 @@ spec:
         - name: render-sql
           image: %s
           imagePullPolicy: Always
+          env:
+            - name: TZ
+              value: "CST-8"
           command: ["/bin/sh", "-lc"]
           args:
             - |
               set -eux
-              WINDOW_START="${WINDOW_START:-1970-01-01 00:00:00}"
-              WINDOW_END="${WINDOW_END:-2099-12-31 23:59:59}"
+              WINDOW_END_TS="$(date +%%s)"
+              WINDOW_START_TS="$((WINDOW_END_TS - 3600))"
+              WINDOW_END="$(date -D '%%s' -d "${WINDOW_END_TS}" '+%%Y-%%m-%%d %%H:%%M:%%S')"
+              WINDOW_START="$(date -D '%%s' -d "${WINDOW_START_TS}" '+%%Y-%%m-%%d %%H:%%M:%%S')"
 
               sed \
                 -e "s|\${WINDOW_START}|${WINDOW_START}|g" \
@@ -329,6 +334,9 @@ spec:
         - name: fetch-deps
           image: %s
           imagePullPolicy: Always
+          env:
+            - name: TZ
+              value: "CST-8"
           command: ["/bin/sh","-lc"]
           args:
             - |
@@ -474,11 +482,16 @@ metadata:
 spec:
   schedule: "%s"
   timeZone: "Asia/Shanghai"
-  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  concurrencyPolicy: Replace
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
+    metadata:
+      labels:
+%s
     spec:
+      activeDeadlineSeconds: 180
       backoffLimit: 1
       template:
         metadata:
@@ -514,7 +527,7 @@ spec:
                 items:
                   - key: flinkdeployment.yaml
                     path: flinkdeployment.yaml
-`, resources.CronJobName, s.cfg.KubernetesNamespace, s.resourceLabelsYAML(job, 4), job.Schedule.Cron, s.resourceLabelsYAML(job, 10), s.cfg.KubernetesCronJobSA, s.cfg.KubernetesKubectlImage, resources.FlinkDeploymentName, s.cfg.KubernetesNamespace, resources.ConfigMapName)
+`, resources.CronJobName, s.cfg.KubernetesNamespace, s.resourceLabelsYAML(job, 4), job.Schedule.Cron, s.resourceLabelsYAML(job, 8), s.resourceLabelsYAML(job, 12), s.cfg.KubernetesCronJobSA, s.cfg.KubernetesKubectlImage, resources.FlinkDeploymentName, s.cfg.KubernetesNamespace, resources.ConfigMapName)
 }
 
 func (s *ArtifactTemplateService) configMapName(job domain.SyncJob) string {
@@ -673,7 +686,11 @@ func stripQuotedIdentifier(value string) string {
 func sourceColumnDefs(table domain.SourceTable, source domain.SourceInstance) []string {
 	defs := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
-		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(column.Name), mapSourceType(source.Type, column.DataType)))
+		name := column.Name
+		if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
+			name = clickHouseProjectedDateTimeColumnName(column.Name)
+		}
+		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(name), mapSourceType(source.Type, column.DataType)))
 	}
 	return defs
 }
@@ -686,10 +703,10 @@ func sinkColumnDefs(table domain.SourceTable) []string {
 	return defs
 }
 
-func sourceSelects(table domain.SourceTable) []string {
+func sourceSelects(table domain.SourceTable, source domain.SourceInstance) []string {
 	selects := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
-		selects = append(selects, fmt.Sprintf("  %s AS %s", normalizeSelectExpr(column), quoteColumn(column.Name)))
+		selects = append(selects, fmt.Sprintf("  %s AS %s", normalizeSelectExpr(column, source), quoteColumn(column.Name)))
 	}
 	return selects
 }
@@ -703,10 +720,15 @@ func sinkSelects(table domain.SourceTable) []string {
 }
 
 func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTable) []string {
+	tableName := table.TableName
+	if source.Type == domain.SourceTypeClickHouse {
+		tableName = buildClickHouseSourceTableName(table)
+	}
+
 	options := []string{
 		"  'connector' = 'jdbc'",
 		fmt.Sprintf("  'url' = '%s'", buildSourceJDBCURL(source)),
-		fmt.Sprintf("  'table-name' = '%s'", table.TableName),
+		fmt.Sprintf("  'table-name' = '%s'", escapeSQLString(tableName)),
 		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
 		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
 	}
@@ -722,17 +744,61 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
 			"  'scan.fetch-size' = '2000'",
 		)
-		if partitionColumn := findPartitionColumn(table); partitionColumn != "" {
-			options = append(options,
-				fmt.Sprintf("  'scan.partition.column' = '%s'", partitionColumn),
-				"  'scan.partition.num' = '2'",
-				"  'scan.partition.lower-bound' = '0'",
-				"  'scan.partition.upper-bound' = '10000000'",
-			)
-		}
 	}
 
 	return options
+}
+
+func buildClickHouseSourceTableName(table domain.SourceTable) string {
+	projections := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		projections = append(projections, fmt.Sprintf("      %s AS %s", clickHouseProjectionExpr(column), quoteColumn(clickHouseProjectedColumnName(column))))
+	}
+	return fmt.Sprintf("(\n    SELECT\n%s\n    FROM %s\n  ) AS t", strings.Join(projections, ",\n"), quoteColumn(table.TableName))
+}
+
+func clickHouseProjectionExpr(column domain.SourceColumn) string {
+	ref := quoteColumn(column.Name)
+	normalized := normalizeClickHouseType(column.DataType)
+	switch {
+	case isClickHouseDateTimeType(column.DataType):
+		return fmt.Sprintf("toInt64(toUnixTimestamp(%s)) * 1000", ref)
+	case strings.Contains(normalized, "nullable("):
+		inner := unwrapClickHouseType(normalized, "nullable")
+		return clickHouseProjectionExpr(domain.SourceColumn{Name: column.Name, DataType: inner})
+	case strings.Contains(normalized, "lowcardinality("):
+		inner := unwrapClickHouseType(normalized, "lowcardinality")
+		return clickHouseProjectionExpr(domain.SourceColumn{Name: column.Name, DataType: inner})
+	case strings.HasPrefix(normalized, "string"), strings.HasPrefix(normalized, "fixedstring"), strings.HasPrefix(normalized, "enum"), strings.HasPrefix(normalized, "uuid"), strings.HasPrefix(normalized, "ipv4"), strings.HasPrefix(normalized, "ipv6"):
+		return fmt.Sprintf("toString(%s)", ref)
+	case strings.HasPrefix(normalized, "uint64"):
+		return fmt.Sprintf("toDecimal128(%s, 0)", ref)
+	case strings.HasPrefix(normalized, "uint32"), strings.HasPrefix(normalized, "int64"):
+		return fmt.Sprintf("toInt64(%s)", ref)
+	case strings.HasPrefix(normalized, "uint16"), strings.HasPrefix(normalized, "int32"):
+		return fmt.Sprintf("toInt32(%s)", ref)
+	case strings.HasPrefix(normalized, "uint8"), strings.HasPrefix(normalized, "int16"), strings.HasPrefix(normalized, "int8"):
+		return fmt.Sprintf("toInt16(%s)", ref)
+	case strings.HasPrefix(normalized, "bool"):
+		return fmt.Sprintf("toInt16(%s)", ref)
+	case strings.HasPrefix(normalized, "float32"), strings.HasPrefix(normalized, "float64"):
+		return fmt.Sprintf("toFloat64(%s)", ref)
+	case strings.HasPrefix(normalized, "decimal"), strings.HasPrefix(normalized, "date"):
+		return ref
+	default:
+		return fmt.Sprintf("toString(%s)", ref)
+	}
+}
+
+func clickHouseProjectedColumnName(column domain.SourceColumn) string {
+	if isClickHouseDateTimeType(column.DataType) {
+		return clickHouseProjectedDateTimeColumnName(column.Name)
+	}
+	return column.Name
+}
+
+func clickHouseProjectedDateTimeColumnName(name string) string {
+	return name + "_ms"
 }
 
 func buildSourceJDBCURL(source domain.SourceInstance) string {
@@ -744,7 +810,10 @@ func buildSourceJDBCURL(source domain.SourceInstance) string {
 	}
 }
 
-func normalizeSelectExpr(column domain.SourceColumn) string {
+func normalizeSelectExpr(column domain.SourceColumn, source domain.SourceInstance) string {
+	if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
+		return fmt.Sprintf("TO_TIMESTAMP_LTZ(%s, 3)", quoteColumn(clickHouseProjectedDateTimeColumnName(column.Name)))
+	}
 	ref := quoteColumn(column.Name)
 	if isStringType(column.DataType) {
 		return fmt.Sprintf("TRIM(CAST(%s AS STRING))", ref)
@@ -752,22 +821,11 @@ func normalizeSelectExpr(column domain.SourceColumn) string {
 	return ref
 }
 
-func findPartitionColumn(table domain.SourceTable) string {
-	for _, column := range table.Columns {
-		if column.IsPrimaryKey && isNumericType(column.DataType) {
-			return column.Name
-		}
-	}
-	for _, column := range table.Columns {
-		if isNumericType(column.DataType) {
-			return column.Name
-		}
-	}
-	return ""
-}
-
 func mapSourceType(sourceType domain.SourceType, dataType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(dataType))
+	if sourceType == domain.SourceTypeClickHouse {
+		return mapClickHouseSourceType(normalized)
+	}
 	switch {
 	case sourceType == domain.SourceTypeMySQL && strings.Contains(normalized, "tinyint(1)"):
 		return "TINYINT"
@@ -803,6 +861,86 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 		}
 		return "STRING"
 	}
+}
+
+func mapClickHouseSourceType(normalized string) string {
+	normalized = normalizeClickHouseType(normalized)
+	if strings.Contains(normalized, "nullable(") {
+		return mapClickHouseSourceType(unwrapClickHouseType(normalized, "nullable"))
+	}
+	if strings.Contains(normalized, "lowcardinality(") {
+		return mapClickHouseSourceType(unwrapClickHouseType(normalized, "lowcardinality"))
+	}
+
+	switch {
+	case strings.HasPrefix(normalized, "datetime"), strings.HasPrefix(normalized, "datetime64"):
+		return "BIGINT"
+	case strings.HasPrefix(normalized, "uint64"):
+		return "DECIMAL(20, 0)"
+	case strings.HasPrefix(normalized, "int64"):
+		return "BIGINT"
+	case strings.HasPrefix(normalized, "uint32"):
+		return "BIGINT"
+	case strings.HasPrefix(normalized, "int32"):
+		return "INT"
+	case strings.HasPrefix(normalized, "uint16"):
+		return "INT"
+	case strings.HasPrefix(normalized, "int16"):
+		return "SMALLINT"
+	case strings.HasPrefix(normalized, "uint8"), strings.HasPrefix(normalized, "int8"):
+		return "SMALLINT"
+	case strings.HasPrefix(normalized, "bool"):
+		return "SMALLINT"
+	case strings.HasPrefix(normalized, "float32"), strings.HasPrefix(normalized, "float64"):
+		return "DOUBLE"
+	case strings.HasPrefix(normalized, "decimal"):
+		return clickHouseDecimalType(normalized)
+	case strings.HasPrefix(normalized, "date"):
+		return "DATE"
+	default:
+		return "STRING"
+	}
+}
+
+func normalizeClickHouseType(dataType string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(dataType)), " ", "")
+}
+
+func unwrapClickHouseType(normalized string, wrapper string) string {
+	prefix := wrapper + "("
+	if !strings.HasPrefix(normalized, prefix) || !strings.HasSuffix(normalized, ")") {
+		return normalized
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(normalized, prefix), ")")
+}
+
+func isClickHouseDateTimeType(dataType string) bool {
+	normalized := normalizeClickHouseType(dataType)
+	if strings.Contains(normalized, "nullable(") {
+		return isClickHouseDateTimeType(unwrapClickHouseType(normalized, "nullable"))
+	}
+	if strings.Contains(normalized, "lowcardinality(") {
+		return isClickHouseDateTimeType(unwrapClickHouseType(normalized, "lowcardinality"))
+	}
+	return strings.HasPrefix(normalized, "datetime") || strings.HasPrefix(normalized, "datetime64")
+}
+
+func clickHouseDecimalType(normalized string) string {
+	start := strings.Index(normalized, "(")
+	end := strings.LastIndex(normalized, ")")
+	if start < 0 || end <= start+1 {
+		return "DECIMAL(20, 6)"
+	}
+	parts := strings.Split(normalized[start+1:end], ",")
+	if len(parts) < 2 {
+		return "DECIMAL(20, 6)"
+	}
+	precision := strings.TrimSpace(parts[0])
+	scale := strings.TrimSpace(parts[1])
+	if precision == "" || scale == "" {
+		return "DECIMAL(20, 6)"
+	}
+	return fmt.Sprintf("DECIMAL(%s, %s)", precision, scale)
 }
 
 func mapSinkType(dataType string) string {

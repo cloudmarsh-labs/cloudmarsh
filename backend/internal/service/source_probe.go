@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha1"
 	"crypto/tls"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +27,14 @@ type mysqlSourceProbe struct {
 
 type clickHouseSourceProbe struct {
 	source domain.SourceInstance
+}
+
+type noDeadlineContext struct {
+	context.Context
+}
+
+func (c noDeadlineContext) Deadline() (time.Time, bool) {
+	return time.Time{}, false
 }
 
 func newSourceProbe(source domain.SourceInstance) (sourceProbe, error) {
@@ -191,8 +201,9 @@ func (p clickHouseSourceProbe) Ping(ctx context.Context) error {
 
 func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, error) {
 	var tables []domain.SourceTable
+	queryCtx := clickHouseProbeContext(ctx)
 	err := p.withDB(ctx, func(db *sql.DB) error {
-		tableRows, err := db.QueryContext(ctx, `
+		tableRows, err := db.QueryContext(queryCtx, `
 			SELECT name, primary_key, sorting_key
 			FROM system.tables
 			WHERE database = ? AND is_temporary = 0
@@ -233,7 +244,7 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 			return fmt.Errorf("iterate clickhouse tables: %w", err)
 		}
 
-		columnRows, err := db.QueryContext(ctx, `
+		columnRows, err := db.QueryContext(queryCtx, `
 			SELECT table, name, type, is_in_primary_key
 			FROM system.columns
 			WHERE database = ?
@@ -284,7 +295,7 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 			return fmt.Errorf("iterate clickhouse columns: %w", err)
 		}
 
-		skippingIndexRows, err := db.QueryContext(ctx, `
+		skippingIndexRows, err := db.QueryContext(queryCtx, `
 			SELECT table, name, type, expr
 			FROM system.data_skipping_indices
 			WHERE database = ?
@@ -346,6 +357,7 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 
 func (p clickHouseSourceProbe) withDB(ctx context.Context, fn func(*sql.DB) error) error {
 	var lastErr error
+	probeCtx := clickHouseProbeContext(ctx)
 	for _, protocol := range p.protocolCandidates() {
 		db, err := p.open(protocol)
 		if err != nil {
@@ -353,7 +365,7 @@ func (p clickHouseSourceProbe) withDB(ctx context.Context, fn func(*sql.DB) erro
 			continue
 		}
 
-		if err := db.PingContext(ctx); err != nil {
+		if err := db.PingContext(probeCtx); err != nil {
 			_ = db.Close()
 			lastErr = err
 			continue
@@ -386,6 +398,7 @@ func (p clickHouseSourceProbe) open(protocol clickhouse.Protocol) (*sql.DB, erro
 		},
 		Protocol:    protocol,
 		DialTimeout: 5 * time.Second,
+		ReadTimeout: 20 * time.Second,
 	}
 	if tlsConfig := p.tlsConfig(protocol); tlsConfig != nil {
 		options.TLS = tlsConfig
@@ -419,6 +432,16 @@ func (p clickHouseSourceProbe) tlsConfig(protocol clickhouse.Protocol) *tls.Conf
 		return &tls.Config{}
 	}
 	return nil
+}
+
+func clickHouseProbeContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return ctx
+	}
+	return noDeadlineContext{Context: ctx}
 }
 
 func configureProbePool(db *sql.DB) {
@@ -708,5 +731,16 @@ func escapeMySQLIdentifier(value string) string {
 
 func stableTableID(sourceID, tableName string) string {
 	replacer := strings.NewReplacer(".", "-", "`", "", "\"", "", " ", "-")
-	return fmt.Sprintf("%s-%s", sourceID, replacer.Replace(tableName))
+	id := fmt.Sprintf("%s-%s", sourceID, replacer.Replace(tableName))
+	if len(id) <= 64 {
+		return id
+	}
+
+	sum := sha1.Sum([]byte(sourceID + ":" + tableName))
+	hash := hex.EncodeToString(sum[:])[:16]
+	prefix := sourceID
+	if len(prefix) > 40 {
+		prefix = prefix[:40]
+	}
+	return fmt.Sprintf("%s-%s", strings.Trim(prefix, "-"), hash)
 }

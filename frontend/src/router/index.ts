@@ -70,6 +70,15 @@ const router = createRouter({
       }
     },
     {
+      path: '/ai-diagnosis',
+      name: 'ai-diagnosis',
+      component: () => import('../views/AIDiagnosisView.vue'),
+      meta: {
+        title: 'AI 诊断',
+        subtitle: '筛选失败任务，结合运行日志和 FlinkSQL 生成诊断结论'
+      }
+    },
+    {
       path: '/access',
       name: 'access',
       component: () => import('../views/AccessView.vue'),

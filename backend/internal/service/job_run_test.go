@@ -1,18 +1,33 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"lakehouse-platform/backend/internal/domain"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestStatusFromCronTriggerMarksCompletedJobAsSuccess(t *testing.T) {
+func TestStatusFromCronTriggerKeepsLatestCompletedJobRunning(t *testing.T) {
 	finishedAt := time.Now()
 	status := statusFromCronTrigger(CronTriggeredJob{
 		TriggeredAt: finishedAt.Add(-time.Minute),
 		FinishedAt:  &finishedAt,
-	})
+	}, true)
+	if status != domain.JobRunStatusRunning {
+		t.Fatalf("statusFromCronTrigger() = %q, want %q", status, domain.JobRunStatusRunning)
+	}
+}
+
+func TestStatusFromCronTriggerMarksHistoricalCompletedJobAsSuccess(t *testing.T) {
+	finishedAt := time.Now()
+	status := statusFromCronTrigger(CronTriggeredJob{
+		TriggeredAt: finishedAt.Add(-time.Minute),
+		FinishedAt:  &finishedAt,
+	}, false)
 	if status != domain.JobRunStatusSuccess {
 		t.Fatalf("statusFromCronTrigger() = %q, want %q", status, domain.JobRunStatusSuccess)
 	}
@@ -74,5 +89,21 @@ func TestIsActiveRunStatusIncludesDeployingAndRunning(t *testing.T) {
 		if isActiveRunStatus(status) {
 			t.Fatalf("isActiveRunStatus(%q) = true, want false", status)
 		}
+	}
+}
+
+func TestFormatPodEventProducesCompactDiagnosisLine(t *testing.T) {
+	at := metav1.NewTime(time.Date(2026, 4, 30, 10, 11, 12, 0, time.UTC))
+	line := formatPodEvent(corev1.Event{
+		Type:          corev1.EventTypeWarning,
+		Reason:        "FailedMount",
+		Message:       "MountVolume.SetUp failed\nconfigmap not found",
+		Count:         2,
+		LastTimestamp: at,
+	})
+
+	want := "time=2026-04-30T10:11:12Z type=Warning reason=FailedMount count=2 message=MountVolume.SetUp failed configmap not found"
+	if !strings.Contains(line, want) {
+		t.Fatalf("formatPodEvent() = %q, want to contain %q", line, want)
 	}
 }

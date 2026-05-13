@@ -97,7 +97,8 @@ const navItems = computed(() => {
 
   items.push(
     { to: '/jobs', title: '同步任务', note: '发布与回滚' },
-    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard' }
+    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard' },
+    { to: '/ai-diagnosis', title: 'AI 诊断', note: '失败任务分析' }
   )
 
   if (canManageAccess()) {

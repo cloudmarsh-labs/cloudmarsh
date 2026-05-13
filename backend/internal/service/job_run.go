@@ -81,7 +81,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 	resources := s.templates.ResourceRefs(job)
 	cronRuns := make([]CronTriggeredJob, 0, 20)
 	if job.Schedule.Enabled {
-		cronRuns, err = s.releaser.ListCronTriggeredJobs(ctx, resources.Namespace, resources.CronJobName)
+		cronRuns, err = s.releaser.ListCronTriggeredJobs(ctx, resources.Namespace, resources.CronJobName, resources.LabelSelector)
 		if err != nil {
 			return err
 		}
@@ -127,11 +127,11 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 			TenantID:          job.TenantID,
 			ResourceScope:     job.ResourceScope,
 			RunKey:            trigger.Name,
-			Status:            statusFromCronTrigger(trigger),
+			Status:            statusFromCronTrigger(trigger, index == 0),
 			TriggeredAt:       trigger.TriggeredAt,
 			StartedAt:         trigger.StartedAt,
-			FinishedAt:        trigger.FinishedAt,
-			KubernetesJobName: trigger.Name,
+			FinishedAt:        cronRunFinishedAt(trigger, index == 0),
+			KubernetesJobName: trigger.KubernetesJobName,
 			ErrorSummary:      trigger.FailureReason,
 			CreatedAt:         now,
 			UpdatedAt:         now,
@@ -268,14 +268,24 @@ func (s *JobRunTrackerService) BuildOverview(tenantID string, job domain.SyncJob
 	}, nil
 }
 
-func statusFromCronTrigger(trigger CronTriggeredJob) domain.JobRunStatus {
+func statusFromCronTrigger(trigger CronTriggeredJob, latest bool) domain.JobRunStatus {
 	if trigger.Failed {
 		return domain.JobRunStatusFailed
+	}
+	if latest {
+		return domain.JobRunStatusRunning
 	}
 	if trigger.FinishedAt != nil {
 		return domain.JobRunStatusSuccess
 	}
 	return domain.JobRunStatusRunning
+}
+
+func cronRunFinishedAt(trigger CronTriggeredJob, latest bool) *time.Time {
+	if latest && !trigger.Failed {
+		return nil
+	}
+	return trigger.FinishedAt
 }
 
 func statusFromFlinkState(state string) domain.JobRunStatus {
@@ -302,6 +312,10 @@ func firstNonEmptyString(values ...string) string {
 
 func manualRunKey(releaseID string) string {
 	return "manual:" + strings.TrimSpace(releaseID)
+}
+
+func scheduledRunKey(cronJobName string, scheduleTime time.Time) string {
+	return "schedule:" + strings.TrimSpace(cronJobName) + ":" + scheduleTime.UTC().Format("20060102150405")
 }
 
 func isManualRun(run domain.JobRun) bool {
