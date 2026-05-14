@@ -156,12 +156,19 @@ interface StreamTextOptions {
 
 export interface UpdateJobPayload {
   name: string
+  sourceId?: string
+  sourceTableId?: string
+  sourceCatalog: string
+  sourceDatabase: string
+  sourceTable: string
+  targetSourceId: string
   targetCatalog: string
   targetDatabase: string
   targetTable: string
   syncMode: SyncJob['syncMode']
   schedule: SyncJob['schedule']
   resources: SyncJob['resources']
+  clickHouseSink?: SyncJob['clickHouseSink']
 }
 
 const API_BASE = '/api/v1'

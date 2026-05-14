@@ -13,7 +13,7 @@
         <button class="ghost-button" @click="loadSources">刷新列表</button>
       </div>
       <div class="admin-table-wrap">
-        <table class="admin-table">
+        <table class="admin-table source-admin-table">
           <thead>
             <tr>
               <th>名称</th>
@@ -22,7 +22,7 @@
               <th>库名</th>
               <th>状态</th>
               <th>最近测试</th>
-              <th>操作</th>
+              <th class="source-col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -33,11 +33,11 @@
               <td>{{ source.databaseName }}</td>
               <td><span class="badge status-badge" :class="source.status">{{ source.status }}</span></td>
               <td>{{ formatDate(source.lastTestedAt) }}</td>
-              <td>
-                <div class="table-row-actions">
+              <td class="source-actions-cell">
+                <div class="table-row-actions source-row-actions">
                   <button class="ghost-button small" @click="openEditModal(source)">编辑</button>
-                  <button class="ghost-button small" @click="runTest(source.id)">连接测试</button>
-                  <button class="ghost-button small" @click="openDiscoveryDrawer(source)">表发现</button>
+                  <button class="ghost-button small" @click="runTest(source.id)">测试</button>
+                  <button class="ghost-button small" @click="openDiscoveryDrawer(source)">探表</button>
                   <button class="ghost-button small danger-button" @click="deleteSource(source)">删除</button>
                 </div>
               </td>
@@ -128,8 +128,8 @@
         </div>
 
         <div class="button-row">
-          <button class="ghost-button" @click="runTest(activeSource.id)">连接测试</button>
-          <button class="primary-button" @click="runDiscovery(activeSource.id)">探测表</button>
+          <button class="ghost-button" @click="runTest(activeSource.id)">测试</button>
+          <button class="primary-button" @click="runDiscovery(activeSource.id)">探表</button>
         </div>
 
         <div v-if="drawerMessage" class="notice-banner" :class="drawerMessage.type">
@@ -440,3 +440,30 @@ function showDrawerError(error: unknown) {
 
 onMounted(loadSources)
 </script>
+
+<style scoped>
+.source-admin-table {
+  min-width: 1040px;
+}
+
+.source-col-actions {
+  width: 1%;
+  min-width: 240px;
+  text-align: center;
+}
+
+.source-actions-cell {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.source-row-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+.source-row-actions :deep(button) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+</style>

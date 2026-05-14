@@ -83,6 +83,13 @@ func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.Artifa
 }
 
 func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if isLakehouseEndpoint(job.SourceID) && isLakehouseEndpoint(job.TargetSourceID) {
+		return s.buildLakehouseToLakehouseSQL(job), nil
+	}
+	if !isLakehouseEndpoint(job.TargetSourceID) {
+		return s.buildLakehouseToClickHouseSQL(job, source, table)
+	}
+
 	if job.SQLMode == domain.SQLModeCustom && job.SQLOverride != "" {
 		userSQL := strings.TrimSpace(job.SQLOverride)
 		return s.buildCustomSQLWithManagedBootstrap(job, source, table, userSQL), nil
@@ -97,6 +104,97 @@ func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.Sou
 	return bootstrapSQL + "\n\n" + userSQL, nil
 }
 
+func (s *ArtifactTemplateService) buildLakehouseToLakehouseSQL(job domain.SyncJob) string {
+	userSQL := strings.TrimSpace(job.SQLOverride)
+	if userSQL == "" {
+		userSQL = s.buildGeneratedLakehouseToLakehouseUserSQL(job)
+	}
+	if !shouldInjectManagedBootstrap(userSQL) || isSelfManagedCustomSQL(userSQL, job.SourceCatalog) {
+		return userSQL
+	}
+
+	sections := []string{
+		s.buildManagedCatalogBootstrapSQLForCatalog(job.SourceCatalog),
+	}
+	if contextSection := buildManagedLakehouseSourceContextSectionIfMissing(userSQL, job.SourceCatalog, job.SourceDatabase); contextSection != "" {
+		sections = append(sections, contextSection)
+	}
+	bootstrapSQL := wrapManagedBootstrapSQL(sections)
+	if bootstrapSQL == "" {
+		return userSQL
+	}
+	return bootstrapSQL + "\n\n" + userSQL
+}
+
+func (s *ArtifactTemplateService) buildLakehouseToClickHouseSQL(job domain.SyncJob, target domain.SourceInstance, targetTable domain.SourceTable) (string, error) {
+	if err := validateJobSourceCompatibility(target); err != nil {
+		return "", err
+	}
+	if len(targetTable.Columns) == 0 {
+		return "", errors.New("ClickHouse 目标表没有字段信息，请先在数据源页面探测目标表")
+	}
+
+	userSQL := strings.TrimSpace(job.SQLOverride)
+	if userSQL == "" {
+		userSQL = s.buildGeneratedLakehouseToClickHouseUserSQL(job)
+	}
+	if !shouldInjectManagedBootstrap(userSQL) || isSelfManagedCustomSQL(userSQL, job.SourceCatalog) {
+		return userSQL, nil
+	}
+	sinkTableName := clickHouseSinkTableName(job)
+	if sinkDef, ok := extractClickHouseSinkDefinition(userSQL); ok {
+		sinkTableName = sinkDef.TableName
+		userSQL = strings.TrimSpace(sinkDef.UserSQL)
+	} else if insertSinkName := extractClickHouseInsertTarget(userSQL); insertSinkName != "" {
+		sinkTableName = insertSinkName
+	}
+
+	sections := []string{
+		s.buildManagedCatalogBootstrapSQLForCatalog(job.SourceCatalog),
+		s.buildManagedClickHouseSinkBootstrapSQL(job, target, targetTable, sinkTableName),
+	}
+	if contextSection := buildManagedLakehouseSourceContextSectionIfMissing(userSQL, job.SourceCatalog, job.SourceDatabase); contextSection != "" {
+		sections = append(sections, contextSection)
+	}
+	bootstrapSQL := wrapManagedBootstrapSQL(sections)
+	if bootstrapSQL == "" {
+		return userSQL, nil
+	}
+	return bootstrapSQL + "\n\n" + userSQL, nil
+}
+
+func (s *ArtifactTemplateService) buildManagedClickHouseSinkBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, targetTable domain.SourceTable, sinkTableName string) string {
+	return fmt.Sprintf(`DROP TABLE IF EXISTS default_catalog.default_database.%s;
+CREATE TABLE default_catalog.default_database.%s (
+%s
+) WITH (
+%s
+);`,
+		sinkTableName,
+		sinkTableName,
+		strings.Join(clickHouseSinkColumnDefs(targetTable), ",\n"),
+		strings.Join(clickHouseSinkConnectorOptions(source, job), ",\n"),
+	)
+}
+
+func (s *ArtifactTemplateService) buildGeneratedLakehouseToLakehouseUserSQL(job domain.SyncJob) string {
+	return fmt.Sprintf(`INSERT INTO %s
+SELECT *
+FROM %s;`,
+		quoteLakehousePath(job.TargetCatalog, job.TargetDatabase, job.TargetTable),
+		quoteLakehousePath(job.SourceCatalog, job.SourceDatabase, job.SourceTable),
+	)
+}
+
+func (s *ArtifactTemplateService) buildGeneratedLakehouseToClickHouseUserSQL(job domain.SyncJob) string {
+	return fmt.Sprintf(`INSERT INTO default_catalog.default_database.%s
+SELECT *
+FROM %s;`,
+		clickHouseSinkTableName(job),
+		quoteLakehousePath(job.SourceCatalog, job.SourceDatabase, job.SourceTable),
+	)
+}
+
 func (s *ArtifactTemplateService) buildManagedBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) string {
 	snapshotTableName := sourceSnapshotTableName(job, table)
 	sections := []string{
@@ -108,6 +206,10 @@ func (s *ArtifactTemplateService) buildManagedBootstrapSQL(job domain.SyncJob, s
 }
 
 func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQL(job domain.SyncJob) string {
+	return s.buildManagedCatalogBootstrapSQLForCatalog(job.TargetCatalog)
+}
+
+func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQLForCatalog(catalog string) string {
 	return fmt.Sprintf(`CREATE CATALOG %s WITH (
   'type' = 'iceberg',
   'catalog-type' = 'rest',
@@ -122,7 +224,7 @@ func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQL(job domain.Syn
   's3.access-key-id' = '%s',
   's3.secret-access-key' = '%s'
 );`,
-		job.TargetCatalog,
+		catalog,
 		s.cfg.AmoroRestURI,
 		s.cfg.AmoroWarehouse,
 		s.cfg.AmoroUsername,
@@ -195,11 +297,11 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 %s,
   data_source STRING,
-  ingest_ts TIMESTAMP_LTZ(3),
+  ingest_ts TIMESTAMP(3),
   cdc_op STRING,
   cdc_op_ts TIMESTAMP(3),
-  window_start TIMESTAMP_LTZ(3),
-  window_end TIMESTAMP_LTZ(3),
+  window_start TIMESTAMP(3),
+  window_end TIMESTAMP(3),
   batch_id STRING,
   dt STRING
 ) WITH (
@@ -233,7 +335,7 @@ FROM snap;
 		job.TargetTable,
 		strings.Join(sourceSelects(table, source), ",\n"),
 		snapshotTableName,
-		strings.Join(sinkSelects(table), ",\n"),
+		strings.Join(sinkSelects(table, source), ",\n"),
 		source.Type,
 		source.DatabaseName,
 		table.TableName,
@@ -619,6 +721,17 @@ func buildManagedContextSectionIfMissing(sql string, targetCatalog string, targe
 	return strings.Join(statements, "\n")
 }
 
+func buildManagedLakehouseSourceContextSectionIfMissing(sql string, sourceCatalog string, sourceDatabase string) string {
+	statements := make([]string, 0, 2)
+	if !hasUseCatalogStatement(sql, sourceCatalog) {
+		statements = append(statements, fmt.Sprintf("USE CATALOG %s;", sourceCatalog))
+	}
+	if !hasUseDatabaseStatement(sql, sourceDatabase) {
+		statements = append(statements, fmt.Sprintf("USE %s;", sourceDatabase))
+	}
+	return strings.Join(statements, "\n")
+}
+
 func hasCreateCatalogStatement(sql string, catalog string) bool {
 	return matchSQLStatement(sql, `\bcreate\s+catalog\s+(?:if\s+not\s+exists\s+)?%s\b`, catalog)
 }
@@ -656,6 +769,166 @@ func sqlIdentifierPattern(identifier string) string {
 
 func sourceSnapshotTableName(job domain.SyncJob, table domain.SourceTable) string {
 	return sqlIdentifier(fmt.Sprintf("%s_%s_snapshot", job.ID, table.TableName))
+}
+
+func clickHouseSinkTableName(job domain.SyncJob) string {
+	return sqlIdentifier(fmt.Sprintf("ck_%s_sink", job.TargetTable))
+}
+
+type clickHouseSinkDefinition struct {
+	TableName  string
+	ColumnsSQL string
+	UserSQL    string
+}
+
+func extractClickHouseSinkDefinition(sql string) (clickHouseSinkDefinition, bool) {
+	re := regexp.MustCompile(`(?is)\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?((?:` + "`" + `[^` + "`" + `]+` + "`" + `|[a-zA-Z_][\w-]*)(?:\s*\.\s*(?:` + "`" + `[^` + "`" + `]+` + "`" + `|[a-zA-Z_][\w-]*)){0,2})\s*\(`)
+	matches := re.FindAllStringSubmatchIndex(sql, -1)
+	for _, match := range matches {
+		nameStart, nameEnd := match[2], match[3]
+		tableName := normalizeLocalSinkTableName(sql[nameStart:nameEnd])
+		if tableName == "" {
+			continue
+		}
+		openParen := match[1] - 1
+		closeParen := findMatchingParen(sql, openParen)
+		if closeParen < 0 {
+			continue
+		}
+		statementEnd := findSQLStatementEnd(sql, closeParen+1)
+		columnsSQL := strings.TrimSpace(sql[openParen+1 : closeParen])
+		if columnsSQL == "" {
+			continue
+		}
+		userSQL := strings.TrimSpace(sql[:match[0]] + "\n" + sql[statementEnd:])
+		return clickHouseSinkDefinition{
+			TableName:  tableName,
+			ColumnsSQL: strings.TrimSuffix(columnsSQL, ","),
+			UserSQL:    userSQL,
+		}, true
+	}
+	return clickHouseSinkDefinition{}, false
+}
+
+func extractClickHouseInsertTarget(sql string) string {
+	re := regexp.MustCompile(`(?is)\binsert\s+into\s+((?:` + "`" + `[^` + "`" + `]+` + "`" + `|[a-zA-Z_][\w-]*)(?:\s*\.\s*(?:` + "`" + `[^` + "`" + `]+` + "`" + `|[a-zA-Z_][\w-]*)){0,2})\b`)
+	match := re.FindStringSubmatch(sql)
+	if len(match) < 2 {
+		return ""
+	}
+	return normalizeLocalSinkTableName(match[1])
+}
+
+func normalizeLocalSinkTableName(ref string) string {
+	parts := splitSQLIdentifierPath(ref)
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 3 && (!strings.EqualFold(parts[0], "default_catalog") || !strings.EqualFold(parts[1], "default_database")) {
+		return ""
+	}
+	if len(parts) == 2 {
+		return ""
+	}
+	return sqlIdentifier(parts[len(parts)-1])
+}
+
+func splitSQLIdentifierPath(ref string) []string {
+	rawParts := strings.Split(ref, ".")
+	parts := make([]string, 0, len(rawParts))
+	for _, raw := range rawParts {
+		part := strings.TrimSpace(raw)
+		part = strings.Trim(part, "`")
+		if part == "" {
+			return nil
+		}
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+func findMatchingParen(sql string, openParen int) int {
+	if openParen < 0 || openParen >= len(sql) || sql[openParen] != '(' {
+		return -1
+	}
+	depth := 0
+	inSingleQuote := false
+	inBacktick := false
+	for i := openParen; i < len(sql); i++ {
+		ch := sql[i]
+		if inSingleQuote {
+			if ch == '\'' {
+				if i+1 < len(sql) && sql[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingleQuote = false
+			}
+			continue
+		}
+		if inBacktick {
+			if ch == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingleQuote = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func findSQLStatementEnd(sql string, start int) int {
+	inSingleQuote := false
+	inBacktick := false
+	for i := start; i < len(sql); i++ {
+		ch := sql[i]
+		if inSingleQuote {
+			if ch == '\'' {
+				if i+1 < len(sql) && sql[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingleQuote = false
+			}
+			continue
+		}
+		if inBacktick {
+			if ch == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingleQuote = true
+		case '`':
+			inBacktick = true
+		case ';':
+			return i + 1
+		}
+	}
+	return len(sql)
+}
+
+func quoteLakehousePath(catalog string, database string, table string) string {
+	parts := []string{catalog, database, table}
+	quoted := make([]string, 0, len(parts))
+	for _, part := range parts {
+		quoted = append(quoted, quoteColumn(part))
+	}
+	return strings.Join(quoted, ".")
 }
 
 func resolveCustomSQLSnapshotTableName(job domain.SyncJob, table domain.SourceTable, sql string) string {
@@ -703,6 +976,14 @@ func sinkColumnDefs(table domain.SourceTable) []string {
 	return defs
 }
 
+func clickHouseSinkColumnDefs(table domain.SourceTable) []string {
+	defs := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(column.Name), mapClickHouseSinkType(column.DataType)))
+	}
+	return defs
+}
+
 func sourceSelects(table domain.SourceTable, source domain.SourceInstance) []string {
 	selects := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
@@ -711,12 +992,21 @@ func sourceSelects(table domain.SourceTable, source domain.SourceInstance) []str
 	return selects
 }
 
-func sinkSelects(table domain.SourceTable) []string {
+func sinkSelects(table domain.SourceTable, source domain.SourceInstance) []string {
 	selects := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
-		selects = append(selects, fmt.Sprintf("  %s", quoteColumn(column.Name)))
+		selects = append(selects, sinkSelect(column, source))
 	}
 	return selects
+}
+
+func sinkSelect(column domain.SourceColumn, source domain.SourceInstance) string {
+	ref := quoteColumn(column.Name)
+	targetType := mapSinkType(column.DataType)
+	if shouldCastGeneratedSinkSelect(column, source, targetType) {
+		return fmt.Sprintf("  CAST(%s AS %s) AS %s", ref, targetType, ref)
+	}
+	return fmt.Sprintf("  %s", ref)
 }
 
 func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTable) []string {
@@ -747,6 +1037,20 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 	}
 
 	return options
+}
+
+func clickHouseSinkConnectorOptions(source domain.SourceInstance, job domain.SyncJob) []string {
+	return []string{
+		"  'connector' = 'jdbc'",
+		fmt.Sprintf("  'url' = '%s'", buildClickHouseSinkJDBCURL(source, job.TargetDatabase)),
+		fmt.Sprintf("  'table-name' = '%s'", escapeSQLString(job.TargetTable)),
+		"  'driver' = 'com.clickhouse.jdbc.ClickHouseDriver'",
+		"  'sink.buffer-flush.max-rows' = '10000'",
+		"  'sink.buffer-flush.interval' = '5s'",
+		"  'sink.max-retries' = '3'",
+		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
+		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
+	}
 }
 
 func buildClickHouseSourceTableName(table domain.SourceTable) string {
@@ -804,15 +1108,23 @@ func clickHouseProjectedDateTimeColumnName(name string) string {
 func buildSourceJDBCURL(source domain.SourceInstance) string {
 	switch source.Type {
 	case domain.SourceTypeClickHouse:
-		return fmt.Sprintf("jdbc:clickhouse://%s:%d/%s", source.Host, source.Port, source.DatabaseName)
+		return buildClickHouseJDBCURL(source, source.DatabaseName)
 	default:
 		return fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&tinyInt1isBit=false", source.Host, source.Port, source.DatabaseName)
 	}
 }
 
+func buildClickHouseJDBCURL(source domain.SourceInstance, database string) string {
+	return fmt.Sprintf("jdbc:clickhouse://%s:%d/%s", source.Host, source.Port, database)
+}
+
+func buildClickHouseSinkJDBCURL(source domain.SourceInstance, database string) string {
+	return fmt.Sprintf("jdbc:clickhouse://%s:%d/%s?compress=0&decompress=0", source.Host, source.Port, database)
+}
+
 func normalizeSelectExpr(column domain.SourceColumn, source domain.SourceInstance) string {
 	if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
-		return fmt.Sprintf("TO_TIMESTAMP_LTZ(%s, 3)", quoteColumn(clickHouseProjectedDateTimeColumnName(column.Name)))
+		return fmt.Sprintf("TO_TIMESTAMP(FROM_UNIXTIME(CAST(%s / 1000 AS BIGINT)))", quoteColumn(clickHouseProjectedDateTimeColumnName(column.Name)))
 	}
 	ref := quoteColumn(column.Name)
 	if isStringType(column.DataType) {
@@ -847,6 +1159,8 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 		return "TINYINT"
 	case strings.Contains(normalized, "int"):
 		return "INT"
+	case sourceType == domain.SourceTypeMySQL && strings.Contains(normalized, "float"):
+		return "FLOAT"
 	case strings.Contains(normalized, "double"), strings.Contains(normalized, "float"):
 		return "DOUBLE"
 	case strings.Contains(normalized, "decimal"), strings.Contains(normalized, "numeric"):
@@ -902,6 +1216,43 @@ func mapClickHouseSourceType(normalized string) string {
 	}
 }
 
+func mapClickHouseSinkType(dataType string) string {
+	normalized := normalizeClickHouseType(dataType)
+	if strings.Contains(normalized, "nullable(") {
+		return mapClickHouseSinkType(unwrapClickHouseType(normalized, "nullable"))
+	}
+	if strings.Contains(normalized, "lowcardinality(") {
+		return mapClickHouseSinkType(unwrapClickHouseType(normalized, "lowcardinality"))
+	}
+
+	switch {
+	case strings.HasPrefix(normalized, "datetime"), strings.HasPrefix(normalized, "datetime64"):
+		return "TIMESTAMP(3)"
+	case strings.HasPrefix(normalized, "date"):
+		return "DATE"
+	case strings.HasPrefix(normalized, "uint64"):
+		return "DECIMAL(20, 0)"
+	case strings.HasPrefix(normalized, "int64"):
+		return "BIGINT"
+	case strings.HasPrefix(normalized, "uint32"):
+		return "BIGINT"
+	case strings.HasPrefix(normalized, "int32"):
+		return "INT"
+	case strings.HasPrefix(normalized, "uint16"):
+		return "INT"
+	case strings.HasPrefix(normalized, "int16"):
+		return "SMALLINT"
+	case strings.HasPrefix(normalized, "uint8"), strings.HasPrefix(normalized, "int8"), strings.HasPrefix(normalized, "bool"):
+		return "SMALLINT"
+	case strings.HasPrefix(normalized, "float32"), strings.HasPrefix(normalized, "float64"):
+		return "DOUBLE"
+	case strings.HasPrefix(normalized, "decimal"):
+		return clickHouseDecimalType(normalized)
+	default:
+		return "STRING"
+	}
+}
+
 func normalizeClickHouseType(dataType string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(dataType)), " ", "")
 }
@@ -944,7 +1295,47 @@ func clickHouseDecimalType(normalized string) string {
 }
 
 func mapSinkType(dataType string) string {
-	return mapSourceType(domain.SourceTypeMySQL, dataType)
+	normalized := strings.ToLower(strings.TrimSpace(dataType))
+	switch {
+	case strings.Contains(normalized, "tinyint(1)"):
+		return "TINYINT"
+	case strings.Contains(normalized, "bool"):
+		return "BOOLEAN"
+	case isMySQLUnsignedBigIntType(normalized):
+		return "DECIMAL(20, 0)"
+	case isMySQLUnsignedIntType(normalized):
+		return "BIGINT"
+	case isMySQLUnsignedSmallIntType(normalized):
+		return "INT"
+	case isMySQLUnsignedTinyIntType(normalized):
+		return "SMALLINT"
+	case strings.Contains(normalized, "bigint"):
+		return "BIGINT"
+	case strings.Contains(normalized, "smallint"):
+		return "SMALLINT"
+	case strings.Contains(normalized, "tinyint"):
+		return "TINYINT"
+	case strings.Contains(normalized, "int"):
+		return "INT"
+	case strings.Contains(normalized, "double"), strings.Contains(normalized, "float"):
+		return "DOUBLE"
+	case strings.Contains(normalized, "decimal"), strings.Contains(normalized, "numeric"):
+		return "DECIMAL(20, 6)"
+	case strings.Contains(normalized, "timestamp"), strings.Contains(normalized, "datetime"):
+		return "TIMESTAMP(3)"
+	case strings.Contains(normalized, "date"):
+		return "DATE"
+	default:
+		return "STRING"
+	}
+}
+
+func shouldCastGeneratedSinkSelect(column domain.SourceColumn, source domain.SourceInstance, targetType string) bool {
+	sourceType := mapSourceType(source.Type, column.DataType)
+	if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
+		sourceType = "TIMESTAMP(3)"
+	}
+	return sourceType != targetType
 }
 
 func isMySQLUnsignedTinyIntType(normalized string) bool {

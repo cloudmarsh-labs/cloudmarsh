@@ -81,6 +81,7 @@ func backfillMultiTenantDefaults(db *gorm.DB) error {
 		fmt.Sprintf(`UPDATE source_instances SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE source_tables SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE sync_jobs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE sync_jobs SET target_source_id = COALESCE(NULLIF(target_source_id, ''), '%s'), source_catalog = COALESCE(source_catalog, ''), source_database = COALESCE(source_database, ''), source_table = COALESCE(source_table, '');`, domain.LakehouseSourceID),
 		fmt.Sprintf(`UPDATE job_runs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE job_releases SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
 	}

@@ -22,27 +22,39 @@ type JobService struct {
 }
 
 type CreateJobInput struct {
-	Name           string              `json:"name"`
-	SourceID       string              `json:"sourceId"`
-	SourceTableID  string              `json:"sourceTableId"`
-	TargetCatalog  string              `json:"targetCatalog"`
-	TargetDatabase string              `json:"targetDatabase"`
-	TargetTable    string              `json:"targetTable"`
-	SyncMode       domain.SyncMode     `json:"syncMode"`
-	SQLMode        domain.SQLMode      `json:"sqlMode"`
-	Schedule       domain.ScheduleSpec `json:"schedule"`
-	Resources      domain.ResourceSpec `json:"resources"`
-	SQLOverride    string              `json:"sqlOverride"`
+	Name           string                      `json:"name"`
+	SourceID       string                      `json:"sourceId"`
+	SourceTableID  string                      `json:"sourceTableId"`
+	SourceCatalog  string                      `json:"sourceCatalog"`
+	SourceDatabase string                      `json:"sourceDatabase"`
+	SourceTable    string                      `json:"sourceTable"`
+	TargetSourceID string                      `json:"targetSourceId"`
+	TargetCatalog  string                      `json:"targetCatalog"`
+	TargetDatabase string                      `json:"targetDatabase"`
+	TargetTable    string                      `json:"targetTable"`
+	SyncMode       domain.SyncMode             `json:"syncMode"`
+	SQLMode        domain.SQLMode              `json:"sqlMode"`
+	Schedule       domain.ScheduleSpec         `json:"schedule"`
+	Resources      domain.ResourceSpec         `json:"resources"`
+	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	SQLOverride    string                      `json:"sqlOverride"`
 }
 
 type UpdateJobInput struct {
-	Name           string              `json:"name"`
-	TargetCatalog  string              `json:"targetCatalog"`
-	TargetDatabase string              `json:"targetDatabase"`
-	TargetTable    string              `json:"targetTable"`
-	SyncMode       domain.SyncMode     `json:"syncMode"`
-	Schedule       domain.ScheduleSpec `json:"schedule"`
-	Resources      domain.ResourceSpec `json:"resources"`
+	Name           string                      `json:"name"`
+	SourceID       string                      `json:"sourceId"`
+	SourceTableID  string                      `json:"sourceTableId"`
+	SourceCatalog  string                      `json:"sourceCatalog"`
+	SourceDatabase string                      `json:"sourceDatabase"`
+	SourceTable    string                      `json:"sourceTable"`
+	TargetSourceID string                      `json:"targetSourceId"`
+	TargetCatalog  string                      `json:"targetCatalog"`
+	TargetDatabase string                      `json:"targetDatabase"`
+	TargetTable    string                      `json:"targetTable"`
+	SyncMode       domain.SyncMode             `json:"syncMode"`
+	Schedule       domain.ScheduleSpec         `json:"schedule"`
+	Resources      domain.ResourceSpec         `json:"resources"`
+	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 }
 
 type UpdateJobArtifactsInput struct {
@@ -88,11 +100,8 @@ func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
 }
 
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
-	source, err := s.store.GetUsableSource(auth.CurrentTenantID, input.SourceID)
-	if err != nil {
-		return domain.SyncJob{}, err
-	}
-	if _, err := s.store.GetUsableTable(auth.CurrentTenantID, input.SourceID, input.SourceTableID); err != nil {
+	input = normalizeCreateJobInput(input)
+	if err := s.validateJobEndpoints(auth, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
 
@@ -108,8 +117,12 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		ResourceScope:           scope,
 		CreatedBy:               auth.User.ID,
 		Name:                    input.Name,
-		SourceID:                source.ID,
+		SourceID:                input.SourceID,
 		SourceTableID:           input.SourceTableID,
+		SourceCatalog:           input.SourceCatalog,
+		SourceDatabase:          input.SourceDatabase,
+		SourceTable:             input.SourceTable,
+		TargetSourceID:          input.TargetSourceID,
 		TargetCatalog:           input.TargetCatalog,
 		TargetDatabase:          input.TargetDatabase,
 		TargetTable:             input.TargetTable,
@@ -118,6 +131,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		Status:                  domain.JobStatusDraft,
 		Schedule:                schedule,
 		Resources:               input.Resources,
+		ClickHouseSink:          normalizeClickHouseSinkInput(input.ClickHouseSink),
 		SQLOverride:             stripManagedBootstrapSQL(input.SQLOverride),
 		FlinkDeploymentOverride: "",
 		CronJobOverride:         "",
@@ -135,14 +149,53 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 
 	nextSchedule := normalizeSchedule(input.Schedule)
 	scheduleChanged := job.Schedule.Enabled != nextSchedule.Enabled || job.Schedule.Cron != nextSchedule.Cron
+	sourceID := job.SourceID
+	sourceTableID := job.SourceTableID
+	if job.Status == domain.JobStatusDraft {
+		if strings.TrimSpace(input.SourceID) != "" {
+			sourceID = normalizeEndpointID(input.SourceID)
+		}
+		if strings.TrimSpace(input.SourceTableID) != "" || isLakehouseEndpoint(sourceID) {
+			sourceTableID = strings.TrimSpace(input.SourceTableID)
+		}
+		if isLakehouseEndpoint(sourceID) {
+			sourceTableID = ""
+		}
+	}
+	targetSourceID := normalizeEndpointID(input.TargetSourceID)
+	sourceCatalog := strings.TrimSpace(input.SourceCatalog)
+	sourceDatabase := strings.TrimSpace(input.SourceDatabase)
+	sourceTable := strings.TrimSpace(input.SourceTable)
+	if isLakehouseEndpoint(sourceID) {
+		if sourceCatalog == "" {
+			sourceCatalog = job.SourceCatalog
+		}
+		if sourceDatabase == "" {
+			sourceDatabase = job.SourceDatabase
+		}
+		if sourceTable == "" {
+			sourceTable = job.SourceTable
+		}
+	}
+	clickHouseSink := normalizeClickHouseSinkInput(input.ClickHouseSink)
+	if err := s.validateJobEndpoints(auth, sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
+		return domain.SyncJob{}, err
+	}
 
 	job.Name = input.Name
+	job.SourceID = sourceID
+	job.SourceTableID = sourceTableID
+	job.SourceCatalog = sourceCatalog
+	job.SourceDatabase = sourceDatabase
+	job.SourceTable = sourceTable
+	job.TargetSourceID = targetSourceID
 	job.TargetCatalog = input.TargetCatalog
 	job.TargetDatabase = input.TargetDatabase
 	job.TargetTable = input.TargetTable
 	job.SyncMode = input.SyncMode
 	job.Schedule = nextSchedule
 	job.Resources = input.Resources
+	job.ClickHouseSink = clickHouseSink
 	if scheduleChanged {
 		job.CronJobOverride = ""
 	}
@@ -183,15 +236,29 @@ func (s *JobService) Preview(auth AuthContext, id string) (domain.ArtifactPrevie
 }
 
 func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
-	source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
+	if isLakehouseEndpoint(job.TargetSourceID) {
+		if isLakehouseEndpoint(job.SourceID) {
+			return s.templates.Build(job, domain.SourceInstance{}, domain.SourceTable{})
+		}
+		source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
+		if err != nil {
+			return domain.ArtifactPreview{}, err
+		}
+		table, err := s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
+		if err != nil {
+			return domain.ArtifactPreview{}, err
+		}
+		return s.templates.Build(job, source, table)
+	}
+	target, err := s.store.GetUsableSource(auth.CurrentTenantID, job.TargetSourceID)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	table, err := s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
+	targetTable, err := s.resolveClickHouseTargetTable(auth, target, job.TargetDatabase, job.TargetTable)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	return s.templates.Build(job, source, table)
+	return s.templates.Build(job, target, targetTable)
 }
 
 func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJobArtifactsInput) (domain.ArtifactPreview, error) {
@@ -335,13 +402,30 @@ func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string, input 
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
-	source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
-	if err != nil {
-		return domain.AISQLSuggestion{}, err
-	}
-	table, err := s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
-	if err != nil {
-		return domain.AISQLSuggestion{}, err
+	source := domain.SourceInstance{}
+	table := domain.SourceTable{}
+	if isLakehouseEndpoint(job.TargetSourceID) {
+		if !isLakehouseEndpoint(job.SourceID) {
+			var err error
+			source, err = s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
+			if err != nil {
+				return domain.AISQLSuggestion{}, err
+			}
+			table, err = s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
+			if err != nil {
+				return domain.AISQLSuggestion{}, err
+			}
+		}
+	} else {
+		var err error
+		source, err = s.store.GetUsableSource(auth.CurrentTenantID, job.TargetSourceID)
+		if err != nil {
+			return domain.AISQLSuggestion{}, err
+		}
+		table, err = s.resolveClickHouseTargetTable(auth, source, job.TargetDatabase, job.TargetTable)
+		if err != nil {
+			return domain.AISQLSuggestion{}, err
+		}
 	}
 
 	baselineSQL, err := s.baselineSQLForAI(job, source, table)
@@ -621,6 +705,102 @@ func validateSchedule(schedule domain.ScheduleSpec) error {
 		return errors.New("启用调度后必须填写 Cron 表达式")
 	}
 	return nil
+}
+
+func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
+	input.SourceID = normalizeEndpointID(input.SourceID)
+	input.SourceTableID = strings.TrimSpace(input.SourceTableID)
+	input.SourceCatalog = strings.TrimSpace(input.SourceCatalog)
+	input.SourceDatabase = strings.TrimSpace(input.SourceDatabase)
+	input.SourceTable = strings.TrimSpace(input.SourceTable)
+	input.TargetSourceID = normalizeEndpointID(input.TargetSourceID)
+	input.TargetCatalog = strings.TrimSpace(input.TargetCatalog)
+	input.TargetDatabase = strings.TrimSpace(input.TargetDatabase)
+	input.TargetTable = strings.TrimSpace(input.TargetTable)
+	input.ClickHouseSink = normalizeClickHouseSinkInput(input.ClickHouseSink)
+	if isLakehouseEndpoint(input.SourceID) {
+		input.SourceTableID = ""
+		if input.SourceCatalog == "" {
+			input.SourceCatalog = "lakehouse"
+		}
+	}
+	if isLakehouseEndpoint(input.TargetSourceID) && input.TargetCatalog == "" {
+		input.TargetCatalog = "lakehouse"
+	}
+	return input
+}
+
+func normalizeEndpointID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return domain.LakehouseSourceID
+	}
+	return value
+}
+
+func isLakehouseEndpoint(value string) bool {
+	return normalizeEndpointID(value) == domain.LakehouseSourceID
+}
+
+func normalizeClickHouseSinkInput(sink domain.ClickHouseSinkConfig) domain.ClickHouseSinkConfig {
+	sink.ColumnsSQL = strings.TrimSpace(sink.ColumnsSQL)
+	return sink
+}
+
+func (s *JobService) validateJobEndpoints(auth AuthContext, sourceID string, sourceTableID string, targetSourceID string, sourceCatalog string, sourceDatabase string, sourceTable string, targetDatabase string, targetTable string) error {
+	sourceIsLakehouse := isLakehouseEndpoint(sourceID)
+	targetIsLakehouse := isLakehouseEndpoint(targetSourceID)
+	if sourceIsLakehouse == targetIsLakehouse {
+		if sourceIsLakehouse {
+			if sourceCatalog == "" || sourceDatabase == "" || sourceTable == "" {
+				return errors.New("同步源选择湖仓时，请填写湖仓 Catalog、库和表")
+			}
+			if targetDatabase == "" || targetTable == "" {
+				return errors.New("请填写目标库和目标表")
+			}
+			return nil
+		}
+		return errors.New("不支持外部数据库直接同步到外部数据库，请先入湖再从湖仓同步到目标库")
+	}
+
+	if targetIsLakehouse {
+		if _, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID); err != nil {
+			return err
+		}
+		if _, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, sourceTableID); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	if sourceCatalog == "" || sourceDatabase == "" || sourceTable == "" {
+		return errors.New("同步源选择湖仓时，请填写湖仓 Catalog、库和表")
+	}
+	if targetDatabase == "" || targetTable == "" {
+		return errors.New("请填写目标库和目标表")
+	}
+	target, err := s.store.GetUsableSource(auth.CurrentTenantID, targetSourceID)
+	if err != nil {
+		return err
+	}
+	if target.Type != domain.SourceTypeClickHouse {
+		return errors.New("湖仓出库当前仅支持同步到 ClickHouse")
+	}
+	if _, err := s.resolveClickHouseTargetTable(auth, target, targetDatabase, targetTable); err != nil {
+		return err
+	}
+	return validateJobSourceCompatibility(target)
+}
+
+func (s *JobService) resolveClickHouseTargetTable(auth AuthContext, target domain.SourceInstance, databaseName string, tableName string) (domain.SourceTable, error) {
+	table, err := s.store.GetUsableTableByName(auth.CurrentTenantID, target.ID, databaseName, tableName)
+	if err != nil {
+		return domain.SourceTable{}, errors.New("未找到 ClickHouse 目标表字段信息，请先在数据源页面探测目标库表")
+	}
+	if len(table.Columns) == 0 {
+		return domain.SourceTable{}, errors.New("ClickHouse 目标表没有字段信息，请先在数据源页面重新探测目标表")
+	}
+	return table, nil
 }
 
 func normalizeStoreNotFound(err error, entity string) error {

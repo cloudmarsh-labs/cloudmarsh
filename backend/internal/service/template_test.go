@@ -18,6 +18,8 @@ func TestMapSourceTypeKeepsGenericFallbacks(t *testing.T) {
 		{name: "mysql bigint", sourceType: domain.SourceTypeMySQL, dataType: "bigint(20)", expected: "BIGINT"},
 		{name: "mysql json", sourceType: domain.SourceTypeMySQL, dataType: "json", expected: "STRING"},
 		{name: "mysql timestamp", sourceType: domain.SourceTypeMySQL, dataType: "timestamp", expected: "TIMESTAMP(3)"},
+		{name: "mysql float source keeps jdbc float", sourceType: domain.SourceTypeMySQL, dataType: "float", expected: "FLOAT"},
+		{name: "mysql double source keeps jdbc double", sourceType: domain.SourceTypeMySQL, dataType: "double", expected: "DOUBLE"},
 		{name: "clickhouse datetime64 projects as millis", sourceType: domain.SourceTypeClickHouse, dataType: "DateTime64(3)", expected: "BIGINT"},
 		{name: "mysql tinyint1 uses numeric mapping", sourceType: domain.SourceTypeMySQL, dataType: "tinyint(1)", expected: "TINYINT"},
 		{name: "clickhouse bool uses numeric mapping", sourceType: domain.SourceTypeClickHouse, dataType: "bool", expected: "SMALLINT"},
@@ -64,6 +66,13 @@ func TestMapSinkTypeKeepsMySQLTinyint1Numeric(t *testing.T) {
 	got := mapSinkType("tinyint(1)")
 	if got != "TINYINT" {
 		t.Fatalf("mapSinkType(%q) = %q, want %q", "tinyint(1)", got, "TINYINT")
+	}
+}
+
+func TestMapSinkTypeKeepsMySQLFloatAsDouble(t *testing.T) {
+	got := mapSinkType("float")
+	if got != "DOUBLE" {
+		t.Fatalf("mapSinkType(%q) = %q, want %q", "float", got, "DOUBLE")
 	}
 }
 
@@ -198,6 +207,106 @@ func TestBuildManagedSourceBootstrapSQLKeepsMySQLColumnsUnchanged(t *testing.T) 
 	}
 }
 
+func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-mysql-float",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-bandwidth",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "bandwidth_snapshot",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeTemplate,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		TableName: "bandwidth",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint(20)"},
+			{Name: "down_bandwidth", DataType: "float"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"`down_bandwidth` FLOAT",
+		"`down_bandwidth` DOUBLE",
+		"CAST(`down_bandwidth` AS DOUBLE) AS `down_bandwidth`",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("generated SQL missing %q:\n%s", part, sql)
+		}
+	}
+}
+
+func TestBuildSQLKeepsLegacyJobsAsLakehouseTarget(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-legacy",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-servers-plan",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "servers_plan_snapshot",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeTemplate,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		TableName: "servers_plan_snapshot",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "int(10) unsigned"},
+			{Name: "server_id", DataType: "varchar(255)"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"CREATE CATALOG lakehouse WITH",
+		"CREATE TABLE default_catalog.default_database.job_legacy_servers_plan_snapshot_snapshot",
+		"'url' = 'jdbc:mysql://mysql.example:3306/sample",
+		"'table-name' = 'servers_plan_snapshot'",
+		"CREATE TABLE IF NOT EXISTS servers_plan_snapshot",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("legacy lakehouse SQL missing %q:\n%s", part, sql)
+		}
+	}
+	forbiddenParts := []string{
+		"_ck_sink",
+		"sink.buffer-flush.max-rows",
+		"jdbc:clickhouse://",
+	}
+	for _, part := range forbiddenParts {
+		if strings.Contains(sql, part) {
+			t.Fatalf("legacy lakehouse SQL should not contain ClickHouse sink part %q:\n%s", part, sql)
+		}
+	}
+}
+
 func TestGeneratedFlinkDeploymentSetsBusyBoxTimezoneAndWindowScript(t *testing.T) {
 	service := &ArtifactTemplateService{cfg: config.Config{
 		KubernetesNamespace:    "lakehouse",
@@ -246,5 +355,172 @@ func TestGeneratedFlinkDeploymentSetsBusyBoxTimezoneAndWindowScript(t *testing.T
 	}
 	if count := strings.Count(yaml, `value: "CST-8"`); count != 2 {
 		t.Fatalf("generated FlinkDeployment should set CST-8 on both busybox init containers, got %d:\n%s", count, yaml)
+	}
+}
+
+func TestBuildLakehouseToClickHouseSQLInjectsClickHouseSink(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-1778140309656169969",
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "sync_sample_v2",
+		SourceTable:    "origin_host_traffic_data",
+		TargetSourceID: "src-clickhouse",
+		TargetDatabase: "lakehouse_sync_sample_v2",
+		TargetTable:    "origin_host_traffic_data",
+		SQLMode:        domain.SQLModeCustom,
+		SQLOverride: `INSERT INTO default_catalog.default_database.ck_job_1778140309656169969_origin_host_traffic_data_sink
+SELECT id, name FROM lakehouse.sync_sample_v2.origin_host_traffic_data;`,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeClickHouse,
+		Protocol:     string(domain.ClickHouseProtocolHTTP),
+		Host:         "clickhouse.example",
+		Port:         8123,
+		DatabaseName: "default",
+		Username:     "data_analyzes",
+		Password:     "secret",
+	}
+	targetTable := domain.SourceTable{
+		DatabaseName: "lakehouse_sync_sample_v2",
+		TableName:    "origin_host_traffic_data",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "UInt64"},
+			{Name: "name", DataType: "LowCardinality(String)"},
+			{Name: "created_at", DataType: "DateTime64(3)"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, targetTable)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"CREATE CATALOG lakehouse WITH",
+		"DROP TABLE IF EXISTS default_catalog.default_database.ck_job_1778140309656169969_origin_host_traffic_data_sink;",
+		"CREATE TABLE default_catalog.default_database.ck_job_1778140309656169969_origin_host_traffic_data_sink",
+		"`id` DECIMAL(20, 0)",
+		"`name` STRING",
+		"`created_at` TIMESTAMP(3)",
+		"'url' = 'jdbc:clickhouse://clickhouse.example:8123/lakehouse_sync_sample_v2?compress=0&decompress=0'",
+		"'table-name' = 'origin_host_traffic_data'",
+		"'driver' = 'com.clickhouse.jdbc.ClickHouseDriver'",
+		"'sink.buffer-flush.max-rows' = '10000'",
+		"'sink.buffer-flush.interval' = '5s'",
+		"'sink.max-retries' = '3'",
+		"USE CATALOG lakehouse;",
+		"USE sync_sample_v2;",
+		"INSERT INTO default_catalog.default_database.ck_job_1778140309656169969_origin_host_traffic_data_sink",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("lakehouse to ClickHouse SQL missing %q:\n%s", part, sql)
+		}
+	}
+}
+
+func TestBuildLakehouseToClickHouseSQLUsesClickHouseTargetColumns(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-ck-target-columns",
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "business_data_agg",
+		SourceTable:    "ads_traffic_data_ninght_high_mf",
+		TargetSourceID: "src-clickhouse",
+		TargetDatabase: "business_data_agg",
+		TargetTable:    "ads_traffic_data_ninght_high_mf",
+		SQLMode:        domain.SQLModeCustom,
+		SQLOverride: `INSERT INTO default_catalog.default_database.ck_ads_traffic_data_ninght_high_mf_sink
+SELECT ftimestmp_month, timestmp_day, netsentspeed_g, recv
+FROM lakehouse.business_data_agg.ads_traffic_data_ninght_high_mf;`,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeClickHouse,
+		Protocol:     string(domain.ClickHouseProtocolHTTP),
+		Host:         "203.0.113.85",
+		Port:         31620,
+		DatabaseName: "default",
+		Username:     "admin",
+		Password:     "secret",
+	}
+	targetTable := domain.SourceTable{
+		DatabaseName: "business_data_agg",
+		TableName:    "ads_traffic_data_ninght_high_mf",
+		Columns: []domain.SourceColumn{
+			{Name: "ftimestmp_month", DataType: "String"},
+			{Name: "timestmp_day", DataType: "DateTime"},
+			{Name: "netsentspeed_g", DataType: "Float64"},
+			{Name: "recv", DataType: "UInt64"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, targetTable)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"DROP TABLE IF EXISTS default_catalog.default_database.ck_ads_traffic_data_ninght_high_mf_sink;",
+		"CREATE TABLE default_catalog.default_database.ck_ads_traffic_data_ninght_high_mf_sink",
+		"`ftimestmp_month` STRING",
+		"`timestmp_day` TIMESTAMP(3)",
+		"`netsentspeed_g` DOUBLE",
+		"`recv` DECIMAL(20, 0)",
+		"'url' = 'jdbc:clickhouse://203.0.113.85:31620/business_data_agg?compress=0&decompress=0'",
+		"'table-name' = 'ads_traffic_data_ninght_high_mf'",
+		"INSERT INTO default_catalog.default_database.ck_ads_traffic_data_ninght_high_mf_sink",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("lakehouse to ClickHouse SQL missing %q:\n%s", part, sql)
+		}
+	}
+	if count := strings.Count(sql, "CREATE TABLE default_catalog.default_database.ck_ads_traffic_data_ninght_high_mf_sink"); count != 1 {
+		t.Fatalf("managed sink DDL should be injected once, got %d:\n%s", count, sql)
+	}
+}
+
+func TestBuildLakehouseToLakehouseSQLInjectsOnlyCatalog(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-lakehouse-copy",
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "ods",
+		SourceTable:    "source_table",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "dwd",
+		TargetTable:    "target_table",
+		SQLMode:        domain.SQLModeTemplate,
+	}
+
+	sql, err := service.buildSQL(job, domain.SourceInstance{}, domain.SourceTable{})
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"CREATE CATALOG lakehouse WITH",
+		"USE CATALOG lakehouse;",
+		"USE ods;",
+		"INSERT INTO `lakehouse`.`dwd`.`target_table`",
+		"FROM `lakehouse`.`ods`.`source_table`",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("lakehouse to lakehouse SQL missing %q:\n%s", part, sql)
+		}
+	}
+	forbiddenParts := []string{
+		"jdbc:mysql://",
+		"jdbc:clickhouse://",
+		"_snapshot",
+		"_ck_sink",
+	}
+	for _, part := range forbiddenParts {
+		if strings.Contains(sql, part) {
+			t.Fatalf("lakehouse to lakehouse SQL should not contain external connector part %q:\n%s", part, sql)
+		}
 	}
 }

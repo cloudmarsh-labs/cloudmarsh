@@ -247,6 +247,22 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 		}
 		columns = append(columns, fmt.Sprintf("- %s | %s | nullable=%t | pk=%s", column.Name, column.DataType, column.Nullable, pk))
 	}
+	if len(columns) == 0 {
+		columns = append(columns, "未提供源表字段，请优先参考当前 SQL 草稿。")
+	}
+	taskNote := "当前同步目标是湖仓：从外部源表读取并写入湖仓 Iceberg 表。"
+	flowType := "external_to_lakehouse"
+	if !isLakehouseEndpoint(job.TargetSourceID) {
+		flowType = "lakehouse_to_clickhouse"
+		taskNote = fmt.Sprintf(
+			"当前同步源是湖仓：从湖仓表 %s.%s.%s 写入 ClickHouse Sink %s.%s；平台会注入 ClickHouse Sink DDL，不要自行补充连接信息。",
+			job.SourceCatalog,
+			job.SourceDatabase,
+			job.SourceTable,
+			job.TargetDatabase,
+			job.TargetTable,
+		)
+	}
 
 	return fmt.Sprintf(`请基于“当前 SQL 草稿”进行修改和增强，输出一份新的可执行 Flink SQL。
 
@@ -270,6 +286,8 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 - target_database: %s
 - target_table: %s
 - sync_mode: %s
+- flow_type: %s
+- task_note: %s
 
 源表字段：
 %s
@@ -288,6 +306,8 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 		job.TargetDatabase,
 		job.TargetTable,
 		job.SyncMode,
+		flowType,
+		taskNote,
 		strings.Join(columns, "\n"),
 		defaultUserPrompt(userPrompt, "未提供额外要求，请按当前平台最佳实践生成。"),
 		baselineSQL,

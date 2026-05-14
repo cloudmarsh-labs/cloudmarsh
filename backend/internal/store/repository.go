@@ -264,6 +264,15 @@ func (r *Repository) GetUsableTable(tenantID, sourceID, tableID string) (domain.
 	return table, nil
 }
 
+func (r *Repository) GetUsableTableByName(tenantID, sourceID, databaseName, tableName string) (domain.SourceTable, error) {
+	var table domain.SourceTable
+	if err := applyUsableSourceScope(r.db.Model(&domain.SourceTable{}), tenantID).
+		First(&table, "source_id = ? AND database_name = ? AND table_name = ?", sourceID, databaseName, tableName).Error; err != nil {
+		return domain.SourceTable{}, normalizeNotFound(err, "table")
+	}
+	return table, nil
+}
+
 func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
 	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).

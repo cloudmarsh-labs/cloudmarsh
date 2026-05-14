@@ -53,6 +53,8 @@ const (
 	SQLModeCustom   SQLMode = "custom"
 )
 
+const LakehouseSourceID = "__lakehouse__"
+
 type JobStatus string
 
 const (
@@ -165,28 +167,37 @@ type ResourceSpec struct {
 	Parallelism         int    `json:"parallelism"`
 }
 
+type ClickHouseSinkConfig struct {
+	ColumnsSQL string `json:"columnsSql"`
+}
+
 type SyncJob struct {
-	ID                      string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	TenantID                string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope           ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	CreatedBy               string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
-	Name                    string        `gorm:"type:varchar(128);index;not null" json:"name"`
-	SourceID                string        `gorm:"type:varchar(64);index;not null" json:"sourceId"`
-	SourceTableID           string        `gorm:"type:varchar(64);index;not null" json:"sourceTableId"`
-	TargetCatalog           string        `gorm:"type:varchar(64);not null" json:"targetCatalog"`
-	TargetDatabase          string        `gorm:"type:varchar(128);not null" json:"targetDatabase"`
-	TargetTable             string        `gorm:"type:varchar(128);not null" json:"targetTable"`
-	SyncMode                SyncMode      `gorm:"type:varchar(32);not null" json:"syncMode"`
-	SQLMode                 SQLMode       `gorm:"type:varchar(32);not null" json:"sqlMode"`
-	Status                  JobStatus     `gorm:"type:varchar(32);not null" json:"status"`
-	Schedule                ScheduleSpec  `gorm:"type:jsonb;serializer:json" json:"schedule"`
-	Resources               ResourceSpec  `gorm:"type:jsonb;serializer:json" json:"resources"`
-	SQLOverride             string        `gorm:"type:text" json:"sqlOverride,omitempty"`
-	FlinkDeploymentOverride string        `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
-	CronJobOverride         string        `gorm:"type:text" json:"cronJobOverride,omitempty"`
-	LastRun                 *JobRun       `gorm:"-" json:"lastRun,omitempty"`
-	CreatedAt               time.Time     `json:"createdAt"`
-	UpdatedAt               time.Time     `json:"updatedAt"`
+	ID                      string               `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID                string               `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope           ResourceScope        `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy               string               `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name                    string               `gorm:"type:varchar(128);index;not null" json:"name"`
+	SourceID                string               `gorm:"type:varchar(64);index;not null" json:"sourceId"`
+	SourceTableID           string               `gorm:"type:varchar(64);index;not null" json:"sourceTableId"`
+	SourceCatalog           string               `gorm:"type:varchar(64);not null;default:''" json:"sourceCatalog"`
+	SourceDatabase          string               `gorm:"type:varchar(128);not null;default:''" json:"sourceDatabase"`
+	SourceTable             string               `gorm:"type:varchar(128);not null;default:''" json:"sourceTable"`
+	TargetSourceID          string               `gorm:"type:varchar(64);index;not null;default:__lakehouse__" json:"targetSourceId"`
+	TargetCatalog           string               `gorm:"type:varchar(64);not null" json:"targetCatalog"`
+	TargetDatabase          string               `gorm:"type:varchar(128);not null" json:"targetDatabase"`
+	TargetTable             string               `gorm:"type:varchar(128);not null" json:"targetTable"`
+	SyncMode                SyncMode             `gorm:"type:varchar(32);not null" json:"syncMode"`
+	SQLMode                 SQLMode              `gorm:"type:varchar(32);not null" json:"sqlMode"`
+	Status                  JobStatus            `gorm:"type:varchar(32);not null" json:"status"`
+	Schedule                ScheduleSpec         `gorm:"type:jsonb;serializer:json" json:"schedule"`
+	Resources               ResourceSpec         `gorm:"type:jsonb;serializer:json" json:"resources"`
+	ClickHouseSink          ClickHouseSinkConfig `gorm:"type:jsonb;serializer:json" json:"clickHouseSink,omitempty"`
+	SQLOverride             string               `gorm:"type:text" json:"sqlOverride,omitempty"`
+	FlinkDeploymentOverride string               `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
+	CronJobOverride         string               `gorm:"type:text" json:"cronJobOverride,omitempty"`
+	LastRun                 *JobRun              `gorm:"-" json:"lastRun,omitempty"`
+	CreatedAt               time.Time            `json:"createdAt"`
+	UpdatedAt               time.Time            `json:"updatedAt"`
 }
 
 type JobRun struct {

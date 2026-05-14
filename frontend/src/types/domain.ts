@@ -59,11 +59,19 @@ export interface ResourceSpec {
   parallelism: number
 }
 
+export interface ClickHouseSinkConfig {
+  columnsSql: string
+}
+
 export interface SyncJob {
   id: string
   name: string
   sourceId: string
   sourceTableId: string
+  sourceCatalog: string
+  sourceDatabase: string
+  sourceTable: string
+  targetSourceId: string
   targetCatalog: string
   targetDatabase: string
   targetTable: string
@@ -72,6 +80,7 @@ export interface SyncJob {
   status: JobStatus
   schedule: ScheduleSpec
   resources: ResourceSpec
+  clickHouseSink?: ClickHouseSinkConfig
   sqlOverride?: string
   lastRun?: JobRun
   createdAt: string

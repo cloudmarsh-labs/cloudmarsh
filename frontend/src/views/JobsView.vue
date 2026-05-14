@@ -38,6 +38,7 @@
             <tr>
               <th class="job-col-name">任务名</th>
               <th class="job-col-target">目标表</th>
+              <th class="job-col-target-source">目标源</th>
               <th class="job-col-mode">模式</th>
               <th class="job-col-schedule">调度</th>
               <th class="job-col-status">状态</th>
@@ -52,7 +53,12 @@
                 <strong class="job-name-text">{{ job.name }}</strong>
               </td>
               <td class="job-target-cell">
-                <span class="job-code-text">{{ job.targetDatabase }}.{{ job.targetTable }}</span>
+                <span class="job-code-text">{{ jobTargetPath(job) }}</span>
+              </td>
+              <td class="job-target-source-cell">
+                <span class="target-source-tag" :class="targetEndpointClass(job)">
+                  {{ targetEndpointLabel(job) }}
+                </span>
               </td>
               <td>{{ job.syncMode }}</td>
               <td class="job-schedule-cell">
@@ -71,10 +77,10 @@
               <td class="job-updated-cell">{{ formatDate(job.updatedAt) }}</td>
               <td class="job-actions-cell">
                 <div class="table-row-actions job-row-actions">
-                  <button class="ghost-button small" @click="openConfigDrawer(job.id)">配置任务</button>
-                  <button class="ghost-button small" @click="openJobRunsModal(job.id)">任务详情</button>
+                  <button class="ghost-button small" @click="openConfigDrawer(job.id)">配置</button>
+                  <button class="ghost-button small" @click="openJobRunsModal(job.id)">详情</button>
                   <button class="ghost-button small" :disabled="logLoading" @click="openRuntimeLogs(job)">
-                    {{ logLoading && runtimeLogJob?.id === job.id ? '日志加载中...' : '运行日志' }}
+                    {{ logLoading && runtimeLogJob?.id === job.id ? '加载中...' : '日志' }}
                   </button>
                   <button
                     class="ghost-button small"
@@ -82,7 +88,7 @@
                     title="删除任务并清理运行资源"
                     @click="deleteJob(job)"
                   >
-                    {{ deletingJobId === job.id ? '删除中...' : '删除任务' }}
+                    {{ deletingJobId === job.id ? '删除中...' : '删除' }}
                   </button>
                 </div>
               </td>
@@ -107,16 +113,30 @@
           <input v-model="form.name" required placeholder="users-sync" />
         </label>
         <label>
-          <span>数据源</span>
+          <span>同步源</span>
           <SearchSelect
             v-model="form.sourceId"
-            :options="sourceOptions"
-            placeholder="请选择数据源"
+            :options="syncSourceOptions"
+            placeholder="请选择同步源"
             searchable
             @change="handleSourceChange"
           />
         </label>
-        <label>
+        <template v-if="isLakehouseId(form.sourceId)">
+          <label>
+            <span>湖仓 Catalog</span>
+            <input v-model="form.sourceCatalog" required placeholder="lakehouse" />
+          </label>
+          <label>
+            <span>源库</span>
+            <input v-model="form.sourceDatabase" required placeholder="sync_sample_v2" />
+          </label>
+          <label>
+            <span>源表</span>
+            <input v-model="form.sourceTable" required placeholder="origin_host_traffic_data" />
+          </label>
+        </template>
+        <label v-else>
           <span>源表</span>
           <SearchSelect
             v-model="form.sourceTableId"
@@ -126,6 +146,16 @@
           />
         </label>
         <label>
+          <span>同步目标</span>
+          <SearchSelect
+            v-model="form.targetSourceId"
+            :options="syncTargetOptions"
+            placeholder="请选择同步目标"
+            searchable
+            @change="handleTargetChange"
+          />
+        </label>
+        <label v-if="isLakehouseId(form.targetSourceId)">
           <span>目标 Catalog</span>
           <input v-model="form.targetCatalog" required />
         </label>
@@ -172,7 +202,15 @@
         </section>
         <label class="full-row" v-if="form.sqlMode === 'custom'">
           <span>自定义 SQL</span>
-          <textarea v-model="form.sqlOverride" rows="8" placeholder="输入自定义 Flink SQL" />
+          <textarea
+            v-model="form.sqlOverride"
+            rows="8"
+            :placeholder="
+              isClickHouseTarget(form.targetSourceId)
+                ? clickHouseSQLPlaceholder
+                : '输入自定义 Flink SQL'
+            "
+          />
         </label>
         <div class="form-actions full-row">
           <button class="primary-button" type="submit">保存任务</button>
@@ -196,6 +234,51 @@
               <input v-model="detailForm.name" required />
             </label>
             <label>
+              <span>同步源</span>
+              <SearchSelect
+                v-if="isDraftJob(activeJob)"
+                v-model="detailForm.sourceId"
+                :options="syncSourceOptions"
+                placeholder="请选择同步源"
+                searchable
+                @change="handleDetailSourceChange"
+              />
+              <input v-else :value="sourceEndpointLabel(activeJob)" disabled />
+            </label>
+            <template v-if="isLakehouseId(detailForm.sourceId)">
+              <label>
+                <span>湖仓 Catalog</span>
+                <input v-model="detailForm.sourceCatalog" required />
+              </label>
+              <label>
+                <span>源库</span>
+                <input v-model="detailForm.sourceDatabase" required />
+              </label>
+              <label>
+                <span>源表</span>
+                <input v-model="detailForm.sourceTable" required />
+              </label>
+            </template>
+            <label v-else>
+              <span>源表</span>
+              <SearchSelect
+                v-model="detailForm.sourceTableId"
+                :options="detailTableOptions"
+                placeholder="请选择源表"
+                searchable
+              />
+            </label>
+            <label>
+              <span>同步目标</span>
+              <SearchSelect
+                v-model="detailForm.targetSourceId"
+                :options="syncTargetOptions"
+                placeholder="请选择同步目标"
+                searchable
+                @change="handleDetailTargetChange"
+              />
+            </label>
+            <label v-if="isLakehouseId(detailForm.targetSourceId)">
               <span>目标 Catalog</span>
               <input v-model="detailForm.targetCatalog" required />
             </label>
@@ -255,7 +338,7 @@
           </div>
           <div>
             <span class="detail-label">目标表</span>
-            <strong>{{ activeJob.targetDatabase }}.{{ activeJob.targetTable }}</strong>
+            <strong>{{ jobTargetPath(activeJob) }}</strong>
           </div>
           <div>
             <span class="detail-label">同步模式</span>
@@ -459,7 +542,7 @@
             <h3>{{ jobRunsJob?.name ?? '任务详情' }}</h3>
             <p class="muted">
               <template v-if="jobRunsJob">
-                {{ jobRunsJob.targetDatabase }}.{{ jobRunsJob.targetTable }} ·
+                {{ jobTargetPath(jobRunsJob) }} ·
                 {{ jobRunsJob.schedule.enabled ? jobRunsJob.schedule.cron : '未启用调度' }}
               </template>
               <template v-else>查看最近 20 次同步执行记录。</template>
@@ -548,6 +631,10 @@ interface JobForm {
   name: string
   sourceId: string
   sourceTableId: string
+  sourceCatalog: string
+  sourceDatabase: string
+  sourceTable: string
+  targetSourceId: string
   targetCatalog: string
   targetDatabase: string
   targetTable: string
@@ -566,6 +653,7 @@ interface DiffLine {
 const jobs = ref<SyncJob[]>([])
 const sources = ref<UsableSource[]>([])
 const tables = ref<UsableSourceTable[]>([])
+const detailTables = ref<UsableSourceTable[]>([])
 const releases = ref<JobRelease[]>([])
 const artifact = ref<ArtifactPreview | null>(null)
 const activeJob = ref<SyncJob | null>(null)
@@ -609,11 +697,19 @@ const confirmDialog = reactive({
 
 let confirmResolver: ((value: boolean) => void) | null = null
 let logAnalysisAbortController: AbortController | null = null
+const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
+const clickHouseSQLPlaceholder = `INSERT INTO default_catalog.default_database.ck_<目标表>_sink
+SELECT ...
+FROM lakehouse.db.table;`
 
 const form = reactive<JobForm>({
   name: '',
   sourceId: '',
   sourceTableId: '',
+  sourceCatalog: 'lakehouse',
+  sourceDatabase: '',
+  sourceTable: '',
+  targetSourceId: LAKEHOUSE_SOURCE_ID,
   targetCatalog: 'lakehouse',
   targetDatabase: 'default_database',
   targetTable: '',
@@ -634,8 +730,14 @@ const form = reactive<JobForm>({
   sqlOverride: ''
 })
 
-const detailForm = reactive<Omit<JobForm, 'sourceId' | 'sourceTableId' | 'sqlMode' | 'sqlOverride'>>({
+const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
   name: '',
+  sourceId: '',
+  sourceTableId: '',
+  sourceCatalog: '',
+  sourceDatabase: '',
+  sourceTable: '',
+  targetSourceId: LAKEHOUSE_SOURCE_ID,
   targetCatalog: '',
   targetDatabase: '',
   targetTable: '',
@@ -661,16 +763,43 @@ const aiDiffLines = computed<DiffLine[]>(() => {
   return buildDiff(aiSuggestion.value.currentSql, aiSuggestion.value.generatedSql)
 })
 
-const sourceOptions = computed(() =>
-  sources.value.map((source) => ({
+const lakehouseOption = {
+  label: '平台湖仓 lakehouse',
+  value: LAKEHOUSE_SOURCE_ID,
+  keywords: ['lakehouse', 'iceberg', 'amoro']
+}
+
+const syncSourceOptions = computed(() => [
+  lakehouseOption,
+  ...sources.value.map((source) => ({
     label: formatSourceOption(source),
     value: source.id,
-    keywords: [source.name]
+    keywords: [source.name, source.databaseName]
   }))
+])
+
+const syncTargetOptions = computed(() =>
+  [
+    lakehouseOption,
+    ...sources.value.map((source) => ({
+      label: formatSourceOption(source),
+      value: source.id,
+      keywords: [source.name, source.databaseName],
+      disabled: source.type !== 'clickhouse'
+    }))
+  ]
 )
 
 const tableOptions = computed(() =>
   tables.value.map((table) => ({
+    label: formatTableOption(table),
+    value: table.id,
+    keywords: [table.tableName]
+  }))
+)
+
+const detailTableOptions = computed(() =>
+  detailTables.value.map((table) => ({
     label: formatTableOption(table),
     value: table.id,
     keywords: [table.tableName]
@@ -710,7 +839,10 @@ const filteredJobs = computed(() => {
       job.targetCatalog,
       job.targetDatabase,
       job.targetTable,
-      `${job.targetDatabase}.${job.targetTable}`
+      `${job.targetDatabase}.${job.targetTable}`,
+      jobTargetPath(job),
+      sourceEndpointLabel(job),
+      targetEndpointLabel(job)
     ]
     return haystacks.some((item) => item?.toLowerCase().includes(keyword))
   })
@@ -735,6 +867,44 @@ function runStatusLabel(status: JobRun['status']) {
 
 function runStatusClass(status: JobRun['status']) {
   return `run-status-${status}`
+}
+
+function isLakehouseId(value?: string | null) {
+  return !value || value === LAKEHOUSE_SOURCE_ID
+}
+
+function isDraftJob(job?: SyncJob | null) {
+  return job?.status === 'draft'
+}
+
+function sourceById(id?: string) {
+  return sources.value.find((source) => source.id === id)
+}
+
+function isClickHouseTarget(id?: string | null) {
+  return sourceById(id ?? '')?.type === 'clickhouse'
+}
+
+function sourceEndpointLabel(job: SyncJob) {
+  if (isLakehouseId(job.sourceId)) return '湖仓'
+  return sourceById(job.sourceId)?.name ?? '外部源'
+}
+
+function targetEndpointLabel(job: SyncJob) {
+  if (isLakehouseId(job.targetSourceId)) return '湖仓'
+  const source = sourceById(job.targetSourceId)
+  return source?.name ?? source?.type ?? '外部目标'
+}
+
+function targetEndpointClass(job: SyncJob) {
+  if (isLakehouseId(job.targetSourceId)) return 'lakehouse'
+  const source = sourceById(job.targetSourceId)
+  if (source?.type === 'clickhouse') return 'clickhouse'
+  return 'external'
+}
+
+function jobTargetPath(job: SyncJob) {
+  return `${job.targetDatabase}.${job.targetTable}`
 }
 
 function diffMarker(type: DiffLine['type']) {
@@ -771,6 +941,7 @@ async function openDetailDrawer(id: string) {
     const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
     activeJob.value = job
     syncDetailForm(job)
+    await loadDetailTables()
     detailScheduleOpen.value = job.schedule.enabled
     releases.value = jobReleases
     await previewArtifacts()
@@ -849,7 +1020,7 @@ async function loadSources() {
 }
 
 async function loadTables() {
-  if (!form.sourceId) {
+  if (!form.sourceId || isLakehouseId(form.sourceId)) {
     tables.value = []
     return
   }
@@ -858,6 +1029,20 @@ async function loadTables() {
     form.sourceTableId = tables.value[0].id
     if (!form.targetTable) {
       form.targetTable = tables.value[0].tableName
+    }
+  }
+}
+
+async function loadDetailTables() {
+  if (!detailForm.sourceId || isLakehouseId(detailForm.sourceId)) {
+    detailTables.value = []
+    return
+  }
+  detailTables.value = await api.listUsableSourceTables(detailForm.sourceId)
+  if (!detailForm.sourceTableId && detailTables.value.length > 0) {
+    detailForm.sourceTableId = detailTables.value[0].id
+    if (!detailForm.targetTable) {
+      detailForm.targetTable = detailTables.value[0].tableName
     }
   }
 }
@@ -872,8 +1057,47 @@ function formatTableOption(table: UsableSourceTable) {
 
 async function handleSourceChange() {
   form.sourceTableId = ''
-  form.targetTable = ''
+  if (!isLakehouseId(form.sourceId)) {
+    form.targetSourceId = LAKEHOUSE_SOURCE_ID
+    form.targetTable = ''
+  } else {
+    const firstClickHouse = sources.value.find((source) => source.type === 'clickhouse')
+    if (firstClickHouse && isLakehouseId(form.targetSourceId)) {
+      form.targetSourceId = firstClickHouse.id
+    }
+  }
   await loadTables()
+}
+
+function handleTargetChange() {
+  if (!isLakehouseId(form.targetSourceId)) {
+    form.sourceId = LAKEHOUSE_SOURCE_ID
+    form.sourceTableId = ''
+    tables.value = []
+    return
+  }
+}
+
+async function handleDetailSourceChange() {
+  detailForm.sourceTableId = ''
+  if (!isLakehouseId(detailForm.sourceId)) {
+    detailForm.targetSourceId = LAKEHOUSE_SOURCE_ID
+    detailForm.targetTable = ''
+  } else {
+    const firstClickHouse = sources.value.find((source) => source.type === 'clickhouse')
+    if (firstClickHouse && isLakehouseId(detailForm.targetSourceId)) {
+      detailForm.targetSourceId = firstClickHouse.id
+    }
+  }
+  await loadDetailTables()
+}
+
+function handleDetailTargetChange() {
+  if (!isLakehouseId(detailForm.targetSourceId)) {
+    detailForm.sourceId = LAKEHOUSE_SOURCE_ID
+    detailForm.sourceTableId = ''
+    detailTables.value = []
+  }
 }
 
 async function loadJobs() {
@@ -939,7 +1163,10 @@ async function deleteJob(job: SyncJob) {
 
 async function submitJob() {
   try {
-    const job = await api.createJob(form)
+    const payload = {
+      ...form
+    }
+    const job = await api.createJob(payload)
     message.value = { type: 'success', text: '同步任务已创建。' }
     pushToast('success', '任务已创建', `已创建任务 ${job.name}。`)
     closeCreateDrawer()
@@ -956,6 +1183,12 @@ async function submitJob() {
 
 function syncDetailForm(job: SyncJob) {
   detailForm.name = job.name
+  detailForm.sourceId = job.sourceId || LAKEHOUSE_SOURCE_ID
+  detailForm.sourceTableId = job.sourceTableId || ''
+  detailForm.sourceCatalog = job.sourceCatalog || 'lakehouse'
+  detailForm.sourceDatabase = job.sourceDatabase || ''
+  detailForm.sourceTable = job.sourceTable || ''
+  detailForm.targetSourceId = job.targetSourceId || LAKEHOUSE_SOURCE_ID
   detailForm.targetCatalog = job.targetCatalog
   detailForm.targetDatabase = job.targetDatabase
   detailForm.targetTable = job.targetTable
@@ -1091,6 +1324,12 @@ async function saveJobConfig() {
   try {
     const job = await api.updateJob(activeJob.value.id, {
       name: detailForm.name,
+      sourceId: isDraftJob(activeJob.value) ? detailForm.sourceId : undefined,
+      sourceTableId: isDraftJob(activeJob.value) ? detailForm.sourceTableId : undefined,
+      sourceCatalog: detailForm.sourceCatalog,
+      sourceDatabase: detailForm.sourceDatabase,
+      sourceTable: detailForm.sourceTable,
+      targetSourceId: detailForm.targetSourceId,
       targetCatalog: detailForm.targetCatalog,
       targetDatabase: detailForm.targetDatabase,
       targetTable: detailForm.targetTable,
@@ -1426,7 +1665,7 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 }
 
 .job-admin-table {
-  min-width: 1250px;
+  min-width: 1280px;
 }
 
 .job-col-name {
@@ -1435,6 +1674,10 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 
 .job-col-target {
   min-width: 210px;
+}
+
+.job-col-target-source {
+  min-width: 108px;
 }
 
 .job-col-schedule {
@@ -1448,13 +1691,14 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 
 .job-col-actions {
   width: 1%;
-  min-width: 360px;
+  min-width: 240px;
   position: sticky;
   right: 0;
   z-index: 3;
   background:
     linear-gradient(90deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 1) 18%);
   box-shadow: -18px 0 24px rgba(15, 23, 42, 0.08);
+  text-align: center;
 }
 
 .job-name-text,
@@ -1485,12 +1729,49 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 .job-row-actions {
   flex-wrap: nowrap;
   align-items: stretch;
-  min-width: 340px;
+  justify-content: flex-end;
 }
 
 .job-row-actions :deep(button) {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.target-source-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 8.5rem;
+  min-height: 2.2rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.target-source-tag.lakehouse {
+  border-color: rgba(14, 116, 144, 0.18);
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+.target-source-tag.clickhouse {
+  border-color: rgba(217, 119, 6, 0.2);
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.target-source-tag.external {
+  border-color: rgba(71, 85, 105, 0.16);
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .table-actions {
