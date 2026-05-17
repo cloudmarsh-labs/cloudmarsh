@@ -19,6 +19,7 @@ type Config struct {
 	KubernetesNamespace       string
 	KubernetesFlinkImage      string
 	KubernetesKubectlImage    string
+	KubernetesDAGRunnerImage  string
 	KubernetesServiceAccount  string
 	KubernetesFlinkSA         string
 	KubernetesCronJobSA       string
@@ -64,6 +65,7 @@ func Load() Config {
 	kubernetesNamespace := firstNonEmpty(os.Getenv("K8S_RELEASE_NAMESPACE"), "lakehouse-platform")
 	kubernetesFlinkImage := firstNonEmpty(os.Getenv("K8S_FLINK_IMAGE"), "registry.example.invalid/apache/flink:1.20.3-java17")
 	kubernetesKubectlImage := firstNonEmpty(os.Getenv("K8S_KUBECTL_IMAGE"), "registry.example.invalid/bitnami/kubectl:latest")
+	kubernetesDAGRunnerImage := firstNonEmpty(os.Getenv("K8S_DAG_RUNNER_IMAGE"), "registry.example.invalid/lakehouse/lakehouse-platform-backend:latest")
 	kubernetesServiceAccount := firstNonEmpty(os.Getenv("K8S_RELEASE_SERVICE_ACCOUNT"), "lakehouse-platform-runtime")
 	kubernetesFlinkSA := firstNonEmpty(os.Getenv("K8S_FLINK_SERVICE_ACCOUNT"), kubernetesServiceAccount)
 	kubernetesCronJobSA := firstNonEmpty(os.Getenv("K8S_CRONJOB_SERVICE_ACCOUNT"), kubernetesServiceAccount)
@@ -113,6 +115,7 @@ func Load() Config {
 			KubernetesNamespace:       kubernetesNamespace,
 			KubernetesFlinkImage:      kubernetesFlinkImage,
 			KubernetesKubectlImage:    kubernetesKubectlImage,
+			KubernetesDAGRunnerImage:  kubernetesDAGRunnerImage,
 			KubernetesServiceAccount:  kubernetesServiceAccount,
 			KubernetesFlinkSA:         kubernetesFlinkSA,
 			KubernetesCronJobSA:       kubernetesCronJobSA,
@@ -167,6 +170,7 @@ func Load() Config {
 		KubernetesNamespace:       kubernetesNamespace,
 		KubernetesFlinkImage:      kubernetesFlinkImage,
 		KubernetesKubectlImage:    kubernetesKubectlImage,
+		KubernetesDAGRunnerImage:  kubernetesDAGRunnerImage,
 		KubernetesServiceAccount:  kubernetesServiceAccount,
 		KubernetesFlinkSA:         kubernetesFlinkSA,
 		KubernetesCronJobSA:       kubernetesCronJobSA,

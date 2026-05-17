@@ -39,8 +39,9 @@ var serveCmd = &cobra.Command{
 		ai := service.NewAISQLService(cfg)
 		sources := service.NewSourceService(repo)
 		jobs := service.NewJobService(repo, templates, releaser, ai)
+		dags := service.NewDAGService(repo, jobs)
 		jobs.StartRunTracker(context.Background())
-		router := api.NewRouter(auth, admin, sources, jobs, repo)
+		router := api.NewRouter(auth, admin, sources, jobs, dags, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		log.Printf("lakehouse-platform backend listening on %s", address)

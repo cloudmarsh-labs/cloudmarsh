@@ -20,6 +20,7 @@ data:
   K8S_RELEASE_NAMESPACE: lakehouse
   K8S_FLINK_IMAGE: registry.example.invalid/apache/flink:1.20.3-java17
   K8S_KUBECTL_IMAGE: registry.example.invalid/bitnami/kubectl:latest
+  K8S_DAG_RUNNER_IMAGE: registry.example.invalid/lakehouse/lakehouse-platform-backend:latest
   K8S_RELEASE_SERVICE_ACCOUNT: lakehouse-platform-runtime
   K8S_FLINK_SERVICE_ACCOUNT: lakehouse-platform-runtime
   K8S_CRONJOB_SERVICE_ACCOUNT: lakehouse-platform-runtime

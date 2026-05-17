@@ -43,6 +43,24 @@ const router = createRouter({
       }
     },
     {
+      path: '/dags',
+      name: 'dags',
+      component: () => import('../views/DagsView.vue'),
+      meta: {
+        title: 'DAG 编排',
+        subtitle: '配置同步任务上下游关系和统一调度'
+      }
+    },
+    {
+      path: '/dags/:dagId',
+      name: 'dag-designer',
+      component: () => import('../views/DagDesignerView.vue'),
+      meta: {
+        title: 'DAG 设计',
+        subtitle: '在画布上关联同步任务并保存依赖关系'
+      }
+    },
+    {
       path: '/jobs/:jobId/runs',
       name: 'job-runs',
       component: () => import('../views/JobRunsView.vue'),

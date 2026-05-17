@@ -678,6 +678,9 @@ func statusForError(err error) int {
 	if strings.Contains(message, "cron 表达式") {
 		return http.StatusBadRequest
 	}
+	if strings.Contains(message, "dag") || strings.Contains(message, "独立调度") || strings.Contains(message, "同一个同步任务") {
+		return http.StatusBadRequest
+	}
 	if strings.Contains(message, "权限不足") || strings.Contains(message, "只能管理当前租户内的成员") {
 		return http.StatusForbidden
 	}

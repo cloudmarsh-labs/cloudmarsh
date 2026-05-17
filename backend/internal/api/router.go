@@ -14,15 +14,17 @@ type Handler struct {
 	admin   *service.AdminService
 	sources *service.SourceService
 	jobs    *service.JobService
+	dags    *service.DAGService
 	repo    *store.Repository
 }
 
-func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, repo *store.Repository) *gin.Engine {
+func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, repo *store.Repository) *gin.Engine {
 	handler := &Handler{
 		auth:    auth,
 		admin:   admin,
 		sources: sources,
 		jobs:    jobs,
+		dags:    dags,
 		repo:    repo,
 	}
 
@@ -83,6 +85,14 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.GET("/jobs/:id/releases", handler.listJobReleases)
 		secured.POST("/jobs/:id/releases/:releaseId/rollback", handler.rollbackJobRelease)
 		secured.DELETE("/jobs/:id/releases/:releaseId", handler.deleteJobRelease)
+
+		secured.GET("/dags", handler.listDAGs)
+		secured.POST("/dags", handler.createDAG)
+		secured.GET("/dags/:id", handler.getDAG)
+		secured.PUT("/dags/:id", handler.updateDAG)
+		secured.DELETE("/dags/:id", handler.deleteDAG)
+		secured.PUT("/dags/:id/graph", handler.saveDAGGraph)
+		secured.POST("/dags/:id/run", handler.runDAGOnce)
 	}
 
 	return router

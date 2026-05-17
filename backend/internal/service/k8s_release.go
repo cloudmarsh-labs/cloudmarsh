@@ -163,6 +163,36 @@ func (s *KubernetesReleaseService) ApplySchedule(ctx context.Context, configMapY
 	return nil
 }
 
+func (s *KubernetesReleaseService) ApplyDAGSchedule(ctx context.Context, namespace string, cronJobName string, cronJobYAML string) error {
+	if s.initErr != nil {
+		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+	if strings.TrimSpace(cronJobName) == "" {
+		return errors.New("dag cronjob name is empty")
+	}
+
+	if hasEnabledCronJob(cronJobYAML) {
+		if err := s.applyManifest(ctx, cronJobYAML); err != nil {
+			return fmt.Errorf("apply dag cronjob: %w", err)
+		}
+		return nil
+	}
+
+	if err := s.deleteIfExists(
+		ctx,
+		schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"},
+		namespace,
+		cronJobName,
+	); err != nil {
+		return fmt.Errorf("delete disabled dag cronjob: %w", err)
+	}
+	return nil
+}
+
 func (s *KubernetesReleaseService) Delete(ctx context.Context, resources domain.ArtifactResources) error {
 	if s.initErr != nil {
 		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)

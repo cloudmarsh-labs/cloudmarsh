@@ -38,6 +38,11 @@ func Migrate(db *gorm.DB) error {
 		&domain.SyncJob{},
 		&domain.JobRun{},
 		&domain.JobRelease{},
+		&domain.DAGWorkflow{},
+		&domain.DAGNode{},
+		&domain.DAGEdge{},
+		&domain.DAGRun{},
+		&domain.DAGNodeRun{},
 	); err != nil {
 		return err
 	}

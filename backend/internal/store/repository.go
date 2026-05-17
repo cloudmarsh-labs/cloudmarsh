@@ -405,6 +405,19 @@ func (r *Repository) GetLatestJobRunForJob(jobID string) (*domain.JobRun, error)
 	return &run, nil
 }
 
+func (r *Repository) GetJobRunByKey(tenantID, jobID, runKey string) (*domain.JobRun, error) {
+	var run domain.JobRun
+	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
+		Where("job_id = ? AND run_key = ?", jobID, runKey).
+		First(&run).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &run, nil
+}
+
 func (r *Repository) LatestJobRunsByJobIDs(tenantID string, jobIDs []string) (map[string]domain.JobRun, error) {
 	result := make(map[string]domain.JobRun)
 	if len(jobIDs) == 0 {

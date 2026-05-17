@@ -2,7 +2,11 @@ import type {
   AISQLSuggestion,
   ArtifactPreview,
   ClickHouseProtocol,
+  DAGEdge,
+  DAGNode,
+  DAGRun,
   DashboardSummary,
+  DAGWorkflow,
   JobMonitor,
   JobRunOverview,
   JobRelease,
@@ -169,6 +173,24 @@ export interface UpdateJobPayload {
   schedule: SyncJob['schedule']
   resources: SyncJob['resources']
   clickHouseSink?: SyncJob['clickHouseSink']
+}
+
+export interface CreateDAGPayload {
+  name: string
+  description: string
+  schedule: DAGWorkflow['schedule']
+}
+
+export interface UpdateDAGPayload {
+  name: string
+  description: string
+  status: DAGWorkflow['status']
+  schedule: DAGWorkflow['schedule']
+}
+
+export interface SaveDAGGraphPayload {
+  nodes: Array<Pick<DAGNode, 'id' | 'jobId' | 'x' | 'y'>>
+  edges: Array<Pick<DAGEdge, 'id' | 'upstreamNodeId' | 'downstreamNodeId'>>
 }
 
 const API_BASE = '/api/v1'
@@ -493,6 +515,40 @@ export const api = {
   deleteJobRelease(id: string, releaseId: string) {
     return request<void>(`/jobs/${id}/releases/${releaseId}`, {
       method: 'DELETE'
+    })
+  },
+  listDAGs() {
+    return request<DAGWorkflow[]>('/dags')
+  },
+  createDAG(payload: CreateDAGPayload) {
+    return request<DAGWorkflow>('/dags', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+  },
+  getDAG(id: string) {
+    return request<DAGWorkflow>(`/dags/${id}`)
+  },
+  updateDAG(id: string, payload: UpdateDAGPayload) {
+    return request<DAGWorkflow>(`/dags/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+  },
+  deleteDAG(id: string) {
+    return request<void>(`/dags/${id}`, {
+      method: 'DELETE'
+    })
+  },
+  saveDAGGraph(id: string, payload: SaveDAGGraphPayload) {
+    return request<DAGWorkflow>(`/dags/${id}/graph`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+  },
+  runDAGOnce(id: string) {
+    return request<DAGRun>(`/dags/${id}/run`, {
+      method: 'POST'
     })
   }
 }

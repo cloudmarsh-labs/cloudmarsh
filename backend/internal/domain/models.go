@@ -158,6 +158,34 @@ type ScheduleSpec struct {
 	Cron    string `json:"cron"`
 }
 
+type DAGStatus string
+
+const (
+	DAGStatusDraft  DAGStatus = "draft"
+	DAGStatusActive DAGStatus = "active"
+	DAGStatusPaused DAGStatus = "paused"
+)
+
+type DAGRunStatus string
+
+const (
+	DAGRunStatusPending  DAGRunStatus = "pending"
+	DAGRunStatusRunning  DAGRunStatus = "running"
+	DAGRunStatusSuccess  DAGRunStatus = "success"
+	DAGRunStatusFailed   DAGRunStatus = "failed"
+	DAGRunStatusCanceled DAGRunStatus = "canceled"
+)
+
+type DAGNodeRunStatus string
+
+const (
+	DAGNodeRunStatusPending DAGNodeRunStatus = "pending"
+	DAGNodeRunStatusRunning DAGNodeRunStatus = "running"
+	DAGNodeRunStatusSuccess DAGNodeRunStatus = "success"
+	DAGNodeRunStatusFailed  DAGNodeRunStatus = "failed"
+	DAGNodeRunStatusSkipped DAGNodeRunStatus = "skipped"
+)
+
 type ResourceSpec struct {
 	JobManagerCPU       string `json:"jobManagerCpu"`
 	JobManagerMemory    string `json:"jobManagerMemory"`
@@ -221,6 +249,77 @@ type JobRun struct {
 type JobRunOverview struct {
 	RecentRuns  []JobRun  `json:"recentRuns"`
 	RefreshedAt time.Time `json:"refreshedAt"`
+}
+
+type DAGWorkflow struct {
+	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy     string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name          string        `gorm:"type:varchar(128);index;not null" json:"name"`
+	Description   string        `gorm:"type:text" json:"description"`
+	Status        DAGStatus     `gorm:"type:varchar(32);not null;default:draft" json:"status"`
+	Schedule      ScheduleSpec  `gorm:"type:jsonb;serializer:json" json:"schedule"`
+	Nodes         []DAGNode     `gorm:"-" json:"nodes,omitempty"`
+	Edges         []DAGEdge     `gorm:"-" json:"edges,omitempty"`
+	LastRun       *DAGRun       `gorm:"-" json:"lastRun,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+}
+
+type DAGNode struct {
+	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	DAGID         string        `gorm:"type:varchar(64);index;not null" json:"dagId"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	JobID         string        `gorm:"type:varchar(64);index;not null" json:"jobId"`
+	X             int           `gorm:"not null;default:80" json:"x"`
+	Y             int           `gorm:"not null;default:80" json:"y"`
+	Job           *SyncJob      `gorm:"-" json:"job,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+}
+
+type DAGEdge struct {
+	ID               string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	DAGID            string        `gorm:"type:varchar(64);index;not null" json:"dagId"`
+	TenantID         string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope    ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	UpstreamNodeID   string        `gorm:"type:varchar(64);index;not null" json:"upstreamNodeId"`
+	DownstreamNodeID string        `gorm:"type:varchar(64);index;not null" json:"downstreamNodeId"`
+	CreatedAt        time.Time     `json:"createdAt"`
+	UpdatedAt        time.Time     `json:"updatedAt"`
+}
+
+type DAGRun struct {
+	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	DAGID         string        `gorm:"type:varchar(64);index;not null" json:"dagId"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	RunKey        string        `gorm:"type:varchar(255);not null;uniqueIndex:idx_dag_run_key" json:"runKey"`
+	Status        DAGRunStatus  `gorm:"type:varchar(32);not null" json:"status"`
+	TriggeredAt   time.Time     `json:"triggeredAt"`
+	StartedAt     *time.Time    `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time    `json:"finishedAt,omitempty"`
+	ErrorSummary  string        `gorm:"type:text" json:"errorSummary,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+}
+
+type DAGNodeRun struct {
+	ID            string           `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	DAGRunID      string           `gorm:"type:varchar(64);index;not null" json:"dagRunId"`
+	TenantID      string           `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope    `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	DAGNodeID     string           `gorm:"type:varchar(64);index;not null" json:"dagNodeId"`
+	JobID         string           `gorm:"type:varchar(64);index;not null" json:"jobId"`
+	JobRunID      string           `gorm:"type:varchar(64);index" json:"jobRunId,omitempty"`
+	Status        DAGNodeRunStatus `gorm:"type:varchar(32);not null" json:"status"`
+	StartedAt     *time.Time       `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time       `json:"finishedAt,omitempty"`
+	ErrorSummary  string           `gorm:"type:text" json:"errorSummary,omitempty"`
+	CreatedAt     time.Time        `json:"createdAt"`
+	UpdatedAt     time.Time        `json:"updatedAt"`
 }
 
 type ArtifactResources struct {

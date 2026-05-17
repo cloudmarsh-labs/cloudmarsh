@@ -4,6 +4,9 @@ export type SyncMode = 'overwrite' | 'incremental'
 export type SQLMode = 'template' | 'custom'
 export type JobStatus = 'draft' | 'published' | 'paused'
 export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
+export type DAGStatus = 'draft' | 'active' | 'paused'
+export type DAGRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled'
+export type DAGNodeRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped'
 
 export interface SourceInstance {
   id: string
@@ -106,6 +109,68 @@ export interface JobRun {
 export interface JobRunOverview {
   recentRuns: JobRun[]
   refreshedAt: string
+}
+
+export interface DAGWorkflow {
+  id: string
+  name: string
+  description: string
+  status: DAGStatus
+  schedule: ScheduleSpec
+  nodes?: DAGNode[]
+  edges?: DAGEdge[]
+  lastRun?: DAGRun
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DAGNode {
+  id: string
+  dagId: string
+  jobId: string
+  x: number
+  y: number
+  job?: SyncJob
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DAGEdge {
+  id: string
+  dagId: string
+  upstreamNodeId: string
+  downstreamNodeId: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DAGRun {
+  id: string
+  dagId: string
+  resourceScope: string
+  runKey: string
+  status: DAGRunStatus
+  triggeredAt: string
+  startedAt?: string
+  finishedAt?: string
+  errorSummary?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DAGNodeRun {
+  id: string
+  dagRunId: string
+  resourceScope: string
+  dagNodeId: string
+  jobId: string
+  jobRunId?: string
+  status: DAGNodeRunStatus
+  startedAt?: string
+  finishedAt?: string
+  errorSummary?: string
+  createdAt: string
+  updatedAt: string
 }
 
 export interface ArtifactPreview {
