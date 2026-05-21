@@ -147,6 +147,10 @@ export function canManageAccess() {
   return isSuperAdmin() || isTenantAdmin()
 }
 
+export function canManageSources() {
+  return isSuperAdmin() || isTenantAdmin()
+}
+
 function persistCurrentContext() {
   if (!authState.user || !authState.currentTenantId) return
 

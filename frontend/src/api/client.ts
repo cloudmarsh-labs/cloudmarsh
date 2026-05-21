@@ -48,7 +48,7 @@ export interface ManagedUser {
 export interface UsableSource {
   id: string
   name: string
-  type: 'mysql' | 'clickhouse'
+  type: 'mysql' | 'clickhouse' | 'excel'
   databaseName: string
   scope: string
 }
@@ -83,6 +83,11 @@ export interface UpdateSourcePayload {
   databaseName: string
   username: string
   password?: string
+}
+
+export interface ExcelUploadResult {
+  source: SourceInstance
+  tables: SourceTable[]
 }
 
 export interface LoginPayload {
@@ -175,6 +180,13 @@ export interface UpdateJobPayload {
   clickHouseSink?: SyncJob['clickHouseSink']
 }
 
+export interface JobPageResponse {
+  items: SyncJob[]
+  total: number
+  page: number
+  pageSize: number
+}
+
 export interface CreateDAGPayload {
   name: string
   description: string
@@ -197,7 +209,8 @@ const API_BASE = '/api/v1'
 
 function buildRequestHeaders(options?: RequestInit): Headers {
   const headers = new Headers(options?.headers ?? {})
-  if (!headers.has('Content-Type') && options?.body) {
+  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData
+  if (!headers.has('Content-Type') && options?.body && !isFormData) {
     headers.set('Content-Type', 'application/json')
   }
   if (authState.token) {
@@ -369,6 +382,14 @@ export const api = {
       body: JSON.stringify(payload)
     })
   },
+  uploadExcelSource(file: File) {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ExcelUploadResult>('/sources/excel', {
+      method: 'POST',
+      body: form
+    })
+  },
   updateSource(id: string, payload: UpdateSourcePayload) {
     return request<SourceInstance>(`/sources/${id}`, {
       method: 'PUT',
@@ -395,6 +416,13 @@ export const api = {
   },
   listJobs() {
     return request<SyncJob[]>('/jobs')
+  },
+  listJobsPage(page = 1, pageSize = 20) {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize)
+    })
+    return request<JobPageResponse>(`/jobs/page?${params.toString()}`)
   },
   listUsableSources() {
     return request<UsableSource[]>('/jobs/catalog/sources')

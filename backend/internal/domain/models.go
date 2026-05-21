@@ -7,6 +7,7 @@ type SourceType string
 const (
 	SourceTypeMySQL      SourceType = "mysql"
 	SourceTypeClickHouse SourceType = "clickhouse"
+	SourceTypeExcel      SourceType = "excel"
 )
 
 const PlatformTenantID = "tenant-platform"
@@ -127,6 +128,7 @@ type SourceColumn struct {
 	DataType     string `json:"dataType"`
 	Nullable     bool   `json:"nullable"`
 	IsPrimaryKey bool   `json:"isPrimaryKey"`
+	Comment      string `json:"comment,omitempty"`
 }
 
 type SourceIndex struct {
@@ -149,8 +151,23 @@ type SourceTable struct {
 	Columns          []SourceColumn `gorm:"type:jsonb;serializer:json" json:"columns"`
 	Indexes          []SourceIndex  `gorm:"type:jsonb;serializer:json" json:"indexes"`
 	LastDiscoveredAt time.Time      `json:"lastDiscoveredAt"`
+	ExcelRows        [][]string     `gorm:"-" json:"-"`
 	CreatedAt        time.Time      `json:"createdAt"`
 	UpdatedAt        time.Time      `json:"updatedAt"`
+}
+
+type ExcelSheetData struct {
+	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	SourceID      string        `gorm:"type:varchar(64);index;not null" json:"sourceId"`
+	TableID       string        `gorm:"type:varchar(64);index;not null" json:"tableId"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy     string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	FileName      string        `gorm:"type:varchar(255);not null" json:"fileName"`
+	SheetName     string        `gorm:"type:varchar(128);not null" json:"sheetName"`
+	Rows          [][]string    `gorm:"type:jsonb;serializer:json" json:"rows"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
 }
 
 type ScheduleSpec struct {
@@ -263,6 +280,7 @@ type DAGWorkflow struct {
 	Nodes         []DAGNode     `gorm:"-" json:"nodes,omitempty"`
 	Edges         []DAGEdge     `gorm:"-" json:"edges,omitempty"`
 	LastRun       *DAGRun       `gorm:"-" json:"lastRun,omitempty"`
+	LastNodeRuns  []DAGNodeRun  `gorm:"-" json:"lastNodeRuns,omitempty"`
 	CreatedAt     time.Time     `json:"createdAt"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
 }

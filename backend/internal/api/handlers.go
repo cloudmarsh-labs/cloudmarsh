@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -86,6 +87,33 @@ func (h *Handler) createSource(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, source)
+}
+
+func (h *Handler) uploadExcelSource(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		writeError(c, http.StatusBadRequest, errors.New("请上传 Excel 文件"))
+		return
+	}
+	opened, err := file.Open()
+	if err != nil {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	defer opened.Close()
+
+	result, err := h.sources.UploadExcel(authContext, file.Filename, opened)
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusCreated, result)
 }
 
 func (h *Handler) updateSource(c *gin.Context) {
@@ -180,6 +208,35 @@ func (h *Handler) listJobs(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, jobs)
+}
+
+func (h *Handler) listJobsPage(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	page := queryInt(c, "page", 1)
+	pageSize := queryInt(c, "pageSize", 20)
+	result, err := h.jobs.ListPage(authContext, page, pageSize)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func queryInt(c *gin.Context, key string, fallback int) int {
+	value := strings.TrimSpace(c.Query(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func (h *Handler) listUsableSources(c *gin.Context) {
@@ -676,6 +733,9 @@ func statusForError(err error) int {
 		return http.StatusBadRequest
 	}
 	if strings.Contains(message, "cron 表达式") {
+		return http.StatusBadRequest
+	}
+	if strings.Contains(message, "excel") || strings.Contains(message, ".xlsx") || strings.Contains(message, "上传") {
 		return http.StatusBadRequest
 	}
 	if strings.Contains(message, "dag") || strings.Contains(message, "独立调度") || strings.Contains(message, "同一个同步任务") {

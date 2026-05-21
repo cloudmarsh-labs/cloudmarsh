@@ -245,7 +245,18 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 		if column.IsPrimaryKey {
 			pk = "true"
 		}
-		columns = append(columns, fmt.Sprintf("- %s | %s | nullable=%t | pk=%s", column.Name, column.DataType, column.Nullable, pk))
+		comment := strings.TrimSpace(column.Comment)
+		if comment != "" {
+			comment = fmt.Sprintf(" | comment=%s", comment)
+		}
+		columns = append(columns, fmt.Sprintf(
+			"- %s | %s | nullable=%t | pk=%s%s",
+			column.Name,
+			column.DataType,
+			column.Nullable,
+			pk,
+			comment,
+		))
 	}
 	if len(columns) == 0 {
 		columns = append(columns, "未提供源表字段，请优先参考当前 SQL 草稿。")

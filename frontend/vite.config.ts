@@ -7,6 +7,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [vue()],
+    build: {
+      cssCodeSplit: false
+    },
     server: {
       port: 5173,
       proxy: {

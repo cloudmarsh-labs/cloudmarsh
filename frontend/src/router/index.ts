@@ -1,6 +1,44 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { canManageAccess, isAuthenticated, isSuperAdmin } from '../auth'
+import { canManageAccess, canManageSources, isAuthenticated } from '../auth'
+
+const CHUNK_RELOAD_KEY = 'lakehouse-platform:chunk-reload-attempted'
+const chunkLoadErrorPatterns = [
+  /Failed to fetch dynamically imported module/i,
+  /Importing a module script failed/i,
+  /Loading chunk .* failed/i,
+  /Unable to preload CSS for/i
+]
+
+function isChunkLoadError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return chunkLoadErrorPatterns.some((pattern) => pattern.test(message))
+}
+
+function reloadOnceForChunkError() {
+  if (typeof window === 'undefined') {
+    return false
+  }
+  if (window.sessionStorage.getItem(CHUNK_RELOAD_KEY) === '1') {
+    return false
+  }
+  window.sessionStorage.setItem(CHUNK_RELOAD_KEY, '1')
+  window.location.reload()
+  return true
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault()
+    reloadOnceForChunkError()
+  })
+
+  window.addEventListener('unhandledrejection', (event) => {
+    if (isChunkLoadError(event.reason) && reloadOnceForChunkError()) {
+      event.preventDefault()
+    }
+  })
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -125,11 +163,24 @@ router.beforeEach((to) => {
     return '/'
   }
 
-  if (to.meta.requiresSourceAdmin && !isSuperAdmin()) {
+  if (to.meta.requiresSourceAdmin && !canManageSources()) {
     return '/'
   }
 
   return true
+})
+
+router.onError((error) => {
+  if (isChunkLoadError(error)) {
+    reloadOnceForChunkError()
+  }
+})
+
+router.afterEach(() => {
+  if (typeof window === 'undefined') {
+    return
+  }
+  window.sessionStorage.removeItem(CHUNK_RELOAD_KEY)
 })
 
 export default router

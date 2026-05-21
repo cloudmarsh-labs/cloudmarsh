@@ -59,8 +59,8 @@ func NewSourceService(store *store.Repository) *SourceService {
 }
 
 func (s *SourceService) List(auth AuthContext) ([]domain.SourceInstance, error) {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return nil, errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return nil, sourceManagePermissionError()
 	}
 	return s.store.ListSources(auth.CurrentTenantID)
 }
@@ -89,8 +89,11 @@ func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 }
 
 func (s *SourceService) Create(auth AuthContext, input CreateSourceInput) (domain.SourceInstance, error) {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return domain.SourceInstance{}, errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return domain.SourceInstance{}, sourceManagePermissionError()
+	}
+	if input.Type == domain.SourceTypeExcel {
+		return domain.SourceInstance{}, errors.New("Excel 数据源请使用上传入口创建")
 	}
 	now := time.Now()
 	tenantID, scope := auth.TenantScope()
@@ -115,12 +118,18 @@ func (s *SourceService) Create(auth AuthContext, input CreateSourceInput) (domai
 }
 
 func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceInput) (domain.SourceInstance, error) {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return domain.SourceInstance{}, errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return domain.SourceInstance{}, sourceManagePermissionError()
 	}
 	source, err := s.store.GetSource(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.SourceInstance{}, err
+	}
+	if source.Type == domain.SourceTypeExcel {
+		return domain.SourceInstance{}, errors.New("Excel 数据源不支持编辑连接信息，请删除后重新上传")
+	}
+	if input.Type == domain.SourceTypeExcel {
+		return domain.SourceInstance{}, errors.New("Excel 数据源请使用上传入口创建")
 	}
 
 	source.Name = input.Name
@@ -141,12 +150,19 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 }
 
 func (s *SourceService) Test(auth AuthContext, id string) (domain.SourceInstance, error) {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return domain.SourceInstance{}, errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return domain.SourceInstance{}, sourceManagePermissionError()
 	}
 	source, err := s.store.GetSource(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.SourceInstance{}, err
+	}
+	if source.Type == domain.SourceTypeExcel {
+		now := time.Now()
+		source.Status = "ready"
+		source.LastTestedAt = &now
+		source.UpdatedAt = now
+		return source, s.store.UpdateSource(source)
 	}
 
 	probe, err := newSourceProbe(source)
@@ -168,12 +184,15 @@ func (s *SourceService) Test(auth AuthContext, id string) (domain.SourceInstance
 }
 
 func (s *SourceService) Discover(auth AuthContext, id string) ([]domain.SourceTable, error) {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return nil, errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return nil, sourceManagePermissionError()
 	}
 	source, err := s.store.GetSource(auth.CurrentTenantID, id)
 	if err != nil {
 		return nil, err
+	}
+	if source.Type == domain.SourceTypeExcel {
+		return s.store.ListTables(auth.CurrentTenantID, id)
 	}
 
 	probe, err := newSourceProbe(source)
@@ -214,8 +233,8 @@ func (s *SourceService) Discover(auth AuthContext, id string) ([]domain.SourceTa
 }
 
 func (s *SourceService) ListTables(auth AuthContext, id string) ([]domain.SourceTable, error) {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return nil, errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return nil, sourceManagePermissionError()
 	}
 	if _, err := s.store.GetSource(auth.CurrentTenantID, id); err != nil {
 		return nil, err
@@ -253,8 +272,8 @@ func (s *SourceService) ListUsableTables(auth AuthContext, sourceID string) ([]U
 }
 
 func (s *SourceService) Delete(auth AuthContext, id string) error {
-	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
-		return errors.New("权限不足，仅超级管理员可管理数据源")
+	if !canManageSources(auth) {
+		return sourceManagePermissionError()
 	}
 	if _, err := s.store.GetSource(auth.CurrentTenantID, id); err != nil {
 		return err

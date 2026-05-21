@@ -114,7 +114,7 @@ func (s *DAGService) Create(auth AuthContext, input CreateDAGInput) (domain.DAGW
 }
 
 func shouldHaveDAGCronJob(workflow domain.DAGWorkflow) bool {
-	return workflow.Schedule.Enabled && workflow.Status != domain.DAGStatusPaused
+	return workflow.Schedule.Enabled && workflow.Status == domain.DAGStatusActive
 }
 
 func shouldSyncDAGCronJob(previous domain.DAGWorkflow, next domain.DAGWorkflow) bool {
@@ -295,6 +295,9 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 	if len(workflow.Nodes) == 0 {
 		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 至少需要一个同步任务节点才能运行")
 	}
+	if workflow.Status != domain.DAGStatusActive {
+		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 只有启用状态才允许运行，请先将状态改为启用")
+	}
 	for _, node := range workflow.Nodes {
 		if node.Job == nil {
 			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 节点引用的同步任务不存在")
@@ -369,6 +372,18 @@ func (s *DAGService) attachGraph(auth AuthContext, workflow domain.DAGWorkflow) 
 	}
 	workflow.Nodes = nodes
 	workflow.Edges = edges
+	latestRuns, err := s.store.LatestDAGRunsByDAGIDs(auth.CurrentTenantID, []string{workflow.ID})
+	if err != nil {
+		return domain.DAGWorkflow{}, err
+	}
+	if latest, ok := latestRuns[workflow.ID]; ok {
+		workflow.LastRun = &latest
+		nodeRuns, err := s.store.ListDAGNodeRuns(auth.CurrentTenantID, latest.ID)
+		if err != nil {
+			return domain.DAGWorkflow{}, err
+		}
+		workflow.LastNodeRuns = nodeRuns
+	}
 	return workflow, nil
 }
 
@@ -387,7 +402,7 @@ func (s *DAGService) syncDAGSchedule(workflow domain.DAGWorkflow) error {
 }
 
 func (s *DAGService) buildDAGCronJobYAML(workflow domain.DAGWorkflow) string {
-	if !workflow.Schedule.Enabled || workflow.Status == domain.DAGStatusPaused {
+	if !workflow.Schedule.Enabled || workflow.Status != domain.DAGStatusActive {
 		return "# scheduling disabled\n"
 	}
 	cfg := s.jobs.templates.cfg
@@ -576,6 +591,10 @@ func (s *DAGService) skipPendingDAGNodes(nodeRuns map[string]domain.DAGNodeRun) 
 		nodeRun.Status = domain.DAGNodeRunStatusSkipped
 		nodeRun.FinishedAt = &now
 		nodeRun.UpdatedAt = now
+		if s.store == nil {
+			nodeRuns[id] = nodeRun
+			continue
+		}
 		if _, err := s.store.SaveDAGNodeRun(nodeRun); err == nil {
 			nodeRuns[id] = nodeRun
 		}

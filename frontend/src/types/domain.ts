@@ -1,4 +1,4 @@
-export type SourceType = 'mysql' | 'clickhouse'
+export type SourceType = 'mysql' | 'clickhouse' | 'excel'
 export type ClickHouseProtocol = 'http' | 'native'
 export type SyncMode = 'overwrite' | 'incremental'
 export type SQLMode = 'template' | 'custom'
@@ -27,6 +27,7 @@ export interface SourceColumn {
   dataType: string
   nullable: boolean
   isPrimaryKey: boolean
+  comment?: string
 }
 
 export interface SourceIndex {
@@ -120,6 +121,7 @@ export interface DAGWorkflow {
   nodes?: DAGNode[]
   edges?: DAGEdge[]
   lastRun?: DAGRun
+  lastNodeRuns?: DAGNodeRun[]
   createdAt: string
   updatedAt: string
 }

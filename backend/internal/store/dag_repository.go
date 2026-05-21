@@ -154,3 +154,14 @@ func (r *Repository) LatestDAGRunsByDAGIDs(tenantID string, dagIDs []string) (ma
 	}
 	return result, nil
 }
+
+func (r *Repository) ListDAGNodeRuns(tenantID, dagRunID string) ([]domain.DAGNodeRun, error) {
+	var runs []domain.DAGNodeRun
+	if err := applyResourceScope(r.db.Model(&domain.DAGNodeRun{}), tenantID).
+		Where("dag_run_id = ?", dagRunID).
+		Order("created_at asc").
+		Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	return runs, nil
+}

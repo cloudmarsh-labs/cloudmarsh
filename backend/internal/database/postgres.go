@@ -35,6 +35,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.UserTenantMembership{},
 		&domain.SourceInstance{},
 		&domain.SourceTable{},
+		&domain.ExcelSheetData{},
 		&domain.SyncJob{},
 		&domain.JobRun{},
 		&domain.JobRelease{},

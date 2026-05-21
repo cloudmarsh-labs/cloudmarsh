@@ -81,7 +81,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api/client'
-import { authState, canManageAccess, clearSession, isSuperAdmin, setCurrentTenant, updateAuthContext } from '../auth'
+import { authState, canManageAccess, canManageSources, clearSession, setCurrentTenant, updateAuthContext } from '../auth'
 import SearchSelect from '../components/SearchSelect.vue'
 
 const router = useRouter()
@@ -91,7 +91,7 @@ const menuOpen = ref(false)
 const navItems = computed(() => {
   const items = [{ to: '/', title: '概览', note: '平台总览' }]
 
-  if (isSuperAdmin()) {
+  if (canManageSources()) {
     items.push({ to: '/sources', title: '数据源', note: '连接与探表' })
   }
 

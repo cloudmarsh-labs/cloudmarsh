@@ -154,6 +154,28 @@ func (r *Repository) CreateSource(source domain.SourceInstance) (domain.SourceIn
 	return source, nil
 }
 
+func (r *Repository) CreateExcelSource(source domain.SourceInstance, tables []domain.SourceTable, sheets []domain.ExcelSheetData) (domain.SourceInstance, error) {
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&source).Error; err != nil {
+			return err
+		}
+		if len(tables) > 0 {
+			if err := tx.Create(&tables).Error; err != nil {
+				return err
+			}
+		}
+		if len(sheets) > 0 {
+			if err := tx.Create(&sheets).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return domain.SourceInstance{}, err
+	}
+	return source, nil
+}
+
 func (r *Repository) ListUsableSources(tenantID string) ([]domain.SourceInstance, error) {
 	var sources []domain.SourceInstance
 	if err := applyUsableSourceScope(r.db.Model(&domain.SourceInstance{}), tenantID).
@@ -198,6 +220,9 @@ func (r *Repository) SourceJobCount(tenantID, sourceID string) (int64, error) {
 
 func (r *Repository) DeleteSource(sourceID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("source_id = ?", sourceID).Delete(&domain.ExcelSheetData{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("source_id = ?", sourceID).Delete(&domain.SourceTable{}).Error; err != nil {
 			return err
 		}
@@ -273,6 +298,15 @@ func (r *Repository) GetUsableTableByName(tenantID, sourceID, databaseName, tabl
 	return table, nil
 }
 
+func (r *Repository) GetUsableExcelSheetData(tenantID, sourceID, tableID string) (domain.ExcelSheetData, error) {
+	var sheet domain.ExcelSheetData
+	if err := applyUsableSourceScope(r.db.Model(&domain.ExcelSheetData{}), tenantID).
+		First(&sheet, "source_id = ? AND table_id = ?", sourceID, tableID).Error; err != nil {
+		return domain.ExcelSheetData{}, normalizeNotFound(err, "excel sheet")
+	}
+	return sheet, nil
+}
+
 func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
 	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
@@ -281,6 +315,34 @@ func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 		return nil, err
 	}
 	return jobs, nil
+}
+
+func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int) ([]domain.SyncJob, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	query := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID)
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	var jobs []domain.SyncJob
+	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+		Order("created_at desc").
+		Limit(pageSize).
+		Offset((page - 1) * pageSize).
+		Find(&jobs).Error; err != nil {
+		return nil, 0, err
+	}
+	return jobs, total, nil
 }
 
 func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {

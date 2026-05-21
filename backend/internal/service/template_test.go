@@ -251,6 +251,54 @@ func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 	}
 }
 
+func TestBuildGeneratedUserSQLIncludesSourceColumnCommentsOnIcebergTable(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-comments",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-orders",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "orders_snapshot",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeTemplate,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		TableName: "orders",
+		Columns: []domain.SourceColumn{
+			{Name: "status", DataType: "int(11)", Comment: "1=enabled,2=disabled,3=deleted"},
+			{Name: "owner_name", DataType: "varchar(64)", Comment: "owner's display name"},
+			{Name: "amount", DataType: "decimal(10,2)"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"`status` INT COMMENT '1=enabled,2=disabled,3=deleted'",
+		"`owner_name` STRING COMMENT 'owner''s display name'",
+		"`amount` DECIMAL(20, 6),",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("generated SQL missing %q:\n%s", part, sql)
+		}
+	}
+	if strings.Contains(sql, "`amount` DECIMAL(20, 6) COMMENT") {
+		t.Fatalf("generated SQL should not add empty comments:\n%s", sql)
+	}
+}
+
 func TestBuildSQLKeepsLegacyJobsAsLakehouseTarget(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{

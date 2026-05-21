@@ -84,3 +84,50 @@ func TestTopologicalDAGNodesOrdersUpstreamsFirst(t *testing.T) {
 		t.Fatalf("topologicalDAGNodes() order = %v", got)
 	}
 }
+
+func TestShouldHaveDAGCronJobRequiresActiveStatus(t *testing.T) {
+	base := domain.DAGWorkflow{
+		Schedule: domain.ScheduleSpec{Enabled: true, Cron: "0 * * * *"},
+	}
+
+	cases := []struct {
+		name     string
+		status   domain.DAGStatus
+		expected bool
+	}{
+		{name: "draft disabled", status: domain.DAGStatusDraft, expected: false},
+		{name: "paused disabled", status: domain.DAGStatusPaused, expected: false},
+		{name: "active enabled", status: domain.DAGStatusActive, expected: true},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			workflow := base
+			workflow.Status = tt.status
+			if got := shouldHaveDAGCronJob(workflow); got != tt.expected {
+				t.Fatalf("shouldHaveDAGCronJob() = %v, want %v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestSkipPendingDAGNodesLeavesCompletedAndFailedNodesAlone(t *testing.T) {
+	service := &DAGService{}
+	nodeRuns := map[string]domain.DAGNodeRun{
+		"failed":  {DAGNodeID: "failed", Status: domain.DAGNodeRunStatusFailed},
+		"pending": {DAGNodeID: "pending", Status: domain.DAGNodeRunStatusPending},
+		"success": {DAGNodeID: "success", Status: domain.DAGNodeRunStatusSuccess},
+	}
+
+	service.skipPendingDAGNodes(nodeRuns)
+
+	if nodeRuns["pending"].Status != domain.DAGNodeRunStatusSkipped {
+		t.Fatalf("pending node status = %s, want skipped", nodeRuns["pending"].Status)
+	}
+	if nodeRuns["failed"].Status != domain.DAGNodeRunStatusFailed {
+		t.Fatalf("failed node status = %s, want failed", nodeRuns["failed"].Status)
+	}
+	if nodeRuns["success"].Status != domain.DAGNodeRunStatusSuccess {
+		t.Fatalf("success node status = %s, want success", nodeRuns["success"].Status)
+	}
+}

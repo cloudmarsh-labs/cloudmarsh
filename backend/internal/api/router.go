@@ -51,6 +51,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 
 		secured.GET("/sources", handler.listSources)
 		secured.POST("/sources", handler.createSource)
+		secured.POST("/sources/excel", handler.uploadExcelSource)
 		secured.PUT("/sources/:id", handler.updateSource)
 		secured.DELETE("/sources/:id", handler.deleteSource)
 		secured.POST("/sources/:id/test", handler.testSource)
@@ -58,6 +59,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.GET("/sources/:id/tables", handler.listSourceTables)
 
 		secured.GET("/jobs", handler.listJobs)
+		secured.GET("/jobs/page", handler.listJobsPage)
 		secured.GET("/jobs/catalog/sources", handler.listUsableSources)
 		secured.GET("/jobs/catalog/sources/:id/tables", handler.listUsableSourceTables)
 		secured.GET("/jobs/monitors", handler.listJobMonitors)

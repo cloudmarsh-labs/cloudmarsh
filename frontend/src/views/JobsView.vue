@@ -4,7 +4,7 @@
       <div>
         <h3>同步任务管理</h3>
       </div>
-      <button class="primary-button" type="button" @click="openCreateDrawer">创建同步任务</button>
+      <UiButton variant="primary" label="创建同步任务" @click="openCreateDrawer" />
     </div>
 
     <PanelCard title="任务列表">
@@ -27,15 +27,65 @@
             清空
           </button>
         </label>
-        <button class="ghost-button job-refresh-button" @click="loadJobs">刷新列表</button>
+        <UiButton
+          v-if="!batchMode"
+          variant="ghost"
+          label="批量操作"
+          @click="enterBatchMode"
+        />
+        <UiButton class="job-refresh-button" variant="ghost" label="刷新列表" @click="loadJobs()" />
+      </div>
+      <div v-if="batchMode" class="job-batch-panel">
+        <span class="job-batch-panel-text">
+          批量模式 · 已选择 {{ selectedJobIds.length }} 个任务
+        </span>
+        <div class="job-batch-panel-actions">
+          <UiButton
+            variant="ghost"
+            size="small"
+            label="发布选中"
+            :disabled="!selectedJobIds.length || batchActionLoading"
+            :loading="batchAction === 'release'"
+            loading-text="发布中..."
+            @click="batchReleaseJobs"
+          />
+          <UiButton
+            variant="ghost"
+            size="small"
+            label="下线选中"
+            :disabled="!selectedJobIds.length || batchActionLoading"
+            :loading="batchAction === 'offline'"
+            loading-text="下线中..."
+            @click="batchOfflineJobs"
+          />
+          <UiButton
+            variant="ghost"
+            size="small"
+            label="退出批量"
+            :disabled="batchActionLoading"
+            @click="exitBatchMode"
+          />
+        </div>
       </div>
       <p v-if="jobSearchTerm" class="muted search-hint">
-        共匹配 {{ filteredJobs.length }} 个任务
+        当前页匹配 {{ filteredJobs.length }} 个任务
+      </p>
+      <p v-if="batchMode && selectedJobIds.length" class="muted search-hint">
+        已选择 {{ selectedJobIds.length }} 个任务，可批量发布或下线运行资源。
       </p>
       <div class="admin-table-wrap job-table-wrap">
         <table class="admin-table job-admin-table">
           <thead>
             <tr>
+              <th v-if="batchMode" class="job-col-select">
+                <input
+                  type="checkbox"
+                  :checked="allFilteredJobsSelected"
+                  :indeterminate="someFilteredJobsSelected"
+                  aria-label="选择当前页任务"
+                  @change="toggleSelectFilteredJobs"
+                />
+              </th>
               <th class="job-col-name">任务名</th>
               <th class="job-col-target">目标表</th>
               <th class="job-col-target-source">目标源</th>
@@ -49,6 +99,14 @@
           </thead>
           <tbody>
             <tr v-for="job in filteredJobs" :key="job.id">
+              <td v-if="batchMode" class="job-select-cell">
+                <input
+                  type="checkbox"
+                  :checked="selectedJobIds.includes(job.id)"
+                  :aria-label="`选择任务 ${job.name}`"
+                  @change="toggleSelectJob(job.id)"
+                />
+              </td>
               <td class="job-name-cell">
                 <strong class="job-name-text">{{ job.name }}</strong>
               </td>
@@ -77,24 +135,47 @@
               <td class="job-updated-cell">{{ formatDate(job.updatedAt) }}</td>
               <td class="job-actions-cell">
                 <div class="table-row-actions job-row-actions">
-                  <button class="ghost-button small" @click="openConfigDrawer(job.id)">配置</button>
-                  <button class="ghost-button small" @click="openJobRunsModal(job.id)">详情</button>
-                  <button class="ghost-button small" :disabled="logLoading" @click="openRuntimeLogs(job)">
-                    {{ logLoading && runtimeLogJob?.id === job.id ? '加载中...' : '日志' }}
-                  </button>
-                  <button
-                    class="ghost-button small"
+                  <UiButton variant="ghost" size="small" label="配置" @click="openConfigDrawer(job.id)" />
+                  <UiButton variant="ghost" size="small" label="详情" @click="openJobRunsModal(job.id)" />
+                  <UiButton
+                    variant="ghost"
+                    size="small"
+                    label="日志"
+                    :disabled="logLoading && runtimeLogJob?.id !== job.id"
+                    :loading="logLoading && runtimeLogJob?.id === job.id"
+                    loading-text="加载中..."
+                    @click="openRuntimeLogs(job)"
+                  />
+                  <UiButton
+                    variant="ghost"
+                    size="small"
+                    label="删除"
                     :disabled="deletingJobId === job.id"
+                    :loading="deletingJobId === job.id"
+                    loading-text="删除中..."
                     title="删除任务并清理运行资源"
                     @click="deleteJob(job)"
-                  >
-                    {{ deletingJobId === job.id ? '删除中...' : '删除' }}
-                  </button>
+                  />
                 </div>
               </td>
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="jobTotal > jobPageSize" class="job-pagination">
+        <span class="muted">
+          第 {{ jobPage }} / {{ jobPageCount }} 页 · 共 {{ jobTotal }} 个任务 · 每页 {{ jobPageSize }} 条
+        </span>
+        <div class="button-row">
+          <UiButton variant="ghost" size="small" label="上一页" :disabled="jobPage <= 1" @click="goJobPage(jobPage - 1)" />
+          <UiButton
+            variant="ghost"
+            size="small"
+            label="下一页"
+            :disabled="jobPage >= jobPageCount"
+            @click="goJobPage(jobPage + 1)"
+          />
+        </div>
       </div>
       <p v-if="!jobs.length" class="muted">当前还没有同步任务，先创建一个任务。</p>
       <p v-else-if="!filteredJobs.length" class="muted">没有找到匹配的任务，试试输入任务名、`job-` 前缀或目标表。</p>
@@ -612,6 +693,7 @@ import PanelCard from '../components/PanelCard.vue'
 import SearchSelect from '../components/SearchSelect.vue'
 import SlideDrawer from '../components/SlideDrawer.vue'
 import ToastStack from '../components/ToastStack.vue'
+import UiButton from '../components/UiButton.vue'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -687,6 +769,12 @@ const logAnalysisStreamingText = ref('')
 const runtimeLogJob = ref<SyncJob | null>(null)
 const aiUserPrompt = ref('')
 const jobSearchTerm = ref('')
+const jobPage = ref(1)
+const jobPageSize = ref(20)
+const jobTotal = ref(0)
+const selectedJobIds = ref<string[]>([])
+const batchAction = ref<'release' | 'offline' | ''>('')
+const batchMode = ref(false)
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const confirmDialog = reactive({
   open: false,
@@ -851,6 +939,20 @@ const filteredJobs = computed(() => {
 const logAnalysisVisible = computed(
   () => logAnalysisLoading.value || logAnalysisStreamingText.value.trim().length > 0
 )
+
+const jobPageCount = computed(() => Math.max(1, Math.ceil(jobTotal.value / jobPageSize.value)))
+
+const batchActionLoading = computed(() => batchAction.value !== '')
+
+const allFilteredJobsSelected = computed(() => {
+  if (!filteredJobs.value.length) return false
+  return filteredJobs.value.every((job) => selectedJobIds.value.includes(job.id))
+})
+
+const someFilteredJobsSelected = computed(() => {
+  if (!filteredJobs.value.length || allFilteredJobsSelected.value) return false
+  return filteredJobs.value.some((job) => selectedJobIds.value.includes(job.id))
+})
 
 function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '-'
@@ -1100,8 +1202,98 @@ function handleDetailTargetChange() {
   }
 }
 
-async function loadJobs() {
-  jobs.value = await api.listJobs()
+async function loadJobs(page = jobPage.value) {
+  const result = await api.listJobsPage(page, jobPageSize.value)
+  jobs.value = result.items
+  jobTotal.value = result.total
+  jobPage.value = result.page
+  jobPageSize.value = result.pageSize
+  const currentIDs = new Set(jobs.value.map((job) => job.id))
+  selectedJobIds.value = selectedJobIds.value.filter((id) => currentIDs.has(id))
+}
+
+async function goJobPage(page: number) {
+  const targetPage = Math.min(Math.max(1, page), jobPageCount.value)
+  await loadJobs(targetPage)
+}
+
+function enterBatchMode() {
+  batchMode.value = true
+  selectedJobIds.value = []
+}
+
+function exitBatchMode() {
+  batchMode.value = false
+  selectedJobIds.value = []
+}
+
+function toggleSelectJob(id: string) {
+  if (!batchMode.value) return
+  if (selectedJobIds.value.includes(id)) {
+    selectedJobIds.value = selectedJobIds.value.filter((item) => item !== id)
+    return
+  }
+  selectedJobIds.value = [...selectedJobIds.value, id]
+}
+
+function toggleSelectFilteredJobs(event: Event) {
+  if (!batchMode.value) return
+  const checked = (event.target as HTMLInputElement).checked
+  const visibleIDs = filteredJobs.value.map((job) => job.id)
+  if (!checked) {
+    selectedJobIds.value = selectedJobIds.value.filter((id) => !visibleIDs.includes(id))
+    return
+  }
+  selectedJobIds.value = Array.from(new Set([...selectedJobIds.value, ...visibleIDs]))
+}
+
+async function runBatchJobAction(
+  action: 'release' | 'offline',
+  actionLabel: string,
+  handler: (id: string) => Promise<unknown>
+) {
+  const ids = [...selectedJobIds.value]
+  if (!ids.length) return
+  batchAction.value = action
+  let success = 0
+  let failed = 0
+  try {
+    for (const id of ids) {
+      try {
+        await handler(id)
+        success += 1
+      } catch {
+        failed += 1
+      }
+    }
+    const text = failed > 0 ? `${actionLabel}完成：成功 ${success} 个，失败 ${failed} 个。` : `${actionLabel}已提交：${success} 个任务。`
+    message.value = { type: failed > 0 ? 'error' : 'success', text }
+    pushToast(failed > 0 ? 'error' : 'success', actionLabel, text)
+    exitBatchMode()
+    await loadJobs()
+  } finally {
+    batchAction.value = ''
+  }
+}
+
+async function batchReleaseJobs() {
+  const confirmed = await requestConfirmation({
+    title: '批量发布同步任务',
+    message: `确认发布选中的 ${selectedJobIds.value.length} 个同步任务吗？平台会异步提交 Kubernetes 资源。`,
+    confirmLabel: '确认发布'
+  })
+  if (!confirmed) return
+  await runBatchJobAction('release', '批量发布', (id) => api.releaseJob(id))
+}
+
+async function batchOfflineJobs() {
+  const confirmed = await requestConfirmation({
+    title: '批量下线同步任务',
+    message: `确认下线选中的 ${selectedJobIds.value.length} 个同步任务并清理运行资源吗？任务配置会保留。`,
+    confirmLabel: '确认下线'
+  })
+  if (!confirmed) return
+  await runBatchJobAction('offline', '批量下线', (id) => api.deleteJobRuntime(id))
 }
 
 function requestConfirmation(options: { title: string; message: string; confirmLabel: string }) {
@@ -1668,6 +1860,12 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   min-width: 1280px;
 }
 
+.job-col-select {
+  width: 3rem;
+  min-width: 3rem;
+  text-align: center;
+}
+
 .job-col-name {
   min-width: 180px;
 }
@@ -1724,6 +1922,18 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   background:
     linear-gradient(90deg, rgba(248, 250, 252, 0.94), rgba(255, 255, 255, 1) 20%);
   box-shadow: -18px 0 24px rgba(15, 23, 42, 0.08);
+}
+
+.job-select-cell {
+  text-align: center;
+}
+
+.job-col-select input,
+.job-select-cell input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #0e7490;
+  cursor: pointer;
 }
 
 .job-row-actions {
@@ -1845,6 +2055,42 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 
 .job-refresh-button {
   margin-left: auto;
+}
+
+.job-batch-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  margin: 0.85rem 0 0.35rem;
+  padding: 0.72rem 0.85rem;
+  border: 1px solid rgba(14, 116, 144, 0.16);
+  border-radius: 18px;
+  background:
+    linear-gradient(135deg, rgba(236, 254, 255, 0.82), rgba(255, 247, 237, 0.74));
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+  flex-wrap: wrap;
+}
+
+.job-batch-panel-text {
+  color: #0f766e;
+  font-weight: 800;
+}
+
+.job-batch-panel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.job-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.95rem;
+  flex-wrap: wrap;
 }
 
 .job-search-clear:hover {

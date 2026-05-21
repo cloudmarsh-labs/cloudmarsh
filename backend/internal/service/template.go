@@ -237,6 +237,9 @@ func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQLForCatalog(cata
 }
 
 func (s *ArtifactTemplateService) buildManagedSourceBootstrapSQL(source domain.SourceInstance, table domain.SourceTable, snapshotTableName string) string {
+	if source.Type == domain.SourceTypeExcel {
+		return buildManagedExcelSourceBootstrapSQL(table, snapshotTableName)
+	}
 	return fmt.Sprintf(`DROP TABLE IF EXISTS default_catalog.default_database.%s;
 CREATE TABLE default_catalog.default_database.%s (
 %s
@@ -669,6 +672,9 @@ func (s *ArtifactTemplateService) checkpointInterval(job domain.SyncJob) string 
 }
 
 func validateJobSourceCompatibility(source domain.SourceInstance) error {
+	if source.Type == domain.SourceTypeExcel {
+		return nil
+	}
 	if source.Type != domain.SourceTypeClickHouse {
 		return nil
 	}
@@ -971,7 +977,12 @@ func sourceColumnDefs(table domain.SourceTable, source domain.SourceInstance) []
 func sinkColumnDefs(table domain.SourceTable) []string {
 	defs := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
-		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(column.Name), mapSinkType(column.DataType)))
+		defs = append(defs, fmt.Sprintf(
+			"  %s %s%s",
+			quoteColumn(column.Name),
+			mapSinkType(column.DataType),
+			columnCommentClause(column.Comment),
+		))
 	}
 	return defs
 }
@@ -1378,6 +1389,15 @@ func quoteColumn(name string) string {
 
 func escapeSQLString(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
+}
+
+func columnCommentClause(comment string) string {
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return ""
+	}
+	comment = strings.Join(strings.Fields(comment), " ")
+	return fmt.Sprintf(" COMMENT '%s'", escapeSQLString(comment))
 }
 
 func sqlIdentifier(value string) string {

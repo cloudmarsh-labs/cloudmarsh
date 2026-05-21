@@ -4,15 +4,27 @@
       <div>
         <h3>{{ dag?.name ?? 'DAG 设计' }}</h3>
         <p class="muted">在画布中添加同步任务节点并连线，保存后由 DAG 总调度统一编排。</p>
+        <p v-if="dag && dag.status !== 'active'" class="muted">当前 DAG 为 {{ dag.status }} 状态，定时调度和手动运行都会保持关闭。</p>
       </div>
       <div class="button-row">
-        <button class="ghost-button" type="button" @click="goBack">返回列表</button>
-        <button class="ghost-button" type="button" :disabled="runningOnce || saving || !nodes.length" @click="runOnce">
-          {{ runningOnce ? '启动中...' : '运行一次' }}
-        </button>
-        <button class="primary-button" type="button" :disabled="saving" @click="saveGraph">
-          {{ saving ? '保存中...' : '保存编排' }}
-        </button>
+        <UiButton variant="ghost" label="返回列表" @click="goBack" />
+        <UiButton
+          variant="ghost"
+          label="运行一次"
+          loading-text="启动中..."
+          :disabled="runningOnce || saving || !nodes.length || dag?.status !== 'active'"
+          :loading="runningOnce"
+          :title="dag?.status === 'active' ? '立即触发一次 DAG' : '只有启用状态的 DAG 才能运行'"
+          @click="runOnce"
+        />
+        <UiButton
+          variant="primary"
+          label="保存编排"
+          loading-text="保存中..."
+          :disabled="saving"
+          :loading="saving"
+          @click="saveGraph"
+        />
       </div>
     </div>
 
@@ -27,7 +39,7 @@
             <strong>同步任务</strong>
             <p class="muted">加入 DAG 前请关闭任务自身调度。</p>
           </div>
-          <button class="ghost-button small" type="button" @click="loadData">刷新</button>
+          <UiButton variant="ghost" size="small" label="刷新" @click="loadData" />
         </div>
 
         <label class="dag-task-search">
@@ -50,14 +62,13 @@
               <span class="badge status-badge" :class="job.status">{{ job.status }}</span>
               <span v-if="job.schedule.enabled" class="dag-warning-tag">有调度</span>
             </div>
-            <button
-              class="ghost-button small"
-              type="button"
+            <UiButton
+              variant="ghost"
+              size="small"
               :disabled="isJobAdded(job.id) || isJobScheduled(job)"
+              :label="isJobAdded(job.id) ? '已添加' : isJobScheduled(job) ? '先关调度' : '添加'"
               @click="addNode(job.id)"
-            >
-              {{ isJobAdded(job.id) ? '已添加' : isJobScheduled(job) ? '先关调度' : '添加' }}
-            </button>
+            />
           </article>
         </div>
       </aside>
@@ -69,17 +80,15 @@
             <p class="muted">
               {{ nodes.length }} 个节点 · {{ edges.length }} 条依赖
               <template v-if="connectionDraft"> · 正在拖拽连线</template>
-              <template v-else-if="linkingNodeId"> · 正在选择下游节点</template>
             </p>
           </div>
-          <button
-            v-if="linkingNodeId || connectionDraft"
-            class="ghost-button small"
-            type="button"
+          <UiButton
+            v-if="connectionDraft"
+            variant="ghost"
+            size="small"
+            label="取消连线"
             @click="cancelConnection"
-          >
-            取消连线
-          </button>
+          />
         </div>
 
         <div class="dag-canvas">
@@ -108,11 +117,15 @@
             v-for="node in nodes"
             :key="node.id"
             class="dag-node-card"
-            :class="{ linking: linkingNodeId === node.id, targetable: linkingNodeId && linkingNodeId !== node.id }"
             :data-node-id="node.id"
             :style="{ left: `${node.x}px`, top: `${node.y}px` }"
             @pointerdown="startDrag($event, node.id)"
           >
+            <span
+              class="dag-node-port input"
+              title="下游输入点"
+              aria-hidden="true"
+            ></span>
             <button
               class="dag-node-port output"
               type="button"
@@ -133,15 +146,9 @@
             </div>
             <div class="dag-node-actions">
               <span class="dag-node-hint">拖右侧圆点到另一个节点建立依赖</span>
-              <button class="ghost-button small" type="button" @click="startLink(node.id)">点选连线</button>
-              <button
-                class="ghost-button small"
-                type="button"
-                :disabled="!linkingNodeId || linkingNodeId === node.id"
-                @click="connectTo(node.id)"
-              >
-                连到这里
-              </button>
+              <span class="dag-node-run-pill" :class="nodeRunClass(node)">
+                {{ nodeRunLabel(node) }}
+              </span>
             </div>
           </article>
 
@@ -161,7 +168,7 @@
 
           <div v-if="!nodes.length" class="dag-empty">
             <strong>从左侧添加同步任务</strong>
-            <p>添加后点击“设上游”，再到目标节点点击“连到这里”，即可建立上下游依赖。</p>
+            <p>添加后拖拽节点右侧圆点到下游任务，即可建立上下游依赖。</p>
           </div>
         </div>
       </section>
@@ -170,11 +177,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api/client'
-import type { DAGEdge, DAGNode, DAGWorkflow, SyncJob } from '../types/domain'
+import UiButton from '../components/UiButton.vue'
+import type { DAGEdge, DAGNode, DAGNodeRun, DAGWorkflow, SyncJob } from '../types/domain'
 
 interface CanvasNode {
   id: string
@@ -198,7 +206,6 @@ const edges = ref<CanvasEdge[]>([])
 const taskSearch = ref('')
 const saving = ref(false)
 const runningOnce = ref(false)
-const linkingNodeId = ref('')
 const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const dragging = ref<{
   nodeId: string
@@ -220,6 +227,7 @@ const canvasHeight = 720
 const nodeWidth = 230
 const nodeHeight = 132
 const canvasPadding = 24
+const geometryVersion = ref(0)
 
 const filteredJobs = computed(() => {
   const keyword = taskSearch.value.trim().toLowerCase()
@@ -231,16 +239,19 @@ const filteredJobs = computed(() => {
   )
 })
 
-const renderedEdges = computed(() =>
-  edges.value
+const renderedEdges = computed(() => {
+  void geometryVersion.value
+  return edges.value
     .map((edge) => {
       const upstream = nodes.value.find((node) => node.id === edge.upstreamNodeId)
       const downstream = nodes.value.find((node) => node.id === edge.downstreamNodeId)
       if (!upstream || !downstream) return null
-      const startX = upstream.x + nodeWidth
-      const startY = upstream.y + nodeHeight / 2
-      const endX = downstream.x
-      const endY = downstream.y + nodeHeight / 2
+      const start = outputPortPoint(upstream.id) ?? fallbackOutputPoint(upstream)
+      const end = inputPoint(downstream.id) ?? fallbackInputPoint(downstream)
+      const startX = start.x
+      const startY = start.y
+      const endX = end.x
+      const endY = end.y
       const mid = Math.max(60, Math.abs(endX - startX) / 2)
       return {
         id: edge.id,
@@ -250,7 +261,7 @@ const renderedEdges = computed(() =>
       }
     })
     .filter((edge): edge is { id: string; path: string; deleteX: number; deleteY: number } => Boolean(edge))
-)
+})
 
 const connectionPreviewPath = computed(() => {
   const draft = connectionDraft.value
@@ -306,19 +317,6 @@ function addNode(jobId: string) {
 function removeNode(nodeId: string) {
   nodes.value = nodes.value.filter((node) => node.id !== nodeId)
   edges.value = edges.value.filter((edge) => edge.upstreamNodeId !== nodeId && edge.downstreamNodeId !== nodeId)
-  if (linkingNodeId.value === nodeId) {
-    linkingNodeId.value = ''
-  }
-}
-
-function startLink(nodeId: string) {
-  linkingNodeId.value = nodeId
-}
-
-function connectTo(nodeId: string) {
-  if (!linkingNodeId.value || linkingNodeId.value === nodeId) return
-  connectNodes(linkingNodeId.value, nodeId)
-  linkingNodeId.value = ''
 }
 
 function connectNodes(sourceNodeId: string, targetNodeId: string) {
@@ -364,12 +362,77 @@ function wouldCreateCycle(sourceNodeId: string, targetNodeId: string) {
 }
 
 function cancelConnection() {
-  linkingNodeId.value = ''
   connectionDraft.value = null
 }
 
+function refreshGeometry() {
+  geometryVersion.value += 1
+}
+
+function canvasElement() {
+  return document.querySelector<HTMLElement>('.dag-canvas')
+}
+
+function canvasRelativePoint(rect: DOMRect) {
+  const canvas = canvasElement()
+  if (!canvas) return null
+  const canvasRect = canvas.getBoundingClientRect()
+  return {
+    x: rect.left - canvasRect.left + canvas.scrollLeft + rect.width / 2,
+    y: rect.top - canvasRect.top + canvas.scrollTop + rect.height / 2
+  }
+}
+
+function nodeCard(nodeId: string) {
+  return document.querySelector<HTMLElement>(`.dag-node-card[data-node-id="${nodeId}"]`)
+}
+
+function outputPortPoint(nodeId: string) {
+  const port = nodeCard(nodeId)?.querySelector<HTMLElement>('.dag-node-port.output')
+  if (!port) return null
+  return canvasRelativePoint(port.getBoundingClientRect())
+}
+
+function inputPoint(nodeId: string) {
+  const port = nodeCard(nodeId)?.querySelector<HTMLElement>('.dag-node-port.input')
+  if (!port) return null
+  return canvasRelativePoint(port.getBoundingClientRect())
+}
+
+function fallbackOutputPoint(node: CanvasNode) {
+  return {
+    x: node.x + nodeWidth,
+    y: node.y + nodeHeight / 2
+  }
+}
+
+function fallbackInputPoint(node: CanvasNode) {
+  return {
+    x: node.x,
+    y: node.y + nodeHeight / 2
+  }
+}
+
+function nodeRun(node: CanvasNode): DAGNodeRun | undefined {
+  return dag.value?.lastNodeRuns?.find((run) => run.dagNodeId === node.id)
+}
+
+function nodeRunLabel(node: CanvasNode) {
+  const status = nodeRun(node)?.status
+  if (status === 'pending') return '等待中'
+  if (status === 'running') return '运行中'
+  if (status === 'success') return '成功'
+  if (status === 'failed') return '失败'
+  if (status === 'skipped') return '已跳过'
+  return '未运行'
+}
+
+function nodeRunClass(node: CanvasNode) {
+  return `dag-node-run-${nodeRun(node)?.status ?? 'idle'}`
+}
+
 function canvasPoint(event: PointerEvent) {
-  const canvas = document.querySelector<HTMLElement>('.dag-canvas')
+  const canvas = canvasElement()
   if (!canvas) return { x: 0, y: 0 }
   const rect = canvas.getBoundingClientRect()
   return {
@@ -381,15 +444,14 @@ function canvasPoint(event: PointerEvent) {
 function startConnection(event: PointerEvent, sourceNodeId: string) {
   const node = nodes.value.find((item) => item.id === sourceNodeId)
   if (!node) return
-  const startX = node.x + nodeWidth
-  const startY = node.y + nodeHeight / 2
+  const start = outputPortPoint(sourceNodeId) ?? fallbackOutputPoint(node)
   connectionDraft.value = {
     sourceNodeId,
     pointerId: event.pointerId,
-    startX,
-    startY,
-    endX: startX,
-    endY: startY
+    startX: start.x,
+    startY: start.y,
+    endX: start.x,
+    endY: start.y
   }
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   window.addEventListener('pointermove', handleConnectionMove)
@@ -474,6 +536,7 @@ function handleDrag(event: PointerEvent) {
         }
       : node
   )
+  refreshGeometry()
 }
 
 function stopDrag() {
@@ -494,6 +557,7 @@ function syncGraph(workflow: DAGWorkflow) {
     upstreamNodeId: edge.upstreamNodeId,
     downstreamNodeId: edge.downstreamNodeId
   }))
+  void nextTick(refreshGeometry)
 }
 
 async function loadData() {
@@ -527,6 +591,10 @@ async function saveGraph() {
 }
 
 async function runOnce() {
+  if (dag.value?.status !== 'active') {
+    message.value = { type: 'error', text: 'DAG 只有启用状态才允许运行；草稿和暂停状态不会被调度，也不能手动运行。' }
+    return
+  }
   runningOnce.value = true
   try {
     const saved = await saveGraph()
@@ -553,6 +621,16 @@ function showError(error: unknown) {
 }
 
 onMounted(loadData)
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', refreshGeometry)
+}
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', refreshGeometry)
+  }
+})
 </script>
 
 <style scoped>
@@ -683,6 +761,7 @@ onMounted(loadData)
   width: 230px;
   min-height: 132px;
   padding: 0.85rem;
+  box-sizing: border-box;
   border: 1px solid rgba(14, 116, 144, 0.2);
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.94);
@@ -715,6 +794,13 @@ onMounted(loadData)
   right: -0.5rem;
 }
 
+.dag-node-port.input {
+  left: -0.5rem;
+  background: #f97316;
+  box-shadow: 0 8px 18px rgba(249, 115, 22, 0.22);
+  pointer-events: none;
+}
+
 .dag-node-port:hover {
   transform: translateY(-50%) scale(1.18);
 }
@@ -734,9 +820,20 @@ onMounted(loadData)
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.6rem;
+  min-width: 0;
+}
+
+.dag-node-card header strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 .dag-node-remove {
+  flex: 0 0 auto;
   border: 0;
   border-radius: 999px;
   width: 1.55rem;
@@ -751,12 +848,58 @@ onMounted(loadData)
   color: #475569;
   font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
   font-size: 0.78rem;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .dag-node-hint {
   color: #64748b;
   font-size: 0.76rem;
+}
+
+.dag-node-run-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.85rem;
+  padding: 0.34rem 0.68rem;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.76rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.dag-node-run-running {
+  border-color: rgba(14, 165, 233, 0.2);
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+}
+
+.dag-node-run-success {
+  border-color: rgba(16, 185, 129, 0.22);
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.dag-node-run-failed {
+  border-color: rgba(239, 68, 68, 0.2);
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+}
+
+.dag-node-run-pending {
+  border-color: rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.dag-node-run-skipped {
+  border-color: rgba(100, 116, 139, 0.24);
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
 }
 
 .dag-edge-tools {

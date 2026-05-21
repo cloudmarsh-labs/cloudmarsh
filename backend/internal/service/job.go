@@ -21,6 +21,13 @@ type JobService struct {
 	runs      *JobRunTrackerService
 }
 
+type JobPage struct {
+	Items    []domain.SyncJob `json:"items"`
+	Total    int64            `json:"total"`
+	Page     int              `json:"page"`
+	PageSize int              `json:"pageSize"`
+}
+
 type CreateJobInput struct {
 	Name           string                      `json:"name"`
 	SourceID       string                      `json:"sourceId"`
@@ -97,6 +104,41 @@ func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
 		return jobs, nil
 	}
 	return s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
+}
+
+func (s *JobService) ListPage(auth AuthContext, page int, pageSize int) (JobPage, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	jobs, total, err := s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize)
+	if err != nil {
+		return JobPage{}, err
+	}
+	if total > 0 && len(jobs) == 0 && page > 1 {
+		page = int((total + int64(pageSize) - 1) / int64(pageSize))
+		jobs, total, err = s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize)
+		if err != nil {
+			return JobPage{}, err
+		}
+	}
+	if s.runs != nil {
+		jobs, err = s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
+		if err != nil {
+			return JobPage{}, err
+		}
+	}
+	return JobPage{
+		Items:    jobs,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+	}, nil
 }
 
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
@@ -240,11 +282,7 @@ func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.
 		if isLakehouseEndpoint(job.SourceID) {
 			return s.templates.Build(job, domain.SourceInstance{}, domain.SourceTable{})
 		}
-		source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
-		if err != nil {
-			return domain.ArtifactPreview{}, err
-		}
-		table, err := s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
+		source, table, err := s.loadUsableSourceTableForTemplate(auth, job.SourceID, job.SourceTableID)
 		if err != nil {
 			return domain.ArtifactPreview{}, err
 		}
@@ -407,11 +445,7 @@ func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string, input 
 	if isLakehouseEndpoint(job.TargetSourceID) {
 		if !isLakehouseEndpoint(job.SourceID) {
 			var err error
-			source, err = s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
-			if err != nil {
-				return domain.AISQLSuggestion{}, err
-			}
-			table, err = s.store.GetUsableTable(auth.CurrentTenantID, job.SourceID, job.SourceTableID)
+			source, table, err = s.loadUsableSourceTableForTemplate(auth, job.SourceID, job.SourceTableID)
 			if err != nil {
 				return domain.AISQLSuggestion{}, err
 			}
@@ -695,6 +729,25 @@ func normalizeSchedule(schedule domain.ScheduleSpec) domain.ScheduleSpec {
 	}
 	schedule.Cron = strings.TrimSpace(schedule.Cron)
 	return schedule
+}
+
+func (s *JobService) loadUsableSourceTableForTemplate(auth AuthContext, sourceID string, tableID string) (domain.SourceInstance, domain.SourceTable, error) {
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID)
+	if err != nil {
+		return domain.SourceInstance{}, domain.SourceTable{}, err
+	}
+	table, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, tableID)
+	if err != nil {
+		return domain.SourceInstance{}, domain.SourceTable{}, err
+	}
+	if source.Type == domain.SourceTypeExcel {
+		sheet, err := s.store.GetUsableExcelSheetData(auth.CurrentTenantID, sourceID, tableID)
+		if err != nil {
+			return domain.SourceInstance{}, domain.SourceTable{}, err
+		}
+		table.ExcelRows = sheet.Rows
+	}
+	return source, table, nil
 }
 
 func validateSchedule(schedule domain.ScheduleSpec) error {

@@ -5,12 +5,15 @@
         <h3>数据源管理</h3>
         <p class="muted">在当前页完成新增、编辑、密码更新、连接测试和探表。</p>
       </div>
-      <button class="primary-button" type="button" @click="openCreateModal">添加数据源</button>
+      <div class="button-row">
+        <UiButton variant="ghost" label="上传 Excel" @click="openExcelUploadModal" />
+        <UiButton variant="primary" label="添加数据源" @click="openCreateModal" />
+      </div>
     </div>
 
     <PanelCard title="数据源列表">
       <div class="table-actions">
-        <button class="ghost-button" @click="loadSources">刷新列表</button>
+        <UiButton variant="ghost" label="刷新列表" @click="loadSources" />
       </div>
       <div class="admin-table-wrap">
         <table class="admin-table source-admin-table">
@@ -29,16 +32,16 @@
             <tr v-for="source in sources" :key="source.id">
               <td><strong>{{ source.name }}</strong></td>
               <td><span class="badge">{{ source.type }}</span></td>
-              <td>{{ source.host }}:{{ source.port }}</td>
+              <td>{{ sourceAddress(source) }}</td>
               <td>{{ source.databaseName }}</td>
               <td><span class="badge status-badge" :class="source.status">{{ source.status }}</span></td>
               <td>{{ formatDate(source.lastTestedAt) }}</td>
               <td class="source-actions-cell">
                 <div class="table-row-actions source-row-actions">
-                  <button class="ghost-button small" @click="openEditModal(source)">编辑</button>
-                  <button class="ghost-button small" @click="runTest(source.id)">测试</button>
-                  <button class="ghost-button small" @click="openDiscoveryDrawer(source)">探表</button>
-                  <button class="ghost-button small danger-button" @click="deleteSource(source)">删除</button>
+                  <UiButton v-if="source.type !== 'excel'" variant="ghost" size="small" label="编辑" @click="openEditModal(source)" />
+                  <UiButton v-if="source.type !== 'excel'" variant="ghost" size="small" label="测试" @click="runTest(source.id)" />
+                  <UiButton variant="ghost" size="small" label="探表" @click="openDiscoveryDrawer(source)" />
+                  <UiButton variant="danger" size="small" label="删除" @click="deleteSource(source)" />
                 </div>
               </td>
             </tr>
@@ -96,8 +99,30 @@
           />
         </label>
         <div class="form-actions full-row">
-          <button class="primary-button" type="submit">{{ editingSourceId ? '保存修改' : '保存数据源' }}</button>
-          <button class="ghost-button" type="button" @click="closeCreateModal">取消</button>
+          <UiButton variant="primary" type="submit" :label="editingSourceId ? '保存修改' : '保存数据源'" />
+          <UiButton variant="ghost" label="取消" @click="closeCreateModal" />
+        </div>
+      </form>
+    </OverlayModal>
+
+    <OverlayModal :open="excelUploadOpen" title="上传 Excel 数据源" @close="closeExcelUploadModal">
+      <form class="form-grid" @submit.prevent="submitExcelUpload">
+        <label class="full-row">
+          <span>Excel 文件</span>
+          <input type="file" accept=".xlsx" required @change="handleExcelFileChange" />
+        </label>
+        <p class="muted full-row">
+          上传后会自动解析每个 sheet，生成一个 Excel 数据源和多张 sheet 表；同步任务里选择对应 sheet 后，平台会生成默认 Flink SQL。
+        </p>
+        <div class="form-actions full-row">
+          <UiButton
+            variant="primary"
+            type="submit"
+            label="上传并生成表"
+            :loading="excelUploading"
+            loading-text="上传解析中..."
+          />
+          <UiButton variant="ghost" label="取消" @click="closeExcelUploadModal" />
         </div>
       </form>
     </OverlayModal>
@@ -119,7 +144,7 @@
           </div>
           <div>
             <span class="detail-label">连接地址</span>
-            <strong>{{ activeSource.host }}:{{ activeSource.port }}</strong>
+            <strong>{{ sourceAddress(activeSource) }}</strong>
           </div>
           <div>
             <span class="detail-label">数据库</span>
@@ -128,8 +153,12 @@
         </div>
 
         <div class="button-row">
-          <button class="ghost-button" @click="runTest(activeSource.id)">测试</button>
-          <button class="primary-button" @click="runDiscovery(activeSource.id)">探表</button>
+          <UiButton v-if="activeSource.type !== 'excel'" variant="ghost" label="测试" @click="runTest(activeSource.id)" />
+          <UiButton
+            variant="primary"
+            :label="activeSource.type === 'excel' ? '刷新表' : '探表'"
+            @click="runDiscovery(activeSource.id)"
+          />
         </div>
 
         <div v-if="drawerMessage" class="notice-banner" :class="drawerMessage.type">
@@ -180,6 +209,7 @@ import OverlayModal from '../components/OverlayModal.vue'
 import PanelCard from '../components/PanelCard.vue'
 import SearchSelect from '../components/SearchSelect.vue'
 import SlideDrawer from '../components/SlideDrawer.vue'
+import UiButton from '../components/UiButton.vue'
 import { api, type CreateSourcePayload, type UpdateSourcePayload } from '../api/client'
 import type { ClickHouseProtocol, SourceIndex, SourceInstance, SourceTable } from '../types/domain'
 
@@ -188,9 +218,12 @@ const tables = ref<SourceTable[]>([])
 const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const drawerMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const createOpen = ref(false)
+const excelUploadOpen = ref(false)
 const discoveryOpen = ref(false)
 const activeSource = ref<SourceInstance | null>(null)
 const editingSourceId = ref<string | null>(null)
+const excelFile = ref<File | null>(null)
+const excelUploading = ref(false)
 const confirmDialog = reactive({
   open: false,
   title: '确认操作',
@@ -225,8 +258,18 @@ function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '未测试'
 }
 
+function sourceAddress(source: SourceInstance) {
+  if (source.type === 'excel') {
+    return 'Excel 文件'
+  }
+  return `${source.host}:${source.port}`
+}
+
 function formatColumns(table: SourceTable) {
-  return table.columns.map((column) => `${column.name}:${column.dataType}`).join(', ')
+  return table.columns.map((column) => {
+    const comment = column.comment ? `(${column.comment})` : ''
+    return `${column.name}:${column.dataType}${comment}`
+  }).join(', ')
 }
 
 function formatIndex(index: SourceIndex) {
@@ -288,7 +331,25 @@ function openCreateModal() {
   createOpen.value = true
 }
 
+function openExcelUploadModal() {
+  excelFile.value = null
+  excelUploadOpen.value = true
+}
+
+function closeExcelUploadModal() {
+  excelUploadOpen.value = false
+  excelFile.value = null
+}
+
+function handleExcelFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  excelFile.value = input.files?.[0] ?? null
+}
+
 function openEditModal(source: SourceInstance) {
+  if (source.type === 'excel') {
+    return
+  }
   editingSourceId.value = source.id
   Object.assign(form, {
     name: source.name,
@@ -374,6 +435,29 @@ async function submitSource() {
     }
   } catch (error) {
     showError(error)
+  }
+}
+
+async function submitExcelUpload() {
+  if (!excelFile.value) {
+    message.value = { type: 'error', text: '请先选择 .xlsx 文件' }
+    return
+  }
+
+  excelUploading.value = true
+  try {
+    const result = await api.uploadExcelSource(excelFile.value)
+    message.value = {
+      type: 'success',
+      text: `Excel 数据源已创建：${result.source.name}，发现 ${result.tables.length} 个 sheet。`
+    }
+    closeExcelUploadModal()
+    await loadSources()
+    openDiscoveryDrawer(result.source)
+  } catch (error) {
+    showError(error)
+  } finally {
+    excelUploading.value = false
   }
 }
 

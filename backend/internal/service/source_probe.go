@@ -102,7 +102,7 @@ func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, e
 	}
 
 	columnRows, err := db.QueryContext(ctx, `
-		SELECT table_name, column_name, column_type, is_nullable, column_key
+		SELECT table_name, column_name, column_type, is_nullable, column_key, column_comment
 		FROM information_schema.columns
 		WHERE table_schema = ?
 		ORDER BY table_name ASC, ordinal_position ASC
@@ -119,8 +119,9 @@ func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, e
 			columnType string
 			isNullable string
 			columnKey  string
+			comment    string
 		)
-		if err := columnRows.Scan(&tableName, &columnName, &columnType, &isNullable, &columnKey); err != nil {
+		if err := columnRows.Scan(&tableName, &columnName, &columnType, &isNullable, &columnKey, &comment); err != nil {
 			return nil, fmt.Errorf("scan mysql column: %w", err)
 		}
 
@@ -145,6 +146,7 @@ func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, e
 			DataType:     columnType,
 			Nullable:     strings.EqualFold(isNullable, "YES"),
 			IsPrimaryKey: isPrimaryKey,
+			Comment:      strings.TrimSpace(comment),
 		})
 		if isPrimaryKey {
 			pkMap[tableName] = append(pkMap[tableName], columnName)
@@ -244,12 +246,7 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 			return fmt.Errorf("iterate clickhouse tables: %w", err)
 		}
 
-		columnRows, err := db.QueryContext(queryCtx, `
-			SELECT table, name, type, is_in_primary_key
-			FROM system.columns
-			WHERE database = ?
-			ORDER BY table ASC, position ASC
-		`, p.source.DatabaseName)
+		columnRows, hasColumnComment, err := queryClickHouseColumns(queryCtx, db, p.source.DatabaseName)
 		if err != nil {
 			return fmt.Errorf("query clickhouse columns: %w", err)
 		}
@@ -261,9 +258,16 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 				columnName   string
 				columnType   string
 				isPrimaryKey uint8
+				comment      string
 			)
-			if err := columnRows.Scan(&tableName, &columnName, &columnType, &isPrimaryKey); err != nil {
-				return fmt.Errorf("scan clickhouse column: %w", err)
+			if hasColumnComment {
+				if err := columnRows.Scan(&tableName, &columnName, &columnType, &isPrimaryKey, &comment); err != nil {
+					return fmt.Errorf("scan clickhouse column: %w", err)
+				}
+			} else {
+				if err := columnRows.Scan(&tableName, &columnName, &columnType, &isPrimaryKey); err != nil {
+					return fmt.Errorf("scan clickhouse column: %w", err)
+				}
 			}
 
 			table, exists := tableMap[tableName]
@@ -286,6 +290,7 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 				DataType:     columnType,
 				Nullable:     clickHouseTypeNullable(columnType),
 				IsPrimaryKey: isPrimaryKey == 1,
+				Comment:      strings.TrimSpace(comment),
 			})
 			if isPrimaryKey == 1 {
 				pkMap[tableName] = append(pkMap[tableName], columnName)
@@ -353,6 +358,29 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	}
 
 	return tables, nil
+}
+
+func queryClickHouseColumns(ctx context.Context, db *sql.DB, database string) (*sql.Rows, bool, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT table, name, type, is_in_primary_key, comment
+		FROM system.columns
+		WHERE database = ?
+		ORDER BY table ASC, position ASC
+	`, database)
+	if err == nil {
+		return rows, true, nil
+	}
+	if !isIgnorableClickHouseColumnCommentError(err) {
+		return nil, false, err
+	}
+
+	rows, fallbackErr := db.QueryContext(ctx, `
+		SELECT table, name, type, is_in_primary_key
+		FROM system.columns
+		WHERE database = ?
+		ORDER BY table ASC, position ASC
+	`, database)
+	return rows, false, fallbackErr
 }
 
 func (p clickHouseSourceProbe) withDB(ctx context.Context, fn func(*sql.DB) error) error {
@@ -556,6 +584,17 @@ func isIgnorableClickHouseSkippingIndexError(err error) bool {
 			strings.Contains(message, "does not exist") ||
 			strings.Contains(message, "unknown table") ||
 			strings.Contains(message, "unknown identifier"))
+}
+
+func isIgnorableClickHouseColumnCommentError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "comment") &&
+		(strings.Contains(message, "unknown identifier") ||
+			strings.Contains(message, "missing columns") ||
+			strings.Contains(message, "not found"))
 }
 
 func sameStringSlice(left, right []string) bool {
