@@ -92,7 +92,13 @@
         </div>
 
         <div class="dag-canvas">
-          <svg class="dag-lines" :viewBox="`0 0 ${canvasWidth} ${canvasHeight}`" preserveAspectRatio="none">
+          <div class="dag-canvas-spacer" :style="{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }"></div>
+          <svg
+            class="dag-lines"
+            :style="{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }"
+            :viewBox="`0 0 ${canvasWidth} ${canvasHeight}`"
+            preserveAspectRatio="none"
+          >
             <defs>
               <marker id="dag-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
                 <path d="M0,0 L0,6 L9,3 z" fill="#0e7490" />
@@ -222,8 +228,10 @@ const connectionDraft = ref<{
   endY: number
 } | null>(null)
 
-const canvasWidth = 1120
-const canvasHeight = 720
+const defaultCanvasWidth = 1120
+const defaultCanvasHeight = 720
+const canvasWidth = ref(defaultCanvasWidth)
+const canvasHeight = ref(defaultCanvasHeight)
 const nodeWidth = 230
 const nodeHeight = 132
 const canvasPadding = 24
@@ -312,6 +320,7 @@ function addNode(jobId: string) {
       y: 86 + Math.floor(index / 3) * 190
     }
   ]
+  ensureCanvasCoversNodes()
 }
 
 function removeNode(nodeId: string) {
@@ -366,6 +375,7 @@ function cancelConnection() {
 }
 
 function refreshGeometry() {
+  ensureCanvasCoversNodes()
   geometryVersion.value += 1
 }
 
@@ -510,6 +520,7 @@ function startDrag(event: PointerEvent, nodeId: string) {
     offsetX: event.clientX - rect.left + canvas.scrollLeft - node.x,
     offsetY: event.clientY - rect.top + canvas.scrollTop - node.y
   }
+  ensureCanvasContainsPoint(node.x + nodeWidth + canvasPadding, node.y + nodeHeight + canvasPadding)
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   window.addEventListener('pointermove', handleDrag)
   window.addEventListener('pointerup', stopDrag, { once: true })
@@ -522,11 +533,13 @@ function handleDrag(event: PointerEvent) {
   const card = document.querySelector<HTMLElement>(`.dag-node-card[data-node-id="${current.nodeId}"]`)
   const canvas = card?.parentElement ?? document.querySelector<HTMLElement>('.dag-canvas')
   if (!canvas) return
+  autoScrollCanvas(canvas, event)
   const rect = canvas.getBoundingClientRect()
   const rawX = event.clientX - rect.left + canvas.scrollLeft - current.offsetX
   const rawY = event.clientY - rect.top + canvas.scrollTop - current.offsetY
-  const maxX = canvasWidth - nodeWidth - canvasPadding
-  const maxY = canvasHeight - nodeHeight - canvasPadding
+  ensureCanvasContainsPoint(rawX + nodeWidth + canvasPadding, rawY + nodeHeight + canvasPadding)
+  const maxX = canvasWidth.value - nodeWidth - canvasPadding
+  const maxY = canvasHeight.value - nodeHeight - canvasPadding
   nodes.value = nodes.value.map((node) =>
     node.id === current.nodeId
       ? {
@@ -537,6 +550,46 @@ function handleDrag(event: PointerEvent) {
       : node
   )
   refreshGeometry()
+}
+
+function autoScrollCanvas(canvas: HTMLElement, event: PointerEvent) {
+  const rect = canvas.getBoundingClientRect()
+  const edgeSize = 56
+  const step = 22
+  if (event.clientX > rect.right - edgeSize) {
+    ensureCanvasContainsPoint(canvas.scrollLeft + canvas.clientWidth + step + nodeWidth, canvas.scrollTop + canvas.clientHeight)
+    canvas.scrollLeft += step
+  } else if (event.clientX < rect.left + edgeSize) {
+    canvas.scrollLeft -= step
+  }
+  if (event.clientY > rect.bottom - edgeSize) {
+    ensureCanvasContainsPoint(canvas.scrollLeft + canvas.clientWidth, canvas.scrollTop + canvas.clientHeight + step + nodeHeight)
+    canvas.scrollTop += step
+  } else if (event.clientY < rect.top + edgeSize) {
+    canvas.scrollTop -= step
+  }
+}
+
+function ensureCanvasContainsPoint(x: number, y: number) {
+  const nextWidth = Math.max(defaultCanvasWidth, Math.ceil(x + canvasPadding))
+  const nextHeight = Math.max(defaultCanvasHeight, Math.ceil(y + canvasPadding))
+  if (nextWidth !== canvasWidth.value) {
+    canvasWidth.value = nextWidth
+  }
+  if (nextHeight !== canvasHeight.value) {
+    canvasHeight.value = nextHeight
+  }
+}
+
+function ensureCanvasCoversNodes() {
+  let maxX = defaultCanvasWidth
+  let maxY = defaultCanvasHeight
+  for (const node of nodes.value) {
+    maxX = Math.max(maxX, node.x + nodeWidth + canvasPadding * 2)
+    maxY = Math.max(maxY, node.y + nodeHeight + canvasPadding * 2)
+  }
+  canvasWidth.value = Math.ceil(maxX)
+  canvasHeight.value = Math.ceil(maxY)
 }
 
 function stopDrag() {
@@ -736,11 +789,16 @@ onBeforeUnmount(() => {
   background-size: 24px 24px, 100% 100%;
 }
 
+.dag-canvas-spacer {
+  position: relative;
+  z-index: 0;
+  pointer-events: none;
+}
+
 .dag-lines {
   position: absolute;
   inset: 0;
-  width: 1120px;
-  height: 720px;
+  z-index: 1;
   pointer-events: none;
 }
 
@@ -758,6 +816,7 @@ onBeforeUnmount(() => {
 
 .dag-node-card {
   position: absolute;
+  z-index: 2;
   width: 230px;
   min-height: 132px;
   padding: 0.85rem;

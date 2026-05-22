@@ -251,7 +251,7 @@ func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 	}
 }
 
-func TestBuildGeneratedUserSQLIncludesSourceColumnCommentsOnIcebergTable(t *testing.T) {
+func TestBuildGeneratedUserSQLInjectsSourceColumnCommentsAsMetadataBlock(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{
 		ID:             "job-comments",
@@ -285,8 +285,11 @@ func TestBuildGeneratedUserSQLIncludesSourceColumnCommentsOnIcebergTable(t *test
 		t.Fatalf("buildSQL() error = %v", err)
 	}
 	expectedParts := []string{
+		"-- lakehouse-platform metadata:start",
+		"ALTER TABLE orders_snapshot MODIFY (",
 		"`status` INT COMMENT '1=enabled,2=disabled,3=deleted'",
 		"`owner_name` STRING COMMENT 'owner''s display name'",
+		"-- lakehouse-platform metadata:end",
 		"`amount` DECIMAL(20, 6),",
 	}
 	for _, part := range expectedParts {
@@ -296,6 +299,215 @@ func TestBuildGeneratedUserSQLIncludesSourceColumnCommentsOnIcebergTable(t *test
 	}
 	if strings.Contains(sql, "`amount` DECIMAL(20, 6) COMMENT") {
 		t.Fatalf("generated SQL should not add empty comments:\n%s", sql)
+	}
+	createIndex := strings.Index(sql, "CREATE TABLE IF NOT EXISTS orders_snapshot")
+	metadataIndex := strings.Index(sql, "-- lakehouse-platform metadata:start")
+	insertIndex := strings.Index(sql, "INSERT INTO orders_snapshot")
+	if createIndex < 0 || metadataIndex < 0 || insertIndex < 0 || !(createIndex < metadataIndex && metadataIndex < insertIndex) {
+		t.Fatalf("metadata block should be injected after target CREATE TABLE and before INSERT:\n%s", sql)
+	}
+	if strings.Contains(sql, "CREATE TABLE IF NOT EXISTS orders_snapshot (\n  `status` INT COMMENT") {
+		t.Fatalf("target CREATE TABLE should not inline managed comments:\n%s", sql)
+	}
+}
+
+func TestBuildCustomSQLInjectsCommentsFromParsedTargetDDL(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-custom-comments",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-servers-plan",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "servers_plan_snapshot",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeCustom,
+		SQLOverride: `USE CATALOG lakehouse;
+USE mysql_sync_sample;
+
+CREATE TABLE IF NOT EXISTS servers_plan_snapshot (
+  id BIGINT NOT NULL,
+  dispatch_interprovincial SMALLINT,
+  created_at TIMESTAMP(3),
+  PRIMARY KEY (dt, id) NOT ENFORCED,
+  dt STRING
+) WITH (
+  'format-version' = '2'
+);
+
+INSERT INTO servers_plan_snapshot
+SELECT id, dispatch_interprovincial, created_at, dt
+FROM default_catalog.default_database.mysql_servers_plan_snapshot_snapshot;`,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		TableName: "servers_plan_snapshot",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint(20)", Comment: "primary id"},
+			{Name: "dispatch_interprovincial", DataType: "tinyint(1)", Comment: "1=yes,2=no"},
+			{Name: "created_at", DataType: "datetime", Comment: "created time"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"`id` BIGINT NOT NULL COMMENT 'primary id'",
+		"`dispatch_interprovincial` SMALLINT COMMENT '1=yes,2=no'",
+		"`created_at` TIMESTAMP(3) COMMENT 'created time'",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("custom SQL metadata missing %q:\n%s", part, sql)
+		}
+	}
+	createIndex := strings.Index(sql, "CREATE TABLE IF NOT EXISTS servers_plan_snapshot")
+	metadataIndex := strings.Index(sql, "-- lakehouse-platform metadata:start")
+	insertIndex := strings.Index(sql, "INSERT INTO servers_plan_snapshot")
+	if createIndex < 0 || metadataIndex < 0 || insertIndex < 0 || !(createIndex < metadataIndex && metadataIndex < insertIndex) {
+		t.Fatalf("custom metadata block should be injected after target DDL and before INSERT:\n%s", sql)
+	}
+}
+
+func TestBuildCustomSelfManagedBootstrapStillInjectsComments(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-self-managed-comments",
+		SourceID:       "src-clickhouse",
+		SourceTableID:  "tbl-origin-traffic",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "sync_sample_v2",
+		TargetTable:    "origin_host_traffic_data",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeCustom,
+		SQLOverride: `CREATE CATALOG lakehouse WITH (
+  'type' = 'iceberg'
+);
+
+CREATE TABLE default_catalog.default_database.job_origin_snapshot (
+  server_id STRING,
+  audit_state SMALLINT
+) WITH (
+  'connector' = 'jdbc'
+);
+
+USE CATALOG lakehouse;
+CREATE DATABASE IF NOT EXISTS sync_sample_v2;
+USE sync_sample_v2;
+
+CREATE TABLE IF NOT EXISTS origin_host_traffic_data (
+  server_id STRING,
+  audit_state SMALLINT,
+  dt STRING
+);
+
+INSERT INTO origin_host_traffic_data
+SELECT server_id, audit_state, '2026-05-22' AS dt
+FROM default_catalog.default_database.job_origin_snapshot;`,
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeClickHouse,
+		Protocol:     string(domain.ClickHouseProtocolHTTP),
+		Host:         "clickhouse.example",
+		Port:         8123,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		TableName: "origin_host_traffic_data",
+		Columns: []domain.SourceColumn{
+			{Name: "server_id", DataType: "String", Comment: "server id"},
+			{Name: "audit_state", DataType: "UInt8", Comment: "audit state enum"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	expectedParts := []string{
+		"CREATE CATALOG lakehouse WITH",
+		"-- lakehouse-platform metadata:start",
+		"ALTER TABLE origin_host_traffic_data MODIFY (",
+		"`server_id` STRING COMMENT 'server id'",
+		"`audit_state` SMALLINT COMMENT 'audit state enum'",
+		"-- lakehouse-platform metadata:end",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("self-managed custom SQL missing %q:\n%s", part, sql)
+		}
+	}
+	if strings.Contains(sql, "-- lakehouse-platform bootstrap:start") {
+		t.Fatalf("self-managed custom SQL should not inject bootstrap:\n%s", sql)
+	}
+	createIndex := strings.Index(sql, "CREATE TABLE IF NOT EXISTS origin_host_traffic_data")
+	metadataIndex := strings.Index(sql, "-- lakehouse-platform metadata:start")
+	insertIndex := strings.Index(sql, "INSERT INTO origin_host_traffic_data")
+	if createIndex < 0 || metadataIndex < 0 || insertIndex < 0 || !(createIndex < metadataIndex && metadataIndex < insertIndex) {
+		t.Fatalf("metadata block should be injected after target DDL and before INSERT:\n%s", sql)
+	}
+}
+
+func TestBuildSQLDoesNotInjectManagedCommentsForLakehouseModeling(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-lakehouse-modeling",
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "ods",
+		SourceTable:    "orders",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "dwd",
+		TargetTable:    "orders_model",
+		SQLMode:        domain.SQLModeCustom,
+		SQLOverride: `CREATE TABLE IF NOT EXISTS orders_model (
+  id BIGINT,
+  status INT
+);
+
+INSERT INTO orders_model
+SELECT id, status FROM lakehouse.ods.orders;`,
+	}
+
+	sql, err := service.buildSQL(job, domain.SourceInstance{}, domain.SourceTable{
+		Columns: []domain.SourceColumn{
+			{Name: "status", DataType: "int(11)", Comment: "1=enabled,2=disabled"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	if strings.Contains(sql, "lakehouse-platform metadata:start") || strings.Contains(sql, "COMMENT '1=enabled") {
+		t.Fatalf("lakehouse modeling SQL should not inject managed source comments:\n%s", sql)
+	}
+}
+
+func TestParseTargetColumnDefinitionsSkipsComputedColumns(t *testing.T) {
+	columns := parseTargetColumnDefinitions(`
+  id BIGINT,
+  computed_status AS status + 1,
+  status INT COMMENT 'old comment'
+`)
+	if len(columns) != 2 {
+		t.Fatalf("len(columns) = %d, want 2: %#v", len(columns), columns)
+	}
+	if columns[0].Name != "id" || columns[0].Body != "BIGINT" {
+		t.Fatalf("id column parsed incorrectly: %#v", columns[0])
+	}
+	if columns[1].Name != "status" || columns[1].Body != "INT" {
+		t.Fatalf("status column parsed incorrectly: %#v", columns[1])
 	}
 }
 

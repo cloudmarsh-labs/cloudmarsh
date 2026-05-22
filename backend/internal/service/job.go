@@ -505,7 +505,8 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 }
 
 func stripManagedBootstrapSQL(sql string) string {
-	cleaned := regexp.MustCompile(`(?is)-- lakehouse-platform bootstrap:start[\s\S]*?-- lakehouse-platform bootstrap:end\s*`).ReplaceAllString(sql, "")
+	cleaned := stripManagedMetadataSQL(sql)
+	cleaned = regexp.MustCompile(`(?is)-- lakehouse-platform bootstrap:start[\s\S]*?-- lakehouse-platform bootstrap:end\s*`).ReplaceAllString(cleaned, "")
 	cleaned = regexp.MustCompile(`(?im)^\s*-- lakehouse-platform bootstrap:(?:start|end)\s*$`).ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
 }

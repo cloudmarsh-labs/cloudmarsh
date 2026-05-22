@@ -1418,6 +1418,7 @@ function normalizeArtifactForDisplay(
 function stripManagedBootstrapSQL(sql: string) {
   return sql
     .replace(/-- lakehouse-platform bootstrap:start[\s\S]*?-- lakehouse-platform bootstrap:end\s*/gi, '')
+    .replace(/-- lakehouse-platform metadata:start[\s\S]*?-- lakehouse-platform metadata:end\s*/gi, '')
     .trim()
 }
 
