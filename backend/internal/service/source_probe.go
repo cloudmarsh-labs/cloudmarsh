@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -202,6 +203,23 @@ func (p clickHouseSourceProbe) Ping(ctx context.Context) error {
 }
 
 func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, error) {
+	attempts := clickHouseDiscoveryAttempts()
+	discoveries := make([][]domain.SourceTable, 0, attempts)
+	for attempt := 0; attempt < attempts; attempt++ {
+		tables, err := p.discoverOnce(ctx)
+		if err != nil {
+			return nil, err
+		}
+		discoveries = append(discoveries, tables)
+	}
+	return mergeDiscoveredTableSamples(discoveries), nil
+}
+
+func clickHouseDiscoveryAttempts() int {
+	return 3
+}
+
+func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.SourceTable, error) {
 	var tables []domain.SourceTable
 	queryCtx := clickHouseProbeContext(ctx)
 	err := p.withDB(ctx, func(db *sql.DB) error {
@@ -358,6 +376,53 @@ func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	}
 
 	return tables, nil
+}
+
+func mergeDiscoveredTableSamples(samples [][]domain.SourceTable) []domain.SourceTable {
+	tableMap := make(map[string]domain.SourceTable)
+	order := make([]string, 0)
+	for _, tables := range samples {
+		for _, table := range tables {
+			key := table.DatabaseName + "." + table.TableName
+			existing, exists := tableMap[key]
+			if !exists {
+				tableMap[key] = table
+				order = append(order, key)
+				continue
+			}
+			if len(existing.Columns) == 0 && len(table.Columns) > 0 {
+				existing.Columns = table.Columns
+			}
+			if len(existing.Indexes) == 0 && len(table.Indexes) > 0 {
+				existing.Indexes = table.Indexes
+			}
+			if existing.PrimaryKey == "" && table.PrimaryKey != "" {
+				existing.PrimaryKey = table.PrimaryKey
+			}
+			if existing.UpdateColumn == "" && table.UpdateColumn != "" {
+				existing.UpdateColumn = table.UpdateColumn
+			}
+			if table.LastDiscoveredAt.After(existing.LastDiscoveredAt) {
+				existing.LastDiscoveredAt = table.LastDiscoveredAt
+			}
+			tableMap[key] = existing
+		}
+	}
+
+	sort.Slice(order, func(i, j int) bool {
+		left := tableMap[order[i]]
+		right := tableMap[order[j]]
+		if left.DatabaseName != right.DatabaseName {
+			return left.DatabaseName < right.DatabaseName
+		}
+		return left.TableName < right.TableName
+	})
+
+	tables := make([]domain.SourceTable, 0, len(order))
+	for _, key := range order {
+		tables = append(tables, tableMap[key])
+	}
+	return tables
 }
 
 func queryClickHouseColumns(ctx context.Context, db *sql.DB, database string) (*sql.Rows, bool, error) {

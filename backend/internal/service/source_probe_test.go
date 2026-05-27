@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"lakehouse-platform/backend/internal/domain"
 )
 
 func TestStableTableIDKeepsShortIDsReadable(t *testing.T) {
@@ -37,5 +39,47 @@ func TestClickHouseProbeContextHidesDeadlineAndKeepsCancellation(t *testing.T) {
 	case <-wrapped.Done():
 	default:
 		t.Fatal("clickHouseProbeContext() should preserve parent cancellation")
+	}
+}
+
+func TestMergeDiscoveredTableSamplesKeepsTablesSeenOnOnlyOneClickHouseNode(t *testing.T) {
+	samples := [][]domain.SourceTable{
+		{
+			{
+				ID:           "src-local",
+				DatabaseName: "default",
+				TableName:    "ads_traffic_data_ninght_high_mf_local",
+				Columns: []domain.SourceColumn{
+					{Name: "ts", DataType: "DateTime"},
+				},
+			},
+		},
+		{
+			{
+				ID:           "src-local",
+				DatabaseName: "default",
+				TableName:    "ads_traffic_data_ninght_high_mf_local",
+				Columns: []domain.SourceColumn{
+					{Name: "ts", DataType: "DateTime"},
+				},
+			},
+			{
+				ID:           "src-distributed",
+				DatabaseName: "default",
+				TableName:    "ads_traffic_data_ninght_high_mf",
+				Columns: []domain.SourceColumn{
+					{Name: "ts", DataType: "DateTime"},
+				},
+			},
+		},
+	}
+
+	tables := mergeDiscoveredTableSamples(samples)
+	if len(tables) != 2 {
+		t.Fatalf("mergeDiscoveredTableSamples() returned %d tables, want 2: %#v", len(tables), tables)
+	}
+	names := []string{tables[0].TableName, tables[1].TableName}
+	if !sameStringSlice(names, []string{"ads_traffic_data_ninght_high_mf", "ads_traffic_data_ninght_high_mf_local"}) {
+		t.Fatalf("mergeDiscoveredTableSamples() names = %#v", names)
 	}
 }

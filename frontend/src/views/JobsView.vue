@@ -252,6 +252,53 @@
           <span>同步模式</span>
           <SearchSelect v-model="form.syncMode" :options="syncModeOptions" placeholder="选择同步模式" />
         </label>
+        <section v-if="showCreateIncrementalConfig" class="config-section full-row">
+          <button class="section-toggle" type="button" @click="toggleCreateIncremental">
+            <span>增量字段配置</span>
+            <span>{{ form.incremental.enabled ? '按字段过滤' : '无' }}</span>
+          </button>
+          <div v-if="form.incremental.enabled" class="incremental-panel">
+            <div
+              v-for="(condition, index) in form.incremental.conditions"
+              :key="`create-incremental-${index}`"
+              class="incremental-row"
+            >
+              <SearchSelect
+                v-if="index > 0"
+                v-model="condition.logic"
+                class="incremental-logic-select"
+                :options="incrementalLogicOptions"
+                placeholder="关系"
+              />
+              <span v-else class="incremental-first-label">WHERE</span>
+              <SearchSelect
+                v-model="condition.field"
+                :options="incrementalFieldOptions"
+                class="incremental-field-select"
+                placeholder="选择增量字段"
+                searchable
+              />
+              <button
+                class="ghost-button small"
+                type="button"
+                :disabled="form.incremental.conditions.length <= 1"
+                @click="removeCreateIncrementalCondition(index)"
+              >
+                删除
+              </button>
+            </div>
+            <div class="button-row">
+              <button class="ghost-button small" type="button" @click="addCreateIncrementalCondition">
+                增加字段
+              </button>
+              <button class="ghost-button small" type="button" @click="clearCreateIncremental">
+                选择无
+              </button>
+            </div>
+            <p class="muted">展示源表全部字段。发布时会用 ${WINDOW_START} / ${WINDOW_END} 生成窗口条件。</p>
+          </div>
+          <p v-else class="muted">默认不添加 WHERE 条件，增量模式只切换为 INSERT INTO。需要窗口过滤时再打开字段配置。</p>
+        </section>
         <label>
           <span>SQL 模式</span>
           <SearchSelect v-model="form.sqlMode" :options="sqlModeOptions" placeholder="选择 SQL 模式" />
@@ -379,6 +426,55 @@
                 placeholder="选择同步模式"
               />
             </label>
+            <section v-if="showDetailIncrementalConfig" class="config-section full-row">
+              <button class="section-toggle" type="button" @click="toggleDetailIncremental">
+                <span>增量字段配置</span>
+                <span>{{ detailForm.incremental.enabled ? '按字段过滤' : '无' }}</span>
+              </button>
+              <div v-if="detailForm.incremental.enabled" class="incremental-panel">
+                <div
+                  v-for="(condition, index) in detailForm.incremental.conditions"
+                  :key="`detail-incremental-${index}`"
+                  class="incremental-row"
+                >
+                  <SearchSelect
+                    v-if="index > 0"
+                    v-model="condition.logic"
+                    class="incremental-logic-select"
+                    :options="incrementalLogicOptions"
+                    placeholder="关系"
+                  />
+                  <span v-else class="incremental-first-label">WHERE</span>
+                  <SearchSelect
+                    v-model="condition.field"
+                    :options="detailIncrementalFieldOptions"
+                    class="incremental-field-select"
+                    placeholder="选择增量字段"
+                    searchable
+                  />
+                  <button
+                    class="ghost-button small"
+                    type="button"
+                    :disabled="detailForm.incremental.conditions.length <= 1"
+                    @click="removeDetailIncrementalCondition(index)"
+                  >
+                    删除
+                  </button>
+                </div>
+                <div class="button-row">
+                  <button class="ghost-button small" type="button" @click="addDetailIncrementalCondition">
+                    增加字段
+                  </button>
+                  <button class="ghost-button small" type="button" @click="clearDetailIncremental">
+                    选择无
+                  </button>
+                </div>
+                <p class="muted">
+                  多个字段按从上到下渲染，字段之间可单独选择 AND 或 OR。
+                </p>
+              </div>
+              <p v-else class="muted">当前不使用字段窗口过滤。打开后可以添加多个字段并选择 AND / OR 关系。</p>
+            </section>
             <label>
               <span>并行度</span>
               <input v-model.number="detailForm.resources.parallelism" type="number" min="1" />
@@ -697,6 +793,8 @@ import UiButton from '../components/UiButton.vue'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
+  IncrementalConfig,
+  IncrementalLogic,
   JobRun,
   JobRunOverview,
   JobRelease,
@@ -724,6 +822,7 @@ interface JobForm {
   sqlMode: SQLMode
   schedule: ScheduleSpec
   resources: ResourceSpec
+  incremental: IncrementalConfig
   sqlOverride: string
 }
 
@@ -815,6 +914,10 @@ const form = reactive<JobForm>({
     taskManagerReplicas: 1,
     parallelism: 1
   },
+  incremental: {
+    enabled: false,
+    conditions: []
+  },
   sqlOverride: ''
 })
 
@@ -841,6 +944,10 @@ const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
     taskManagerMemory: '1024m',
     taskManagerReplicas: 1,
     parallelism: 1
+  },
+  incremental: {
+    enabled: false,
+    conditions: []
   }
 })
 
@@ -894,9 +1001,40 @@ const detailTableOptions = computed(() =>
   }))
 )
 
+const selectedCreateTable = computed(() =>
+  tables.value.find((table) => table.id === form.sourceTableId) ?? null
+)
+
+const selectedDetailTable = computed(() =>
+  detailTables.value.find((table) => table.id === detailForm.sourceTableId) ?? null
+)
+
+const showCreateIncrementalConfig = computed(
+  () =>
+    form.syncMode === 'incremental' &&
+    !isLakehouseId(form.sourceId) &&
+    isLakehouseId(form.targetSourceId)
+)
+
+const showDetailIncrementalConfig = computed(
+  () =>
+    detailForm.syncMode === 'incremental' &&
+    !isLakehouseId(detailForm.sourceId) &&
+    isLakehouseId(detailForm.targetSourceId)
+)
+
+const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTable.value))
+
+const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTable.value))
+
 const syncModeOptions = [
   { label: '全量覆盖', value: 'overwrite' },
   { label: '增量同步', value: 'incremental' }
+] as const
+
+const incrementalLogicOptions = [
+  { label: 'AND', value: 'AND' },
+  { label: 'OR', value: 'OR' }
 ] as const
 
 const sqlModeOptions = [
@@ -1157,8 +1295,156 @@ function formatTableOption(table: UsableSourceTable) {
   return table.tableName
 }
 
+function buildIncrementalFieldOptions(table?: UsableSourceTable | null) {
+  return (table?.columns ?? [])
+    .map((column) => ({
+      label: column.comment ? `${column.name} · ${column.comment}` : column.name,
+      value: column.name,
+      description: column.dataType,
+      keywords: [column.name, column.dataType, column.comment ?? '']
+    }))
+}
+
+function defaultIncrementalField(options: ReturnType<typeof buildIncrementalFieldOptions>) {
+  return String(options[0]?.value ?? '')
+}
+
+function normalizeIncrementalForSubmit(
+  incremental: IncrementalConfig,
+  options: ReturnType<typeof buildIncrementalFieldOptions>,
+  syncMode: SyncMode,
+  visible: boolean
+): IncrementalConfig {
+  if (syncMode !== 'incremental' || !visible || !incremental.enabled) {
+    return { enabled: false, conditions: [] }
+  }
+  const allowed = new Set(options.map((option) => String(option.value)))
+  const conditions = incremental.conditions
+    .filter((condition) => allowed.has(condition.field))
+    .map((condition, index) => {
+      const logic: IncrementalLogic | undefined = index === 0 ? undefined : condition.logic === 'OR' ? 'OR' : 'AND'
+      return {
+        field: condition.field,
+        logic
+      }
+    })
+  if (!conditions.length) {
+    return { enabled: false, conditions: [] }
+  }
+  return { enabled: true, conditions }
+}
+
+function ensureCreateIncrementalCondition() {
+  if (!form.incremental.conditions.length) {
+    form.incremental.conditions = [
+      {
+        field: defaultIncrementalField(incrementalFieldOptions.value),
+        logic: undefined
+      }
+    ]
+  }
+}
+
+function ensureDetailIncrementalCondition() {
+  if (!detailForm.incremental.conditions.length) {
+    detailForm.incremental.conditions = [
+      {
+        field: defaultIncrementalField(detailIncrementalFieldOptions.value),
+        logic: undefined
+      }
+    ]
+  }
+}
+
+function toggleCreateIncremental() {
+  form.incremental.enabled = !form.incremental.enabled
+  if (form.incremental.enabled) {
+    ensureCreateIncrementalCondition()
+  } else {
+    form.incremental.conditions = []
+  }
+}
+
+function toggleDetailIncremental() {
+  detailForm.incremental.enabled = !detailForm.incremental.enabled
+  if (detailForm.incremental.enabled) {
+    ensureDetailIncrementalCondition()
+  } else {
+    detailForm.incremental.conditions = []
+  }
+}
+
+function addCreateIncrementalCondition() {
+  form.incremental.enabled = true
+  form.incremental.conditions.push({
+    field: defaultIncrementalField(incrementalFieldOptions.value),
+    logic: 'AND'
+  })
+}
+
+function addDetailIncrementalCondition() {
+  detailForm.incremental.enabled = true
+  detailForm.incremental.conditions.push({
+    field: defaultIncrementalField(detailIncrementalFieldOptions.value),
+    logic: 'AND'
+  })
+}
+
+function removeCreateIncrementalCondition(index: number) {
+  form.incremental.conditions.splice(index, 1)
+  if (!form.incremental.conditions.length) {
+    form.incremental.enabled = false
+    return
+  }
+  form.incremental.conditions[0].logic = undefined
+}
+
+function removeDetailIncrementalCondition(index: number) {
+  detailForm.incremental.conditions.splice(index, 1)
+  if (!detailForm.incremental.conditions.length) {
+    detailForm.incremental.enabled = false
+    return
+  }
+  detailForm.incremental.conditions[0].logic = undefined
+}
+
+function clearCreateIncremental() {
+  form.incremental.enabled = false
+  form.incremental.conditions = []
+}
+
+function clearDetailIncremental() {
+  detailForm.incremental.enabled = false
+  detailForm.incremental.conditions = []
+}
+
+function alignIncrementalConditions(
+  incremental: IncrementalConfig,
+  options: ReturnType<typeof buildIncrementalFieldOptions>
+) {
+  if (!incremental.enabled) {
+    incremental.conditions = []
+    return
+  }
+  const fallback = defaultIncrementalField(options)
+  if (!fallback) {
+    incremental.enabled = false
+    incremental.conditions = []
+    return
+  }
+  const allowed = new Set(options.map((option) => String(option.value)))
+  incremental.conditions = incremental.conditions.map((condition, index) => ({
+    field: allowed.has(condition.field) ? condition.field : fallback,
+    logic: index === 0 ? undefined : condition.logic === 'OR' ? 'OR' : 'AND'
+  }))
+  if (!incremental.conditions.length) {
+    incremental.conditions = [{ field: fallback, logic: undefined }]
+  }
+}
+
 async function handleSourceChange() {
   form.sourceTableId = ''
+  clearCreateIncremental()
   if (!isLakehouseId(form.sourceId)) {
     form.targetSourceId = LAKEHOUSE_SOURCE_ID
     form.targetTable = ''
@@ -1172,6 +1458,7 @@ async function handleSourceChange() {
 }
 
 function handleTargetChange() {
+  clearCreateIncremental()
   if (!isLakehouseId(form.targetSourceId)) {
     form.sourceId = LAKEHOUSE_SOURCE_ID
     form.sourceTableId = ''
@@ -1182,6 +1469,7 @@ function handleTargetChange() {
 
 async function handleDetailSourceChange() {
   detailForm.sourceTableId = ''
+  clearDetailIncremental()
   if (!isLakehouseId(detailForm.sourceId)) {
     detailForm.targetSourceId = LAKEHOUSE_SOURCE_ID
     detailForm.targetTable = ''
@@ -1195,6 +1483,7 @@ async function handleDetailSourceChange() {
 }
 
 function handleDetailTargetChange() {
+  clearDetailIncremental()
   if (!isLakehouseId(detailForm.targetSourceId)) {
     detailForm.sourceId = LAKEHOUSE_SOURCE_ID
     detailForm.sourceTableId = ''
@@ -1356,7 +1645,13 @@ async function deleteJob(job: SyncJob) {
 async function submitJob() {
   try {
     const payload = {
-      ...form
+      ...form,
+      incremental: normalizeIncrementalForSubmit(
+        form.incremental,
+        incrementalFieldOptions.value,
+        form.syncMode,
+        showCreateIncrementalConfig.value
+      )
     }
     const job = await api.createJob(payload)
     message.value = { type: 'success', text: '同步任务已创建。' }
@@ -1393,6 +1688,11 @@ function syncDetailForm(job: SyncJob) {
   detailForm.resources.taskManagerMemory = job.resources.taskManagerMemory
   detailForm.resources.taskManagerReplicas = job.resources.taskManagerReplicas
   detailForm.resources.parallelism = job.resources.parallelism
+  detailForm.incremental.enabled = job.incremental?.enabled ?? false
+  detailForm.incremental.conditions = (job.incremental?.conditions ?? []).map((condition, index) => ({
+    field: condition.field,
+    logic: index === 0 ? undefined : condition.logic === 'OR' ? 'OR' : 'AND'
+  }))
 }
 
 function normalizeArtifactForDisplay(
@@ -1531,7 +1831,13 @@ async function saveJobConfig() {
         enabled: detailForm.schedule.enabled,
         cron: detailForm.schedule.enabled ? detailForm.schedule.cron : ''
       },
-      resources: { ...detailForm.resources }
+      resources: { ...detailForm.resources },
+      incremental: normalizeIncrementalForSubmit(
+        detailForm.incremental,
+        detailIncrementalFieldOptions.value,
+        detailForm.syncMode,
+        showDetailIncrementalConfig.value
+      )
     })
     activeJob.value = job
     syncDetailForm(job)
@@ -1838,6 +2144,26 @@ watch(jobRunsOpen, (open) => {
   window.removeEventListener('keydown', handleJobRunsKeydown)
 })
 
+watch(showCreateIncrementalConfig, (visible) => {
+  if (!visible) {
+    clearCreateIncremental()
+  }
+})
+
+watch(showDetailIncrementalConfig, (visible) => {
+  if (!visible) {
+    clearDetailIncremental()
+  }
+})
+
+watch(incrementalFieldOptions, (options) => {
+  alignIncrementalConditions(form.incremental, options)
+})
+
+watch(detailIncrementalFieldOptions, (options) => {
+  alignIncrementalConditions(detailForm.incremental, options)
+})
+
 onBeforeUnmount(() => {
   dismissLogAnalysis()
   if (typeof window !== 'undefined') {
@@ -2085,6 +2411,36 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   flex-wrap: wrap;
 }
 
+.incremental-panel {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.incremental-row {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, 6rem) minmax(0, 1fr) auto;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.incremental-first-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  border-radius: 14px;
+  background: rgba(14, 116, 144, 0.08);
+  color: #0f766e;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.incremental-logic-select,
+.incremental-field-select {
+  min-width: 0;
+}
+
 .job-pagination {
   display: flex;
   align-items: center;
@@ -2241,6 +2597,10 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 
   .job-row-actions {
     min-width: 0;
+  }
+
+  .incremental-row {
+    grid-template-columns: 1fr;
   }
 }
 </style>

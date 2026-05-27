@@ -44,6 +44,7 @@ type CreateJobInput struct {
 	Schedule       domain.ScheduleSpec         `json:"schedule"`
 	Resources      domain.ResourceSpec         `json:"resources"`
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	SQLOverride    string                      `json:"sqlOverride"`
 }
 
@@ -62,6 +63,7 @@ type UpdateJobInput struct {
 	Schedule       domain.ScheduleSpec         `json:"schedule"`
 	Resources      domain.ResourceSpec         `json:"resources"`
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	Incremental    domain.IncrementalConfig    `json:"incremental"`
 }
 
 type UpdateJobArtifactsInput struct {
@@ -146,6 +148,10 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if err := s.validateJobEndpoints(auth, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
+	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.Incremental)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
 
 	now := time.Now()
 	tenantID, scope := auth.TenantScope()
@@ -174,6 +180,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		Schedule:                schedule,
 		Resources:               input.Resources,
 		ClickHouseSink:          normalizeClickHouseSinkInput(input.ClickHouseSink),
+		Incremental:             incremental,
 		SQLOverride:             stripManagedBootstrapSQL(input.SQLOverride),
 		FlinkDeploymentOverride: "",
 		CronJobOverride:         "",
@@ -223,6 +230,10 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err := s.validateJobEndpoints(auth, sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
+	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.Incremental)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
 
 	job.Name = input.Name
 	job.SourceID = sourceID
@@ -238,6 +249,7 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	job.Schedule = nextSchedule
 	job.Resources = input.Resources
 	job.ClickHouseSink = clickHouseSink
+	job.Incremental = incremental
 	if scheduleChanged {
 		job.CronJobOverride = ""
 	}
@@ -799,6 +811,51 @@ func isLakehouseEndpoint(value string) bool {
 func normalizeClickHouseSinkInput(sink domain.ClickHouseSinkConfig) domain.ClickHouseSinkConfig {
 	sink.ColumnsSQL = strings.TrimSpace(sink.ColumnsSQL)
 	return sink
+}
+
+func (s *JobService) normalizeIncrementalConfigForJob(auth AuthContext, syncMode domain.SyncMode, sourceID string, sourceTableID string, targetSourceID string, input domain.IncrementalConfig) (domain.IncrementalConfig, error) {
+	if syncMode != domain.SyncModeIncremental || !input.Enabled || isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
+		return domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}, nil
+	}
+
+	table, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, sourceTableID)
+	if err != nil {
+		return domain.IncrementalConfig{}, err
+	}
+	columns := make(map[string]domain.SourceColumn, len(table.Columns))
+	for _, column := range table.Columns {
+		columns[normalizedColumnKey(column.Name)] = column
+	}
+
+	conditions := make([]domain.IncrementalCondition, 0, len(input.Conditions))
+	for index, condition := range input.Conditions {
+		field := strings.TrimSpace(condition.Field)
+		if field == "" {
+			continue
+		}
+		if _, ok := columns[normalizedColumnKey(field)]; !ok {
+			return domain.IncrementalConfig{}, fmt.Errorf("增量字段 %q 不存在于源表 %s", field, table.TableName)
+		}
+		logic := domain.IncrementalLogicAnd
+		if index > 0 && condition.Logic == domain.IncrementalLogicOr {
+			logic = domain.IncrementalLogicOr
+		}
+		if len(conditions) == 0 {
+			logic = ""
+		}
+		conditions = append(conditions, domain.IncrementalCondition{
+			Field: field,
+			Logic: logic,
+		})
+	}
+	if len(conditions) == 0 {
+		return domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}, nil
+	}
+
+	return domain.IncrementalConfig{
+		Enabled:    true,
+		Conditions: conditions,
+	}, nil
 }
 
 func (s *JobService) validateJobEndpoints(auth AuthContext, sourceID string, sourceTableID string, targetSourceID string, sourceCatalog string, sourceDatabase string, sourceTable string, targetDatabase string, targetTable string) error {

@@ -23,13 +23,14 @@ type UsableSource struct {
 }
 
 type UsableSourceTable struct {
-	ID           string `json:"id"`
-	SourceID     string `json:"sourceId"`
-	DatabaseName string `json:"databaseName"`
-	TableName    string `json:"tableName"`
-	PrimaryKey   string `json:"primaryKey"`
-	UpdateColumn string `json:"updateColumn"`
-	Scope        string `json:"scope"`
+	ID           string                `json:"id"`
+	SourceID     string                `json:"sourceId"`
+	DatabaseName string                `json:"databaseName"`
+	TableName    string                `json:"tableName"`
+	PrimaryKey   string                `json:"primaryKey"`
+	UpdateColumn string                `json:"updateColumn"`
+	Columns      []domain.SourceColumn `json:"columns"`
+	Scope        string                `json:"scope"`
 }
 
 type CreateSourceInput struct {
@@ -265,6 +266,7 @@ func (s *SourceService) ListUsableTables(auth AuthContext, sourceID string) ([]U
 			TableName:    table.TableName,
 			PrimaryKey:   table.PrimaryKey,
 			UpdateColumn: table.UpdateColumn,
+			Columns:      table.Columns,
 			Scope:        scope,
 		})
 	}

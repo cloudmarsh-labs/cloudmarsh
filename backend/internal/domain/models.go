@@ -175,6 +175,23 @@ type ScheduleSpec struct {
 	Cron    string `json:"cron"`
 }
 
+type IncrementalLogic string
+
+const (
+	IncrementalLogicAnd IncrementalLogic = "AND"
+	IncrementalLogicOr  IncrementalLogic = "OR"
+)
+
+type IncrementalCondition struct {
+	Field string           `json:"field"`
+	Logic IncrementalLogic `json:"logic,omitempty"`
+}
+
+type IncrementalConfig struct {
+	Enabled    bool                   `json:"enabled"`
+	Conditions []IncrementalCondition `json:"conditions"`
+}
+
 type DAGStatus string
 
 const (
@@ -237,6 +254,7 @@ type SyncJob struct {
 	Schedule                ScheduleSpec         `gorm:"type:jsonb;serializer:json" json:"schedule"`
 	Resources               ResourceSpec         `gorm:"type:jsonb;serializer:json" json:"resources"`
 	ClickHouseSink          ClickHouseSinkConfig `gorm:"type:jsonb;serializer:json" json:"clickHouseSink,omitempty"`
+	Incremental             IncrementalConfig    `gorm:"type:jsonb;serializer:json" json:"incremental"`
 	SQLOverride             string               `gorm:"type:text" json:"sqlOverride,omitempty"`
 	FlinkDeploymentOverride string               `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
 	CronJobOverride         string               `gorm:"type:text" json:"cronJobOverride,omitempty"`

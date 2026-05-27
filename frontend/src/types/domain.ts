@@ -54,6 +54,18 @@ export interface ScheduleSpec {
   cron: string
 }
 
+export type IncrementalLogic = 'AND' | 'OR'
+
+export interface IncrementalCondition {
+  field: string
+  logic?: IncrementalLogic
+}
+
+export interface IncrementalConfig {
+  enabled: boolean
+  conditions: IncrementalCondition[]
+}
+
 export interface ResourceSpec {
   jobManagerCpu: string
   jobManagerMemory: string
@@ -85,6 +97,7 @@ export interface SyncJob {
   schedule: ScheduleSpec
   resources: ResourceSpec
   clickHouseSink?: ClickHouseSinkConfig
+  incremental?: IncrementalConfig
   sqlOverride?: string
   lastRun?: JobRun
   createdAt: string

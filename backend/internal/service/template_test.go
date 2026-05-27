@@ -251,6 +251,122 @@ func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 	}
 }
 
+func TestBuildGeneratedUserSQLIncrementalDefaultsToNoWindowFilter(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-incremental-no-filter",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-orders",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "orders_snapshot",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeTemplate,
+	}
+	source := domain.SourceInstance{Type: domain.SourceTypeMySQL, DatabaseName: "sample"}
+	table := domain.SourceTable{
+		TableName: "orders",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint(20)"},
+			{Name: "updated_at", DataType: "datetime"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	if strings.Contains(sql, "${WINDOW_START}") || strings.Contains(sql, "${WINDOW_END}") {
+		t.Fatalf("incremental mode without config should not add a window filter:\n%s", sql)
+	}
+}
+
+func TestBuildGeneratedUserSQLRendersMixedIncrementalWindowConditions(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-incremental-filter",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-orders",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "orders_snapshot",
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeTemplate,
+		Incremental: domain.IncrementalConfig{
+			Enabled: true,
+			Conditions: []domain.IncrementalCondition{
+				{Field: "created_at"},
+				{Field: "status", Logic: domain.IncrementalLogicOr},
+				{Field: "deleted_at", Logic: domain.IncrementalLogicAnd},
+			},
+		},
+	}
+	source := domain.SourceInstance{Type: domain.SourceTypeMySQL, DatabaseName: "sample"}
+	table := domain.SourceTable{
+		TableName: "orders",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint(20)"},
+			{Name: "created_at", DataType: "datetime"},
+			{Name: "status", DataType: "varchar(32)"},
+			{Name: "deleted_at", DataType: "datetime"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	snapshotName := sourceSnapshotTableName(job, table)
+	expectedParts := []string{
+		"FROM default_catalog.default_database." + snapshotName + "\nWHERE (",
+		"  (`created_at` >= TIMESTAMP '${WINDOW_START}' AND `created_at` < TIMESTAMP '${WINDOW_END}')",
+		"  OR (`status` >= TIMESTAMP '${WINDOW_START}' AND `status` < TIMESTAMP '${WINDOW_END}')",
+		"  AND (`deleted_at` >= TIMESTAMP '${WINDOW_START}' AND `deleted_at` < TIMESTAMP '${WINDOW_END}')",
+		")\n)",
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(sql, part) {
+			t.Fatalf("generated SQL missing %q:\n%s", part, sql)
+		}
+	}
+}
+
+func TestBuildGeneratedUserSQLOverwriteIgnoresIncrementalWindowConditions(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-overwrite-filter",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-orders",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "orders_snapshot",
+		SyncMode:       domain.SyncModeOverwrite,
+		SQLMode:        domain.SQLModeTemplate,
+		Incremental: domain.IncrementalConfig{
+			Enabled: true,
+			Conditions: []domain.IncrementalCondition{
+				{Field: "updated_at"},
+			},
+		},
+	}
+	source := domain.SourceInstance{Type: domain.SourceTypeMySQL, DatabaseName: "sample"}
+	table := domain.SourceTable{
+		TableName: "orders",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint(20)"},
+			{Name: "updated_at", DataType: "datetime"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	if strings.Contains(sql, "${WINDOW_START}") || strings.Contains(sql, "${WINDOW_END}") {
+		t.Fatalf("overwrite mode should ignore incremental window config:\n%s", sql)
+	}
+}
+
 func TestBuildGeneratedUserSQLInjectsSourceColumnCommentsAsMetadataBlock(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{

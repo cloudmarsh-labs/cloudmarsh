@@ -12,6 +12,7 @@ import type {
   JobRelease,
   RuntimeLogAnalysis,
   RuntimeLogSnapshot,
+  SourceColumn,
   SourceInstance,
   SourceTable,
   SyncJob
@@ -60,6 +61,7 @@ export interface UsableSourceTable {
   tableName: string
   primaryKey: string
   updateColumn: string
+  columns: SourceColumn[]
   scope: string
 }
 
@@ -178,6 +180,7 @@ export interface UpdateJobPayload {
   schedule: SyncJob['schedule']
   resources: SyncJob['resources']
   clickHouseSink?: SyncJob['clickHouseSink']
+  incremental: SyncJob['incremental']
 }
 
 export interface JobPageResponse {

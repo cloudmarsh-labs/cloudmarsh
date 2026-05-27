@@ -1,0 +1,102 @@
+package service
+
+import (
+	"fmt"
+
+	"lakehouse-platform/backend/internal/domain"
+)
+
+func sourceColumnDefs(table domain.SourceTable, source domain.SourceInstance) []string {
+	defs := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		name := column.Name
+		if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
+			name = clickHouseProjectedDateTimeColumnName(column.Name)
+		}
+		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(name), mapSourceType(source.Type, column.DataType)))
+	}
+	return defs
+}
+
+func sinkColumnDefs(table domain.SourceTable) []string {
+	defs := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		defs = append(defs, fmt.Sprintf("  %s %s", quoteColumn(column.Name), mapSinkType(column.DataType)))
+	}
+	return defs
+}
+
+func sourceSelects(table domain.SourceTable, source domain.SourceInstance) []string {
+	selects := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		selects = append(selects, fmt.Sprintf("  %s AS %s", normalizeSelectExpr(column, source), quoteColumn(column.Name)))
+	}
+	return selects
+}
+
+func sinkSelects(table domain.SourceTable, source domain.SourceInstance) []string {
+	selects := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		selects = append(selects, sinkSelect(column, source))
+	}
+	return selects
+}
+
+func sinkSelect(column domain.SourceColumn, source domain.SourceInstance) string {
+	ref := quoteColumn(column.Name)
+	targetType := mapSinkType(column.DataType)
+	if shouldCastGeneratedSinkSelect(column, source, targetType) {
+		return fmt.Sprintf("  CAST(%s AS %s) AS %s", ref, targetType, ref)
+	}
+	return fmt.Sprintf("  %s", ref)
+}
+
+func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTable) []string {
+	tableName := table.TableName
+	if source.Type == domain.SourceTypeClickHouse {
+		tableName = buildClickHouseSourceTableName(table)
+	}
+
+	options := []string{
+		"  'connector' = 'jdbc'",
+		fmt.Sprintf("  'url' = '%s'", buildSourceJDBCURL(source)),
+		fmt.Sprintf("  'table-name' = '%s'", escapeSQLString(tableName)),
+		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
+		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
+	}
+
+	switch source.Type {
+	case domain.SourceTypeClickHouse:
+		options = append(options,
+			"  'driver' = 'com.clickhouse.jdbc.ClickHouseDriver'",
+			"  'scan.fetch-size' = '10000'",
+		)
+	default:
+		options = append(options,
+			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
+			"  'scan.fetch-size' = '2000'",
+		)
+	}
+
+	return options
+}
+
+func buildSourceJDBCURL(source domain.SourceInstance) string {
+	switch source.Type {
+	case domain.SourceTypeClickHouse:
+		return buildClickHouseJDBCURL(source, source.DatabaseName)
+	default:
+		return fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&tinyInt1isBit=false", source.Host, source.Port, source.DatabaseName)
+	}
+}
+
+func normalizeSelectExpr(column domain.SourceColumn, source domain.SourceInstance) string {
+	if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
+		return fmt.Sprintf("TO_TIMESTAMP(FROM_UNIXTIME(CAST(%s / 1000 AS BIGINT)))", quoteColumn(clickHouseProjectedDateTimeColumnName(column.Name)))
+	}
+	ref := quoteColumn(column.Name)
+	if isStringType(column.DataType) {
+		return fmt.Sprintf("TRIM(CAST(%s AS STRING))", ref)
+	}
+	return ref
+}
