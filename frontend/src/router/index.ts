@@ -126,13 +126,17 @@ const router = createRouter({
       }
     },
     {
-      path: '/ai-diagnosis',
-      name: 'ai-diagnosis',
-      component: () => import('../views/AIDiagnosisView.vue'),
+      path: '/ai-task-console',
+      name: 'ai-task-console',
+      component: () => import('../views/AITaskConsoleView.vue'),
       meta: {
-        title: 'AI 诊断',
-        subtitle: '筛选失败任务，结合运行日志和 FlinkSQL 生成诊断结论'
+        title: 'AI任务控制台',
+        subtitle: '输入任务名或数据源名，自动识别意图并注入对应上下文'
       }
+    },
+    {
+      path: '/ai-diagnosis',
+      redirect: '/ai-task-console'
     },
     {
       path: '/access',

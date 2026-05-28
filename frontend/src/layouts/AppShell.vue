@@ -89,7 +89,10 @@ const route = useRoute()
 const menuOpen = ref(false)
 
 const navItems = computed(() => {
-  const items = [{ to: '/', title: '概览', note: '平台总览' }]
+  const items = [
+    { to: '/', title: '概览', note: '平台总览' },
+    { to: '/ai-task-console', title: 'AI任务控制台', note: '诊断与操作' }
+  ]
 
   if (canManageSources()) {
     items.push({ to: '/sources', title: '数据源', note: '连接与探表' })
@@ -98,8 +101,7 @@ const navItems = computed(() => {
   items.push(
     { to: '/jobs', title: '同步任务', note: '发布与回滚' },
     { to: '/dags', title: 'DAG 编排', note: '上下游调度' },
-    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard' },
-    { to: '/ai-diagnosis', title: 'AI 诊断', note: '失败任务分析' }
+    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard' }
   )
 
   if (canManageAccess()) {

@@ -128,6 +128,87 @@ func (s *AISQLService) Generate(job domain.SyncJob, source domain.SourceInstance
 	return sql, nil
 }
 
+func (s *AISQLService) StreamGenerate(
+	ctx context.Context,
+	job domain.SyncJob,
+	source domain.SourceInstance,
+	table domain.SourceTable,
+	baselineSQL string,
+	userPrompt string,
+	writer io.Writer,
+	flush func(),
+) error {
+	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
+		return errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
+	}
+
+	payload := aiRequest{
+		Model:        s.cfg.AIModel,
+		Stream:       true,
+		EnableSearch: s.cfg.AIEnableSearch,
+		Messages: []aiMessage{
+			{
+				Role:    "system",
+				Content: aiSystemPrompt(),
+			},
+			{
+				Role:    "user",
+				Content: s.buildUserPrompt(job, source, table, baselineSQL, userPrompt),
+			},
+		},
+	}
+	return s.streamAICompletion(ctx, payload, writer, flush, "ai returned empty sql")
+}
+
+func (s *JobService) StreamAISQLSuggestion(
+	ctx context.Context,
+	auth AuthContext,
+	id string,
+	input GenerateAISQLInput,
+	writer io.Writer,
+	flush func(),
+) error {
+	if s.ai == nil {
+		return errors.New("AI SQL 服务未启用")
+	}
+
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return err
+	}
+	source := domain.SourceInstance{}
+	table := domain.SourceTable{}
+	if isLakehouseEndpoint(job.TargetSourceID) {
+		if !isLakehouseEndpoint(job.SourceID) {
+			var loadErr error
+			source, table, loadErr = s.loadUsableSourceTableForTemplate(auth, job.SourceID, job.SourceTableID)
+			if loadErr != nil {
+				return loadErr
+			}
+		}
+	} else {
+		var sourceErr error
+		source, sourceErr = s.store.GetUsableSource(auth.CurrentTenantID, job.TargetSourceID)
+		if sourceErr != nil {
+			return sourceErr
+		}
+		table, err = s.resolveClickHouseTargetTable(auth, source, job.TargetDatabase, job.TargetTable)
+		if err != nil {
+			return err
+		}
+	}
+
+	baselineSQL, err := s.baselineSQLForAI(job, source, table)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(input.CurrentSQL) != "" {
+		baselineSQL = stripManagedBootstrapSQL(input.CurrentSQL)
+	}
+
+	return s.ai.StreamGenerate(ctx, job, source, table, baselineSQL, input.UserPrompt, writer, flush)
+}
+
 func (s *AISQLService) AnalyzeRuntimeLogs(job domain.SyncJob, logs domain.RuntimeLogSnapshot, userPrompt string) (domain.RuntimeLogAnalysis, error) {
 	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
 		return domain.RuntimeLogAnalysis{}, errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")

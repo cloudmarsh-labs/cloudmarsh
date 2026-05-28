@@ -602,6 +602,10 @@ func (r *Repository) DashboardSummary(tenantID string) (domain.DashboardSummary,
 	if err := applyResourceScope(r.db.Model(&domain.JobRelease{}), tenantID).Count(&releaseCount).Error; err != nil {
 		return domain.DashboardSummary{}, err
 	}
+	aiUsageCount, err := r.AIUsageCount(tenantID)
+	if err != nil {
+		return domain.DashboardSummary{}, err
+	}
 
 	jobs, err := r.ListJobs(tenantID)
 	if err != nil {
@@ -626,6 +630,7 @@ func (r *Repository) DashboardSummary(tenantID string) (domain.DashboardSummary,
 		PublishedJobs: publishedJobs,
 		ScheduledJobs: scheduledJobs,
 		ReleaseCount:  int(releaseCount),
+		AIUsageCount:  int(aiUsageCount),
 	}, nil
 }
 

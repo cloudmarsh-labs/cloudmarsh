@@ -154,7 +154,7 @@ func (s *SourceService) Test(auth AuthContext, id string) (domain.SourceInstance
 	if !canManageSources(auth) {
 		return domain.SourceInstance{}, sourceManagePermissionError()
 	}
-	source, err := s.store.GetSource(auth.CurrentTenantID, id)
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.SourceInstance{}, err
 	}
@@ -188,12 +188,12 @@ func (s *SourceService) Discover(auth AuthContext, id string) ([]domain.SourceTa
 	if !canManageSources(auth) {
 		return nil, sourceManagePermissionError()
 	}
-	source, err := s.store.GetSource(auth.CurrentTenantID, id)
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, id)
 	if err != nil {
 		return nil, err
 	}
 	if source.Type == domain.SourceTypeExcel {
-		return s.store.ListTables(auth.CurrentTenantID, id)
+		return s.store.ListUsableTables(auth.CurrentTenantID, id)
 	}
 
 	probe, err := newSourceProbe(source)

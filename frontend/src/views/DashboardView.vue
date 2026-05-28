@@ -25,6 +25,7 @@
       <StatCard label="已发现表" :value="summary.tableCount" note="来自最近一次探表结果" />
       <StatCard label="同步任务" :value="summary.jobCount" note="包含草稿与已发布任务" />
       <StatCard label="发布版本" :value="summary.releaseCount" note="每次发布都会沉淀版本快照" />
+      <StatCard label="AI 使用次数" :value="summary.aiUsageCount" note="当前空间累计提问次数" />
     </section>
 
     <section class="page-grid">

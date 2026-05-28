@@ -427,4 +427,5 @@ type DashboardSummary struct {
 	PublishedJobs int `json:"publishedJobs"`
 	ScheduledJobs int `json:"scheduledJobs"`
 	ReleaseCount  int `json:"releaseCount"`
+	AIUsageCount  int `json:"aiUsageCount"`
 }

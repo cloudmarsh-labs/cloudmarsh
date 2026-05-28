@@ -44,6 +44,10 @@ func Migrate(db *gorm.DB) error {
 		&domain.DAGEdge{},
 		&domain.DAGRun{},
 		&domain.DAGNodeRun{},
+		&domain.AIConversation{},
+		&domain.AIMessage{},
+		&domain.AIToolCall{},
+		&domain.AIActionAudit{},
 	); err != nil {
 		return err
 	}

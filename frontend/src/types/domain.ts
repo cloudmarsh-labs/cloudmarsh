@@ -254,4 +254,5 @@ export interface DashboardSummary {
   publishedJobs: number
   scheduledJobs: number
   releaseCount: number
+  aiUsageCount: number
 }

@@ -10,22 +10,24 @@ import (
 )
 
 type Handler struct {
-	auth    *service.AuthService
-	admin   *service.AdminService
-	sources *service.SourceService
-	jobs    *service.JobService
-	dags    *service.DAGService
-	repo    *store.Repository
+	auth          *service.AuthService
+	admin         *service.AdminService
+	sources       *service.SourceService
+	jobs          *service.JobService
+	dags          *service.DAGService
+	aiTaskConsole *service.AITaskConsoleService
+	repo          *store.Repository
 }
 
-func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, repo *store.Repository) *gin.Engine {
+func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, aiTaskConsole *service.AITaskConsoleService, repo *store.Repository) *gin.Engine {
 	handler := &Handler{
-		auth:    auth,
-		admin:   admin,
-		sources: sources,
-		jobs:    jobs,
-		dags:    dags,
-		repo:    repo,
+		auth:          auth,
+		admin:         admin,
+		sources:       sources,
+		jobs:          jobs,
+		dags:          dags,
+		aiTaskConsole: aiTaskConsole,
+		repo:          repo,
 	}
 
 	router := gin.New()
@@ -95,6 +97,14 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.DELETE("/dags/:id", handler.deleteDAG)
 		secured.PUT("/dags/:id/graph", handler.saveDAGGraph)
 		secured.POST("/dags/:id/run", handler.runDAGOnce)
+
+		secured.GET("/ai/conversations", handler.listAIConversations)
+		secured.DELETE("/ai/conversations/:id", handler.deleteAIConversation)
+		secured.GET("/ai/conversations/:id/messages", handler.listAIMessages)
+		secured.GET("/ai/conversations/:id/tool-calls", handler.listAIToolCalls)
+		secured.POST("/ai/task-console/messages", handler.sendAITaskConsoleMessage)
+		secured.POST("/ai/task-console/messages/stream", handler.streamAITaskConsoleMessage)
+		secured.POST("/ai/tool-calls/confirm", handler.confirmAIToolCall)
 	}
 
 	return router
