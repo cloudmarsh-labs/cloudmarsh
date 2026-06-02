@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -59,19 +60,25 @@ func (s *SourceService) UploadExcel(auth AuthContext, fileName string, reader io
 	for _, sheet := range sheets {
 		tableName := sqlIdentifier(sheet.Name)
 		tableID := stableTableID(sourceID, tableName)
+		stagingURI, err := stageExcelSheetData(context.Background(), s.cfg, tenantID, sourceID, tableID, sheet.Columns, sheet.Rows)
+		if err != nil {
+			return ExcelUploadResult{}, err
+		}
 		table := domain.SourceTable{
-			ID:               tableID,
-			SourceID:         sourceID,
-			TenantID:         tenantID,
-			ResourceScope:    scope,
-			CreatedBy:        auth.User.ID,
-			DatabaseName:     source.DatabaseName,
-			TableName:        tableName,
-			Columns:          sheet.Columns,
-			Indexes:          []domain.SourceIndex{},
-			LastDiscoveredAt: now,
-			CreatedAt:        now,
-			UpdatedAt:        now,
+			ID:                 tableID,
+			SourceID:           sourceID,
+			TenantID:           tenantID,
+			ResourceScope:      scope,
+			CreatedBy:          auth.User.ID,
+			DatabaseName:       source.DatabaseName,
+			TableName:          tableName,
+			Columns:            sheet.Columns,
+			Indexes:            []domain.SourceIndex{},
+			LastDiscoveredAt:   now,
+			ExcelStagingURI:    stagingURI,
+			ExcelStagingFormat: excelStagingFormatParquet,
+			CreatedAt:          now,
+			UpdatedAt:          now,
 		}
 		tables = append(tables, table)
 		sheetData = append(sheetData, domain.ExcelSheetData{
@@ -84,6 +91,8 @@ func (s *SourceService) UploadExcel(auth AuthContext, fileName string, reader io
 			FileName:      filepath.Base(fileName),
 			SheetName:     sheet.Name,
 			Rows:          sheet.Rows,
+			StagingURI:    stagingURI,
+			StagingFormat: excelStagingFormatParquet,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		})

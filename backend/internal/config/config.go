@@ -32,6 +32,7 @@ type Config struct {
 	S3PathStyleAccess         string
 	S3AccessKey               string
 	S3SecretKey               string
+	ExcelStagingRoot          string
 	FlinkStateRoot            string
 	FlinkJarsPVC              string
 	FetchDepsImage            string
@@ -44,6 +45,7 @@ type Config struct {
 	HadoopClientAPIJarURL     string
 	HadoopClientRuntimeJarURL string
 	S3PrestoPluginJarURL      string
+	FlinkParquetJarURL        string
 	FlinkJDBCConnectorJarURL  string
 	HTTPCore5JarURL           string
 	HTTPClient5JarURL         string
@@ -79,6 +81,7 @@ func Load() Config {
 	s3AccessKey := firstNonEmpty(os.Getenv("S3_ACCESS_KEY"), "PEIFEfJE79czeGX9O6IA")
 	s3SecretKey := firstNonEmpty(os.Getenv("S3_SECRET_KEY"), "Y1taWgLqjm6WC6YF2quG2F5XleCGPVIkly2PzWni")
 	flinkStateRoot := firstNonEmpty(os.Getenv("FLINK_STATE_ROOT"), "s3://flink-state/flink")
+	excelStagingRoot := firstNonEmpty(os.Getenv("EXCEL_STAGING_ROOT"), defaultExcelStagingRoot(flinkStateRoot))
 	flinkJarsPVC := firstNonEmpty(os.Getenv("FLINK_JARS_PVC"), "flink-jars-pvc")
 	fetchDepsImage := firstNonEmpty(os.Getenv("FETCH_DEPS_IMAGE"), "registry.example.invalid/library/busybox:latest")
 	flinkRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_RUNNER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-sql-runner-example-1.2.0.jar")
@@ -90,6 +93,7 @@ func Load() Config {
 	hadoopClientAPIJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_API_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-api-3.3.6.jar")
 	hadoopClientRuntimeJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_RUNTIME_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-runtime-3.3.6.jar")
 	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-s3-fs-presto-1.20.3.jar")
+	flinkParquetJarURL := firstNonEmpty(os.Getenv("FLINK_PARQUET_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar")
 	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar")
 	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar")
 	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar")
@@ -128,6 +132,7 @@ func Load() Config {
 			S3PathStyleAccess:         s3PathStyleAccess,
 			S3AccessKey:               s3AccessKey,
 			S3SecretKey:               s3SecretKey,
+			ExcelStagingRoot:          excelStagingRoot,
 			FlinkStateRoot:            flinkStateRoot,
 			FlinkJarsPVC:              flinkJarsPVC,
 			FetchDepsImage:            fetchDepsImage,
@@ -140,6 +145,7 @@ func Load() Config {
 			HadoopClientAPIJarURL:     hadoopClientAPIJarURL,
 			HadoopClientRuntimeJarURL: hadoopClientRuntimeJarURL,
 			S3PrestoPluginJarURL:      s3PrestoPluginJarURL,
+			FlinkParquetJarURL:        flinkParquetJarURL,
 			FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
 			HTTPCore5JarURL:           httpCore5JarURL,
 			HTTPClient5JarURL:         httpClient5JarURL,
@@ -183,6 +189,7 @@ func Load() Config {
 		S3PathStyleAccess:         s3PathStyleAccess,
 		S3AccessKey:               s3AccessKey,
 		S3SecretKey:               s3SecretKey,
+		ExcelStagingRoot:          excelStagingRoot,
 		FlinkStateRoot:            flinkStateRoot,
 		FlinkJarsPVC:              flinkJarsPVC,
 		FetchDepsImage:            fetchDepsImage,
@@ -195,6 +202,7 @@ func Load() Config {
 		HadoopClientAPIJarURL:     hadoopClientAPIJarURL,
 		HadoopClientRuntimeJarURL: hadoopClientRuntimeJarURL,
 		S3PrestoPluginJarURL:      s3PrestoPluginJarURL,
+		FlinkParquetJarURL:        flinkParquetJarURL,
 		FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
 		HTTPCore5JarURL:           httpCore5JarURL,
 		HTTPClient5JarURL:         httpClient5JarURL,
@@ -247,4 +255,22 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func defaultExcelStagingRoot(flinkStateRoot string) string {
+	const fallback = "s3://flink-state/excel-staging"
+	trimmed := strings.TrimSpace(flinkStateRoot)
+	if !strings.HasPrefix(trimmed, "s3://") {
+		return fallback
+	}
+	withoutScheme := strings.TrimPrefix(trimmed, "s3://")
+	bucket, _, found := strings.Cut(withoutScheme, "/")
+	if !found {
+		bucket = withoutScheme
+	}
+	bucket = strings.Trim(bucket, "/")
+	if bucket == "" {
+		return fallback
+	}
+	return "s3://" + bucket + "/excel-staging"
 }

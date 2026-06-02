@@ -9,14 +9,18 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
-func (s *ArtifactTemplateService) buildManagedBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) string {
+func (s *ArtifactTemplateService) buildManagedBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
 	snapshotTableName := sourceSnapshotTableName(job, table)
+	sourceSQL, err := s.buildManagedSourceBootstrapSQL(source, table, snapshotTableName)
+	if err != nil {
+		return "", err
+	}
 	sections := []string{
 		s.buildManagedCatalogBootstrapSQL(job),
-		s.buildManagedSourceBootstrapSQL(source, table, snapshotTableName),
+		sourceSQL,
 		s.buildManagedContextBootstrapSQL(job),
 	}
-	return wrapManagedBootstrapSQL(sections)
+	return wrapManagedBootstrapSQL(sections), nil
 }
 
 func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQL(job domain.SyncJob) string {
@@ -50,7 +54,7 @@ func (s *ArtifactTemplateService) buildManagedCatalogBootstrapSQLForCatalog(cata
 	)
 }
 
-func (s *ArtifactTemplateService) buildManagedSourceBootstrapSQL(source domain.SourceInstance, table domain.SourceTable, snapshotTableName string) string {
+func (s *ArtifactTemplateService) buildManagedSourceBootstrapSQL(source domain.SourceInstance, table domain.SourceTable, snapshotTableName string) (string, error) {
 	if source.Type == domain.SourceTypeExcel {
 		return buildManagedExcelSourceBootstrapSQL(table, snapshotTableName)
 	}
@@ -64,7 +68,7 @@ CREATE TABLE default_catalog.default_database.%s (
 		snapshotTableName,
 		strings.Join(sourceColumnDefs(table, source), ",\n"),
 		strings.Join(sourceConnectorOptions(source, table), ",\n"),
-	)
+	), nil
 }
 
 func (s *ArtifactTemplateService) buildManagedContextBootstrapSQL(job domain.SyncJob) string {
@@ -77,9 +81,9 @@ USE %s;`,
 	)
 }
 
-func (s *ArtifactTemplateService) buildCustomSQLWithManagedBootstrap(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, userSQL string) string {
+func (s *ArtifactTemplateService) buildCustomSQLWithManagedBootstrap(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, userSQL string) (string, error) {
 	if !shouldInjectManagedBootstrap(userSQL) || isSelfManagedCustomSQL(userSQL, job.TargetCatalog) {
-		return userSQL
+		return userSQL, nil
 	}
 
 	snapshotTableName := resolveCustomSQLSnapshotTableName(job, table, userSQL)
@@ -88,7 +92,11 @@ func (s *ArtifactTemplateService) buildCustomSQLWithManagedBootstrap(job domain.
 		sections = append(sections, s.buildManagedCatalogBootstrapSQL(job))
 	}
 	if !hasCreateSnapshotTableStatement(userSQL, snapshotTableName) {
-		sections = append(sections, s.buildManagedSourceBootstrapSQL(source, table, snapshotTableName))
+		sourceSQL, err := s.buildManagedSourceBootstrapSQL(source, table, snapshotTableName)
+		if err != nil {
+			return "", err
+		}
+		sections = append(sections, sourceSQL)
 	}
 	if contextSection := buildManagedContextSectionIfMissing(userSQL, job.TargetCatalog, job.TargetDatabase); contextSection != "" {
 		sections = append(sections, contextSection)
@@ -96,9 +104,9 @@ func (s *ArtifactTemplateService) buildCustomSQLWithManagedBootstrap(job domain.
 
 	bootstrapSQL := wrapManagedBootstrapSQL(sections)
 	if bootstrapSQL == "" {
-		return userSQL
+		return userSQL, nil
 	}
-	return bootstrapSQL + "\n\n" + userSQL
+	return bootstrapSQL + "\n\n" + userSQL, nil
 }
 
 func validateJobSourceCompatibility(source domain.SourceInstance) error {

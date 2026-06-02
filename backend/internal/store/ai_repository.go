@@ -1,6 +1,7 @@
 package store
 
 import (
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -97,6 +98,79 @@ func (r *Repository) ListAIMessages(tenantID, conversationID string, limit int) 
 		messages[left], messages[right] = messages[right], messages[left]
 	}
 	return messages, nil
+}
+
+func (r *Repository) ListAIConversationMemory(tenantID, conversationID string, recentLimit int) ([]domain.AIMessage, error) {
+	if recentLimit <= 0 {
+		recentLimit = 12
+	}
+	if recentLimit > 50 {
+		recentLimit = 50
+	}
+
+	var summary []domain.AIMessage
+	if err := applyResourceScope(r.db.Model(&domain.AIMessage{}), tenantID).
+		Where("conversation_id = ? AND role = ?", conversationID, domain.AIMessageRoleSystem).
+		Order("created_at desc").
+		Limit(1).
+		Find(&summary).Error; err != nil {
+		return nil, err
+	}
+
+	var recent []domain.AIMessage
+	if err := applyResourceScope(r.db.Model(&domain.AIMessage{}), tenantID).
+		Where("conversation_id = ? AND role <> ?", conversationID, domain.AIMessageRoleSystem).
+		Order("created_at desc").
+		Limit(recentLimit).
+		Find(&recent).Error; err != nil {
+		return nil, err
+	}
+
+	messages := append(summary, recent...)
+	sort.SliceStable(messages, func(left, right int) bool {
+		return messages[left].CreatedAt.Before(messages[right].CreatedAt)
+	})
+	return messages, nil
+}
+
+func (r *Repository) CountAIUserMessages(tenantID, conversationID string) (int64, error) {
+	var count int64
+	if err := applyResourceScope(r.db.Model(&domain.AIMessage{}), tenantID).
+		Where("conversation_id = ? AND role = ?", conversationID, domain.AIMessageRoleUser).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (r *Repository) ListAllAIConversationMessages(tenantID, conversationID string) ([]domain.AIMessage, error) {
+	var messages []domain.AIMessage
+	if err := applyResourceScope(r.db.Model(&domain.AIMessage{}), tenantID).
+		Where("conversation_id = ?", conversationID).
+		Order("created_at asc").
+		Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	return messages, nil
+}
+
+func (r *Repository) CompactAIConversationMessages(tenantID string, summary domain.AIMessage, deleteIDs []string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&summary).Error; err != nil {
+			return err
+		}
+		if len(deleteIDs) == 0 {
+			return nil
+		}
+		if err := applyResourceScope(tx.Model(&domain.AIToolCall{}), tenantID).
+			Where("conversation_id = ? AND message_id IN ?", summary.ConversationID, deleteIDs).
+			Delete(&domain.AIToolCall{}).Error; err != nil {
+			return err
+		}
+		return applyResourceScope(tx.Model(&domain.AIMessage{}), tenantID).
+			Where("conversation_id = ? AND id IN ?", summary.ConversationID, deleteIDs).
+			Delete(&domain.AIMessage{}).Error
+	})
 }
 
 func (r *Repository) CreateAIToolCall(call domain.AIToolCall) (domain.AIToolCall, error) {

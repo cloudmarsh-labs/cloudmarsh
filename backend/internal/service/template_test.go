@@ -124,7 +124,10 @@ func TestBuildManagedSourceBootstrapSQLProjectsClickHouseColumns(t *testing.T) {
 		},
 	}
 
-	sql := service.buildManagedSourceBootstrapSQL(source, table, "job_origin_snapshot")
+	sql, err := service.buildManagedSourceBootstrapSQL(source, table, "job_origin_snapshot")
+	if err != nil {
+		t.Fatalf("buildManagedSourceBootstrapSQL() error = %v", err)
+	}
 	expectedParts := []string{
 		"`timestamp_ms` BIGINT",
 		"`update_at_ms` BIGINT",
@@ -178,7 +181,10 @@ func TestBuildManagedSourceBootstrapSQLKeepsMySQLColumnsUnchanged(t *testing.T) 
 		},
 	}
 
-	sql := service.buildManagedSourceBootstrapSQL(source, table, "mysql_orders_snapshot")
+	sql, err := service.buildManagedSourceBootstrapSQL(source, table, "mysql_orders_snapshot")
+	if err != nil {
+		t.Fatalf("buildManagedSourceBootstrapSQL() error = %v", err)
+	}
 	expectedParts := []string{
 		"`created_at` TIMESTAMP(3)",
 		"`amount` DECIMAL(20, 0)",

@@ -69,14 +69,17 @@ func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.Sou
 	if job.SQLMode == domain.SQLModeCustom && job.SQLOverride != "" {
 		userSQL := stripManagedMetadataSQL(strings.TrimSpace(job.SQLOverride))
 		userSQL = s.injectManagedMetadataSQL(job, table, userSQL)
-		return s.buildCustomSQLWithManagedBootstrap(job, source, table, userSQL), nil
+		return s.buildCustomSQLWithManagedBootstrap(job, source, table, userSQL)
 	}
 
 	if err := validateJobSourceCompatibility(source); err != nil {
 		return "", err
 	}
 
-	bootstrapSQL := s.buildManagedBootstrapSQL(job, source, table)
+	bootstrapSQL, err := s.buildManagedBootstrapSQL(job, source, table)
+	if err != nil {
+		return "", err
+	}
 	userSQL := s.buildGeneratedUserSQL(job, source, table)
 	userSQL = s.injectManagedMetadataSQL(job, table, userSQL)
 	return bootstrapSQL + "\n\n" + userSQL, nil

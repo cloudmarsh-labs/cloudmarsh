@@ -7,7 +7,7 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
-func TestBuildSQLForExcelSourceEmbedsRowsWithoutTimestampLTZ(t *testing.T) {
+func TestBuildSQLForExcelSourceReadsStagedParquetWithoutTimestampLTZ(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{
 		ID:             "job-excel",
@@ -32,10 +32,8 @@ func TestBuildSQLForExcelSourceEmbedsRowsWithoutTimestampLTZ(t *testing.T) {
 			{Name: "event_day", DataType: "TIMESTAMP(3)"},
 			{Name: "score", DataType: "DOUBLE"},
 		},
-		ExcelRows: [][]string{
-			{"1", "Alice", "2024/01/01 10:30:00", "2024/01/01", "98.5"},
-			{"2", "Bob", "2024-01-02 11:00:00", "2024-01-02", ""},
-		},
+		ExcelStagingURI:    "s3://flink-state/excel-staging/tenant/src/tbl/data-plain-v1.parquet",
+		ExcelStagingFormat: excelStagingFormatParquet,
 	}
 
 	sql, err := service.buildSQL(job, source, table)
@@ -43,14 +41,16 @@ func TestBuildSQLForExcelSourceEmbedsRowsWithoutTimestampLTZ(t *testing.T) {
 		t.Fatalf("buildSQL() error = %v", err)
 	}
 	expectedParts := []string{
-		"CREATE TEMPORARY VIEW default_catalog.default_database.job_excel_sheet1_snapshot AS",
-		"CAST(1 AS BIGINT)",
-		"CAST('Alice' AS STRING)",
-		"CAST('2024-01-01 10:30:00' AS TIMESTAMP(3))",
-		"CAST('2024-01-01 00:00:00' AS TIMESTAMP(3))",
-		"CAST(98.5 AS DOUBLE)",
-		"CAST(NULL AS DOUBLE)",
+		"CREATE TABLE default_catalog.default_database.job_excel_sheet1_snapshot",
+		"'connector' = 'filesystem'",
+		"'path' = 's3://flink-state/excel-staging/tenant/src/tbl/data-plain-v1.parquet'",
+		"'format' = 'parquet'",
+		"`id` STRING",
 		"`created_at` TIMESTAMP(3)",
+		"CAST(NULLIF(TRIM(CAST(`id` AS STRING)), '') AS BIGINT) AS `id`",
+		"NULLIF(TRIM(CAST(`name` AS STRING)), '') AS `name`",
+		"CAST(NULLIF(TRIM(CAST(`created_at` AS STRING)), '') AS TIMESTAMP(3)) AS `created_at`",
+		"CAST(NULLIF(TRIM(CAST(`score` AS STRING)), '') AS DOUBLE) AS `score`",
 		"FROM default_catalog.default_database.job_excel_sheet1_snapshot",
 	}
 	for _, part := range expectedParts {
@@ -63,5 +63,8 @@ func TestBuildSQLForExcelSourceEmbedsRowsWithoutTimestampLTZ(t *testing.T) {
 	}
 	if strings.Contains(sql, "'connector' = 'jdbc'") {
 		t.Fatalf("generated Excel source should not use JDBC connector:\n%s", sql)
+	}
+	if strings.Contains(sql, "VALUES") || strings.Contains(sql, "CREATE TEMPORARY VIEW") {
+		t.Fatalf("generated Excel source should not inline rows:\n%s", sql)
 	}
 }

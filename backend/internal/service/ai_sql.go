@@ -453,7 +453,7 @@ func (s *AISQLService) buildLogAnalysisPrompt(job domain.SyncJob, logs domain.Ru
 		logs.PodName,
 		logs.Container,
 		logs.CollectedAt.Format(time.RFC3339),
-		defaultUserPrompt(userPrompt, "请优先分析报错根因、影响范围以及修复建议。"),
+		defaultUserPrompt(userPrompt, "请直接告诉我最可能的报错根因，并给出关键证据和必要的修复建议。"),
 		logs.Content,
 	)
 }

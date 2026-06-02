@@ -758,7 +758,28 @@ func (s *JobService) loadUsableSourceTableForTemplate(auth AuthContext, sourceID
 		if err != nil {
 			return domain.SourceInstance{}, domain.SourceTable{}, err
 		}
+		stagingTenantID := sheet.TenantID
+		if strings.TrimSpace(stagingTenantID) == "" {
+			stagingTenantID = auth.CurrentTenantID
+		}
+		stagingObject, err := excelStagingObjectLocation(s.templates.cfg, stagingTenantID, sourceID, tableID)
+		if err != nil {
+			return domain.SourceInstance{}, domain.SourceTable{}, err
+		}
+		if strings.TrimSpace(sheet.StagingURI) == "" || strings.TrimSpace(sheet.StagingURI) != stagingObject.URI {
+			stagingURI, err := stageExcelSheetData(context.Background(), s.templates.cfg, stagingTenantID, sourceID, tableID, table.Columns, sheet.Rows)
+			if err != nil {
+				return domain.SourceInstance{}, domain.SourceTable{}, err
+			}
+			if err := s.store.UpdateExcelSheetStaging(sheet.ID, stagingURI, excelStagingFormatParquet); err != nil {
+				return domain.SourceInstance{}, domain.SourceTable{}, err
+			}
+			sheet.StagingURI = stagingURI
+			sheet.StagingFormat = excelStagingFormatParquet
+		}
 		table.ExcelRows = sheet.Rows
+		table.ExcelStagingURI = sheet.StagingURI
+		table.ExcelStagingFormat = sheet.StagingFormat
 	}
 	return source, table, nil
 }

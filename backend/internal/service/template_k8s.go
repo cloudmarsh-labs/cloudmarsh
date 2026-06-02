@@ -158,6 +158,7 @@ spec:
               download_if_missing "${COREJARS_DIR}/hadoop-client-api.jar" "%s"
               download_if_missing "${COREJARS_DIR}/hadoop-client-runtime.jar" "%s"
               download_if_missing "${S3_PRESTO_DIR}/flink-s3-fs-presto.jar" "%s"
+              download_if_missing "${COREJARS_DIR}/flink-parquet.jar" "%s"
               download_if_missing "${COREJARS_DIR}/flink-connector-jdbc.jar" "%s"
               download_if_missing "${COREJARS_DIR}/httpcore5.jar" "%s"
               download_if_missing "${COREJARS_DIR}/httpclient5.jar" "%s"
@@ -201,6 +202,9 @@ spec:
             - name: shared-jars
               mountPath: /opt/flink/lib/hadoop-client-runtime.jar
               subPath: corejars/hadoop-client-runtime.jar
+            - name: shared-jars
+              mountPath: /opt/flink/lib/flink-parquet.jar
+              subPath: corejars/flink-parquet.jar
             - name: shared-jars
               mountPath: /opt/flink/lib/httpcore5.jar
               subPath: corejars/httpcore5.jar
@@ -249,6 +253,7 @@ spec:
 		s.cfg.HadoopClientAPIJarURL,
 		s.cfg.HadoopClientRuntimeJarURL,
 		s.cfg.S3PrestoPluginJarURL,
+		s.cfg.FlinkParquetJarURL,
 		s.cfg.FlinkJDBCConnectorJarURL,
 		s.cfg.HTTPCore5JarURL,
 		s.cfg.HTTPClient5JarURL,

@@ -254,7 +254,7 @@ func (s *KubernetesReleaseService) RuntimeLogs(ctx context.Context, resources do
 		return domain.RuntimeLogSnapshot{}, err
 	}
 
-	tailLines := int64(400)
+	tailLines := int64(2000)
 	var lastErr error
 	for _, pod := range pods {
 		req := s.core.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{

@@ -20,7 +20,7 @@ type taskConsoleIntentResult struct {
 	EntityType string `json:"entityType"`
 }
 
-func (s *AISQLService) ClassifyTaskConsoleMessage(message string, memory []domain.AIMessage) (taskConsoleIntentResult, error) {
+func (s *AISQLService) ClassifyTaskConsoleMessage(message string, memory []domain.AIMessage, sourceContext string) (taskConsoleIntentResult, error) {
 	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
 		return taskConsoleIntentResult{}, errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
 	}
@@ -40,6 +40,8 @@ JSON 必须固定为：
 
 识别规则：
 - 刷新库表、探表、字段探测、schema 探测 => metadata_refresh
+- 用户说 ck、clickhouse、ck表 时，表示 ClickHouse 数据源或 ClickHouse 表，不要把 ck 拼进表名或库名
+- 用户说“刷新 ck 表 xxx”但没有明确数据源名时，intent=metadata_refresh，entity 填用户提到的表名或库表路径，entityType=table
 - 连接测试、测试连通性 => source_test
 - 失败、报错、排查、诊断 => troubleshooting
 - 日志、log、运行日志分析 => runtime_log_analysis
@@ -48,8 +50,15 @@ JSON 必须固定为：
 - 查询任务状态、最近运行、发布版本 => job_query
 - 发布前检查、发布风险 => release_risk_check
 - 修复草稿 => fix_draft
-如果用户的问题不属于湖仓平台任务、SQL、日志、数据源、发布风险检查范围，intent=unsupported。`,
+- 湖仓平台功能咨询、SQL/Flink/湖仓开发运维的一般问答、当前能力范围内但不需要读取具体任务/日志/SQL/数据源的问题 => platform_question
+如果用户的问题不属于湖仓平台、SQL、Flink、任务开发运维、日志、数据源、发布风险检查范围，intent=unsupported。`,
 		},
+	}
+	if strings.TrimSpace(sourceContext) != "" {
+		messages = append(messages, aiMessage{
+			Role:    "system",
+			Content: sourceContext,
+		})
 	}
 	messages = append(messages, taskConsoleMemoryAIMessages(memory)...)
 	messages = append(messages, aiMessage{
@@ -133,6 +142,163 @@ func extractTaskConsoleIntentJSON(content string) (string, error) {
 		return "", fmt.Errorf("intent response is not json: %s", content)
 	}
 	return strings.TrimSpace(content[start : end+1]), nil
+}
+
+func (s *AISQLService) SummarizeTaskConsoleMemory(messages []domain.AIMessage) (string, error) {
+	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
+		return "", errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
+	}
+
+	payload := aiRequest{
+		Model:        s.cfg.AIModel,
+		Stream:       false,
+		EnableSearch: false,
+		Messages: []aiMessage{
+			{
+				Role: "system",
+				Content: `你是湖仓平台 AI任务控制台的会话摘要器。
+请把一段较长的历史对话压缩成后续对话可用的长期记忆。
+必须保留：
+- 用户正在讨论或反复提到的任务名、任务ID、数据源名、表名
+- 已经识别过的意图、已执行或待确认的操作、关键结论
+- 用户偏好、约束、未解决问题、后续需要继续处理的事项
+安全要求：
+- 不要保留 password、secret、token、authorization、credential、access key、secret key、AK、SK、连接密码、认证信息等敏感值
+- 如果历史里出现敏感值，只写“某敏感信息已出现/需检查”，不要复述具体值
+输出纯文本，控制在 1200 字以内。`,
+			},
+			{
+				Role:    "user",
+				Content: taskConsoleCompactionText(messages),
+			},
+		},
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("marshal ai request: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, s.cfg.AIAPIBaseURL, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("create ai request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", s.cfg.AIAPIKey))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("request ai service: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read ai response: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("ai service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	content, err := parseAIResponseContent(respBody)
+	if err != nil {
+		return "", err
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "", errors.New("ai returned empty task console memory summary")
+	}
+	return content, nil
+}
+
+func (s *AISQLService) AnswerTaskConsoleChat(message string, memory []domain.AIMessage) (string, error) {
+	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
+		return "", errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
+	}
+
+	payload := aiRequest{
+		Model:        s.cfg.AIModel,
+		Stream:       false,
+		EnableSearch: false,
+		Messages:     taskConsoleChatMessages(message, memory),
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("marshal ai request: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, s.cfg.AIAPIBaseURL, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("create ai request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", s.cfg.AIAPIKey))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("request ai service: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read ai response: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("ai service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	content, err := parseAIResponseContent(respBody)
+	if err != nil {
+		return "", err
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "", errors.New("ai returned empty task console chat")
+	}
+	return content, nil
+}
+
+func (s *AISQLService) StreamTaskConsoleChat(
+	ctx context.Context,
+	message string,
+	memory []domain.AIMessage,
+	writer io.Writer,
+	flush func(),
+) error {
+	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
+		return errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")
+	}
+
+	payload := aiRequest{
+		Model:        s.cfg.AIModel,
+		Stream:       true,
+		EnableSearch: false,
+		Messages:     taskConsoleChatMessages(message, memory),
+	}
+	return s.streamAICompletion(ctx, payload, writer, flush, "ai returned empty task console chat")
+}
+
+func taskConsoleChatMessages(message string, memory []domain.AIMessage) []aiMessage {
+	messages := []aiMessage{
+		{
+			Role: "system",
+			Content: `你是湖仓平台 AI任务控制台。
+用户问题已经通过意图识别，属于湖仓平台、SQL、Flink、任务开发运维、日志、数据源或发布风险检查范围。
+这类普通问答不要注入新的任务上下文，不要假装读取了未提供的 SQL、日志、运行记录或数据源连接信息。
+如果用户需要你针对具体任务、日志、SQL、数据源执行分析或操作，请提示用户提供任务名、任务 ID、数据源名或明确操作。
+回答要直接、清楚、可执行；不要输出与湖仓平台无关的内容。`,
+		},
+	}
+	messages = append(messages, taskConsoleMemoryAIMessages(memory)...)
+	messages = append(messages, aiMessage{
+		Role:    "user",
+		Content: strings.TrimSpace(message),
+	})
+	return messages
 }
 
 func (s *AISQLService) CheckFlinkSQL(job domain.SyncJob, preview domain.ArtifactPreview, userPrompt string) (domain.RuntimeLogAnalysis, error) {
@@ -311,10 +477,15 @@ func taskConsoleMemoryAIMessages(memory []domain.AIMessage) []aiMessage {
 		role := "assistant"
 		if item.Role == domain.AIMessageRoleUser {
 			role = "user"
+		} else if item.Role == domain.AIMessageRoleSystem {
+			role = "system"
 		}
 		content := strings.TrimSpace(item.Content)
 		if content == "" {
 			continue
+		}
+		if item.Role == domain.AIMessageRoleSystem {
+			content = "历史会话摘要：\n" + content
 		}
 		if len([]rune(content)) > 1200 {
 			content = string([]rune(content)[:1200]) + "..."
@@ -339,6 +510,8 @@ func taskConsoleMemoryText(memory []domain.AIMessage) string {
 		role := "assistant"
 		if item.Role == domain.AIMessageRoleUser {
 			role = "user"
+		} else if item.Role == domain.AIMessageRoleSystem {
+			role = "summary"
 		}
 		content := strings.TrimSpace(item.Content)
 		if content == "" {
@@ -355,6 +528,37 @@ func taskConsoleMemoryText(memory []domain.AIMessage) string {
 	}
 	if len(lines) == 0 {
 		return "无"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func taskConsoleCompactionText(messages []domain.AIMessage) string {
+	if len(messages) == 0 {
+		return "无历史对话。"
+	}
+	lines := make([]string, 0, len(messages))
+	for _, item := range messages {
+		role := "assistant"
+		if item.Role == domain.AIMessageRoleUser {
+			role = "user"
+		} else if item.Role == domain.AIMessageRoleSystem {
+			role = "summary"
+		}
+		content := strings.TrimSpace(item.Content)
+		if content == "" {
+			continue
+		}
+		if len([]rune(content)) > 1000 {
+			content = string([]rune(content)[:1000]) + "..."
+		}
+		meta := ""
+		if item.Intent != "" || item.EntityType != "" || item.EntityID != "" {
+			meta = fmt.Sprintf(" intent=%s entity=%s:%s", item.Intent, item.EntityType, item.EntityID)
+		}
+		lines = append(lines, fmt.Sprintf("- %s%s: %s", role, meta, content))
+	}
+	if len(lines) == 0 {
+		return "无有效历史对话。"
 	}
 	return strings.Join(lines, "\n")
 }

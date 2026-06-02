@@ -91,6 +91,9 @@ func buildSourceJDBCURL(source domain.SourceInstance) string {
 }
 
 func normalizeSelectExpr(column domain.SourceColumn, source domain.SourceInstance) string {
+	if source.Type == domain.SourceTypeExcel {
+		return excelSourceSelect(column)
+	}
 	if source.Type == domain.SourceTypeClickHouse && isClickHouseDateTimeType(column.DataType) {
 		return fmt.Sprintf("TO_TIMESTAMP(FROM_UNIXTIME(CAST(%s / 1000 AS BIGINT)))", quoteColumn(clickHouseProjectedDateTimeColumnName(column.Name)))
 	}
@@ -99,4 +102,13 @@ func normalizeSelectExpr(column domain.SourceColumn, source domain.SourceInstanc
 		return fmt.Sprintf("TRIM(CAST(%s AS STRING))", ref)
 	}
 	return ref
+}
+
+func excelSourceSelect(column domain.SourceColumn) string {
+	ref := fmt.Sprintf("NULLIF(TRIM(CAST(%s AS STRING)), '')", quoteColumn(column.Name))
+	targetType := mapSinkType(column.DataType)
+	if targetType == "STRING" {
+		return ref
+	}
+	return fmt.Sprintf("CAST(%s AS %s)", ref, targetType)
 }

@@ -33,6 +33,7 @@ data:
   S3_ACCESS_KEY: REPLACE_ME
   S3_SECRET_KEY: REPLACE_ME
   FLINK_STATE_ROOT: s3://flink-state/flink
+  EXCEL_STAGING_ROOT: s3://flink-state/excel-staging
   FLINK_JARS_PVC: flink-jars-pvc
   FETCH_DEPS_IMAGE: registry.example.invalid/library/busybox:latest
   FLINK_RUNNER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-sql-runner-example-1.2.0.jar
@@ -44,6 +45,7 @@ data:
   HADOOP_CLIENT_API_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-api-3.3.6.jar
   HADOOP_CLIENT_RUNTIME_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-runtime-3.3.6.jar
   S3_PRESTO_PLUGIN_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-s3-fs-presto-1.20.3.jar
+  FLINK_PARQUET_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar
   FLINK_JDBC_CONNECTOR_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar
   HTTPCORE5_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar
   HTTPCLIENT5_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar

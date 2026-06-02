@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"lakehouse-platform/backend/internal/config"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
 )
 
 type SourceService struct {
 	store *store.Repository
+	cfg   config.Config
 }
 
 type UsableSource struct {
@@ -55,8 +57,8 @@ type UpdateSourceInput struct {
 	Password     string            `json:"password"`
 }
 
-func NewSourceService(store *store.Repository) *SourceService {
-	return &SourceService{store: store}
+func NewSourceService(store *store.Repository, cfg config.Config) *SourceService {
+	return &SourceService{store: store, cfg: cfg}
 }
 
 func (s *SourceService) List(auth AuthContext) ([]domain.SourceInstance, error) {

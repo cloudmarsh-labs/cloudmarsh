@@ -139,21 +139,23 @@ type SourceIndex struct {
 }
 
 type SourceTable struct {
-	ID               string         `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	SourceID         string         `gorm:"type:varchar(64);index;not null" json:"sourceId"`
-	TenantID         string         `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope    ResourceScope  `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	CreatedBy        string         `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
-	DatabaseName     string         `gorm:"type:varchar(128);not null" json:"databaseName"`
-	TableName        string         `gorm:"type:varchar(128);index;not null" json:"tableName"`
-	PrimaryKey       string         `gorm:"type:varchar(128)" json:"primaryKey"`
-	UpdateColumn     string         `gorm:"type:varchar(128)" json:"updateColumn"`
-	Columns          []SourceColumn `gorm:"type:jsonb;serializer:json" json:"columns"`
-	Indexes          []SourceIndex  `gorm:"type:jsonb;serializer:json" json:"indexes"`
-	LastDiscoveredAt time.Time      `json:"lastDiscoveredAt"`
-	ExcelRows        [][]string     `gorm:"-" json:"-"`
-	CreatedAt        time.Time      `json:"createdAt"`
-	UpdatedAt        time.Time      `json:"updatedAt"`
+	ID                 string         `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	SourceID           string         `gorm:"type:varchar(64);index;not null" json:"sourceId"`
+	TenantID           string         `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope      ResourceScope  `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy          string         `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	DatabaseName       string         `gorm:"type:varchar(128);not null" json:"databaseName"`
+	TableName          string         `gorm:"type:varchar(128);index;not null" json:"tableName"`
+	PrimaryKey         string         `gorm:"type:varchar(128)" json:"primaryKey"`
+	UpdateColumn       string         `gorm:"type:varchar(128)" json:"updateColumn"`
+	Columns            []SourceColumn `gorm:"type:jsonb;serializer:json" json:"columns"`
+	Indexes            []SourceIndex  `gorm:"type:jsonb;serializer:json" json:"indexes"`
+	LastDiscoveredAt   time.Time      `json:"lastDiscoveredAt"`
+	ExcelRows          [][]string     `gorm:"-" json:"-"`
+	ExcelStagingURI    string         `gorm:"-" json:"-"`
+	ExcelStagingFormat string         `gorm:"-" json:"-"`
+	CreatedAt          time.Time      `json:"createdAt"`
+	UpdatedAt          time.Time      `json:"updatedAt"`
 }
 
 type ExcelSheetData struct {
@@ -166,6 +168,8 @@ type ExcelSheetData struct {
 	FileName      string        `gorm:"type:varchar(255);not null" json:"fileName"`
 	SheetName     string        `gorm:"type:varchar(128);not null" json:"sheetName"`
 	Rows          [][]string    `gorm:"type:jsonb;serializer:json" json:"rows"`
+	StagingURI    string        `gorm:"type:text" json:"stagingUri"`
+	StagingFormat string        `gorm:"type:varchar(32)" json:"stagingFormat"`
 	CreatedAt     time.Time     `json:"createdAt"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
 }

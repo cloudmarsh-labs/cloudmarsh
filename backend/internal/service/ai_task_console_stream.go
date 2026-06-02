@@ -68,6 +68,7 @@ func (s *AITaskConsoleService) CompleteStreamMessage(
 		}, nil
 	}
 	response.UserMessage = &turn.UserMessage
+	_ = s.compactConversationIfNeeded(auth, turn.Conversation)
 	return response, nil
 }
 
@@ -89,6 +90,8 @@ func (s *AITaskConsoleService) streamDispatchIntent(
 		return s.streamSQLCheck(ctx, auth, turn, writer, flush)
 	case "fix_draft":
 		return s.streamFixDraft(ctx, auth, turn, writer, flush)
+	case "platform_question":
+		return s.streamPlatformQuestion(ctx, turn, writer, flush)
 	default:
 		response, err := s.dispatchIntent(auth, turn.Conversation, turn.UserMessage, turn.Context, turn.Memory, turn.Intent, turn.EntityHint, turn.MessageText)
 		if err != nil {
@@ -98,6 +101,20 @@ func (s *AITaskConsoleService) streamDispatchIntent(
 		flush()
 		return response, nil
 	}
+}
+
+func (s *AITaskConsoleService) streamPlatformQuestion(
+	ctx context.Context,
+	turn aiTaskConsoleTurn,
+	writer io.Writer,
+	flush func(),
+) (AITaskConsoleResponse, error) {
+	stream := &capturingStreamWriter{writer: writer}
+	if err := s.ai.StreamTaskConsoleChat(ctx, turn.MessageText, turn.Memory, stream, flush); err != nil {
+		return s.persistInterruptedStream(turn, "", "", stream, writer, flush, "AI 回复中断", err)
+	}
+	assistant, err := s.addAssistantMessage(turn.Conversation, turn.Intent, "", "", strings.TrimSpace(stream.String()))
+	return AITaskConsoleResponse{Conversation: turn.Conversation, AssistantMessage: assistant, Intent: turn.Intent}, err
 }
 
 func (s *AITaskConsoleService) streamJobDiagnosis(
@@ -116,12 +133,6 @@ func (s *AITaskConsoleService) streamJobDiagnosis(
 	}
 
 	stream := &capturingStreamWriter{writer: writer}
-	prefix := fmt.Sprintf("任务 `%s` 的 AI 诊断结果：\n\n", job.Name)
-	if _, err := stream.Write([]byte(prefix)); err != nil {
-		return AITaskConsoleResponse{}, err
-	}
-	flush()
-
 	if err := s.jobs.StreamDiagnoseTask(ctx, auth, job.ID, AnalyzeRuntimeLogsInput{UserPrompt: taskConsolePromptWithMemory(turn.Memory, turn.MessageText)}, stream, flush); err != nil {
 		return s.persistInterruptedStream(turn, "job", job.ID, stream, writer, flush, "AI 诊断中断", err)
 	}
@@ -145,12 +156,6 @@ func (s *AITaskConsoleService) streamRuntimeLogAnalysis(
 	}
 
 	stream := &capturingStreamWriter{writer: writer}
-	prefix := fmt.Sprintf("任务 `%s` 的运行日志分析：\n\n", job.Name)
-	if _, err := stream.Write([]byte(prefix)); err != nil {
-		return AITaskConsoleResponse{}, err
-	}
-	flush()
-
 	if err := s.jobs.StreamRuntimeLogAnalysis(ctx, auth, job.ID, AnalyzeRuntimeLogsInput{UserPrompt: taskConsolePromptWithMemory(turn.Memory, turn.MessageText)}, stream, flush); err != nil {
 		return s.persistInterruptedStream(turn, "job", job.ID, stream, writer, flush, "AI 分析中断", err)
 	}
@@ -165,7 +170,7 @@ func (s *AITaskConsoleService) streamSQLGeneration(
 	writer io.Writer,
 	flush func(),
 ) (AITaskConsoleResponse, error) {
-	return s.streamSQLDraft(ctx, auth, turn, writer, flush, "任务 `%s` 的 SQL 草稿已生成。草稿不会自动覆盖当前 SQL。\n\n```sql\n", turn.MessageText, "AI SQL 生成中断")
+	return s.streamSQLDraft(ctx, auth, turn, writer, flush, turn.MessageText, "AI SQL 生成中断")
 }
 
 func (s *AITaskConsoleService) streamSQLCheck(
@@ -189,12 +194,6 @@ func (s *AITaskConsoleService) streamSQLCheck(
 	}
 
 	stream := &capturingStreamWriter{writer: writer}
-	prefix := fmt.Sprintf("任务 `%s` 的 SQL 检查结果：\n\n", job.Name)
-	if _, err := stream.Write([]byte(prefix)); err != nil {
-		return AITaskConsoleResponse{}, err
-	}
-	flush()
-
 	if err := s.ai.StreamCheckFlinkSQL(ctx, job, preview, taskConsolePromptWithMemory(turn.Memory, turn.MessageText), stream, flush); err != nil {
 		return s.persistInterruptedStream(turn, "job", job.ID, stream, writer, flush, "AI SQL 检查中断", err)
 	}
@@ -210,7 +209,7 @@ func (s *AITaskConsoleService) streamFixDraft(
 	flush func(),
 ) (AITaskConsoleResponse, error) {
 	prompt := "请根据用户描述生成修复草稿，只输出 SQL 草稿，不要发布。用户描述：" + turn.MessageText
-	return s.streamSQLDraft(ctx, auth, turn, writer, flush, "任务 `%s` 的修复草稿如下。它不会自动应用或发布。\n\n```sql\n", prompt, "AI 修复草稿中断")
+	return s.streamSQLDraft(ctx, auth, turn, writer, flush, prompt, "AI 修复草稿中断")
 }
 
 func (s *AITaskConsoleService) streamSQLDraft(
@@ -219,7 +218,6 @@ func (s *AITaskConsoleService) streamSQLDraft(
 	turn aiTaskConsoleTurn,
 	writer io.Writer,
 	flush func(),
-	prefixTemplate string,
 	prompt string,
 	interruptLabel string,
 ) (AITaskConsoleResponse, error) {
@@ -237,8 +235,7 @@ func (s *AITaskConsoleService) streamSQLDraft(
 	}
 
 	stream := &capturingStreamWriter{writer: writer}
-	prefix := fmt.Sprintf(prefixTemplate, job.Name)
-	if _, err := stream.Write([]byte(prefix)); err != nil {
+	if _, err := stream.Write([]byte("```sql\n")); err != nil {
 		return AITaskConsoleResponse{}, err
 	}
 	flush()

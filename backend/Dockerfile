@@ -1,4 +1,4 @@
-ARG GO_BUILDER_IMAGE=golang:1.23-alpine
+ARG GO_BUILDER_IMAGE=golang:1.24-alpine
 ARG RUNTIME_BASE_IMAGE=alpine:3.20
 
 FROM ${GO_BUILDER_IMAGE} AS builder
@@ -15,7 +15,7 @@ RUN go mod tidy && \
 
 FROM ${RUNTIME_BASE_IMAGE}
 
-RUN apk add --no-cache ca-certificates
+COPY --from=builder /etc/ssl/certs /etc/ssl/certs
 
 WORKDIR /app
 
