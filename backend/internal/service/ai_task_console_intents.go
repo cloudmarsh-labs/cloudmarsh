@@ -39,6 +39,8 @@ func (s *AITaskConsoleService) dispatchIntent(
 		return s.handleReleaseRiskCheck(auth, conversation, intent, entityHint, context)
 	case "fix_draft":
 		return s.handleFixDraft(auth, conversation, intent, entityHint, context, taskConsolePromptWithMemory(memory, messageText))
+	case "resource_scale_up":
+		return s.handleResourceScaleUp(auth, conversation, intent, entityHint, context, taskConsolePromptWithMemory(memory, messageText))
 	case "platform_question":
 		return s.handlePlatformQuestion(conversation, intent, memory, messageText)
 	case "unsupported":
@@ -220,6 +222,69 @@ func (s *AITaskConsoleService) handleFixDraft(auth AuthContext, conversation dom
 	return AITaskConsoleResponse{Conversation: conversation, AssistantMessage: assistant, Intent: intent, EntityType: "job", EntityID: job.ID}, err
 }
 
+func (s *AITaskConsoleService) handleResourceScaleUp(auth AuthContext, conversation domain.AIConversation, intent string, entityHint string, context AITaskConsoleContextInput, prompt string) (AITaskConsoleResponse, error) {
+	job, candidates, err := s.resolveJob(auth, entityHint, context)
+	if err != nil {
+		return AITaskConsoleResponse{}, err
+	}
+	if len(candidates) > 0 {
+		return s.selectionResponse(conversation, intent, "job", candidates)
+	}
+
+	result, err := s.jobs.PlanResourceScaleUpIfOOM(auth, job.ID, prompt)
+	if err != nil {
+		return AITaskConsoleResponse{}, err
+	}
+	assistant, err := s.addAssistantMessage(conversation, intent, "job", job.ID, result.Message)
+	if err != nil {
+		return AITaskConsoleResponse{}, err
+	}
+	if result.RequiresConfirmation {
+		now := time.Now()
+		call, err := s.store.CreateAIToolCall(domain.AIToolCall{
+			ID:             store.NewID("aitool"),
+			ConversationID: conversation.ID,
+			MessageID:      assistant.ID,
+			TenantID:       conversation.TenantID,
+			ResourceScope:  conversation.ResourceScope,
+			ToolName:       "resource_scale_up_release",
+			RiskLevel:      domain.AIToolRiskHigh,
+			Status:         domain.AIToolCallStatusPlanned,
+			InputJSON:      result.ToolInputJSON,
+			OutputJSON:     "{}",
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		})
+		if err != nil {
+			return AITaskConsoleResponse{}, err
+		}
+		return AITaskConsoleResponse{
+			Conversation:     conversation,
+			AssistantMessage: assistant,
+			ToolCalls:        []domain.AIToolCall{call},
+			Intent:           intent,
+			EntityType:       "job",
+			EntityID:         job.ID,
+		}, nil
+	}
+	_, _ = s.store.CreateAIActionAudit(domain.AIActionAudit{
+		ID:            store.NewID("aiaudit"),
+		TenantID:      conversation.TenantID,
+		ResourceScope: conversation.ResourceScope,
+		UserID:        auth.User.ID,
+		Action:        intent,
+		ResourceType:  "job",
+		ResourceID:    job.ID,
+		Confirmed:     true,
+		BeforeJSON:    result.BeforeJSON,
+		AfterJSON:     result.AfterJSON,
+		Status:        result.AuditStatus(),
+		Error:         result.AuditError(),
+		CreatedAt:     time.Now(),
+	})
+	return AITaskConsoleResponse{Conversation: conversation, AssistantMessage: assistant, Intent: intent, EntityType: "job", EntityID: job.ID}, nil
+}
+
 func (s *AITaskConsoleService) planSourceTool(auth AuthContext, conversation domain.AIConversation, intent string, entityHint string, context AITaskConsoleContextInput, messageText string, toolName string) (AITaskConsoleResponse, error) {
 	source, candidates, err := s.resolveSourceForTool(auth, entityHint, context, messageText, toolName)
 	if err != nil {
@@ -276,16 +341,15 @@ func (s *AITaskConsoleService) planSourceTool(auth AuthContext, conversation dom
 }
 
 func (s *AITaskConsoleService) executeConfirmedTool(auth AuthContext, call domain.AIToolCall) (string, string, error) {
-	var input struct {
-		SourceID   string `json:"sourceId"`
-		SourceName string `json:"sourceName"`
-	}
-	if err := json.Unmarshal([]byte(call.InputJSON), &input); err != nil {
-		return "", "{}", fmt.Errorf("decode tool input: %w", err)
-	}
-
 	switch call.ToolName {
 	case "test_source":
+		var input struct {
+			SourceID   string `json:"sourceId"`
+			SourceName string `json:"sourceName"`
+		}
+		if err := json.Unmarshal([]byte(call.InputJSON), &input); err != nil {
+			return "", "{}", fmt.Errorf("decode tool input: %w", err)
+		}
 		source, err := s.sources.Test(auth, input.SourceID)
 		if err != nil {
 			return "", "{}", err
@@ -297,6 +361,13 @@ func (s *AITaskConsoleService) executeConfirmedTool(auth AuthContext, call domai
 		}
 		return fmt.Sprintf("数据源 `%s` 连接测试完成，当前状态：%s。", source.Name, source.Status), mustJSON(output), nil
 	case "discover_source_tables":
+		var input struct {
+			SourceID   string `json:"sourceId"`
+			SourceName string `json:"sourceName"`
+		}
+		if err := json.Unmarshal([]byte(call.InputJSON), &input); err != nil {
+			return "", "{}", fmt.Errorf("decode tool input: %w", err)
+		}
 		before, _ := s.store.ListUsableTables(auth.CurrentTenantID, input.SourceID)
 		tables, err := s.sources.Discover(auth, input.SourceID)
 		if err != nil {
@@ -309,6 +380,16 @@ func (s *AITaskConsoleService) executeConfirmedTool(auth AuthContext, call domai
 			"summary":    summary,
 		}
 		return fmt.Sprintf("数据源 `%s` 库表刷新完成。\n\n%s", input.SourceName, summary), mustJSON(output), nil
+	case "resource_scale_up_release":
+		var input resourceScaleUpToolInput
+		if err := json.Unmarshal([]byte(call.InputJSON), &input); err != nil {
+			return "", "{}", fmt.Errorf("decode tool input: %w", err)
+		}
+		result, err := s.jobs.ConfirmResourceScaleUp(auth, input)
+		if err != nil {
+			return "", "{}", err
+		}
+		return result.Message, result.AfterJSON, nil
 	default:
 		return "", "{}", fmt.Errorf("unsupported tool: %s", call.ToolName)
 	}

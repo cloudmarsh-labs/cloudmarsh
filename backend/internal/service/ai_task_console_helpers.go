@@ -11,6 +11,8 @@ import (
 func (s *AITaskConsoleService) classifyIntent(message string) string {
 	lower := strings.ToLower(message)
 	switch {
+	case containsAny(lower, "扩容", "加资源", "调大内存", "增加内存", "调大 cpu", "调大cpu", "增加 slot", "增加slot", "oom 扩容", "oom扩容"):
+		return "resource_scale_up"
 	case containsAny(lower, "为什么失败", "失败原因", "诊断", "排查", "报错", "挂了"):
 		return "troubleshooting"
 	case containsAny(lower, "日志", "log", "logs"):
@@ -37,7 +39,7 @@ func (s *AITaskConsoleService) classifyIntent(message string) string {
 func normalizeTaskConsoleIntent(value string) string {
 	value = strings.TrimSpace(strings.ToLower(value))
 	switch value {
-	case "troubleshooting", "runtime_log_analysis", "sql_generation", "sql_check", "metadata_refresh", "source_test", "job_query", "release_risk_check", "fix_draft", "platform_question":
+	case "troubleshooting", "runtime_log_analysis", "sql_generation", "sql_check", "metadata_refresh", "source_test", "job_query", "release_risk_check", "fix_draft", "resource_scale_up", "platform_question":
 		return value
 	default:
 		return "unsupported"
@@ -166,6 +168,9 @@ func toolResource(call domain.AIToolCall) (string, string) {
 	if sourceID := strings.TrimSpace(input["sourceId"]); sourceID != "" {
 		return "source", sourceID
 	}
+	if jobID := strings.TrimSpace(input["jobId"]); jobID != "" {
+		return "job", jobID
+	}
 	return "", ""
 }
 
@@ -185,5 +190,5 @@ func mustJSON(value any) string {
 }
 
 func supportedTaskConsoleText() string {
-	return "当前AI任务控制台可以帮你做：任务失败诊断、运行日志分析、SQL 草稿/检查、刷新库表、连接测试、字段探测、任务查询和发布前风险检查。请提供任务名、任务 ID、数据源名或目标表名。"
+	return "当前AI任务控制台可以帮你做：任务失败诊断、运行日志分析、SQL 草稿/检查、刷新库表、连接测试、字段探测、任务查询、发布前风险检查和 OOM 确认后的任务资源扩容。请提供任务名、任务 ID、数据源名或目标表名。"
 }
