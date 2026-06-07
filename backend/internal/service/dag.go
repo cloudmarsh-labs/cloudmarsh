@@ -7,13 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
 )
 
 type DAGService struct {
-	store *store.Repository
-	jobs  *JobService
+	store  *store.Repository
+	jobs   *JobService
+	alerts *alert.Service
 }
 
 type CreateDAGInput struct {
@@ -52,8 +54,12 @@ const (
 	dagRunMaxWait      = 6 * time.Hour
 )
 
-func NewDAGService(store *store.Repository, jobs *JobService) *DAGService {
-	return &DAGService{store: store, jobs: jobs}
+func NewDAGService(store *store.Repository, jobs *JobService, alerts ...*alert.Service) *DAGService {
+	var alertService *alert.Service
+	if len(alerts) > 0 {
+		alertService = alerts[0]
+	}
+	return &DAGService{store: store, jobs: jobs, alerts: alertService}
 }
 
 func (s *DAGService) List(auth AuthContext) ([]domain.DAGWorkflow, error) {
@@ -484,7 +490,7 @@ func (s *DAGService) executeDAGRun(auth AuthContext, workflow domain.DAGWorkflow
 
 	orderedNodes, err := topologicalDAGNodes(workflow.Nodes, workflow.Edges)
 	if err != nil {
-		s.finishDAGRun(run, domain.DAGRunStatusFailed, err.Error())
+		s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, err.Error())
 		return
 	}
 	completed := make(map[string]struct{}, len(orderedNodes))
@@ -496,13 +502,13 @@ func (s *DAGService) executeDAGRun(auth AuthContext, workflow domain.DAGWorkflow
 		if err := s.executeDAGNode(auth, node, &nodeRun); err != nil {
 			nodeRunByNodeID[node.ID] = nodeRun
 			s.skipPendingDAGNodes(nodeRunByNodeID)
-			s.finishDAGRun(run, domain.DAGRunStatusFailed, err.Error())
+			s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, err.Error())
 			return
 		}
 		nodeRunByNodeID[node.ID] = nodeRun
 		completed[node.ID] = struct{}{}
 	}
-	s.finishDAGRun(run, domain.DAGRunStatusSuccess, "")
+	s.finishDAGRun(workflow, run, domain.DAGRunStatusSuccess, "")
 }
 
 func (s *DAGService) executeDAGNode(auth AuthContext, node domain.DAGNode, nodeRun *domain.DAGNodeRun) error {
@@ -601,13 +607,41 @@ func (s *DAGService) skipPendingDAGNodes(nodeRuns map[string]domain.DAGNodeRun) 
 	}
 }
 
-func (s *DAGService) finishDAGRun(run domain.DAGRun, status domain.DAGRunStatus, summary string) {
+func (s *DAGService) finishDAGRun(workflow domain.DAGWorkflow, run domain.DAGRun, status domain.DAGRunStatus, summary string) {
 	now := time.Now()
 	run.Status = status
 	run.FinishedAt = &now
 	run.ErrorSummary = strings.TrimSpace(summary)
 	run.UpdatedAt = now
-	_, _ = s.store.SaveDAGRun(run)
+	saved, err := s.store.SaveDAGRun(run)
+	if err != nil {
+		return
+	}
+	if saved.Status == domain.DAGRunStatusFailed {
+		s.notifyDAGFailure(workflow, saved)
+	}
+}
+
+func (s *DAGService) notifyDAGFailure(workflow domain.DAGWorkflow, run domain.DAGRun) {
+	if s.alerts == nil || !s.alerts.Enabled() {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	nodeRuns, _ := s.store.ListDAGNodeRuns(workflow.TenantID, run.ID)
+	input := alert.DAGFailure{
+		Workflow: workflow,
+		Run:      run,
+		NodeRuns: nodeRuns,
+	}
+	if s.jobs != nil && s.jobs.ai != nil {
+		if rootCause, err := s.jobs.ai.SummarizeDAGFailureAlert(ctx, input); err == nil {
+			input.RootCause = rootCause
+		}
+	}
+	_ = s.alerts.NotifyDAGFailure(ctx, input)
 }
 
 func topologicalDAGNodes(nodes []domain.DAGNode, edges []domain.DAGEdge) ([]domain.DAGNode, error) {

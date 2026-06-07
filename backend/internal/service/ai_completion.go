@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,12 +11,16 @@ import (
 )
 
 func (s *AISQLService) completeAIText(payload aiRequest) (string, error) {
+	return s.completeAITextWithContext(context.Background(), payload)
+}
+
+func (s *AISQLService) completeAITextWithContext(ctx context.Context, payload aiRequest) (string, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("marshal ai request: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, s.cfg.AIAPIBaseURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.AIAPIBaseURL, bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("create ai request: %w", err)
 	}

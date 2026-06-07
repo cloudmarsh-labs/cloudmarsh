@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
 )
@@ -85,8 +86,12 @@ type AnalyzeRuntimeLogsInput struct {
 	UserPrompt string `json:"userPrompt"`
 }
 
-func NewJobService(store *store.Repository, templates *ArtifactTemplateService, releaser *KubernetesReleaseService, ai *AISQLService) *JobService {
-	runs := NewJobRunTrackerService(store, releaser, templates)
+func NewJobService(store *store.Repository, templates *ArtifactTemplateService, releaser *KubernetesReleaseService, ai *AISQLService, alerts ...*alert.Service) *JobService {
+	var alertService *alert.Service
+	if len(alerts) > 0 {
+		alertService = alerts[0]
+	}
+	runs := NewJobRunTrackerService(store, releaser, templates, ai, alertService)
 	return &JobService{store: store, templates: templates, releaser: releaser, ai: ai, runs: runs}
 }
 

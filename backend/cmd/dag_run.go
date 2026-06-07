@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/config"
 	"lakehouse-platform/backend/internal/database"
 	"lakehouse-platform/backend/internal/domain"
@@ -40,9 +41,14 @@ var dagRunCmd = &cobra.Command{
 
 		repo := store.NewRepository(db)
 		templates := service.NewArtifactTemplateService(cfg)
+		if err := templates.LoadRuntimeTemplates(repo); err != nil {
+			return err
+		}
 		releaser := service.NewKubernetesReleaseService(cfg)
-		jobs := service.NewJobService(repo, templates, releaser, nil)
-		dags := service.NewDAGService(repo, jobs)
+		alerts := alert.NewService(cfg)
+		ai := service.NewAISQLService(cfg)
+		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
+		dags := service.NewDAGService(repo, jobs, alerts)
 
 		auth := service.AuthContext{
 			User: service.AuthUser{

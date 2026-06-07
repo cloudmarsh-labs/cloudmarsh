@@ -424,6 +424,23 @@ type JobRelease struct {
 	CreatedAt           time.Time     `json:"createdAt"`
 }
 
+type RuntimeTemplateType string
+
+const (
+	RuntimeTemplateTypeFlinkDeployment RuntimeTemplateType = "flink_deployment"
+)
+
+type RuntimeTemplate struct {
+	ID        string              `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Type      RuntimeTemplateType `gorm:"type:varchar(64);index;not null" json:"type"`
+	Name      string              `gorm:"type:varchar(128);not null" json:"name"`
+	Content   string              `gorm:"type:text;not null" json:"content"`
+	Enabled   bool                `gorm:"not null;default:true" json:"enabled"`
+	IsDefault bool                `gorm:"not null;default:false;index" json:"isDefault"`
+	CreatedAt time.Time           `json:"createdAt"`
+	UpdatedAt time.Time           `json:"updatedAt"`
+}
+
 type DashboardSummary struct {
 	SourceCount   int `json:"sourceCount"`
 	TableCount    int `json:"tableCount"`

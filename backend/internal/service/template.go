@@ -6,10 +6,13 @@ import (
 
 	"lakehouse-platform/backend/internal/config"
 	"lakehouse-platform/backend/internal/domain"
+	"lakehouse-platform/backend/internal/store"
 )
 
 type ArtifactTemplateService struct {
-	cfg config.Config
+	cfg                     config.Config
+	runtimeTemplateRepo     *store.Repository
+	flinkDeploymentTemplate string
 }
 
 func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {

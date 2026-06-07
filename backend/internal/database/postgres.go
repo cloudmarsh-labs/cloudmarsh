@@ -44,6 +44,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.DAGEdge{},
 		&domain.DAGRun{},
 		&domain.DAGNodeRun{},
+		&domain.RuntimeTemplate{},
 		&domain.AIConversation{},
 		&domain.AIMessage{},
 		&domain.AIToolCall{},

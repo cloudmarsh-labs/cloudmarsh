@@ -54,6 +54,8 @@ type Config struct {
 	AIAPIKey                  string
 	AIModel                   string
 	AIEnableSearch            bool
+	WeComAlertWebhookURL      string
+	LakehousePublicURL        string
 }
 
 func Load() Config {
@@ -102,6 +104,8 @@ func Load() Config {
 	aiAPIKey := firstNonEmpty(os.Getenv("AI_API_KEY"), "")
 	aiModel := firstNonEmpty(os.Getenv("AI_MODEL"), "商业旗舰模型-千问Max")
 	aiEnableSearch := strings.EqualFold(firstNonEmpty(os.Getenv("AI_ENABLE_SEARCH"), "true"), "true")
+	weComAlertWebhookURL := firstNonEmpty(os.Getenv("WECOM_ALERT_WEBHOOK_URL"), os.Getenv("WECHAT_WORK_WEBHOOK_URL"))
+	lakehousePublicURL := firstNonEmpty(os.Getenv("LAKEHOUSE_PUBLIC_URL"), os.Getenv("APP_PUBLIC_URL"))
 
 	if dsn := firstNonEmpty(
 		os.Getenv("DATABASE_URL"),
@@ -154,6 +158,8 @@ func Load() Config {
 			AIAPIKey:                  aiAPIKey,
 			AIModel:                   aiModel,
 			AIEnableSearch:            aiEnableSearch,
+			WeComAlertWebhookURL:      weComAlertWebhookURL,
+			LakehousePublicURL:        lakehousePublicURL,
 		}
 	}
 
@@ -211,6 +217,8 @@ func Load() Config {
 		AIAPIKey:                  aiAPIKey,
 		AIModel:                   aiModel,
 		AIEnableSearch:            aiEnableSearch,
+		WeComAlertWebhookURL:      weComAlertWebhookURL,
+		LakehousePublicURL:        lakehousePublicURL,
 		DatabaseDSN: fmt.Sprintf(
 			"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
 			host,

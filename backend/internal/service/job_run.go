@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
 )
@@ -17,6 +18,8 @@ type JobRunTrackerService struct {
 	store     *store.Repository
 	releaser  *KubernetesReleaseService
 	templates *ArtifactTemplateService
+	ai        *AISQLService
+	alerts    *alert.Service
 	interval  time.Duration
 }
 
@@ -24,11 +27,15 @@ func NewJobRunTrackerService(
 	store *store.Repository,
 	releaser *KubernetesReleaseService,
 	templates *ArtifactTemplateService,
+	ai *AISQLService,
+	alerts *alert.Service,
 ) *JobRunTrackerService {
 	return &JobRunTrackerService{
 		store:     store,
 		releaser:  releaser,
 		templates: templates,
+		ai:        ai,
+		alerts:    alerts,
 		interval:  defaultJobRunSyncInterval,
 	}
 }
@@ -98,8 +105,12 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 		manualRun := *latestRun
 		if shouldApplyObservedToRun(manualRun, observed) {
 			applyObservedJobToRun(&manualRun, observed)
-			if _, err := s.store.SaveJobRun(manualRun); err != nil {
+			saved, err := s.store.SaveJobRun(manualRun)
+			if err != nil {
 				return err
+			}
+			if saved.Status == domain.JobRunStatusFailed && latestRun.Status != domain.JobRunStatusFailed {
+				s.notifyJobFailure(job, saved)
 			}
 		}
 	}
@@ -110,9 +121,11 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 		manualRun.FinishedAt = &now
 		manualRun.ErrorSummary = "发布后长时间未观测到 Flink Job，请检查 Kubernetes 资源或运行日志"
 		manualRun.UpdatedAt = now
-		if _, err := s.store.SaveJobRun(manualRun); err != nil {
+		saved, err := s.store.SaveJobRun(manualRun)
+		if err != nil {
 			return err
 		}
+		s.notifyJobFailure(job, saved)
 	}
 
 	for index, trigger := range cronRuns {
@@ -141,8 +154,16 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 			applyObservedJobToRun(&run, observed)
 		}
 
-		if _, err := s.store.SaveJobRun(run); err != nil {
+		existing, err := s.store.GetJobRunByKey(job.TenantID, job.ID, run.RunKey)
+		if err != nil {
 			return err
+		}
+		saved, err := s.store.SaveJobRun(run)
+		if err != nil {
+			return err
+		}
+		if saved.Status == domain.JobRunStatusFailed && (existing == nil || existing.Status != domain.JobRunStatusFailed) {
+			s.notifyJobFailure(job, saved)
 		}
 	}
 
@@ -190,7 +211,10 @@ func (s *JobRunTrackerService) RecordManualReleaseFailure(job domain.SyncJob, re
 		UpdatedAt:     now,
 	}
 
-	_, err := s.store.SaveJobRun(run)
+	saved, err := s.store.SaveJobRun(run)
+	if err == nil {
+		s.notifyJobFailure(job, saved)
+	}
 	return err
 }
 
@@ -231,6 +255,36 @@ func (s *JobRunTrackerService) RecordOffline(job domain.SyncJob, reason string) 
 
 	_, err := s.store.SaveJobRun(run)
 	return err
+}
+
+func (s *JobRunTrackerService) notifyJobFailure(job domain.SyncJob, run domain.JobRun) {
+	if s.alerts == nil || !s.alerts.Enabled() || run.Status != domain.JobRunStatusFailed {
+		return
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+
+		input := alert.SyncJobFailure{
+			Job: job,
+			Run: run,
+		}
+		if s.releaser != nil && s.templates != nil {
+			logs, err := s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
+			if err != nil {
+				input.RuntimeLogError = err.Error()
+			} else {
+				input.RuntimeLog = logs.Content
+			}
+		}
+		if s.ai != nil {
+			if rootCause, err := s.ai.SummarizeSyncJobFailureAlert(ctx, input); err == nil {
+				input.RootCause = rootCause
+			}
+		}
+		_ = s.alerts.NotifySyncJobFailure(ctx, input)
+	}()
 }
 
 func (s *JobRunTrackerService) AttachLatestRuns(tenantID string, jobs []domain.SyncJob) ([]domain.SyncJob, error) {

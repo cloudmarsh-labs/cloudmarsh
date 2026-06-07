@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
 
+	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/api"
 	"lakehouse-platform/backend/internal/config"
 	"lakehouse-platform/backend/internal/database"
@@ -35,11 +36,15 @@ var serveCmd = &cobra.Command{
 		}
 		admin := service.NewAdminService(repo)
 		templates := service.NewArtifactTemplateService(cfg)
+		if err := templates.LoadRuntimeTemplates(repo); err != nil {
+			return err
+		}
 		releaser := service.NewKubernetesReleaseService(cfg)
 		ai := service.NewAISQLService(cfg)
+		alerts := alert.NewService(cfg)
 		sources := service.NewSourceService(repo, cfg)
-		jobs := service.NewJobService(repo, templates, releaser, ai)
-		dags := service.NewDAGService(repo, jobs)
+		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
+		dags := service.NewDAGService(repo, jobs, alerts)
 		aiTaskConsole := service.NewAITaskConsoleService(repo, jobs, sources, ai)
 		jobs.StartRunTracker(context.Background())
 		router := api.NewRouter(auth, admin, sources, jobs, dags, aiTaskConsole, repo)
