@@ -33,45 +33,19 @@
     </div>
 
     <div class="dag-designer-layout">
-      <aside class="dag-palette panel-shell">
-        <div class="dag-palette-head">
-          <div>
-            <strong>同步任务</strong>
-            <p class="muted">加入 DAG 前请关闭任务自身调度。</p>
-          </div>
-          <UiButton variant="ghost" size="small" label="刷新" @click="loadData" />
-        </div>
-
-        <label class="dag-task-search">
-          <span>⌕</span>
-          <input v-model="taskSearch" type="text" placeholder="搜索任务 / 目标表" />
-        </label>
-
-        <div class="dag-task-list">
-          <article
-            v-for="job in filteredJobs"
-            :key="job.id"
-            class="dag-task-card"
-            :class="{ added: isJobAdded(job.id), conflict: job.schedule.enabled }"
-          >
-            <div>
-              <strong>{{ job.name }}</strong>
-              <p>{{ job.targetDatabase }}.{{ job.targetTable }}</p>
-            </div>
-            <div class="dag-task-meta">
-              <span class="badge status-badge" :class="job.status">{{ job.status }}</span>
-              <span v-if="job.schedule.enabled" class="dag-warning-tag">有调度</span>
-            </div>
-            <UiButton
-              variant="ghost"
-              size="small"
-              :disabled="isJobAdded(job.id) || isJobScheduled(job)"
-              :label="isJobAdded(job.id) ? '已添加' : isJobScheduled(job) ? '先关调度' : '添加'"
-              @click="addNode(job.id)"
-            />
-          </article>
-        </div>
-      </aside>
+      <DagJobPalette
+        v-model:query="taskSearch"
+        :jobs="paletteJobs"
+        :loading="paletteLoading"
+        :page="jobPage"
+        :page-size="jobPageSize"
+        :total="jobTotal"
+        :added-job-ids="addedJobIds"
+        @refresh="loadJobPalette(1)"
+        @previous="loadJobPalette(jobPage - 1)"
+        @next="loadJobPalette(jobPage + 1)"
+        @add="addNode"
+      />
 
       <section class="dag-workspace panel-shell">
         <div class="dag-workspace-head">
@@ -183,10 +157,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api/client'
+import DagJobPalette from '../components/DagJobPalette.vue'
 import UiButton from '../components/UiButton.vue'
 import type { DAGEdge, DAGNode, DAGNodeRun, DAGWorkflow, SyncJob } from '../types/domain'
 
@@ -207,9 +182,14 @@ const route = useRoute()
 const router = useRouter()
 const dag = ref<DAGWorkflow | null>(null)
 const jobs = ref<SyncJob[]>([])
+const paletteJobs = ref<SyncJob[]>([])
 const nodes = ref<CanvasNode[]>([])
 const edges = ref<CanvasEdge[]>([])
 const taskSearch = ref('')
+const paletteLoading = ref(false)
+const jobPage = ref(1)
+const jobPageSize = ref(20)
+const jobTotal = ref(0)
 const saving = ref(false)
 const runningOnce = ref(false)
 const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -236,16 +216,9 @@ const nodeWidth = 230
 const nodeHeight = 132
 const canvasPadding = 24
 const geometryVersion = ref(0)
+let taskSearchTimer: ReturnType<typeof setTimeout> | null = null
 
-const filteredJobs = computed(() => {
-  const keyword = taskSearch.value.trim().toLowerCase()
-  const list = jobs.value
-  if (!keyword) return list
-  return list.filter((job) =>
-    [job.id, job.name, job.targetDatabase, job.targetTable, `${job.targetDatabase}.${job.targetTable}`]
-      .some((item) => item.toLowerCase().includes(keyword))
-  )
-})
+const addedJobIds = computed(() => nodes.value.map((node) => node.jobId))
 
 const renderedEdges = computed(() => {
   void geometryVersion.value
@@ -286,6 +259,14 @@ function localID(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
 }
 
+function mergeJobs(nextJobs: SyncJob[]) {
+  const byID = new Map(jobs.value.map((job) => [job.id, job]))
+  for (const job of nextJobs) {
+    byID.set(job.id, job)
+  }
+  jobs.value = Array.from(byID.values())
+}
+
 function jobById(id: string) {
   return jobs.value.find((job) => job.id === id)
 }
@@ -301,6 +282,31 @@ function isJobAdded(jobId: string) {
 
 function isJobScheduled(job: SyncJob) {
   return Boolean(job.schedule?.enabled)
+}
+
+async function loadJobPalette(page = jobPage.value) {
+  paletteLoading.value = true
+  try {
+    const result = await api.listJobsPage(page, jobPageSize.value, {
+      query: taskSearch.value
+    })
+    paletteJobs.value = result.items
+    mergeJobs(result.items)
+    jobPage.value = result.page
+    jobPageSize.value = result.pageSize
+    jobTotal.value = result.total
+  } catch (error) {
+    showError(error)
+  } finally {
+    paletteLoading.value = false
+  }
+}
+
+async function ensureNodeJobs(nextNodes: DAGNode[]) {
+  const missingJobIds = Array.from(new Set(nextNodes.map((node) => node.jobId))).filter((jobId) => !jobById(jobId))
+  if (!missingJobIds.length) return
+  const loadedJobs = await Promise.all(missingJobIds.map((jobId) => api.getJob(jobId)))
+  mergeJobs(loadedJobs)
 }
 
 function addNode(jobId: string) {
@@ -615,10 +621,10 @@ function syncGraph(workflow: DAGWorkflow) {
 
 async function loadData() {
   try {
-    const [nextDAG, nextJobs] = await Promise.all([api.getDAG(dagId()), api.listJobs()])
+    const nextDAG = await api.getDAG(dagId())
     dag.value = nextDAG
-    jobs.value = nextJobs
     syncGraph(nextDAG)
+    await Promise.all([loadJobPalette(1), ensureNodeJobs(nextDAG.nodes ?? [])])
   } catch (error) {
     showError(error)
   }
@@ -673,6 +679,15 @@ function showError(error: unknown) {
   }
 }
 
+watch(taskSearch, () => {
+  if (taskSearchTimer) {
+    clearTimeout(taskSearchTimer)
+  }
+  taskSearchTimer = setTimeout(() => {
+    void loadJobPalette(1)
+  }, 300)
+})
+
 onMounted(loadData)
 
 if (typeof window !== 'undefined') {
@@ -680,6 +695,9 @@ if (typeof window !== 'undefined') {
 }
 
 onBeforeUnmount(() => {
+  if (taskSearchTimer) {
+    clearTimeout(taskSearchTimer)
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', refreshGeometry)
   }
@@ -689,16 +707,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .dag-designer-layout {
   display: grid;
-  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  grid-template-columns: minmax(440px, 460px) minmax(0, 1fr);
   gap: 1rem;
 }
 
-.dag-palette,
 .dag-workspace {
   padding: 1rem;
 }
 
-.dag-palette-head,
 .dag-workspace-head {
   display: flex;
   align-items: flex-start;
@@ -707,58 +723,6 @@ onBeforeUnmount(() => {
   margin-bottom: 0.9rem;
 }
 
-.dag-task-search {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.85rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 16px;
-  background: #f8fafc;
-}
-
-.dag-task-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-}
-
-.dag-task-list {
-  display: grid;
-  gap: 0.72rem;
-  max-height: 670px;
-  overflow: auto;
-}
-
-.dag-task-card {
-  display: grid;
-  gap: 0.62rem;
-  padding: 0.85rem;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.82);
-}
-
-.dag-task-card.added {
-  background: #f8fafc;
-  opacity: 0.74;
-}
-
-.dag-task-card.conflict {
-  border-color: rgba(217, 119, 6, 0.35);
-}
-
-.dag-task-card p {
-  margin: 0.32rem 0 0;
-  color: #64748b;
-  font-size: 0.82rem;
-  word-break: break-word;
-}
-
-.dag-task-meta,
 .dag-node-badges,
 .dag-node-actions {
   display: flex;

@@ -8,6 +8,7 @@ import type {
   DashboardSummary,
   DAGWorkflow,
   JobMonitor,
+  JobRun,
   JobRunOverview,
   JobRelease,
   RuntimeLogAnalysis,
@@ -188,6 +189,11 @@ export interface JobPageResponse {
   total: number
   page: number
   pageSize: number
+}
+
+export interface JobPageQuery {
+  query?: string
+  lastRunStatus?: JobRun['status']
 }
 
 export interface CreateDAGPayload {
@@ -420,11 +426,17 @@ export const api = {
   listJobs() {
     return request<SyncJob[]>('/jobs')
   },
-  listJobsPage(page = 1, pageSize = 20) {
+  listJobsPage(page = 1, pageSize = 20, query: JobPageQuery = {}) {
     const params = new URLSearchParams({
       page: String(page),
       pageSize: String(pageSize)
     })
+    if (query.query?.trim()) {
+      params.set('query', query.query.trim())
+    }
+    if (query.lastRunStatus) {
+      params.set('lastRunStatus', query.lastRunStatus)
+    }
     return request<JobPageResponse>(`/jobs/page?${params.toString()}`)
   },
   listUsableSources() {

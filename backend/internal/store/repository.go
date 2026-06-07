@@ -276,55 +276,6 @@ func (r *Repository) GetUsableTableByName(tenantID, sourceID, databaseName, tabl
 	return table, nil
 }
 
-func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
-	var jobs []domain.SyncJob
-	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
-		Order("created_at desc").
-		Find(&jobs).Error; err != nil {
-		return nil, err
-	}
-	return jobs, nil
-}
-
-func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int) ([]domain.SyncJob, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 {
-		pageSize = 20
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-
-	query := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID)
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	var jobs []domain.SyncJob
-	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
-		Order("created_at desc").
-		Limit(pageSize).
-		Offset((page - 1) * pageSize).
-		Find(&jobs).Error; err != nil {
-		return nil, 0, err
-	}
-	return jobs, total, nil
-}
-
-func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {
-	var jobs []domain.SyncJob
-	if err := r.db.Model(&domain.SyncJob{}).
-		Where("status = ?", domain.JobStatusPublished).
-		Order("updated_at desc").
-		Find(&jobs).Error; err != nil {
-		return nil, err
-	}
-	return jobs, nil
-}
-
 func (r *Repository) CreateJob(job domain.SyncJob) (domain.SyncJob, error) {
 	if err := r.db.Create(&job).Error; err != nil {
 		return domain.SyncJob{}, err

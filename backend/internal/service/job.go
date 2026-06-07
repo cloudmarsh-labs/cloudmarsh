@@ -29,6 +29,11 @@ type JobPage struct {
 	PageSize int              `json:"pageSize"`
 }
 
+type JobPageFilter struct {
+	Query         string
+	LastRunStatus domain.JobRunStatus
+}
+
 type CreateJobInput struct {
 	Name           string                      `json:"name"`
 	SourceID       string                      `json:"sourceId"`
@@ -113,7 +118,7 @@ func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
 	return s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
 }
 
-func (s *JobService) ListPage(auth AuthContext, page int, pageSize int) (JobPage, error) {
+func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter JobPageFilter) (JobPage, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -123,13 +128,19 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int) (JobPage
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	jobs, total, err := s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize)
+	jobs, total, err := s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize, store.JobListFilter{
+		Query:         filter.Query,
+		LastRunStatus: filter.LastRunStatus,
+	})
 	if err != nil {
 		return JobPage{}, err
 	}
 	if total > 0 && len(jobs) == 0 && page > 1 {
 		page = int((total + int64(pageSize) - 1) / int64(pageSize))
-		jobs, total, err = s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize)
+		jobs, total, err = s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize, store.JobListFilter{
+			Query:         filter.Query,
+			LastRunStatus: filter.LastRunStatus,
+		})
 		if err != nil {
 			return JobPage{}, err
 		}
