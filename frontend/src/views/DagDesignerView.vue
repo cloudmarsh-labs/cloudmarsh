@@ -6,26 +6,29 @@
         <p class="muted">在画布中添加同步任务节点并连线，保存后由 DAG 总调度统一编排。</p>
         <p v-if="dag && dag.status !== 'active'" class="muted">当前 DAG 为 {{ dag.status }} 状态，定时调度和手动运行都会保持关闭。</p>
       </div>
-      <div class="button-row">
-        <UiButton variant="ghost" label="返回列表" @click="goBack" />
-        <UiButton
-          variant="ghost"
-          label="运行一次"
-          loading-text="启动中..."
+      <a-space wrap class="dag-designer-actions">
+        <a-button @click="goBack">
+          <template #icon><ArrowLeftOutlined /></template>
+          返回列表
+        </a-button>
+        <a-button
           :disabled="runningOnce || saving || !nodes.length || dag?.status !== 'active'"
           :loading="runningOnce"
           :title="dag?.status === 'active' ? '立即触发一次 DAG' : '只有启用状态的 DAG 才能运行'"
           @click="runOnce"
-        />
-        <UiButton
-          variant="primary"
-          label="保存编排"
-          loading-text="保存中..."
-          :disabled="saving"
+        >
+          <template #icon><PlayCircleOutlined /></template>
+          运行一次
+        </a-button>
+        <a-button
+          type="primary"
           :loading="saving"
           @click="saveGraph"
-        />
-      </div>
+        >
+          <template #icon><SaveOutlined /></template>
+          保存编排
+        </a-button>
+      </a-space>
     </div>
 
     <div v-if="message" class="notice-banner" :class="message.type">
@@ -56,13 +59,13 @@
               <template v-if="connectionDraft"> · 正在拖拽连线</template>
             </p>
           </div>
-          <UiButton
+          <a-button
             v-if="connectionDraft"
-            variant="ghost"
             size="small"
-            label="取消连线"
             @click="cancelConnection"
-          />
+          >
+            取消连线
+          </a-button>
         </div>
 
         <div class="dag-canvas">
@@ -114,15 +117,25 @@
               @pointerdown.stop.prevent="startConnection($event, node.id)"
             ></button>
             <header>
-              <strong>{{ jobById(node.jobId)?.name ?? '未知任务' }}</strong>
-              <button class="dag-node-remove" type="button" @click="removeNode(node.id)">×</button>
+              <strong :title="jobById(node.jobId)?.name ?? '未知任务'">{{ jobById(node.jobId)?.name ?? '未知任务' }}</strong>
+              <a-button
+                class="dag-node-remove"
+                type="text"
+                danger
+                shape="circle"
+                size="small"
+                @click="removeNode(node.id)"
+              >
+                <template #icon><CloseOutlined /></template>
+              </a-button>
             </header>
-            <p class="dag-node-target">{{ jobTargetPath(node.jobId) }}</p>
+            <p class="dag-node-id" :title="node.jobId">{{ node.jobId }}</p>
+            <p class="dag-node-target" :title="jobTargetPath(node.jobId)">{{ jobTargetPath(node.jobId) }}</p>
             <div class="dag-node-badges">
-              <span class="badge status-badge" :class="jobById(node.jobId)?.status ?? 'draft'">
-                {{ jobById(node.jobId)?.status ?? 'missing' }}
-              </span>
-              <span v-if="jobById(node.jobId)?.schedule.enabled" class="dag-warning-tag">需关闭调度</span>
+              <a-tag :color="jobStatusColor(jobById(node.jobId)?.status)">
+                {{ jobStatusLabel(jobById(node.jobId)?.status) }}
+              </a-tag>
+              <a-tag v-if="jobById(node.jobId)?.schedule.enabled" color="orange">需关闭调度</a-tag>
             </div>
             <div class="dag-node-actions">
               <span class="dag-node-hint">拖右侧圆点到另一个节点建立依赖</span>
@@ -133,17 +146,20 @@
           </article>
 
           <div class="dag-edge-tools">
-            <button
+            <a-button
               v-for="edge in renderedEdges"
               :key="edge.id"
               class="dag-edge-delete"
-              type="button"
+              type="text"
+              danger
+              shape="circle"
+              size="small"
               title="删除这条依赖"
               :style="{ left: `${edge.deleteX}px`, top: `${edge.deleteY}px` }"
               @click="removeEdge(edge.id)"
             >
-              ×
-            </button>
+              <template #icon><CloseOutlined /></template>
+            </a-button>
           </div>
 
           <div v-if="!nodes.length" class="dag-empty">
@@ -159,11 +175,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeftOutlined, CloseOutlined, PlayCircleOutlined, SaveOutlined } from '@ant-design/icons-vue'
 
 import { api } from '../api/client'
 import DagJobPalette from '../components/DagJobPalette.vue'
-import UiButton from '../components/UiButton.vue'
-import type { DAGEdge, DAGNode, DAGNodeRun, DAGWorkflow, SyncJob } from '../types/domain'
+import type { DAGEdge, DAGNode, DAGNodeRun, JobStatus, DAGWorkflow, SyncJob } from '../types/domain'
 
 interface CanvasNode {
   id: string
@@ -274,6 +290,20 @@ function jobById(id: string) {
 function jobTargetPath(jobId: string) {
   const job = jobById(jobId)
   return job ? `${job.targetDatabase}.${job.targetTable}` : '-'
+}
+
+function jobStatusLabel(status?: JobStatus) {
+  if (status === 'published') return '已发布'
+  if (status === 'paused') return '已暂停'
+  if (status === 'draft') return '草稿'
+  return '缺失'
+}
+
+function jobStatusColor(status?: JobStatus) {
+  if (status === 'published') return 'green'
+  if (status === 'paused') return 'orange'
+  if (status === 'draft') return 'default'
+  return 'red'
 }
 
 function isJobAdded(jobId: string) {
@@ -707,12 +737,22 @@ onBeforeUnmount(() => {
 <style scoped>
 .dag-designer-layout {
   display: grid;
-  grid-template-columns: minmax(440px, 460px) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
   gap: 1rem;
 }
 
+.dag-designer-actions {
+  justify-content: flex-end;
+}
+
 .dag-workspace {
+  min-width: 0;
+  overflow: hidden;
   padding: 1rem;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.08);
 }
 
 .dag-workspace-head {
@@ -731,26 +771,23 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.dag-warning-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.24rem 0.52rem;
-  border-radius: 999px;
-  background: #fffbeb;
-  color: #b45309;
-  font-size: 0.76rem;
-  font-weight: 700;
+.dag-node-badges :deep(.ant-tag) {
+  width: fit-content;
+  margin-inline-end: 0;
 }
 
 .dag-canvas {
   position: relative;
+  max-width: 100%;
   min-height: 720px;
   overflow: auto;
-  border-radius: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
   background:
-    radial-gradient(circle at 1px 1px, rgba(14, 116, 144, 0.16) 1px, transparent 0),
-    linear-gradient(135deg, rgba(236, 254, 255, 0.72), rgba(255, 247, 237, 0.72));
-  background-size: 24px 24px, 100% 100%;
+    linear-gradient(#f8fafc 23px, transparent 24px),
+    linear-gradient(90deg, #f8fafc 23px, transparent 24px),
+    #fff;
+  background-size: 24px 24px;
 }
 
 .dag-canvas-spacer {
@@ -785,17 +822,25 @@ onBeforeUnmount(() => {
   min-height: 132px;
   padding: 0.85rem;
   box-sizing: border-box;
-  border: 1px solid rgba(14, 116, 144, 0.2);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.12);
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.1);
   cursor: grab;
   touch-action: none;
   user-select: none;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
 }
 
 .dag-node-card:active {
   cursor: grabbing;
+}
+
+.dag-node-card:hover {
+  border-color: rgba(59, 130, 246, 0.32);
+  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.14);
 }
 
 .dag-node-port {
@@ -850,34 +895,48 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: 1.45;
 }
 
 .dag-node-remove {
   flex: 0 0 auto;
-  border: 0;
-  border-radius: 999px;
-  width: 1.55rem;
-  height: 1.55rem;
-  background: #fee2e2;
-  color: #be123c;
-  cursor: pointer;
+  width: 24px;
+  height: 24px;
+}
+
+.dag-node-id,
+.dag-node-target {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dag-node-id {
+  margin: 0.42rem 0 0.24rem;
+  color: #64748b;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.72rem;
 }
 
 .dag-node-target {
-  margin: 0.48rem 0;
+  margin: 0 0 0.48rem;
   color: #475569;
   font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
   font-size: 0.78rem;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .dag-node-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: #64748b;
   font-size: 0.76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dag-node-run-pill {
@@ -934,23 +993,17 @@ onBeforeUnmount(() => {
 .dag-edge-delete {
   position: absolute;
   z-index: 3;
-  border: 1px solid rgba(14, 116, 144, 0.2);
-  border-radius: 999px;
   width: 1.45rem;
   height: 1.45rem;
   padding: 0;
-  background: rgba(255, 255, 255, 0.88);
-  color: #0f766e;
+  border: 1px solid rgba(14, 116, 144, 0.2);
+  background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);
-  cursor: pointer;
-  font-weight: 800;
-  line-height: 1;
   pointer-events: auto;
 }
 
 .dag-edge-delete:hover {
-  background: #ecfeff;
-  color: #be123c;
+  background: #ecfeff !important;
 }
 
 .dag-empty {
@@ -961,8 +1014,8 @@ onBeforeUnmount(() => {
   transform: translate(-50%, -50%);
   padding: 1.3rem;
   border: 1px dashed rgba(14, 116, 144, 0.35);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.72);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.88);
   text-align: center;
   color: #475569;
 }

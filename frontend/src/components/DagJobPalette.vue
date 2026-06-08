@@ -1,89 +1,72 @@
 <template>
-  <aside class="dag-palette panel-shell">
-    <div class="dag-palette-head">
-      <div>
-        <strong>同步任务</strong>
-        <p class="muted">加入 DAG 前请关闭任务自身调度。</p>
+  <a-card class="ant-dag-palette" :bordered="false">
+    <template #title>
+      <div class="ant-dag-palette-title">
+        <span>同步任务</span>
+        <a-tag color="blue">{{ total }} 个任务</a-tag>
       </div>
-    </div>
+    </template>
 
-    <div class="table-actions dag-palette-actions">
-      <label class="job-search" aria-label="搜索同步任务">
-        <span class="job-search-icon">⌕</span>
-        <input
-          :value="query"
-          class="job-search-input"
-          type="text"
-          placeholder="搜索任务名 / Job ID / 目标表"
-          @input="updateQuery"
-        />
-        <button
-          v-if="query"
-          class="job-search-clear"
-          type="button"
-          aria-label="清空搜索"
-          @click="$emit('update:query', '')"
-        >
-          清空
-        </button>
-      </label>
-      <UiButton
-        class="job-refresh-button"
-        variant="ghost"
-        :label="loading ? '加载中...' : '刷新列表'"
-        :disabled="loading"
-        @click="$emit('refresh')"
+    <div class="ant-dag-palette-toolbar">
+      <a-input-search
+        :value="query"
+        allow-clear
+        placeholder="搜索任务名 / Job ID / 目标表"
+        @search="updateQuery"
+        @update:value="updateQuery"
       />
+      <a-button class="ant-dag-refresh-button" :loading="loading" @click="$emit('refresh')">
+        <template #icon><ReloadOutlined /></template>
+        刷新
+      </a-button>
     </div>
 
-    <p v-if="query" class="muted search-hint">
-      匹配 {{ total }} 个任务
-    </p>
+    <p v-if="query" class="ant-dag-palette-hint">匹配 {{ total }} 个任务</p>
 
-    <div class="dag-task-list">
+    <div class="ant-dag-task-list">
       <article
         v-for="job in jobs"
         :key="job.id"
-        class="dag-task-card"
-        :class="{ added: isJobAdded(job.id), conflict: job.schedule.enabled }"
+        class="ant-dag-task-card"
+        :class="{ 'is-added': isJobAdded(job.id), 'is-conflict': job.schedule.enabled }"
       >
-        <div>
+        <div class="ant-dag-task-main">
           <strong>{{ job.name }}</strong>
-          <p>{{ job.targetDatabase }}.{{ job.targetTable }}</p>
+          <span :title="job.id">{{ job.id }}</span>
+          <span>{{ job.targetDatabase }}.{{ job.targetTable }}</span>
         </div>
-        <div class="dag-task-meta">
-          <span class="badge status-badge" :class="job.status">{{ job.status }}</span>
-          <span v-if="job.schedule.enabled" class="dag-warning-tag">有调度</span>
+        <div class="ant-dag-task-meta">
+          <a-tag :color="jobStatusColor(job.status)">{{ jobStatusLabel(job.status) }}</a-tag>
+          <a-tag v-if="job.schedule.enabled" color="orange">有调度</a-tag>
         </div>
-        <UiButton
-          variant="ghost"
+        <a-button
           size="small"
           :disabled="isJobAdded(job.id) || job.schedule.enabled"
-          :label="isJobAdded(job.id) ? '已添加' : job.schedule.enabled ? '先关调度' : '添加'"
           @click="$emit('add', job.id)"
-        />
+        >
+          <template #icon><PlusOutlined /></template>
+          {{ isJobAdded(job.id) ? '已添加' : job.schedule.enabled ? '先关调度' : '添加' }}
+        </a-button>
       </article>
     </div>
 
-    <p v-if="!loading && !jobs.length" class="dag-task-empty">没有找到匹配任务。</p>
+    <p v-if="!loading && !jobs.length" class="ant-dag-palette-empty">没有找到匹配任务。</p>
 
-    <div v-if="total > pageSize" class="job-pagination dag-task-pagination">
-      <span class="muted">
-        第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个任务 · 每页 {{ pageSize }} 条
-      </span>
-      <div class="button-row">
-        <UiButton variant="ghost" size="small" label="上一页" :disabled="loading || page <= 1" @click="$emit('previous')" />
-        <UiButton variant="ghost" size="small" label="下一页" :disabled="loading || page >= pageCount" @click="$emit('next')" />
-      </div>
+    <div v-if="total > pageSize" class="ant-dag-palette-page">
+      <span>第 {{ page }} / {{ pageCount }} 页</span>
+      <a-space>
+        <a-button size="small" :disabled="loading || page <= 1" @click="$emit('previous')">上一页</a-button>
+        <a-button size="small" :disabled="loading || page >= pageCount" @click="$emit('next')">下一页</a-button>
+      </a-space>
     </div>
-  </aside>
+  </a-card>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 
-import type { SyncJob } from '../types/domain'
-import UiButton from './UiButton.vue'
+import type { JobStatus, SyncJob } from '../types/domain'
 
 const props = defineProps<{
   jobs: SyncJob[]
@@ -109,169 +92,165 @@ function isJobAdded(jobId: string) {
   return props.addedJobIds.includes(jobId)
 }
 
-function updateQuery(event: Event) {
-  emit('update:query', (event.target as HTMLInputElement).value)
+function updateQuery(value: string) {
+  emit('update:query', value)
+}
+
+function jobStatusLabel(status: JobStatus) {
+  if (status === 'published') return '已发布'
+  if (status === 'paused') return '已暂停'
+  return '草稿'
+}
+
+function jobStatusColor(status: JobStatus) {
+  if (status === 'published') return 'green'
+  if (status === 'paused') return 'orange'
+  return 'default'
 }
 </script>
 
 <style scoped>
-.dag-palette {
-  padding: 1rem;
+.ant-dag-palette {
+  min-width: 0;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.08);
 }
 
-.dag-palette-head {
+.ant-dag-palette-title,
+.ant-dag-palette-toolbar,
+.ant-dag-palette-page {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.9rem;
+  align-items: center;
 }
 
-.dag-palette-actions {
+.ant-dag-palette-title {
+  gap: 10px;
+}
+
+.ant-dag-palette-toolbar {
   display: grid;
-  grid-template-columns: minmax(15rem, 18rem) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
   align-items: center;
-  justify-content: start;
-  column-gap: 0.9rem;
-  margin-bottom: 0.85rem;
+  margin-bottom: 12px;
 }
 
-.job-search {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  width: 18rem;
-  max-width: 100%;
-  min-height: 48px;
-  box-sizing: border-box;
-  padding: 12px 16px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 16px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94));
-  box-shadow:
-    0 8px 18px rgba(15, 23, 42, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+.ant-dag-palette-toolbar :deep(.ant-input-search) {
+  min-width: 0;
 }
 
-.job-search:focus-within {
-  border-color: rgba(14, 116, 144, 0.28);
-  box-shadow:
-    0 14px 34px rgba(14, 116, 144, 0.12),
-    0 0 0 4px rgba(34, 211, 238, 0.12);
+.ant-dag-palette-toolbar :deep(.ant-input-affix-wrapper),
+.ant-dag-palette-toolbar :deep(.ant-btn) {
+  height: 32px;
 }
 
-.job-search-icon {
+.ant-dag-palette-toolbar :deep(.ant-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.35rem;
-  color: rgba(14, 116, 144, 0.86);
-  font-size: 0.98rem;
   line-height: 1;
+  white-space: nowrap;
 }
 
-.job-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: #0f172a;
-  font-size: 0.95rem;
-  line-height: 1.2;
+.ant-dag-refresh-button :deep(.ant-btn-icon) {
+  display: inline-flex;
+  align-items: center;
 }
 
-.job-search-input::placeholder {
-  color: #94a3b8;
+.ant-dag-palette-hint,
+.ant-dag-palette-empty,
+.ant-dag-palette-page {
+  color: #64748b;
+  font-size: 12px;
 }
 
-.job-search-clear {
-  border: none;
-  border-radius: 999px;
-  background: rgba(14, 116, 144, 0.08);
-  color: #0f766e;
-  padding: 0.28rem 0.62rem;
-  font-size: 0.76rem;
-  cursor: pointer;
-  transition: background 0.2s ease, transform 0.2s ease;
+.ant-dag-palette-hint {
+  margin: -4px 0 10px;
 }
 
-.job-search-clear:hover {
-  background: rgba(14, 116, 144, 0.14);
-  transform: translateY(-1px);
-}
-
-.job-refresh-button {
-  min-height: 48px;
-}
-
-.search-hint {
-  margin: -0.2rem 0 0.75rem;
-}
-
-.dag-task-list {
+.ant-dag-task-list {
   display: grid;
-  gap: 0.72rem;
+  gap: 10px;
   max-height: 620px;
   overflow: auto;
 }
 
-.dag-task-card {
+.ant-dag-task-card {
   display: grid;
-  gap: 0.62rem;
-  padding: 0.85rem;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.82);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
 }
 
-.dag-task-card.added {
+.ant-dag-task-card:hover {
+  border-color: rgba(59, 130, 246, 0.24);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.07);
+  transform: translateY(-1px);
+}
+
+.ant-dag-task-card.is-added {
   background: #f8fafc;
-  opacity: 0.74;
 }
 
-.dag-task-card.conflict {
-  border-color: rgba(217, 119, 6, 0.35);
-}
-
-.dag-task-card p {
-  margin: 0.32rem 0 0;
-  color: #64748b;
-  font-size: 0.82rem;
-  word-break: break-word;
-}
-
-.dag-task-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-}
-
-.dag-warning-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.24rem 0.52rem;
-  border-radius: 999px;
+.ant-dag-task-card.is-conflict {
+  border-color: rgba(245, 158, 11, 0.22);
   background: #fffbeb;
-  color: #b45309;
-  font-size: 0.76rem;
-  font-weight: 700;
 }
 
-.dag-task-empty {
-  margin: 0.9rem 0 0;
+.ant-dag-task-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ant-dag-task-main strong,
+.ant-dag-task-main span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ant-dag-task-main span {
   color: #64748b;
-  font-size: 0.86rem;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
 }
 
-.dag-task-pagination {
-  display: flex;
-  align-items: center;
+.ant-dag-task-meta {
+  grid-column: 1 / -1;
+}
+
+.ant-dag-task-meta :deep(.ant-tag) {
+  width: fit-content;
+}
+
+.ant-dag-palette-page {
   justify-content: space-between;
-  gap: 1rem;
-  margin-top: 0.9rem;
-  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+@media (max-width: 520px) {
+  .ant-dag-palette-toolbar {
+    grid-template-columns: 1fr;
+  }
+
+  .ant-dag-palette-page {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .ant-dag-task-card {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

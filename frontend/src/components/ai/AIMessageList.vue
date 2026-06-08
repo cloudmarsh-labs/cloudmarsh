@@ -1,18 +1,19 @@
 <template>
   <div class="ai-message-list">
     <template v-for="message in messages" :key="message.id">
-      <article class="ai-message" :class="message.role">
-        <div class="ai-message-avatar">{{ avatarLabel(message.role) }}</div>
-        <div class="ai-message-body">
-          <div class="ai-message-meta">
-            <strong>{{ roleLabel(message.role) }}</strong>
-            <span>{{ formatDate(message.createdAt) }}</span>
-          </div>
-          <p v-if="message.role === 'user'" class="user-content">{{ message.content }}</p>
-          <MarkdownContent v-else :content="message.content || ' '" />
-          <span v-if="message.id === streamingMessageId" class="stream-cursor"></span>
-        </div>
-      </article>
+      <div class="ai-message-row" :class="message.role">
+        <Bubble
+          class="ai-message-bubble"
+          :placement="message.role === 'user' ? 'end' : 'start'"
+          :avatar="avatarNode(message.role)"
+          :content="message.content || ' '"
+          :header="messageHeader(message)"
+          :message-render="(content) => renderMessageContent(message, content)"
+          :variant="message.role === 'user' ? 'filled' : 'outlined'"
+          shape="corner"
+        />
+      </div>
+
       <div v-if="toolCallsByMessage(message.id).length" class="inline-tool-call-list">
         <AIToolCallCard
           v-for="call in toolCallsByMessage(message.id)"
@@ -27,9 +28,12 @@
 </template>
 
 <script setup lang="ts">
+import { h } from 'vue'
+import { Bubble } from 'ant-design-x-vue'
+
 import AIToolCallCard from './AIToolCallCard.vue'
 import MarkdownContent from './MarkdownContent.vue'
-import type { AIMessage, AIToolCall } from '../../types/ai'
+import type { AIMessage, AIMessageRole, AIToolCall } from '../../types/ai'
 
 const props = defineProps<{
   messages: AIMessage[]
@@ -50,16 +54,50 @@ function formatDate(value: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : ''
 }
 
-function roleLabel(role: AIMessage['role']) {
+function roleLabel(role: AIMessageRole) {
   if (role === 'user') return '你'
   if (role === 'system_summary') return '系统摘要'
   return 'AI任务控制台'
 }
 
-function avatarLabel(role: AIMessage['role']) {
+function avatarLabel(role: AIMessageRole) {
   if (role === 'user') return '我'
   if (role === 'system_summary') return 'S'
   return 'AI'
+}
+
+function avatarNode(role: AIMessageRole) {
+  return h(
+    'span',
+    {
+      class: ['ai-bubble-avatar', `is-${role}`]
+    },
+    avatarLabel(role)
+  )
+}
+
+function messageHeader(message: AIMessage) {
+  return h('div', { class: 'ai-bubble-header' }, [
+    h('strong', roleLabel(message.role)),
+    h('span', formatDate(message.createdAt))
+  ])
+}
+
+function renderMessageContent(message: AIMessage, content: string | number) {
+  if (message.role === 'user') {
+    return h('p', { class: 'user-content' }, String(content))
+  }
+
+  const isStreaming = message.id === props.streamingMessageId
+  const text = String(content || '').trim()
+  if (!text && isStreaming) {
+    return h('span', { class: 'stream-cursor is-empty' })
+  }
+
+  return h('div', { class: 'assistant-content' }, [
+    h(MarkdownContent, { content: String(content || ' ') }),
+    isStreaming ? h('span', { class: 'stream-cursor is-inline' }) : null
+  ])
 }
 </script>
 
@@ -67,6 +105,78 @@ function avatarLabel(role: AIMessage['role']) {
 .ai-message-list {
   display: grid;
   gap: 18px;
+}
+
+.ai-message-row {
+  min-width: 0;
+}
+
+.ai-message-row.user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ai-message-bubble {
+  max-width: min(880px, 100%);
+}
+
+.ai-message-row.user .ai-message-bubble {
+  max-width: min(720px, 100%);
+}
+
+.ai-message-bubble :deep(.ant-bubble-content) {
+  min-width: 0;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.ai-message-row.user .ai-message-bubble :deep(.ant-bubble-content) {
+  background: #eaf6ff;
+}
+
+.ai-bubble-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.ai-bubble-header strong {
+  color: #0f172a;
+}
+
+:deep(.ai-bubble-avatar) {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #e8eef5;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+:deep(.ai-bubble-avatar.is-assistant),
+:deep(.ai-bubble-avatar.is-system_summary) {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.user-content {
+  margin: 0;
+  color: #0f172a;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.assistant-content {
+  min-width: 0;
 }
 
 .inline-tool-call-list {
@@ -77,83 +187,22 @@ function avatarLabel(role: AIMessage['role']) {
   margin-left: 42px;
 }
 
-.ai-message {
-  display: flex;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-}
-
-.ai-message.user {
-  flex-direction: row-reverse;
-}
-
-.ai-message-avatar {
-  flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: #e8eef5;
-  color: #334155;
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.ai-message.assistant .ai-message-avatar {
-  background: linear-gradient(135deg, rgba(2, 132, 199, 0.18), rgba(234, 88, 12, 0.16));
-  color: #075985;
-}
-
-.ai-message-body {
-  display: grid;
-  gap: 7px;
-  min-width: 0;
-  max-width: min(860px, calc(100% - 42px));
-  padding: 12px 14px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
-}
-
-.ai-message.user .ai-message-body {
-  max-width: min(720px, calc(100% - 42px));
-  border-color: rgba(2, 132, 199, 0.18);
-  background: #eaf6ff;
-}
-
-.ai-message-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: #64748b;
-  font-size: 0.78rem;
-}
-
-.ai-message-meta strong {
-  color: #0f172a;
-}
-
-.user-content {
-  margin: 0;
-  color: #0f172a;
-  font-size: 0.94rem;
-  line-height: 1.62;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.stream-cursor {
-  width: 7px;
+:deep(.stream-cursor) {
+  width: 6px;
   height: 16px;
   display: inline-block;
   border-radius: 999px;
   background: #0284c7;
   animation: cursor-blink 0.95s ease-in-out infinite;
+}
+
+:deep(.stream-cursor.is-empty) {
+  margin: 3px 0;
+}
+
+:deep(.stream-cursor.is-inline) {
+  margin-left: 3px;
+  vertical-align: -2px;
 }
 
 @keyframes cursor-blink {
@@ -168,17 +217,6 @@ function avatarLabel(role: AIMessage['role']) {
 }
 
 @media (max-width: 640px) {
-  .ai-message-avatar {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-  }
-
-  .ai-message-body,
-  .ai-message.user .ai-message-body {
-    max-width: calc(100% - 38px);
-  }
-
   .inline-tool-call-list {
     max-width: calc(100% - 38px);
     margin-left: 38px;

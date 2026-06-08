@@ -804,8 +804,33 @@ func validateSchedule(schedule domain.ScheduleSpec) error {
 	if !schedule.Enabled {
 		return nil
 	}
-	if strings.TrimSpace(schedule.Cron) == "" {
+	cron := strings.TrimSpace(schedule.Cron)
+	if cron == "" {
 		return errors.New("启用调度后必须填写 Cron 表达式")
+	}
+	if err := validateKubernetesCron(cron); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateKubernetesCron(cron string) error {
+	if strings.Contains(cron, "?") {
+		return errors.New("Kubernetes CronJob 使用 5 段 cron 表达式，不支持 Quartz 的 ? 占位符")
+	}
+
+	if strings.HasPrefix(cron, "@") {
+		switch cron {
+		case "@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly":
+			return nil
+		default:
+			return errors.New("Kubernetes CronJob 仅支持标准 5 段 cron 或 @hourly/@daily 等内置宏")
+		}
+	}
+
+	parts := strings.Fields(cron)
+	if len(parts) != 5 {
+		return errors.New("Kubernetes CronJob Cron 表达式必须是 5 段：分钟 小时 日期 月份 星期，例如 */30 * * * *")
 	}
 	return nil
 }

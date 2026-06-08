@@ -1,6 +1,52 @@
 import { createApp } from 'vue'
+import {
+  Alert,
+  Avatar,
+  Button,
+  Card,
+  ConfigProvider,
+  Drawer,
+  Dropdown,
+  Form,
+  Input,
+  InputNumber,
+  Layout,
+  Menu,
+  Modal,
+  Pagination,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tabs,
+  Tag
+} from 'ant-design-vue'
+import 'ant-design-vue/dist/reset.css'
+
 import App from './App.vue'
 import router from './router'
 import './styles.css'
 
-createApp(App).use(router).mount('#app')
+createApp(App)
+  .use(Alert)
+  .use(Avatar)
+  .use(Button)
+  .use(Card)
+  .use(ConfigProvider)
+  .use(Drawer)
+  .use(Dropdown)
+  .use(Form)
+  .use(Input)
+  .use(InputNumber)
+  .use(Layout)
+  .use(Menu)
+  .use(Modal)
+  .use(Pagination)
+  .use(Select)
+  .use(Space)
+  .use(Switch)
+  .use(Table)
+  .use(Tabs)
+  .use(Tag)
+  .use(router)
+  .mount('#app')

@@ -9,22 +9,21 @@
     </div>
     <p v-if="description" class="ai-tool-description">{{ description }}</p>
     <p v-if="call.error" class="ai-tool-error">{{ call.error }}</p>
-    <UiButton
+    <a-button
       v-if="call.status === 'planned'"
-      variant="primary"
+      type="primary"
       size="small"
-      label="确认执行"
       :loading="loading"
-      loading-text="执行中..."
       @click="$emit('confirm', call.id)"
-    />
+    >
+      {{ loading ? '执行中...' : '确认执行' }}
+    </a-button>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import UiButton from '../UiButton.vue'
 import type { AIToolCall } from '../../types/ai'
 
 const props = defineProps<{

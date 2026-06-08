@@ -19,6 +19,7 @@ import type {
   SyncJob
 } from '../types/domain'
 import { clearSession, authState, type AuthContext } from '../auth'
+import { isMockApiEnabled, mockApi } from './mock'
 
 export interface TenantSummary {
   id: string
@@ -331,15 +332,24 @@ async function streamText(path: string, payload: unknown, options: StreamTextOpt
 
 export const api = {
   login(payload: LoginPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.login(payload)
+    }
     return request<LoginResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   currentUser() {
+    if (isMockApiEnabled) {
+      return mockApi.currentUser()
+    }
     return request<AuthContext>('/auth/me')
   },
   getDashboard() {
+    if (isMockApiEnabled) {
+      return mockApi.getDashboard()
+    }
     return request<DashboardSummary>('/dashboard')
   },
   listTenants() {
@@ -383,15 +393,24 @@ export const api = {
     })
   },
   listSources() {
+    if (isMockApiEnabled) {
+      return mockApi.listSources()
+    }
     return request<SourceInstance[]>('/sources')
   },
   createSource(payload: CreateSourcePayload) {
+    if (isMockApiEnabled) {
+      return mockApi.createSource(payload)
+    }
     return request<SourceInstance>('/sources', {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   uploadExcelSource(file: File) {
+    if (isMockApiEnabled) {
+      return mockApi.uploadExcelSource(file)
+    }
     const form = new FormData()
     form.append('file', file)
     return request<ExcelUploadResult>('/sources/excel', {
@@ -400,33 +419,54 @@ export const api = {
     })
   },
   updateSource(id: string, payload: UpdateSourcePayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateSource(id, payload)
+    }
     return request<SourceInstance>(`/sources/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   deleteSource(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteSource(id)
+    }
     return request<void>(`/sources/${id}`, {
       method: 'DELETE'
     })
   },
   testSource(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.testSource(id)
+    }
     return request<SourceInstance>(`/sources/${id}/test`, {
       method: 'POST'
     })
   },
   discoverSource(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.discoverSource(id)
+    }
     return request<SourceTable[]>(`/sources/${id}/discover`, {
       method: 'POST'
     })
   },
   listSourceTables(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.listSourceTables(id)
+    }
     return request<SourceTable[]>(`/sources/${id}/tables`)
   },
   listJobs() {
+    if (isMockApiEnabled) {
+      return mockApi.listJobs()
+    }
     return request<SyncJob[]>('/jobs')
   },
   listJobsPage(page = 1, pageSize = 20, query: JobPageQuery = {}) {
+    if (isMockApiEnabled) {
+      return mockApi.listJobsPage(page, pageSize, query)
+    }
     const params = new URLSearchParams({
       page: String(page),
       pageSize: String(pageSize)
@@ -440,30 +480,48 @@ export const api = {
     return request<JobPageResponse>(`/jobs/page?${params.toString()}`)
   },
   listUsableSources() {
+    if (isMockApiEnabled) {
+      return mockApi.listUsableSources()
+    }
     return request<UsableSource[]>('/jobs/catalog/sources')
   },
   listUsableSourceTables(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.listUsableSourceTables(id)
+    }
     return request<UsableSourceTable[]>(`/jobs/catalog/sources/${id}/tables`)
   },
   listJobMonitors() {
     return request<JobMonitor[]>('/jobs/monitors')
   },
   createJob(payload: Partial<SyncJob>) {
+    if (isMockApiEnabled) {
+      return mockApi.createJob(payload)
+    }
     return request<SyncJob>('/jobs', {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   getJob(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getJob(id)
+    }
     return request<SyncJob>(`/jobs/${id}`)
   },
   getJobRuns(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getJobRuns(id)
+    }
     return request<JobRunOverview>(`/jobs/${id}/runs`)
   },
   getJobMonitor(id: string) {
     return request<JobMonitor>(`/jobs/${id}/monitor`)
   },
   jobRuntimeLogs(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.jobRuntimeLogs(id)
+    }
     return requestWithTimeout<RuntimeLogSnapshot>(
       `/jobs/${id}/runtime-logs`,
       undefined,
@@ -494,23 +552,35 @@ export const api = {
     return streamText(`/jobs/${id}/runtime-logs/ai-analysis/stream`, payload, options)
   },
   deleteJob(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteJob(id)
+    }
     return request<void>(`/jobs/${id}`, {
       method: 'DELETE'
     })
   },
   updateJob(id: string, payload: UpdateJobPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateJob(id, payload)
+    }
     return request<SyncJob>(`/jobs/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   updateJobArtifacts(id: string, payload: UpdateArtifactsPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateJobArtifacts(id, payload)
+    }
     return request<ArtifactPreview>(`/jobs/${id}/artifacts`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   resetJobArtifacts(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.resetJobArtifacts(id)
+    }
     return request<ArtifactPreview>(`/jobs/${id}/artifacts`, {
       method: 'DELETE'
     })
@@ -528,26 +598,41 @@ export const api = {
     })
   },
   previewJob(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.previewJob(id)
+    }
     return request<ArtifactPreview>(`/jobs/${id}/preview`, {
       method: 'POST'
     })
   },
   releaseJob(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.releaseJob(id)
+    }
     return request<JobRelease>(`/jobs/${id}/release`, {
       method: 'POST'
     })
   },
   syncJobSchedule(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.syncJobSchedule(id)
+    }
     return request<ArtifactPreview>(`/jobs/${id}/schedule/sync`, {
       method: 'POST'
     })
   },
   deleteJobRuntime(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteJobRuntime(id)
+    }
     return request<void>(`/jobs/${id}/runtime`, {
       method: 'DELETE'
     })
   },
   listJobReleases(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.listJobReleases()
+    }
     return request<JobRelease[]>(`/jobs/${id}/releases`)
   },
   rollbackJobRelease(id: string, releaseId: string) {
@@ -561,9 +646,15 @@ export const api = {
     })
   },
   listDAGs() {
+    if (isMockApiEnabled) {
+      return mockApi.listDAGs()
+    }
     return request<DAGWorkflow[]>('/dags')
   },
   createDAG(payload: CreateDAGPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.createDAG(payload)
+    }
     return request<DAGWorkflow>('/dags', {
       method: 'POST',
       body: JSON.stringify(payload)
@@ -573,12 +664,18 @@ export const api = {
     return request<DAGWorkflow>(`/dags/${id}`)
   },
   updateDAG(id: string, payload: UpdateDAGPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateDAG(id, payload)
+    }
     return request<DAGWorkflow>(`/dags/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   deleteDAG(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteDAG(id)
+    }
     return request<void>(`/dags/${id}`, {
       method: 'DELETE'
     })

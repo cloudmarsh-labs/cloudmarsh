@@ -7,33 +7,19 @@
             <p class="eyebrow">AI</p>
             <h3>会话</h3>
           </div>
-          <button class="icon-action" type="button" :disabled="sending || confirming" @click="startNewConversation">
+          <a-button size="small" :disabled="sending || confirming" @click="startNewConversation">
+            <template #icon><PlusOutlined /></template>
             新建
-          </button>
+          </a-button>
         </div>
 
-        <div class="history-list">
-          <div
-            v-for="conversation in conversations"
-            :key="conversation.id"
-            class="history-item"
-            :class="{ active: conversation.id === activeConversationId }"
-          >
-            <button class="history-open" type="button" @click="openConversation(conversation.id)">
-              <span class="history-title">{{ conversation.title }}</span>
-              <span class="history-time">{{ formatShortDate(conversation.updatedAt) }}</span>
-            </button>
-            <button
-              class="history-delete"
-              type="button"
-              title="删除会话"
-              :disabled="sending || confirming || deletingConversationId === conversation.id"
-              @click="deleteConversation(conversation)"
-            >
-              ×
-            </button>
-          </div>
-        </div>
+        <Conversations
+          class="ai-conversations"
+          :items="conversationItems"
+          :active-key="activeConversationId"
+          :menu="conversationMenu"
+          :on-active-change="openConversation"
+        />
         <p v-if="!conversations.length" class="rail-empty">暂无会话</p>
       </aside>
 
@@ -79,6 +65,7 @@
         <footer class="chat-footer">
           <p v-if="statusText" class="status-line">{{ statusText }}</p>
           <AIChatComposer
+            :key="composerKey"
             v-model="draft"
             :disabled="sending || confirming"
             :loading="sending"
@@ -92,7 +79,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
+import { Conversations } from 'ant-design-x-vue'
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
+import type { MenuProps } from 'ant-design-vue'
 
 import { aiApi } from '../api/ai'
 import AIChatComposer from '../components/ai/AIChatComposer.vue'
@@ -100,6 +90,7 @@ import AIContextPill from '../components/ai/AIContextPill.vue'
 import AIMessageList from '../components/ai/AIMessageList.vue'
 import { aiTaskConsoleState } from '../stores/aiTaskConsoleState'
 import type { AIConversation, AIMessage, AIToolCall } from '../types/ai'
+import '../styles/ai-task-console.css'
 
 const examples = [
   'users_sync 这个任务为什么失败？',
@@ -121,20 +112,40 @@ const statusText = aiTaskConsoleState.statusText
 const errorMessage = aiTaskConsoleState.errorMessage
 const chatSurfaceRef = ref<HTMLElement | null>(null)
 const shouldStickToBottom = ref(true)
+const composerKey = ref(0)
 
 const confirming = computed(() => confirmingToolCallId.value !== '')
 const activeConversation = computed(() =>
   conversations.value.find((conversation) => conversation.id === activeConversationId.value)
 )
 
-function formatShortDate(value: string) {
-  if (!value) return ''
-  return new Date(value).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+const conversationItems = computed(() =>
+  conversations.value.map((conversation) => ({
+    key: conversation.id,
+    label: conversation.title,
+    timestamp: new Date(conversation.updatedAt).getTime()
+  }))
+)
+
+function conversationMenu(item: { key: string }): MenuProps {
+  return {
+    items: [
+      {
+        key: 'delete',
+        label: '删除会话',
+        danger: true,
+        disabled: sending.value || confirming.value || deletingConversationId.value === item.key,
+        icon: h(DeleteOutlined)
+      }
+    ],
+    onClick: ({ key }) => {
+      if (String(key) !== 'delete') return
+      const conversation = conversations.value.find((current) => current.id === item.key)
+      if (conversation) {
+        void deleteConversation(conversation)
+      }
+    }
+  }
 }
 
 async function loadConversations() {
@@ -183,8 +194,8 @@ async function deleteConversation(conversation: AIConversation) {
   }
 }
 
-async function sendMessage() {
-  const message = draft.value.trim()
+async function sendMessage(submittedMessage?: string) {
+  const message = (submittedMessage ?? draft.value).trim()
   if (!message || sending.value) return
 
   const createdAt = new Date().toISOString()
@@ -207,6 +218,7 @@ async function sendMessage() {
   }
 
   draft.value = ''
+  composerKey.value += 1
   sending.value = true
   errorMessage.value = ''
   statusText.value = '正在识别意图并注入上下文...'
@@ -357,298 +369,3 @@ onMounted(async () => {
   }
 })
 </script>
-
-<style scoped>
-.ai-task-console-page {
-  width: 100%;
-  height: calc(100vh - 126px);
-  min-height: 0;
-  display: grid;
-  min-width: 0;
-}
-
-:global(.content-surface:has(.ai-task-console-page)) {
-  display: grid;
-  padding: 0;
-  overflow: hidden;
-}
-
-.ai-console-shell {
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.76);
-  box-shadow: 0 16px 40px rgba(37, 99, 235, 0.08);
-  backdrop-filter: blur(12px);
-}
-
-.conversation-rail {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 12px;
-  min-width: 0;
-  padding: 14px;
-  border-right: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(248, 250, 252, 0.78);
-}
-
-.rail-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.rail-head h3,
-.chat-title h2 {
-  margin: 0;
-}
-
-.icon-action {
-  flex: 0 0 auto;
-  border: 1px solid rgba(148, 163, 184, 0.26);
-  border-radius: 10px;
-  padding: 7px 10px;
-  background: #ffffff;
-  color: #334155;
-  cursor: pointer;
-  font-size: 0.82rem;
-  font-weight: 700;
-}
-
-.icon-action:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.history-list {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  min-height: 0;
-  overflow: auto;
-}
-
-.history-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 4px;
-  background: transparent;
-  color: inherit;
-}
-
-.history-item:hover,
-.history-item.active {
-  border-color: rgba(2, 132, 199, 0.22);
-  background: #ffffff;
-}
-
-.history-open {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  border: none;
-  padding: 5px 6px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.history-delete {
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: #94a3b8;
-  cursor: pointer;
-  font-size: 1.1rem;
-  line-height: 1;
-}
-
-.history-delete:hover:not(:disabled) {
-  background: #fee2e2;
-  color: #b91c1c;
-}
-
-.history-delete:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.history-title {
-  min-width: 0;
-  overflow: hidden;
-  color: #0f172a;
-  font-size: 0.88rem;
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-time,
-.rail-empty,
-.status-line {
-  color: #64748b;
-  font-size: 0.78rem;
-}
-
-.rail-empty {
-  margin: 0;
-}
-
-.chat-panel {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  min-width: 0;
-  min-height: 0;
-  background: rgba(255, 255, 255, 0.62);
-}
-
-.chat-header {
-  display: grid;
-  gap: 12px;
-  padding: 18px 22px 14px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-}
-
-.chat-title {
-  display: grid;
-  gap: 5px;
-}
-
-.chat-title h2 {
-  color: #0f172a;
-  font-size: 1.35rem;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.chat-title p:last-child {
-  max-width: 820px;
-  margin: 0;
-  color: #475569;
-  line-height: 1.65;
-}
-
-.capability-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.chat-thread {
-  min-height: 0;
-  overflow: auto;
-  padding: 22px;
-  background:
-    linear-gradient(180deg, rgba(248, 250, 252, 0.88), rgba(255, 255, 255, 0.72));
-}
-
-.prompt-board {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  max-width: 760px;
-  margin: min(12vh, 96px) auto 0;
-}
-
-.prompt-board button {
-  min-height: 54px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 8px;
-  padding: 12px 14px;
-  background: #ffffff;
-  color: #334155;
-  cursor: pointer;
-  line-height: 1.45;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.prompt-board button:hover:not(:disabled) {
-  border-color: rgba(2, 132, 199, 0.28);
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
-}
-
-.chat-footer {
-  display: grid;
-  gap: 8px;
-  padding: 14px 22px 18px;
-  border-top: 1px solid rgba(148, 163, 184, 0.18);
-  background: rgba(248, 250, 252, 0.72);
-}
-
-.status-line {
-  margin: 0;
-}
-
-.chat-footer .notice-banner {
-  margin: 0;
-}
-
-@media (max-width: 980px) {
-  .ai-task-console-page {
-    height: calc(100vh - 126px);
-    min-height: 0;
-  }
-
-  .ai-console-shell {
-    grid-template-columns: 1fr;
-    min-height: 0;
-  }
-
-  .conversation-rail {
-    grid-template-rows: auto auto;
-    border-right: none;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-  }
-
-  .history-list {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(178px, 220px);
-    overflow-x: auto;
-  }
-}
-
-@media (max-width: 640px) {
-  .ai-task-console-page {
-    min-height: 0;
-  }
-
-  .ai-console-shell {
-    min-height: calc(100vh - 86px);
-  }
-
-  .ai-console-shell {
-    border-radius: 14px;
-  }
-
-  .chat-header,
-  .chat-thread,
-  .chat-footer {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-
-  .prompt-board {
-    grid-template-columns: 1fr;
-    margin-top: 20px;
-  }
-
-}
-</style>

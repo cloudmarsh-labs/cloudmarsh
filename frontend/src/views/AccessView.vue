@@ -7,128 +7,41 @@
           {{ isSuperAdmin ? '统一管理租户空间、平台账号与成员分配。' : '管理当前租户成员与角色分配。' }}
         </p>
       </div>
-      <div class="button-row">
-        <button v-if="canCreateTenant" class="ghost-button" type="button" @click="openCreateTenantModal">
+      <a-space wrap>
+        <a-button v-if="canCreateTenant" @click="openCreateTenantModal">
           新增租户
-        </button>
-        <button class="primary-button" type="button" @click="openCreateUserModal">新增账号</button>
-      </div>
+        </a-button>
+        <a-button type="primary" @click="openCreateUserModal">新增账号</a-button>
+      </a-space>
     </div>
 
-    <div class="access-summary">
-      <div class="summary-chip current">
-        <span class="summary-dot"></span>
-        <div>
-          <strong>{{ authState.currentTenantName }}</strong>
-          <span>{{ authState.currentTenantCode || 'current-space' }}</span>
-        </div>
-      </div>
-      <div class="summary-chip">
-        <strong>{{ roleLabel }}</strong>
-        <span>{{ authState.user?.username }}</span>
-      </div>
-      <div class="summary-chip">
-        <strong>{{ users.length }}</strong>
-        <span>{{ isSuperAdmin ? '账号总数' : '当前租户成员' }}</span>
-      </div>
-    </div>
+    <AntAccessSummary
+      :current-tenant-name="authState.currentTenantName"
+      :current-tenant-code="authState.currentTenantCode"
+      :role-label="roleLabel"
+      :username="authState.user?.username"
+      :user-count="users.length"
+      :is-super-admin="isSuperAdmin"
+    />
 
     <div class="access-layout" :class="{ compact: !canCreateTenant }">
-      <PanelCard v-if="canCreateTenant" title="租户空间">
-        <template #actions>
-          <button class="ghost-button small" type="button" @click="loadTenants">刷新</button>
-        </template>
+      <AntTenantCards
+        v-if="canCreateTenant"
+        :tenants="tenants"
+        :current-tenant-id="authState.currentTenantId"
+        @refresh="loadTenants"
+        @edit="openEditTenantModal"
+        @delete="confirmDeleteTenant"
+      />
 
-        <div class="tenant-list">
-          <article
-            v-for="tenant in tenants"
-            :key="tenant.id"
-            class="tenant-card"
-            :class="{ active: tenant.id === authState.currentTenantId }"
-          >
-            <div class="tenant-card-head">
-              <div>
-                <strong>{{ tenant.name }}</strong>
-                <p>{{ tenant.code }}</p>
-              </div>
-              <span v-if="tenant.builtIn" class="badge">内置</span>
-            </div>
-            <p class="tenant-card-desc">{{ tenant.description || '暂无描述' }}</p>
-            <div class="tenant-stats">
-              <span>成员 {{ tenant.memberCount }}</span>
-              <span>数据源 {{ tenant.sourceCount }}</span>
-              <span>任务 {{ tenant.jobCount }}</span>
-            </div>
-            <div class="table-row-actions">
-              <button class="ghost-button small" type="button" @click="openEditTenantModal(tenant)">编辑</button>
-              <button
-                class="ghost-button small danger-button"
-                type="button"
-                :disabled="tenant.builtIn"
-                @click="confirmDeleteTenant(tenant)"
-              >
-                删除
-              </button>
-            </div>
-          </article>
-        </div>
-        <p v-if="!tenants.length" class="muted">当前还没有业务租户，可先新增一个租户空间。</p>
-      </PanelCard>
-
-      <PanelCard :title="isSuperAdmin ? '账号与成员分配' : '当前租户成员'">
-        <template #actions>
-          <button class="ghost-button small" type="button" @click="loadUsers">刷新</button>
-        </template>
-
-        <div class="admin-table-wrap">
-          <table class="admin-table">
-            <thead>
-              <tr>
-                <th>显示名称</th>
-                <th>账号</th>
-                <th v-if="isSuperAdmin">全局角色</th>
-                <th>成员关系</th>
-                <th>创建时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="user in users" :key="user.id">
-                <td><strong>{{ user.displayName }}</strong></td>
-                <td>{{ user.username }}</td>
-                <td v-if="isSuperAdmin">
-                  <span class="badge">{{ user.globalRole === 'super_admin' ? '超级管理员' : '普通账号' }}</span>
-                </td>
-                <td class="table-ellipsis" :title="formatMemberships(user)">
-                  {{ formatMemberships(user) }}
-                </td>
-                <td>{{ formatDate(user.createdAt) }}</td>
-                <td>
-                  <div class="table-row-actions">
-                    <button
-                      class="ghost-button small"
-                      type="button"
-                      :disabled="!canEditUser(user)"
-                      @click="openEditUserModal(user)"
-                    >
-                      编辑
-                    </button>
-                    <button
-                      class="ghost-button small danger-button"
-                      type="button"
-                      :disabled="!canDeleteUser(user)"
-                      @click="confirmDeleteUser(user)"
-                    >
-                      {{ isSuperAdmin ? '删除' : '移出' }}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!users.length" class="muted">当前范围内还没有可管理的账号。</p>
-      </PanelCard>
+      <AntAccessUsersTable
+        :users="users"
+        :is-super-admin="isSuperAdmin"
+        :current-user-id="authState.user?.id"
+        @refresh="loadUsers"
+        @edit="openEditUserModal"
+        @delete="confirmDeleteUser"
+      />
     </div>
 
     <div v-if="message" class="notice-banner" :class="message.type">
@@ -137,120 +50,114 @@
 
     <ToastStack :items="toasts" @dismiss="dismissToast" />
 
-    <OverlayModal :open="tenantModalOpen" :title="editingTenantId ? '编辑租户' : '新增租户'" @close="closeTenantModal">
-      <form class="form-grid" @submit.prevent="submitTenant">
-        <label>
-          <span>租户名称</span>
-          <input v-model.trim="tenantForm.name" required placeholder="增长业务部" />
-        </label>
-        <label>
-          <span>租户编码</span>
-          <input
-            v-model.trim="tenantForm.code"
-            :disabled="Boolean(editingTenantId)"
-            required
-            placeholder="growth-team"
-          />
-        </label>
-        <label class="full-row">
-          <span>描述</span>
-          <textarea v-model.trim="tenantForm.description" rows="4" placeholder="说明该租户承载的业务范围"></textarea>
-        </label>
-        <div class="form-actions full-row">
-          <button class="primary-button" type="submit">{{ editingTenantId ? '保存租户' : '创建租户' }}</button>
-          <button class="ghost-button" type="button" @click="closeTenantModal">取消</button>
+    <a-modal
+      :open="tenantModalOpen"
+      :title="editingTenantId ? '编辑租户' : '新增租户'"
+      :footer="null"
+      :mask-closable="false"
+      @cancel="closeTenantModal"
+    >
+      <a-form layout="vertical" :model="tenantForm" @finish="submitTenant">
+        <div class="ant-access-form-grid">
+          <a-form-item label="租户名称" name="name" :rules="requiredRule('请输入租户名称')">
+            <a-input v-model:value.trim="tenantForm.name" placeholder="增长业务部" />
+          </a-form-item>
+          <a-form-item label="租户编码" name="code" :rules="requiredRule('请输入租户编码')">
+            <a-input
+              v-model:value.trim="tenantForm.code"
+              :disabled="Boolean(editingTenantId)"
+              placeholder="growth-team"
+            />
+          </a-form-item>
+          <a-form-item class="ant-access-form-full" label="描述" name="description">
+            <a-textarea v-model:value.trim="tenantForm.description" :auto-size="{ minRows: 3, maxRows: 5 }" placeholder="说明该租户承载的业务范围" />
+          </a-form-item>
         </div>
-      </form>
-    </OverlayModal>
+        <a-space class="ant-access-form-actions">
+          <a-button html-type="button" @click="closeTenantModal">取消</a-button>
+          <a-button type="primary" html-type="submit">{{ editingTenantId ? '保存租户' : '创建租户' }}</a-button>
+        </a-space>
+      </a-form>
+    </a-modal>
 
-    <OverlayModal :open="userModalOpen" size="wide" :title="editingUserId ? '编辑账号' : '新增账号'" @close="closeUserModal">
-      <form class="form-grid" @submit.prevent="submitUser">
-        <label>
-          <span>显示名称</span>
-          <input v-model.trim="userForm.displayName" required placeholder="运营管理员" />
-        </label>
-        <label>
-          <span>账号</span>
-          <input
-            v-model.trim="userForm.username"
-            :disabled="Boolean(editingUserId)"
-            required
-            placeholder="operator_admin"
-          />
-        </label>
-        <label>
-          <span>{{ editingUserId ? '重置密码' : '登录密码' }}</span>
-          <input
-            v-model="userForm.password"
-            type="password"
-            :required="!editingUserId"
-            :placeholder="editingUserId ? '留空则不修改密码' : '至少 12 位，需包含大小写、数字、特殊字符'"
-          />
-        </label>
-        <label v-if="isSuperAdmin">
-          <span>全局角色</span>
-          <SearchSelect
-            v-model="userForm.globalRole"
-            :options="globalRoleOptions"
-            placeholder="选择全局角色"
-          />
-        </label>
+    <a-modal
+      :open="userModalOpen"
+      :width="820"
+      :title="editingUserId ? '编辑账号' : '新增账号'"
+      :footer="null"
+      :mask-closable="false"
+      @cancel="closeUserModal"
+    >
+      <a-form layout="vertical" :model="userForm" @finish="submitUser">
+        <div class="ant-access-form-grid">
+          <a-form-item label="显示名称" name="displayName" :rules="requiredRule('请输入显示名称')">
+            <a-input v-model:value.trim="userForm.displayName" placeholder="运营管理员" />
+          </a-form-item>
+          <a-form-item label="账号" name="username" :rules="requiredRule('请输入账号')">
+            <a-input
+              v-model:value.trim="userForm.username"
+              :disabled="Boolean(editingUserId)"
+              placeholder="operator_admin"
+            />
+          </a-form-item>
+          <a-form-item
+            :label="editingUserId ? '重置密码' : '登录密码'"
+            name="password"
+            :rules="editingUserId ? [] : requiredRule('请输入登录密码')"
+          >
+            <a-input-password
+              v-model:value="userForm.password"
+              :placeholder="editingUserId ? '留空则不修改密码' : '至少 12 位，需包含大小写、数字、特殊字符'"
+            />
+          </a-form-item>
+          <a-form-item v-if="isSuperAdmin" label="全局角色" name="globalRole">
+            <a-select v-model:value="userForm.globalRole" :options="globalRoleOptions" placeholder="选择全局角色" />
+          </a-form-item>
+        </div>
 
-        <div class="full-row membership-editor">
-          <div class="panel-head">
+        <section class="ant-membership-editor">
+          <div class="ant-membership-head">
             <div>
-              <h3>成员分配</h3>
+              <strong>成员分配</strong>
               <p class="muted">{{ isSuperAdmin ? '可将账号加入多个租户，并设置每个租户角色。' : '当前租户内可设置成员或管理员角色。' }}</p>
             </div>
-            <button
-              v-if="isSuperAdmin"
-              class="ghost-button small"
-              type="button"
-              @click="addMembershipRow"
-            >
-              添加一行
-            </button>
+            <a-button v-if="isSuperAdmin" html-type="button" size="small" @click="addMembershipRow">添加一行</a-button>
           </div>
 
-          <div class="membership-list">
-            <div v-for="(membership, index) in userForm.memberships" :key="membership.key" class="membership-row">
-              <label>
-                <span>租户</span>
-                <SearchSelect
-                  v-model="membership.tenantId"
+          <div class="ant-membership-list">
+            <div v-for="(membership, index) in userForm.memberships" :key="membership.key" class="ant-membership-row">
+              <a-form-item label="租户">
+                <a-select
+                  v-model:value="membership.tenantId"
                   :options="membershipTenantSelectOptions"
                   :disabled="!isSuperAdmin"
+                  show-search
                   placeholder="请选择租户"
-                  searchable
                 />
-              </label>
-              <label>
-                <span>角色</span>
-                <SearchSelect
-                  v-model="membership.role"
-                  :options="tenantRoleOptions"
-                  placeholder="选择角色"
-                />
-              </label>
-              <button
+              </a-form-item>
+              <a-form-item label="角色">
+                <a-select v-model:value="membership.role" :options="tenantRoleOptions" placeholder="选择角色" />
+              </a-form-item>
+              <a-button
                 v-if="isSuperAdmin"
-                class="ghost-button small danger-button"
-                type="button"
+                class="ant-membership-remove"
+                danger
+                html-type="button"
                 :disabled="userForm.memberships.length === 1"
                 @click="removeMembershipRow(index)"
               >
                 移除
-              </button>
+              </a-button>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="form-actions full-row">
-          <button class="primary-button" type="submit">{{ editingUserId ? '保存账号' : '创建账号' }}</button>
-          <button class="ghost-button" type="button" @click="closeUserModal">取消</button>
-        </div>
-      </form>
-    </OverlayModal>
+        <a-space class="ant-access-form-actions">
+          <a-button html-type="button" @click="closeUserModal">取消</a-button>
+          <a-button type="primary" html-type="submit">{{ editingUserId ? '保存账号' : '创建账号' }}</a-button>
+        </a-space>
+      </a-form>
+    </a-modal>
 
     <ConfirmDialog
       :open="confirmDialog.open"
@@ -266,10 +173,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 
+import AntAccessSummary from '../components/AntAccessSummary.vue'
+import AntAccessUsersTable from '../components/AntAccessUsersTable.vue'
+import AntTenantCards from '../components/AntTenantCards.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
-import OverlayModal from '../components/OverlayModal.vue'
-import PanelCard from '../components/PanelCard.vue'
-import SearchSelect from '../components/SearchSelect.vue'
 import ToastStack from '../components/ToastStack.vue'
 import {
   api,
@@ -281,6 +188,7 @@ import {
   type UpdateUserPayload
 } from '../api/client'
 import { authState, isSuperAdmin as authIsSuperAdmin } from '../auth'
+import '../styles/access-view.css'
 
 type MembershipRow = {
   key: string
@@ -333,41 +241,26 @@ const roleLabel = computed(() => {
   if (isSuperAdmin.value) return '超级管理员'
   return authState.currentTenantRole === 'admin' ? '租户管理员' : '成员'
 })
-
 const membershipTenantOptions = computed(() => {
   if (isSuperAdmin.value) {
     return tenants.value.map((tenant) => ({ id: tenant.id, name: tenant.name }))
   }
   return [{ id: authState.currentTenantId, name: authState.currentTenantName }]
 })
-
 const membershipTenantSelectOptions = computed(() =>
   membershipTenantOptions.value.map((tenant) => ({
     label: tenant.name,
     value: tenant.id
   }))
 )
-
 const globalRoleOptions = [
   { label: '普通账号', value: 'user' },
   { label: '超级管理员', value: 'super_admin' }
 ] as const
-
 const tenantRoleOptions = [
   { label: '成员', value: 'member' },
   { label: '管理员', value: 'admin' }
 ] as const
-
-function canEditUser(user: ManagedUser) {
-  return isSuperAdmin.value || user.globalRole !== 'super_admin'
-}
-
-function canDeleteUser(user: ManagedUser) {
-  if (user.id === authState.user?.id) return false
-  if (user.globalRole === 'super_admin') return false
-  return true
-}
-
 onMounted(async () => {
   await Promise.all([loadUsers(), loadTenants()])
 })
@@ -377,7 +270,6 @@ async function loadTenants() {
     tenants.value = []
     return
   }
-
   try {
     tenants.value = await api.listTenants()
   } catch (error) {
@@ -391,18 +283,6 @@ async function loadUsers() {
   } catch (error) {
     showMessage('error', error)
   }
-}
-
-function formatDate(value: string) {
-  return new Date(value).toLocaleString('zh-CN')
-}
-
-function formatMemberships(user: ManagedUser) {
-  const memberships = user.memberships ?? []
-  if (!memberships.length) return '-'
-  return memberships
-    .map((membership) => `${membership.tenantName} · ${membership.role === 'admin' ? '管理员' : '成员'}`)
-    .join(' ; ')
 }
 
 function openCreateTenantModal() {
@@ -464,7 +344,6 @@ function openEditUserModal(user: ManagedUser) {
   const memberships = userMemberships.length
     ? userMemberships.map((membership) => createMembershipRow(membership.tenantId, membership.role))
     : [createMembershipRow(authState.currentTenantId, 'member')]
-
   Object.assign(userForm, {
     username: user.username,
     displayName: user.displayName,
@@ -495,7 +374,6 @@ async function submitUser() {
       tenantId: membership.tenantId,
       role: membership.role
     }))
-
     if (editingUserId.value) {
       const payload: UpdateUserPayload = {
         displayName: userForm.displayName,
@@ -516,7 +394,6 @@ async function submitUser() {
       await api.createUser(payload)
       pushToast('success', '账号已创建', `已新增账号 ${userForm.username}。`)
     }
-
     closeUserModal()
     await loadUsers()
   } catch (error) {
@@ -554,7 +431,6 @@ async function confirmDeleteUser(user: ManagedUser) {
     confirmLabel
   })
   if (!confirmed) return
-
   try {
     await api.deleteUser(user.id)
     if (editingUserId.value === user.id) {
@@ -616,5 +492,9 @@ function defaultTenantId() {
 
 function defaultTenantRole(): 'admin' | 'member' {
   return 'member'
+}
+
+function requiredRule(message: string) {
+  return [{ required: true, message }]
 }
 </script>

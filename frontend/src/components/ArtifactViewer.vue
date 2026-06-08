@@ -1,24 +1,22 @@
 <template>
   <div class="artifact-stack">
-    <div class="artifact-tabs">
-      <button
-        v-for="item in tabs"
-        :key="item.key"
-        class="ghost-button"
-        :class="{ active: current === item.key }"
-        @click="current = item.key"
-      >
-        {{ item.label }}
-      </button>
-    </div>
-    <textarea v-if="editable" v-model="currentContent" class="artifact-editor" rows="16" />
-    <pre v-else class="artifact-preview">{{ currentContent }}</pre>
-    <div v-if="editable" class="form-actions">
-      <button class="primary-button" type="button" :disabled="saving" @click="emitSave">
-        {{ saving ? '保存中...' : '保存产物修改' }}
-      </button>
-      <button class="ghost-button" type="button" :disabled="saving" @click="emit('reset')">恢复生成产物</button>
-    </div>
+    <a-tabs v-model:active-key="current" class="artifact-tabs" size="small">
+      <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.label" />
+    </a-tabs>
+
+    <a-textarea
+      v-if="editable"
+      v-model:value="currentContent"
+      class="artifact-code-editor"
+      :auto-size="{ minRows: 16, maxRows: 24 }"
+      spellcheck="false"
+    />
+    <pre v-else class="artifact-code-preview">{{ currentContent }}</pre>
+
+    <a-space v-if="editable" class="artifact-actions" wrap>
+      <a-button type="primary" :loading="saving" @click="emitSave">保存产物</a-button>
+      <a-button :disabled="saving" @click="emit('reset')">恢复生成产物</a-button>
+    </a-space>
   </div>
 </template>
 
@@ -81,3 +79,54 @@ function emitSave() {
   emit('save', { ...draft.value })
 }
 </script>
+
+<style scoped>
+.artifact-stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.artifact-tabs {
+  margin-bottom: -8px;
+}
+
+.artifact-code-editor,
+.artifact-code-preview {
+  width: 100%;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #dbeafe;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.62;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.artifact-code-editor :deep(textarea) {
+  background: #0f172a;
+  color: #dbeafe;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+}
+
+.artifact-code-editor :deep(textarea::placeholder) {
+  color: #94a3b8;
+}
+
+.artifact-code-preview {
+  min-height: 380px;
+  max-height: 620px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid #1e293b;
+}
+
+.artifact-actions {
+  justify-content: flex-end;
+}
+</style>

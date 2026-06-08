@@ -1,111 +1,141 @@
 <template>
-  <div class="shell">
-    <aside class="sidebar">
-      <div class="brand">
+  <a-layout class="ant-shell" :class="{ 'is-sider-collapsed': sidebarCollapsed }">
+    <a-layout-sider
+      class="ant-shell-sider"
+      :class="{ 'is-collapsed': sidebarCollapsed }"
+      :collapsed="sidebarCollapsed"
+      :collapsed-width="72"
+      :trigger="null"
+      :width="272"
+      collapsible
+    >
+      <div class="ant-shell-brand">
         <div class="brand-mark">LH</div>
         <div class="brand-copy">
           <h1>Lakehouse</h1>
           <p>管理台</p>
         </div>
+        <a-button class="ant-sider-collapse" type="text" @click="sidebarCollapsed = !sidebarCollapsed">
+          <template #icon>
+            <MenuUnfoldOutlined v-if="sidebarCollapsed" />
+            <MenuFoldOutlined v-else />
+          </template>
+        </a-button>
       </div>
 
-      <nav class="nav">
-        <p class="nav-section">工作台</p>
-        <RouterLink v-for="item in navItems" :key="item.to" :to="item.to" class="nav-link">
-          <span class="nav-link-title">{{ item.title }}</span>
-          <span class="nav-link-note">{{ item.note }}</span>
-        </RouterLink>
-      </nav>
-    </aside>
+      <p class="ant-shell-section">工作台</p>
+      <a-menu
+        class="ant-shell-menu"
+        mode="inline"
+        theme="dark"
+        :selected-keys="[activeMenuKey]"
+        @click="handleMenuClick"
+      >
+        <a-menu-item v-for="item in navItems" :key="item.to">
+          <template #icon>
+            <component :is="item.icon" />
+          </template>
+          <span class="ant-shell-menu-title">{{ item.title }}</span>
+          <span class="ant-shell-menu-note">{{ item.note }}</span>
+        </a-menu-item>
+      </a-menu>
+    </a-layout-sider>
 
-    <main class="content">
-      <header class="page-header panel-shell">
+    <a-layout class="ant-shell-main">
+      <a-layout-header class="ant-shell-header">
         <div class="page-heading">
           <p class="page-breadcrumb">平台 / {{ pageTitle }}</p>
           <h2>{{ pageTitle }}</h2>
           <p class="page-subtitle">{{ pageSubtitle }}</p>
         </div>
-        <div class="header-actions">
-          <div class="header-context">
-            <div class="header-chip subtle-chip">
-              <span class="status-dot"></span>
-              <span>{{ authState.currentTenantName || '当前空间' }}</span>
-            </div>
 
-            <label v-if="authState.tenants.length > 0" class="tenant-switcher">
-              <span>切换空间</span>
-              <SearchSelect
-                :model-value="authState.currentTenantId"
-                :options="tenantOptions"
-                placeholder="选择空间"
-                searchable
-                @change="handleTenantChange"
-              />
-            </label>
+        <div class="ant-shell-actions">
+          <div v-if="authState.tenants.length > 0" class="ant-tenant-control">
+            <span class="ant-tenant-label">空间</span>
+            <a-select
+              class="ant-tenant-select-control"
+              :value="authState.currentTenantId"
+              :options="tenantOptions"
+              placeholder="选择空间"
+              show-search
+              option-filter-prop="label"
+              @change="handleTenantChange"
+            />
           </div>
 
-          <div class="user-menu" @mouseenter="menuOpen = true" @mouseleave="menuOpen = false">
-            <button class="user-trigger" type="button" @click="menuOpen = !menuOpen">
-              <span class="user-avatar">{{ userInitial }}</span>
-              <span class="user-trigger-copy">
+          <a-dropdown :trigger="['click']">
+            <a-button class="ant-user-trigger" type="default">
+              <a-avatar class="ant-user-avatar" :size="36">{{ userInitial }}</a-avatar>
+              <span class="ant-user-copy">
                 <strong>{{ authState.user?.displayName ?? '未登录' }}</strong>
                 <span>{{ authState.user?.username ?? '' }}</span>
               </span>
-              <span class="user-trigger-arrow">▾</span>
-            </button>
-
-            <Transition name="menu-pop">
-              <div v-if="menuOpen" class="user-dropdown">
-                <div class="user-dropdown-head">
-                  <strong>{{ authState.user?.displayName ?? '未登录' }}</strong>
-                  <span>{{ authState.user?.username ?? '' }}</span>
-                </div>
-                <button class="dropdown-item danger-text" type="button" @click="logout">
+              <DownOutlined />
+            </a-button>
+            <template #overlay>
+              <a-menu @click="handleUserMenuClick">
+                <a-menu-item key="logout">
+                  <LogoutOutlined />
                   退出登录
-                </button>
-              </div>
-            </Transition>
-          </div>
+                </a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
         </div>
-      </header>
+      </a-layout-header>
 
-      <section class="content-surface">
-        <slot />
-      </section>
-    </main>
-  </div>
+      <a-layout-content class="ant-shell-content">
+        <section class="content-surface">
+          <slot />
+        </section>
+      </a-layout-content>
+    </a-layout>
+  </a-layout>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  ApartmentOutlined,
+  DatabaseOutlined,
+  DownOutlined,
+  HomeOutlined,
+  LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  MonitorOutlined,
+  RobotOutlined,
+  SyncOutlined,
+  TeamOutlined
+} from '@ant-design/icons-vue'
 
 import { api } from '../api/client'
 import { authState, canManageAccess, canManageSources, clearSession, setCurrentTenant, updateAuthContext } from '../auth'
-import SearchSelect from '../components/SearchSelect.vue'
 
 const router = useRouter()
 const route = useRoute()
-const menuOpen = ref(false)
+const sidebarCollapsed = ref(false)
 
 const navItems = computed(() => {
   const items = [
-    { to: '/', title: '概览', note: '平台总览' },
-    { to: '/ai-task-console', title: 'AI任务控制台', note: '诊断与操作' }
+    { to: '/', title: '概览', note: '平台总览', icon: HomeOutlined },
+    { to: '/ai-task-console', title: 'AI任务控制台', note: '诊断与操作', icon: RobotOutlined }
   ]
 
   if (canManageSources()) {
-    items.push({ to: '/sources', title: '数据源', note: '连接与探表' })
+    items.push({ to: '/sources', title: '数据源', note: '连接与探表', icon: DatabaseOutlined })
   }
 
   items.push(
-    { to: '/jobs', title: '同步任务', note: '发布与回滚' },
-    { to: '/dags', title: 'DAG 编排', note: '上下游调度' },
-    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard' }
+    { to: '/jobs', title: '同步任务', note: '发布与回滚', icon: SyncOutlined },
+    { to: '/dags', title: 'DAG 编排', note: '上下游调度', icon: ApartmentOutlined },
+    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard', icon: MonitorOutlined }
   )
 
   if (canManageAccess()) {
-    items.push({ to: '/access', title: '租户与权限', note: '空间与成员管理' })
+    items.push({ to: '/access', title: '租户与权限', note: '空间与成员管理', icon: TeamOutlined })
   }
 
   return items
@@ -114,11 +144,19 @@ const navItems = computed(() => {
 const pageTitle = computed(() => String(route.meta.title ?? '湖仓平台'))
 const pageSubtitle = computed(() => String(route.meta.subtitle ?? ''))
 const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 'U').toUpperCase())
+const activeMenuKey = computed(() => {
+  if (route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis')) return '/ai-task-console'
+  if (route.path.startsWith('/sources')) return '/sources'
+  if (route.path.startsWith('/jobs')) return '/jobs'
+  if (route.path.startsWith('/dags')) return '/dags'
+  if (route.path.startsWith('/monitoring')) return '/monitoring'
+  if (route.path.startsWith('/access')) return '/access'
+  return '/'
+})
 const tenantOptions = computed(() =>
   authState.tenants.map((tenant) => ({
     label: tenant.name,
-    value: tenant.id,
-    keywords: [tenant.code]
+    value: tenant.id
   }))
 )
 
@@ -146,8 +184,20 @@ async function handleTenantChange(value: string | number | null) {
   }
 }
 
+function handleMenuClick(event: { key: string | number }) {
+  const target = String(event.key)
+  if (target !== route.path) {
+    void router.push(target)
+  }
+}
+
+function handleUserMenuClick(event: { key: string | number }) {
+  if (event.key === 'logout') {
+    void logout()
+  }
+}
+
 async function logout() {
-  menuOpen.value = false
   clearSession()
   await router.replace('/login')
 }

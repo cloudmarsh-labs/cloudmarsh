@@ -4,182 +4,36 @@
       <div>
         <h3>同步任务管理</h3>
       </div>
-      <UiButton variant="primary" label="创建同步任务" @click="openCreateDrawer" />
+      <a-button type="primary" @click="openCreateDrawer">创建同步任务</a-button>
     </div>
 
-    <PanelCard title="任务列表">
-      <div class="table-actions">
-        <label class="job-search" aria-label="搜索同步任务">
-          <span class="job-search-icon">⌕</span>
-          <input
-            v-model="jobSearchTerm"
-            class="job-search-input"
-            type="text"
-            placeholder="搜索任务名 / Job ID / 目标表"
-          />
-          <button
-            v-if="jobSearchTerm"
-            class="job-search-clear"
-            type="button"
-            aria-label="清空搜索"
-            @click="jobSearchTerm = ''"
-          >
-            清空
-          </button>
-        </label>
-        <UiButton
-          v-if="!batchMode"
-          variant="ghost"
-          label="批量操作"
-          @click="enterBatchMode"
-        />
-        <UiButton class="job-refresh-button" variant="ghost" label="刷新列表" @click="loadJobs()" />
-      </div>
-      <div v-if="batchMode" class="job-batch-panel">
-        <span class="job-batch-panel-text">
-          批量模式 · 已选择 {{ selectedJobIds.length }} 个任务
-        </span>
-        <div class="job-batch-panel-actions">
-          <UiButton
-            variant="ghost"
-            size="small"
-            label="发布选中"
-            :disabled="!selectedJobIds.length || batchActionLoading"
-            :loading="batchAction === 'release'"
-            loading-text="发布中..."
-            @click="batchReleaseJobs"
-          />
-          <UiButton
-            variant="ghost"
-            size="small"
-            label="下线选中"
-            :disabled="!selectedJobIds.length || batchActionLoading"
-            :loading="batchAction === 'offline'"
-            loading-text="下线中..."
-            @click="batchOfflineJobs"
-          />
-          <UiButton
-            variant="ghost"
-            size="small"
-            label="退出批量"
-            :disabled="batchActionLoading"
-            @click="exitBatchMode"
-          />
-        </div>
-      </div>
-      <p v-if="jobSearchTerm" class="muted search-hint">
-        当前页匹配 {{ filteredJobs.length }} 个任务
-      </p>
-      <p v-if="batchMode && selectedJobIds.length" class="muted search-hint">
-        已选择 {{ selectedJobIds.length }} 个任务，可批量发布或下线运行资源。
-      </p>
-      <div class="admin-table-wrap job-table-wrap">
-        <table class="admin-table job-admin-table">
-          <thead>
-            <tr>
-              <th v-if="batchMode" class="job-col-select">
-                <input
-                  type="checkbox"
-                  :checked="allFilteredJobsSelected"
-                  :indeterminate="someFilteredJobsSelected"
-                  aria-label="选择当前页任务"
-                  @change="toggleSelectFilteredJobs"
-                />
-              </th>
-              <th class="job-col-name">任务名</th>
-              <th class="job-col-target">目标表</th>
-              <th class="job-col-target-source">目标源</th>
-              <th class="job-col-mode">模式</th>
-              <th class="job-col-schedule">调度</th>
-              <th class="job-col-status">状态</th>
-              <th class="job-col-last-run">最近运行</th>
-              <th class="job-col-updated">更新时间</th>
-              <th class="job-col-actions">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="job in filteredJobs" :key="job.id">
-              <td v-if="batchMode" class="job-select-cell">
-                <input
-                  type="checkbox"
-                  :checked="selectedJobIds.includes(job.id)"
-                  :aria-label="`选择任务 ${job.name}`"
-                  @change="toggleSelectJob(job.id)"
-                />
-              </td>
-              <td class="job-name-cell">
-                <strong class="job-name-text">{{ job.name }}</strong>
-              </td>
-              <td class="job-target-cell">
-                <span class="job-code-text">{{ jobTargetPath(job) }}</span>
-              </td>
-              <td class="job-target-source-cell">
-                <span class="target-source-tag" :class="targetEndpointClass(job)">
-                  {{ targetEndpointLabel(job) }}
-                </span>
-              </td>
-              <td>{{ job.syncMode }}</td>
-              <td class="job-schedule-cell">
-                <span class="job-schedule-text">{{ job.schedule.enabled ? job.schedule.cron : '单次执行' }}</span>
-              </td>
-              <td><span class="badge status-badge" :class="job.status">{{ job.status }}</span></td>
-              <td class="job-last-run-cell">
-                <div v-if="job.lastRun" class="run-status-inline">
-                  <span class="run-pill" :class="runStatusClass(job.lastRun.status)">
-                    <span class="run-pill-dot"></span>
-                    {{ runStatusLabel(job.lastRun.status) }}
-                  </span>
-                </div>
-                <span v-else class="muted">暂无记录</span>
-              </td>
-              <td class="job-updated-cell">{{ formatDate(job.updatedAt) }}</td>
-              <td class="job-actions-cell">
-                <div class="table-row-actions job-row-actions">
-                  <UiButton variant="ghost" size="small" label="配置" @click="openConfigDrawer(job.id)" />
-                  <UiButton variant="ghost" size="small" label="详情" @click="openJobRunsModal(job.id)" />
-                  <UiButton
-                    variant="ghost"
-                    size="small"
-                    label="日志"
-                    :disabled="logLoading && runtimeLogJob?.id !== job.id"
-                    :loading="logLoading && runtimeLogJob?.id === job.id"
-                    loading-text="加载中..."
-                    @click="openRuntimeLogs(job)"
-                  />
-                  <UiButton
-                    variant="ghost"
-                    size="small"
-                    label="删除"
-                    :disabled="deletingJobId === job.id"
-                    :loading="deletingJobId === job.id"
-                    loading-text="删除中..."
-                    title="删除任务并清理运行资源"
-                    @click="deleteJob(job)"
-                  />
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="jobTotal > jobPageSize" class="job-pagination">
-        <span class="muted">
-          第 {{ jobPage }} / {{ jobPageCount }} 页 · 共 {{ jobTotal }} 个任务 · 每页 {{ jobPageSize }} 条
-        </span>
-        <div class="button-row">
-          <UiButton variant="ghost" size="small" label="上一页" :disabled="jobPage <= 1" @click="goJobPage(jobPage - 1)" />
-          <UiButton
-            variant="ghost"
-            size="small"
-            label="下一页"
-            :disabled="jobPage >= jobPageCount"
-            @click="goJobPage(jobPage + 1)"
-          />
-        </div>
-      </div>
-      <p v-if="!jobs.length" class="muted">当前还没有同步任务，先创建一个任务。</p>
-      <p v-else-if="!filteredJobs.length" class="muted">没有找到匹配的任务，试试输入任务名、`job-` 前缀或目标表。</p>
-    </PanelCard>
+    <AntJobsTable
+      v-model:search-term="jobSearchTerm"
+      v-model:selected-job-ids="selectedJobIds"
+      :jobs="filteredJobs"
+      :batch-mode="batchMode"
+      :batch-action="batchAction"
+      :batch-action-loading="batchActionLoading"
+      :loading="jobsLoading"
+      :page="jobPage"
+      :page-size="jobPageSize"
+      :total="jobTotal"
+      :page-count="jobPageCount"
+      :log-loading="logLoading"
+      :runtime-log-job-id="runtimeLogJob?.id ?? ''"
+      :deleting-job-id="deletingJobId ?? ''"
+      @create="openCreateDrawer"
+      @refresh="loadJobs()"
+      @enter-batch="enterBatchMode"
+      @exit-batch="exitBatchMode"
+      @batch-release="batchReleaseJobs"
+      @batch-offline="batchOfflineJobs"
+      @configure="openConfigDrawer"
+      @details="openJobRunsModal"
+      @logs="openRuntimeLogs"
+      @delete="deleteJob"
+      @page="goJobPage"
+    />
 
     <div v-if="message" class="notice-banner" :class="message.type">
       {{ message.text }}
@@ -187,326 +41,82 @@
 
     <ToastStack :items="toasts" @dismiss="dismissToast" />
 
-    <SlideDrawer :open="createOpen" title="创建同步任务" @close="closeCreateDrawer">
-      <form class="form-grid" @submit.prevent="submitJob">
-        <label>
-          <span>任务名</span>
-          <input v-model="form.name" required placeholder="users-sync" />
-        </label>
-        <label>
-          <span>同步源</span>
-          <SearchSelect
-            v-model="form.sourceId"
-            :options="syncSourceOptions"
-            placeholder="请选择同步源"
-            searchable
-            @change="handleSourceChange"
-          />
-        </label>
-        <template v-if="isLakehouseId(form.sourceId)">
-          <label>
-            <span>湖仓 Catalog</span>
-            <input v-model="form.sourceCatalog" required placeholder="lakehouse" />
-          </label>
-          <label>
-            <span>源库</span>
-            <input v-model="form.sourceDatabase" required placeholder="sync_sample_v2" />
-          </label>
-          <label>
-            <span>源表</span>
-            <input v-model="form.sourceTable" required placeholder="origin_host_traffic_data" />
-          </label>
-        </template>
-        <label v-else>
-          <span>源表</span>
-          <SearchSelect
-            v-model="form.sourceTableId"
-            :options="tableOptions"
-            placeholder="请选择源表"
-            searchable
-          />
-        </label>
-        <label>
-          <span>同步目标</span>
-          <SearchSelect
-            v-model="form.targetSourceId"
-            :options="syncTargetOptions"
-            placeholder="请选择同步目标"
-            searchable
-            @change="handleTargetChange"
-          />
-        </label>
-        <label v-if="isLakehouseId(form.targetSourceId)">
-          <span>目标 Catalog</span>
-          <input v-model="form.targetCatalog" required />
-        </label>
-        <label>
-          <span>目标库</span>
-          <input v-model="form.targetDatabase" required />
-        </label>
-        <label>
-          <span>目标表</span>
-          <input v-model="form.targetTable" required />
-        </label>
-        <label>
-          <span>同步模式</span>
-          <SearchSelect v-model="form.syncMode" :options="syncModeOptions" placeholder="选择同步模式" />
-        </label>
-        <section v-if="showCreateIncrementalConfig" class="config-section full-row">
-          <button class="section-toggle" type="button" @click="toggleCreateIncremental">
-            <span>增量字段配置</span>
-            <span>{{ form.incremental.enabled ? '按字段过滤' : '无' }}</span>
-          </button>
-          <div v-if="form.incremental.enabled" class="incremental-panel">
-            <div
-              v-for="(condition, index) in form.incremental.conditions"
-              :key="`create-incremental-${index}`"
-              class="incremental-row"
-            >
-              <SearchSelect
-                v-if="index > 0"
-                v-model="condition.logic"
-                class="incremental-logic-select"
-                :options="incrementalLogicOptions"
-                placeholder="关系"
-              />
-              <span v-else class="incremental-first-label">WHERE</span>
-              <SearchSelect
-                v-model="condition.field"
-                :options="incrementalFieldOptions"
-                class="incremental-field-select"
-                placeholder="选择增量字段"
-                searchable
-              />
-              <button
-                class="ghost-button small"
-                type="button"
-                :disabled="form.incremental.conditions.length <= 1"
-                @click="removeCreateIncrementalCondition(index)"
-              >
-                删除
-              </button>
-            </div>
-            <div class="button-row">
-              <button class="ghost-button small" type="button" @click="addCreateIncrementalCondition">
-                增加字段
-              </button>
-              <button class="ghost-button small" type="button" @click="clearCreateIncremental">
-                选择无
-              </button>
-            </div>
-            <p class="muted">展示源表全部字段。发布时会用 ${WINDOW_START} / ${WINDOW_END} 生成窗口条件。</p>
-          </div>
-          <p v-else class="muted">默认不添加 WHERE 条件，增量模式只切换为 INSERT INTO。需要窗口过滤时再打开字段配置。</p>
-        </section>
-        <label>
-          <span>SQL 模式</span>
-          <SearchSelect v-model="form.sqlMode" :options="sqlModeOptions" placeholder="选择 SQL 模式" />
-        </label>
-        <label>
-          <span>并行度</span>
-          <input v-model.number="form.resources.parallelism" type="number" min="1" />
-        </label>
-        <label>
-          <span>TaskManager 副本</span>
-          <input v-model.number="form.resources.taskManagerReplicas" type="number" min="1" />
-        </label>
-        <section class="config-section full-row">
-          <button class="section-toggle" type="button" @click="createScheduleOpen = !createScheduleOpen">
-            <span>调度配置</span>
-            <span>{{ createScheduleOpen ? '收起' : '展开' }}</span>
-          </button>
-          <div v-if="createScheduleOpen" class="schedule-panel">
-            <label class="checkbox-row">
-              <input v-model="form.schedule.enabled" type="checkbox" />
-              <span>启用 Cron 调度</span>
-            </label>
-            <label v-if="form.schedule.enabled">
-              <span>Cron 表达式</span>
-              <input v-model="form.schedule.cron" placeholder="0 * * * *" />
-            </label>
-            <p class="muted">默认不启用。只有你打开调度并填写 Cron 后，发布时才会额外创建 CronJob。</p>
-          </div>
-        </section>
-        <label class="full-row" v-if="form.sqlMode === 'custom'">
-          <span>自定义 SQL</span>
-          <textarea
-            v-model="form.sqlOverride"
-            rows="8"
-            :placeholder="
-              isClickHouseTarget(form.targetSourceId)
-                ? clickHouseSQLPlaceholder
-                : '输入自定义 Flink SQL'
-            "
-          />
-        </label>
-        <div class="form-actions full-row">
-          <button class="primary-button" type="submit">保存任务</button>
-          <button class="ghost-button" type="button" @click="closeCreateDrawer">取消</button>
-        </div>
-      </form>
-    </SlideDrawer>
+    <a-drawer
+      class="job-config-drawer"
+      destroy-on-close
+      keyboard
+      :mask-closable="false"
+      :open="createOpen"
+      title="创建同步任务"
+      :width="760"
+      @close="closeCreateDrawer"
+    >
+      <AntJobConfigForm
+        mode="create"
+        :form="form"
+        :source-options="syncSourceOptions"
+        :table-options="tableOptions"
+        :target-options="syncTargetOptions"
+        :sync-mode-options="syncModeOptions"
+        :sql-mode-options="sqlModeOptions"
+        :incremental-logic-options="incrementalLogicOptions"
+        :incremental-field-options="incrementalFieldOptions"
+        :source-is-lakehouse="isLakehouseId(form.sourceId)"
+        :target-is-lakehouse="isLakehouseId(form.targetSourceId)"
+        :show-incremental-config="showCreateIncrementalConfig"
+        :custom-sql-placeholder="
+          isClickHouseTarget(form.targetSourceId) ? clickHouseSQLPlaceholder : '输入自定义 Flink SQL'
+        "
+        :saving="createSaving"
+        allow-sql-mode
+        @submit="submitJob"
+        @submit-failed="handleCreateSubmitFailed"
+        @cancel="closeCreateDrawer"
+        @source-change="handleSourceChange"
+        @target-change="handleTargetChange"
+        @toggle-incremental="toggleCreateIncremental"
+        @add-incremental="addCreateIncrementalCondition"
+        @remove-incremental="removeCreateIncrementalCondition"
+        @clear-incremental="clearCreateIncremental"
+      />
+    </a-drawer>
 
-    <SlideDrawer :open="detailOpen" title="配置任务与发布" @close="closeDetailDrawer">
+    <a-drawer
+      class="job-config-drawer job-config-drawer-wide"
+      destroy-on-close
+      keyboard
+      :mask-closable="false"
+      :open="detailOpen"
+      title="配置任务与发布"
+      :width="980"
+      @close="closeDetailDrawer"
+    >
       <div v-if="activeJob" class="stack">
-        <section class="list-card stack">
-          <div class="panel-head">
-            <div>
-              <h3>基础配置</h3>
-              <p class="muted">任务先按单次执行维护，后续需要定时调度时再打开调度配置。</p>
-            </div>
-          </div>
-          <form class="form-grid" @submit.prevent="saveJobConfig">
-            <label>
-              <span>任务名</span>
-              <input v-model="detailForm.name" required />
-            </label>
-            <label>
-              <span>同步源</span>
-              <SearchSelect
-                v-if="isDraftJob(activeJob)"
-                v-model="detailForm.sourceId"
-                :options="syncSourceOptions"
-                placeholder="请选择同步源"
-                searchable
-                @change="handleDetailSourceChange"
-              />
-              <input v-else :value="sourceEndpointLabel(activeJob)" disabled />
-            </label>
-            <template v-if="isLakehouseId(detailForm.sourceId)">
-              <label>
-                <span>湖仓 Catalog</span>
-                <input v-model="detailForm.sourceCatalog" required />
-              </label>
-              <label>
-                <span>源库</span>
-                <input v-model="detailForm.sourceDatabase" required />
-              </label>
-              <label>
-                <span>源表</span>
-                <input v-model="detailForm.sourceTable" required />
-              </label>
-            </template>
-            <label v-else>
-              <span>源表</span>
-              <SearchSelect
-                v-model="detailForm.sourceTableId"
-                :options="detailTableOptions"
-                placeholder="请选择源表"
-                searchable
-              />
-            </label>
-            <label>
-              <span>同步目标</span>
-              <SearchSelect
-                v-model="detailForm.targetSourceId"
-                :options="syncTargetOptions"
-                placeholder="请选择同步目标"
-                searchable
-                @change="handleDetailTargetChange"
-              />
-            </label>
-            <label v-if="isLakehouseId(detailForm.targetSourceId)">
-              <span>目标 Catalog</span>
-              <input v-model="detailForm.targetCatalog" required />
-            </label>
-            <label>
-              <span>目标库</span>
-              <input v-model="detailForm.targetDatabase" required />
-            </label>
-            <label>
-              <span>目标表</span>
-              <input v-model="detailForm.targetTable" required />
-            </label>
-            <label>
-              <span>同步模式</span>
-              <SearchSelect
-                v-model="detailForm.syncMode"
-                :options="syncModeOptions"
-                placeholder="选择同步模式"
-              />
-            </label>
-            <section v-if="showDetailIncrementalConfig" class="config-section full-row">
-              <button class="section-toggle" type="button" @click="toggleDetailIncremental">
-                <span>增量字段配置</span>
-                <span>{{ detailForm.incremental.enabled ? '按字段过滤' : '无' }}</span>
-              </button>
-              <div v-if="detailForm.incremental.enabled" class="incremental-panel">
-                <div
-                  v-for="(condition, index) in detailForm.incremental.conditions"
-                  :key="`detail-incremental-${index}`"
-                  class="incremental-row"
-                >
-                  <SearchSelect
-                    v-if="index > 0"
-                    v-model="condition.logic"
-                    class="incremental-logic-select"
-                    :options="incrementalLogicOptions"
-                    placeholder="关系"
-                  />
-                  <span v-else class="incremental-first-label">WHERE</span>
-                  <SearchSelect
-                    v-model="condition.field"
-                    :options="detailIncrementalFieldOptions"
-                    class="incremental-field-select"
-                    placeholder="选择增量字段"
-                    searchable
-                  />
-                  <button
-                    class="ghost-button small"
-                    type="button"
-                    :disabled="detailForm.incremental.conditions.length <= 1"
-                    @click="removeDetailIncrementalCondition(index)"
-                  >
-                    删除
-                  </button>
-                </div>
-                <div class="button-row">
-                  <button class="ghost-button small" type="button" @click="addDetailIncrementalCondition">
-                    增加字段
-                  </button>
-                  <button class="ghost-button small" type="button" @click="clearDetailIncremental">
-                    选择无
-                  </button>
-                </div>
-                <p class="muted">
-                  多个字段按从上到下渲染，字段之间可单独选择 AND 或 OR。
-                </p>
-              </div>
-              <p v-else class="muted">当前不使用字段窗口过滤。打开后可以添加多个字段并选择 AND / OR 关系。</p>
-            </section>
-            <label>
-              <span>并行度</span>
-              <input v-model.number="detailForm.resources.parallelism" type="number" min="1" />
-            </label>
-            <label>
-              <span>TaskManager 副本</span>
-              <input v-model.number="detailForm.resources.taskManagerReplicas" type="number" min="1" />
-            </label>
-            <section class="config-section full-row">
-              <button class="section-toggle" type="button" @click="detailScheduleOpen = !detailScheduleOpen">
-                <span>调度配置</span>
-                <span>{{ detailScheduleOpen ? '收起' : detailForm.schedule.enabled ? '已启用' : '未启用' }}</span>
-              </button>
-              <div v-if="detailScheduleOpen" class="schedule-panel">
-                <label class="checkbox-row">
-                  <input v-model="detailForm.schedule.enabled" type="checkbox" />
-                  <span>启用 Cron 调度</span>
-                </label>
-                <label v-if="detailForm.schedule.enabled">
-                  <span>Cron 表达式</span>
-                  <input v-model="detailForm.schedule.cron" placeholder="0 * * * *" />
-                </label>
-                <p class="muted">保存任务配置时会直接创建、更新或删除 CronJob；完整发布仍然用于下发 FlinkDeployment 与版本记录。</p>
-              </div>
-            </section>
-            <div class="form-actions full-row">
-              <button class="primary-button" type="submit" :disabled="jobSaving">
-                {{ jobSaving ? '保存中...' : '保存任务配置' }}
-              </button>
-            </div>
-          </form>
-        </section>
+        <AntJobConfigForm
+          mode="detail"
+          :form="detailForm"
+          :source-options="syncSourceOptions"
+          :table-options="detailTableOptions"
+          :target-options="syncTargetOptions"
+          :sync-mode-options="syncModeOptions"
+          :incremental-logic-options="incrementalLogicOptions"
+          :incremental-field-options="detailIncrementalFieldOptions"
+          :source-is-lakehouse="isLakehouseId(detailForm.sourceId)"
+          :target-is-lakehouse="isLakehouseId(detailForm.targetSourceId)"
+          :show-incremental-config="showDetailIncrementalConfig"
+          :is-draft="isDraftJob(activeJob)"
+          :readonly-source-label="sourceEndpointLabel(activeJob)"
+          :saving="jobSaving"
+          @submit="saveJobConfig"
+          @submit-failed="handleDetailSubmitFailed"
+          @cancel="closeDetailDrawer"
+          @source-change="handleDetailSourceChange"
+          @target-change="handleDetailTargetChange"
+          @toggle-incremental="toggleDetailIncremental"
+          @add-incremental="addDetailIncrementalCondition"
+          @remove-incremental="removeDetailIncrementalCondition"
+          @clear-incremental="clearDetailIncremental"
+        />
 
         <div class="detail-grid">
           <div>
@@ -562,16 +172,18 @@
           </div>
         </section>
 
-        <div class="button-row">
-          <button class="ghost-button" :disabled="aiGenerating" @click="openAIPrompt">
+        <a-space wrap>
+          <a-button :loading="aiGenerating" @click="openAIPrompt">
             {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
-          </button>
-          <button class="ghost-button" @click="previewArtifacts">重新生成预览</button>
-          <button class="primary-button" @click="releaseJob">发布到 K8s</button>
-          <button class="danger-button" :disabled="runtimeDeleting" @click="deleteRuntime">
+          </a-button>
+          <a-button @click="previewArtifacts">重新生成预览</a-button>
+          <a-button type="primary" :loading="releaseSubmitting" @click="releaseJob">
+            {{ releaseSubmitting ? '发布中...' : '发布到 K8s' }}
+          </a-button>
+          <a-button danger :loading="runtimeDeleting" @click="deleteRuntime">
             {{ runtimeDeleting ? '下线中...' : '下线并清理资源' }}
-          </button>
-        </div>
+          </a-button>
+        </a-space>
 
         <div v-if="drawerMessage" class="notice-banner" :class="drawerMessage.type">
           {{ drawerMessage.text }}
@@ -593,29 +205,42 @@
               <strong>v{{ release.version }}</strong>
               <span>{{ formatDate(release.createdAt) }}</span>
             </div>
-            <div class="button-row">
-              <button
-                class="ghost-button small"
+            <a-space wrap>
+              <a-button
+                size="small"
                 :disabled="rollingBackReleaseId === release.id"
+                :loading="rollingBackReleaseId === release.id"
                 @click="rollbackRelease(release.id)"
               >
                 {{ rollingBackReleaseId === release.id ? '回滚中...' : '回滚到此版本并发布' }}
-              </button>
-              <button
-                class="ghost-button small"
+              </a-button>
+              <a-button
+                danger
+                size="small"
                 :disabled="deletingReleaseId === release.id"
+                :loading="deletingReleaseId === release.id"
                 @click="deleteRelease(release)"
               >
                 {{ deletingReleaseId === release.id ? '删除中...' : '删除历史版本' }}
-              </button>
-            </div>
+              </a-button>
+            </a-space>
           </article>
           <p v-if="!releases.length" class="muted">当前还没有发布版本。</p>
         </div>
       </div>
-    </SlideDrawer>
+    </a-drawer>
 
-    <OverlayModal :open="aiPreviewOpen" title="AI SQL 草稿确认" @close="closeAIPreview">
+    <a-modal
+      centered
+      class="ai-sql-modal"
+      destroy-on-close
+      :footer="null"
+      :mask-closable="false"
+      :open="aiPreviewOpen"
+      title="AI SQL 草稿确认"
+      :width="860"
+      @cancel="closeAIPreview"
+    >
       <div v-if="aiSuggestion" class="stack">
         <div class="detail-grid">
           <div>
@@ -650,35 +275,42 @@
           </header>
           <pre class="artifact-preview compact-preview">{{ aiSuggestion.generatedSql }}</pre>
         </section>
-        <div class="form-actions">
-          <button class="primary-button" :disabled="aiApplying" @click="applyAISQL">
+        <a-space>
+          <a-button type="primary" :loading="aiApplying" @click="applyAISQL">
             {{ aiApplying ? '应用中...' : '确认应用到编辑器' }}
-          </button>
-          <button class="ghost-button" type="button" @click="closeAIPreview">暂不应用</button>
-        </div>
+          </a-button>
+          <a-button html-type="button" @click="closeAIPreview">暂不应用</a-button>
+        </a-space>
       </div>
-    </OverlayModal>
+    </a-modal>
 
-    <OverlayModal :open="aiPromptOpen" title="AI 生成 SQL" @close="closeAIPrompt">
+    <a-modal
+      centered
+      class="ai-sql-modal"
+      destroy-on-close
+      :footer="null"
+      :mask-closable="false"
+      :open="aiPromptOpen"
+      title="AI 生成 SQL"
+      :width="720"
+      @cancel="closeAIPrompt"
+    >
       <div class="stack">
         <p class="muted">输入你希望 AI 重点关注的生成要求，比如同步策略、字段处理方式、目标表结构约束等。</p>
-        <label>
-          <span>补充要求</span>
-          <textarea
-            v-model="aiUserPrompt"
-            class="artifact-editor compact-editor"
-            rows="8"
-            placeholder="例如：按我当前业务表 business_group 的生产风格生成，时间字段兼容 0000-00-00 00:00:00，保留 overwrite 模式。"
-          />
-        </label>
-        <div class="form-actions">
-          <button class="primary-button" :disabled="aiGenerating" @click="generateAISQL">
+        <a-textarea
+          v-model:value="aiUserPrompt"
+          class="ai-sql-prompt-input"
+          :auto-size="{ minRows: 7, maxRows: 12 }"
+          placeholder="例如：按我当前业务表 business_group 的生产风格生成，时间字段兼容 0000-00-00 00:00:00，保留 overwrite 模式。"
+        />
+        <a-space>
+          <a-button type="primary" :loading="aiGenerating" @click="generateAISQL">
             {{ aiGenerating ? 'AI 生成中...' : '开始生成' }}
-          </button>
-          <button class="ghost-button" type="button" @click="closeAIPrompt">取消</button>
-        </div>
+          </a-button>
+          <a-button html-type="button" @click="closeAIPrompt">取消</a-button>
+        </a-space>
       </div>
-    </OverlayModal>
+    </a-modal>
 
     <OverlayModal :open="logOpen" title="运行日志" size="wide" @close="closeLogModal">
       <div class="stack">
@@ -692,19 +324,27 @@
               <template v-else>选择任务后手动拉取最新日志。</template>
             </p>
           </div>
-          <button class="ghost-button" :disabled="logLoading" @click="refreshRuntimeLogs">
+          <a-button :loading="logLoading" @click="refreshRuntimeLogs">
             {{ logLoading ? '刷新中...' : '手动刷新' }}
-          </button>
+          </a-button>
         </div>
         <div class="log-preview-shell">
           <pre class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
-          <button class="log-ai-button" :disabled="logAnalysisLoading || !runtimeLogJob" @click="analyzeRuntimeLogs">
+          <a-button
+            class="log-ai-button"
+            type="primary"
+            :loading="logAnalysisLoading"
+            :disabled="!runtimeLogJob"
+            @click="analyzeRuntimeLogs"
+          >
             {{ logAnalysisLoading ? 'AI 分析中...' : 'AI 分析' }}
-          </button>
+          </a-button>
           <section v-if="logAnalysisVisible" class="log-ai-panel">
             <div class="log-ai-panel-head">
               <strong>AI 分析</strong>
-              <button class="log-ai-close" type="button" @click="dismissLogAnalysis">收起</button>
+              <a-button class="log-ai-close" type="link" size="small" html-type="button" @click="dismissLogAnalysis">
+                收起
+              </a-button>
             </div>
             <pre class="log-ai-content">{{ logAnalysisStreamingText || (logAnalysisLoading ? 'AI 正在读取日志并生成分析...' : '') }}</pre>
           </section>
@@ -712,61 +352,15 @@
       </div>
     </OverlayModal>
 
-    <OverlayModal :open="jobRunsOpen" title="任务详情" size="wide" @close="closeJobRunsModal">
-      <div class="stack job-runs-modal-body">
-        <div class="job-runs-modal-head">
-          <div>
-            <h3>{{ jobRunsJob?.name ?? '任务详情' }}</h3>
-            <p class="muted">
-              <template v-if="jobRunsJob">
-                {{ jobTargetPath(jobRunsJob) }} ·
-                {{ jobRunsJob.schedule.enabled ? jobRunsJob.schedule.cron : '未启用调度' }}
-              </template>
-              <template v-else>查看最近 20 次同步执行记录。</template>
-            </p>
-          </div>
-          <button class="primary-button" type="button" :disabled="jobRunsLoading || !jobRunsJob" @click="refreshJobRunsModal">
-            {{ jobRunsLoading ? '刷新中...' : '刷新详情' }}
-          </button>
-        </div>
-
-        <p v-if="jobRunsOverview" class="run-refresh-note">更新于 {{ formatDate(jobRunsOverview.refreshedAt) }}</p>
-        <p v-if="jobRunsError" class="notice-banner error">{{ jobRunsError }}</p>
-
-        <div v-if="jobRunsOverview?.recentRuns.length" class="admin-table-wrap job-runs-modal-table-wrap">
-          <table class="admin-table job-runs-table">
-            <thead>
-              <tr>
-                <th>结果</th>
-                <th>触发时间</th>
-                <th>开始时间</th>
-                <th>结束时间</th>
-                <th>Flink Job ID</th>
-                <th>K8s Job</th>
-                <th>错误摘要</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="run in jobRunsOverview.recentRuns" :key="run.id">
-                <td>
-                  <span class="run-pill" :class="runStatusClass(run.status)">
-                    <span class="run-pill-dot"></span>
-                    {{ runStatusLabel(run.status) }}
-                  </span>
-                </td>
-                <td>{{ formatDate(run.triggeredAt) }}</td>
-                <td>{{ formatDate(run.startedAt) }}</td>
-                <td>{{ formatDate(run.finishedAt) }}</td>
-                <td class="job-runs-mono">{{ run.flinkJobId || '-' }}</td>
-                <td class="job-runs-mono">{{ run.kubernetesJobName || '-' }}</td>
-                <td class="job-runs-error">{{ run.errorSummary || '-' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else-if="!jobRunsLoading" class="muted">当前还没有采集到执行记录。</p>
-      </div>
-    </OverlayModal>
+    <AntJobRunsModal
+      :open="jobRunsOpen"
+      :job="jobRunsJob"
+      :overview="jobRunsOverview"
+      :loading="jobRunsLoading"
+      :error="jobRunsError"
+      @close="closeJobRunsModal"
+      @refresh="refreshJobRunsModal"
+    />
 
     <ConfirmDialog
       :open="confirmDialog.open"
@@ -782,20 +376,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api/client'
+import AntJobConfigForm from '../components/AntJobConfigForm.vue'
+import AntJobRunsModal from '../components/AntJobRunsModal.vue'
+import AntJobsTable from '../components/AntJobsTable.vue'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
-import PanelCard from '../components/PanelCard.vue'
-import SearchSelect from '../components/SearchSelect.vue'
-import SlideDrawer from '../components/SlideDrawer.vue'
 import ToastStack from '../components/ToastStack.vue'
-import UiButton from '../components/UiButton.vue'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
   IncrementalConfig,
   IncrementalLogic,
-  JobRun,
   JobRunOverview,
   JobRelease,
   ResourceSpec,
@@ -845,7 +437,10 @@ const detailOpen = ref(false)
 const logOpen = ref(false)
 const jobRunsOpen = ref(false)
 const artifactSaving = ref(false)
+const createSaving = ref(false)
 const jobSaving = ref(false)
+const jobsLoading = ref(false)
+const releaseSubmitting = ref(false)
 const aiGenerating = ref(false)
 const aiApplying = ref(false)
 const aiPromptOpen = ref(false)
@@ -855,8 +450,6 @@ const rollingBackReleaseId = ref<string | null>(null)
 const deletingReleaseId = ref<string | null>(null)
 const deletingJobId = ref<string | null>(null)
 const aiSuggestion = ref<AISQLSuggestion | null>(null)
-const createScheduleOpen = ref(false)
-const detailScheduleOpen = ref(false)
 const logLoading = ref(false)
 const jobRunsLoading = ref(false)
 const jobRunsOverview = ref<JobRunOverview | null>(null)
@@ -884,6 +477,8 @@ const confirmDialog = reactive({
 
 let confirmResolver: ((value: boolean) => void) | null = null
 let logAnalysisAbortController: AbortController | null = null
+let jobSearchTimer: number | null = null
+let jobsRequestId = 0
 const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const clickHouseSQLPlaceholder = `INSERT INTO default_catalog.default_database.ck_<目标表>_sink
 SELECT ...
@@ -1096,19 +691,6 @@ function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '-'
 }
 
-function runStatusLabel(status: JobRun['status']) {
-  if (status === 'deploying') return '发布中'
-  if (status === 'success') return '成功'
-  if (status === 'failed') return '失败'
-  if (status === 'canceled') return '已取消'
-  if (status === 'offline') return '已下线'
-  return '运行中'
-}
-
-function runStatusClass(status: JobRun['status']) {
-  return `run-status-${status}`
-}
-
 function isLakehouseId(value?: string | null) {
   return !value || value === LAKEHOUSE_SOURCE_ID
 }
@@ -1153,9 +735,36 @@ function diffMarker(type: DiffLine['type']) {
   return ' '
 }
 
+function resetCreateForm() {
+  form.name = ''
+  form.sourceId = sources.value[0]?.id ?? ''
+  form.sourceTableId = ''
+  form.sourceCatalog = 'lakehouse'
+  form.sourceDatabase = ''
+  form.sourceTable = ''
+  form.targetSourceId = LAKEHOUSE_SOURCE_ID
+  form.targetCatalog = 'lakehouse'
+  form.targetDatabase = 'default_database'
+  form.targetTable = ''
+  form.syncMode = 'overwrite'
+  form.sqlMode = 'template'
+  form.schedule.enabled = false
+  form.schedule.cron = ''
+  form.resources.jobManagerCpu = ''
+  form.resources.jobManagerMemory = '1024m'
+  form.resources.taskManagerCpu = ''
+  form.resources.taskManagerMemory = '1024m'
+  form.resources.taskManagerReplicas = 1
+  form.resources.parallelism = 1
+  form.incremental.enabled = false
+  form.incremental.conditions = []
+  form.sqlOverride = ''
+}
+
 function openCreateDrawer() {
-  createScheduleOpen.value = false
+  resetCreateForm()
   createOpen.value = true
+  void loadTables()
 }
 
 function pushToast(type: 'success' | 'error' | 'info', title: string, text: string) {
@@ -1170,7 +779,6 @@ function dismissToast(id: string) {
 
 function closeCreateDrawer() {
   createOpen.value = false
-  createScheduleOpen.value = false
 }
 
 async function openDetailDrawer(id: string) {
@@ -1182,7 +790,6 @@ async function openDetailDrawer(id: string) {
     activeJob.value = job
     syncDetailForm(job)
     await loadDetailTables()
-    detailScheduleOpen.value = job.schedule.enabled
     releases.value = jobReleases
     await previewArtifacts()
   } catch (error) {
@@ -1492,13 +1099,27 @@ function handleDetailTargetChange() {
 }
 
 async function loadJobs(page = jobPage.value) {
-  const result = await api.listJobsPage(page, jobPageSize.value)
-  jobs.value = result.items
-  jobTotal.value = result.total
-  jobPage.value = result.page
-  jobPageSize.value = result.pageSize
-  const currentIDs = new Set(jobs.value.map((job) => job.id))
-  selectedJobIds.value = selectedJobIds.value.filter((id) => currentIDs.has(id))
+  const requestId = ++jobsRequestId
+  jobsLoading.value = true
+  try {
+    const keyword = jobSearchTerm.value.trim()
+    const result = await api.listJobsPage(page, jobPageSize.value, {
+      query: keyword || undefined
+    })
+    if (requestId !== jobsRequestId) {
+      return
+    }
+    jobs.value = result.items
+    jobTotal.value = result.total
+    jobPage.value = result.page
+    jobPageSize.value = result.pageSize
+    const currentIDs = new Set(jobs.value.map((job) => job.id))
+    selectedJobIds.value = selectedJobIds.value.filter((id) => currentIDs.has(id))
+  } finally {
+    if (requestId === jobsRequestId) {
+      jobsLoading.value = false
+    }
+  }
 }
 
 async function goJobPage(page: number) {
@@ -1642,7 +1263,19 @@ async function deleteJob(job: SyncJob) {
   }
 }
 
+function handleCreateSubmitFailed() {
+  pushToast('error', '任务配置未完成', '请补全必填项后再保存任务。')
+}
+
+function handleDetailSubmitFailed() {
+  pushToast('error', '任务配置未完成', '请补全必填项后再保存配置。')
+}
+
 async function submitJob() {
+  if (createSaving.value) {
+    return
+  }
+  createSaving.value = true
   try {
     const payload = {
       ...form,
@@ -1665,6 +1298,8 @@ async function submitJob() {
       text: error instanceof Error ? error.message : '创建失败'
     }
     pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
+  } finally {
+    createSaving.value = false
   }
 }
 
@@ -1792,18 +1427,23 @@ async function resetArtifacts() {
 
 async function releaseJob() {
   if (!activeJob.value) return
+  if (releaseSubmitting.value) return
+  const jobId = activeJob.value.id
+  releaseSubmitting.value = true
   try {
-    await api.releaseJob(activeJob.value.id)
+    await api.releaseJob(jobId)
+    await openDetailDrawer(jobId)
+    await loadJobs()
     drawerMessage.value = { type: 'success', text: '发布已提交，旧资源已清理，新资源正在拉起。' }
     pushToast('success', '发布已提交', '旧资源已清理，新资源正在 Kubernetes 中拉起。')
-    await openDetailDrawer(activeJob.value.id)
-    await loadJobs()
   } catch (error) {
     drawerMessage.value = {
       type: 'error',
       text: error instanceof Error ? error.message : '发布失败'
     }
     pushToast('error', '发布失败', error instanceof Error ? error.message : '发布失败')
+  } finally {
+    releaseSubmitting.value = false
   }
 }
 
@@ -1885,6 +1525,7 @@ async function saveJobConfig() {
 
 async function deleteRuntime() {
   if (!activeJob.value) return
+  const jobId = activeJob.value.id
 
   const confirmed = await requestConfirmation({
     title: '下线并清理资源',
@@ -1897,11 +1538,11 @@ async function deleteRuntime() {
 
   runtimeDeleting.value = true
   try {
-    await api.deleteJobRuntime(activeJob.value.id)
+    await api.deleteJobRuntime(jobId)
+    await openDetailDrawer(jobId)
+    await loadJobs()
     drawerMessage.value = { type: 'success', text: '任务已下线，Kubernetes 运行资源已清理。' }
     pushToast('success', '任务已下线', '当前任务对应的 Kubernetes 运行资源已删除。')
-    await openDetailDrawer(activeJob.value.id)
-    await loadJobs()
   } catch (error) {
     drawerMessage.value = {
       type: 'error',
@@ -2164,9 +1805,22 @@ watch(detailIncrementalFieldOptions, (options) => {
   alignIncrementalConditions(detailForm.incremental, options)
 })
 
+watch(jobSearchTerm, () => {
+  if (typeof window === 'undefined') return
+  if (jobSearchTimer !== null) {
+    window.clearTimeout(jobSearchTimer)
+  }
+  jobSearchTimer = window.setTimeout(() => {
+    void loadJobs(1)
+  }, 250)
+})
+
 onBeforeUnmount(() => {
   dismissLogAnalysis()
   if (typeof window !== 'undefined') {
+    if (jobSearchTimer !== null) {
+      window.clearTimeout(jobSearchTimer)
+    }
     window.removeEventListener('keydown', handleJobRunsKeydown)
   }
 })
@@ -2179,6 +1833,16 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 </script>
 
 <style scoped>
+.ai-sql-modal :deep(.ant-modal-body) {
+  max-height: min(72vh, 760px);
+  overflow: auto;
+}
+
+.ai-sql-prompt-input :deep(textarea) {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  line-height: 1.6;
+}
+
 .job-table-wrap {
   overflow-x: auto;
 }
@@ -2459,105 +2123,6 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   margin-top: -0.15rem;
 }
 
-.job-runs-modal-body {
-  gap: 1rem;
-}
-
-.job-runs-modal-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
-.run-refresh-note {
-  margin: -0.2rem 0 0;
-  color: #64748b;
-  font-size: 0.82rem;
-}
-
-.run-status-inline {
-  display: grid;
-  gap: 0.38rem;
-}
-
-.run-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  width: fit-content;
-  padding: 0.42rem 0.72rem;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
-.run-pill-dot {
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 999px;
-  background: currentColor;
-  box-shadow: 0 0 0 0.18rem rgba(255, 255, 255, 0.42);
-}
-
-.run-status-running {
-  background: rgba(14, 165, 233, 0.12);
-  border-color: rgba(14, 165, 233, 0.2);
-  color: #0369a1;
-}
-
-.run-status-deploying {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.24);
-  color: #b45309;
-}
-
-.run-status-success {
-  background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.22);
-  color: #047857;
-}
-
-.run-status-failed {
-  background: rgba(239, 68, 68, 0.12);
-  border-color: rgba(239, 68, 68, 0.2);
-  color: #b91c1c;
-}
-
-.run-status-canceled {
-  background: rgba(148, 163, 184, 0.18);
-  border-color: rgba(148, 163, 184, 0.24);
-  color: #475569;
-}
-
-.run-status-offline {
-  background: rgba(100, 116, 139, 0.14);
-  border-color: rgba(100, 116, 139, 0.24);
-  color: #475569;
-}
-
-.job-runs-modal-table-wrap {
-  max-height: min(60vh, 680px);
-}
-
-.job-runs-table {
-  min-width: 1080px;
-}
-
-.job-runs-mono {
-  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
-  font-size: 0.8rem;
-  color: #334155;
-}
-
-.job-runs-error {
-  min-width: 280px;
-  white-space: normal;
-  line-height: 1.5;
-  color: #475569;
-}
-
 .job-admin-table tbody tr:hover .job-actions-cell {
   background:
     linear-gradient(90deg, rgba(239, 249, 255, 0.96), rgba(255, 255, 255, 1) 24%);
@@ -2588,11 +2153,6 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 
   .job-refresh-button {
     margin-left: 0;
-  }
-
-  .job-runs-modal-head {
-    flex-direction: column;
-    align-items: stretch;
   }
 
   .job-row-actions {

@@ -1,0 +1,394 @@
+<template>
+  <a-card class="ant-jobs-card" :bordered="false">
+    <template #title>
+      <div class="ant-jobs-title">
+        <span>任务列表</span>
+        <a-tag color="blue">{{ total }} 个任务</a-tag>
+      </div>
+    </template>
+
+    <div class="ant-jobs-toolbar">
+      <a-input-search
+        :value="searchTerm"
+        allow-clear
+        class="ant-jobs-search"
+        placeholder="搜索任务名 / Job ID / 目标表"
+        @search="handleSearch"
+        @update:value="handleSearch"
+      />
+      <a-space>
+        <a-button v-if="!batchMode" @click="$emit('enter-batch')">
+          <template #icon><BarsOutlined /></template>
+          批量操作
+        </a-button>
+        <a-button :loading="loading" @click="$emit('refresh')">
+          <template #icon><ReloadOutlined /></template>
+          刷新列表
+        </a-button>
+      </a-space>
+    </div>
+
+    <a-alert
+      v-if="batchMode"
+      class="ant-jobs-batch"
+      type="info"
+      show-icon
+      :message="`批量模式 · 已选择 ${selectedJobIds.length} 个任务`"
+    >
+      <template #action>
+        <a-space>
+          <a-button
+            size="small"
+            :disabled="!selectedJobIds.length || batchActionLoading"
+            :loading="batchAction === 'release'"
+            @click="$emit('batch-release')"
+          >
+            <template #icon><CloudUploadOutlined /></template>
+            发布选中
+          </a-button>
+          <a-button
+            size="small"
+            danger
+            :disabled="!selectedJobIds.length || batchActionLoading"
+            :loading="batchAction === 'offline'"
+            @click="$emit('batch-offline')"
+          >
+            下线选中
+          </a-button>
+          <a-button size="small" :disabled="batchActionLoading" @click="$emit('exit-batch')">退出批量</a-button>
+        </a-space>
+      </template>
+    </a-alert>
+
+    <p v-if="searchTerm" class="ant-jobs-hint">
+      当前页匹配 {{ jobs.length }} 个任务
+    </p>
+
+    <a-table
+      class="ant-jobs-table"
+      size="small"
+      :columns="columns"
+      :data-source="jobs"
+      :loading="loading"
+      :pagination="false"
+      :row-key="rowKey"
+      :row-selection="rowSelection"
+      :scroll="{ x: 1080 }"
+    >
+      <template #bodyCell="{ column, record }">
+        <template v-if="column.key === 'name'">
+          <div class="ant-job-name">
+            <strong>{{ record.name }}</strong>
+            <span class="ant-job-id" :title="record.id">{{ record.id }}</span>
+          </div>
+        </template>
+
+        <template v-else-if="column.key === 'target'">
+          <span class="ant-code-text" :title="jobTargetPath(record)">{{ jobTargetPath(record) }}</span>
+        </template>
+
+        <template v-else-if="column.key === 'targetSource'">
+          <a-tag :color="targetEndpointColor(record)">{{ targetEndpointLabel(record) }}</a-tag>
+        </template>
+
+        <template v-else-if="column.key === 'syncMode'">
+          <a-tag :color="record.syncMode === 'incremental' ? 'cyan' : 'geekblue'">
+            {{ record.syncMode === 'incremental' ? '增量同步' : '全量覆盖' }}
+          </a-tag>
+        </template>
+
+        <template v-else-if="column.key === 'schedule'">
+          <span class="ant-nowrap-text">{{ record.schedule.enabled ? record.schedule.cron : '单次执行' }}</span>
+        </template>
+
+        <template v-else-if="column.key === 'status'">
+          <a-tag :color="jobStatusColor(record.status)">{{ jobStatusLabel(record.status) }}</a-tag>
+        </template>
+
+        <template v-else-if="column.key === 'lastRun'">
+          <a-tag v-if="record.lastRun" :color="runStatusColor(record.lastRun.status)">
+            {{ runStatusLabel(record.lastRun.status) }}
+          </a-tag>
+          <span v-else class="ant-muted-text">暂无记录</span>
+        </template>
+
+        <template v-else-if="column.key === 'updatedAt'">
+          <span>{{ formatDate(record.updatedAt) }}</span>
+        </template>
+
+        <template v-else-if="column.key === 'actions'">
+          <a-space :size="2" class="ant-job-actions">
+            <a-button type="link" size="small" @click="$emit('configure', record.id)">配置</a-button>
+            <a-button type="link" size="small" @click="$emit('details', record.id)">详情</a-button>
+            <a-button
+              type="link"
+              size="small"
+              :loading="logLoading && runtimeLogJobId === record.id"
+              :disabled="logLoading && runtimeLogJobId !== record.id"
+              @click="$emit('logs', record)"
+            >
+              日志
+            </a-button>
+            <a-button
+              type="link"
+              danger
+              size="small"
+              :loading="deletingJobId === record.id"
+              @click="$emit('delete', record)"
+            >
+              删除
+            </a-button>
+          </a-space>
+        </template>
+      </template>
+    </a-table>
+
+    <div class="ant-jobs-pagination">
+      <span class="ant-muted-text">
+        第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个任务 · 每页 {{ pageSize }} 条
+      </span>
+      <a-pagination
+        :current="page"
+        :page-size="pageSize"
+        :total="total"
+        :show-size-changer="false"
+        show-less-items
+        @change="(nextPage: number) => $emit('page', nextPage)"
+      />
+    </div>
+  </a-card>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { BarsOutlined, CloudUploadOutlined, ReloadOutlined } from '@ant-design/icons-vue'
+
+import type { JobRun, JobStatus, SyncJob } from '../types/domain'
+
+const props = defineProps<{
+  jobs: SyncJob[]
+  searchTerm: string
+  batchMode: boolean
+  selectedJobIds: string[]
+  batchAction: 'release' | 'offline' | ''
+  batchActionLoading: boolean
+  loading: boolean
+  page: number
+  pageSize: number
+  total: number
+  pageCount: number
+  logLoading: boolean
+  runtimeLogJobId: string
+  deletingJobId: string
+}>()
+
+const emit = defineEmits<{
+  (event: 'update:searchTerm', value: string): void
+  (event: 'update:selectedJobIds', value: string[]): void
+  (event: 'create'): void
+  (event: 'refresh'): void
+  (event: 'enter-batch'): void
+  (event: 'exit-batch'): void
+  (event: 'batch-release'): void
+  (event: 'batch-offline'): void
+  (event: 'configure', id: string): void
+  (event: 'details', id: string): void
+  (event: 'logs', job: SyncJob): void
+  (event: 'delete', job: SyncJob): void
+  (event: 'page', page: number): void
+}>()
+
+const columns = [
+  { title: '任务名', key: 'name', width: 280 },
+  { title: '目标表', key: 'target', width: 240 },
+  { title: '目标源', key: 'targetSource', width: 104 },
+  { title: '模式', key: 'syncMode', width: 104 },
+  { title: '调度', key: 'schedule', width: 132 },
+  { title: '状态', key: 'status', width: 92 },
+  { title: '最近运行', key: 'lastRun', width: 104 },
+  { title: '更新时间', key: 'updatedAt', width: 136 },
+  { title: '操作', key: 'actions', width: 176, fixed: 'right' as const }
+]
+
+const rowSelection = computed(() => {
+  if (!props.batchMode) {
+    return undefined
+  }
+  return {
+    selectedRowKeys: props.selectedJobIds,
+    onChange: (keys: Array<string | number>) => emit('update:selectedJobIds', keys.map(String))
+  }
+})
+
+function rowKey(record: SyncJob) {
+  return record.id
+}
+
+function handleSearch(value: string) {
+  emit('update:searchTerm', value)
+}
+
+function formatDate(value?: string) {
+  return value ? new Date(value).toLocaleString('zh-CN') : '-'
+}
+
+function jobTargetPath(job: SyncJob) {
+  return `${job.targetDatabase}.${job.targetTable}`
+}
+
+function targetEndpointLabel(job: SyncJob) {
+  if (!job.targetSourceId || job.targetSourceId === '__lakehouse__') return '湖仓'
+  if (job.targetSourceId.includes('clickhouse') || job.targetSourceId.includes('ck')) return 'ClickHouse'
+  return '外部目标'
+}
+
+function targetEndpointColor(job: SyncJob) {
+  if (!job.targetSourceId || job.targetSourceId === '__lakehouse__') return 'cyan'
+  if (job.targetSourceId.includes('clickhouse') || job.targetSourceId.includes('ck')) return 'gold'
+  return 'default'
+}
+
+function jobStatusLabel(status: JobStatus) {
+  if (status === 'published') return '已发布'
+  if (status === 'paused') return '已暂停'
+  return '草稿'
+}
+
+function jobStatusColor(status: JobStatus) {
+  if (status === 'published') return 'green'
+  if (status === 'paused') return 'orange'
+  return 'default'
+}
+
+function runStatusLabel(status: JobRun['status']) {
+  if (status === 'deploying') return '发布中'
+  if (status === 'success') return '成功'
+  if (status === 'failed') return '失败'
+  if (status === 'canceled') return '已取消'
+  if (status === 'offline') return '已下线'
+  return '运行中'
+}
+
+function runStatusColor(status: JobRun['status']) {
+  if (status === 'success') return 'green'
+  if (status === 'failed') return 'red'
+  if (status === 'offline' || status === 'canceled') return 'default'
+  if (status === 'deploying') return 'blue'
+  return 'processing'
+}
+</script>
+
+<style scoped>
+.ant-jobs-card {
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.08);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ant-jobs-title,
+.ant-jobs-toolbar,
+.ant-jobs-pagination {
+  display: flex;
+  align-items: center;
+}
+
+.ant-jobs-title {
+  gap: 10px;
+}
+
+.ant-jobs-toolbar {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.ant-jobs-search {
+  width: min(100%, 360px);
+}
+
+.ant-jobs-batch {
+  margin-bottom: 12px;
+}
+
+.ant-jobs-hint {
+  margin: 0 0 10px;
+  color: #64748b;
+}
+
+.ant-job-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ant-job-name strong {
+  color: #0f172a;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.ant-job-name span,
+.ant-muted-text {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.ant-job-id {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ant-code-text {
+  color: #0f172a;
+  display: inline-block;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: bottom;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.ant-job-actions,
+.ant-nowrap-text {
+  white-space: nowrap;
+}
+
+.ant-job-actions :deep(.ant-btn-sm) {
+  height: 24px;
+  padding-inline: 4px;
+}
+
+.ant-jobs-pagination {
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+:deep(.ant-card-head) {
+  min-height: 52px;
+}
+
+:deep(.ant-card-body) {
+  min-width: 0;
+  padding-top: 18px;
+}
+
+:deep(.ant-table-wrapper),
+:deep(.ant-table-container) {
+  min-width: 0;
+}
+
+:deep(.ant-table-cell) {
+  vertical-align: middle;
+}
+</style>

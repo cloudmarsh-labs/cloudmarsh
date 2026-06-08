@@ -1,0 +1,395 @@
+<template>
+  <a-form
+    ref="formRef"
+    class="ant-job-config-form"
+    :model="form"
+    layout="vertical"
+    @finish="handleFinish"
+    @finishFailed="handleFinishFailed"
+  >
+    <section class="ant-job-config-section">
+      <div class="ant-job-config-section-head">
+        <h3>基础配置</h3>
+      </div>
+
+      <div class="ant-job-config-grid">
+        <a-form-item label="任务名" name="name" :rules="requiredRule('请输入任务名')">
+          <a-input v-model:value="form.name" placeholder="users-sync" />
+        </a-form-item>
+
+          <a-form-item v-if="isDraft" label="同步源" name="sourceId" :rules="requiredRule('请选择同步源')">
+            <a-select
+              v-model:value="form.sourceId"
+              :filter-option="filterSelectOption"
+              :options="sourceOptions"
+              placeholder="请选择同步源"
+              show-search
+              @change="$emit('source-change')"
+            />
+          </a-form-item>
+          <a-form-item v-else label="同步源">
+            <a-input :value="readonlySourceLabel" disabled />
+          </a-form-item>
+
+          <template v-if="sourceIsLakehouse">
+            <a-form-item label="湖仓 Catalog" name="sourceCatalog" :rules="requiredRule('请输入源 Catalog')">
+              <a-input v-model:value="form.sourceCatalog" placeholder="lakehouse" />
+            </a-form-item>
+            <a-form-item label="源库" name="sourceDatabase" :rules="requiredRule('请输入源库')">
+              <a-input v-model:value="form.sourceDatabase" placeholder="sync_sample_v2" />
+            </a-form-item>
+            <a-form-item label="源表" name="sourceTable" :rules="requiredRule('请输入源表')">
+              <a-input v-model:value="form.sourceTable" placeholder="origin_host_traffic_data" />
+            </a-form-item>
+          </template>
+
+          <a-form-item v-else label="源表" name="sourceTableId" :rules="requiredRule('请选择源表')">
+            <a-select
+              v-model:value="form.sourceTableId"
+              :filter-option="filterSelectOption"
+              :options="tableOptions"
+              placeholder="请选择源表"
+              show-search
+            />
+          </a-form-item>
+
+          <a-form-item label="同步目标" name="targetSourceId" :rules="requiredRule('请选择同步目标')">
+            <a-select
+              v-model:value="form.targetSourceId"
+              :filter-option="filterSelectOption"
+              :options="targetOptions"
+              placeholder="请选择同步目标"
+              show-search
+              @change="$emit('target-change')"
+            />
+          </a-form-item>
+
+          <a-form-item v-if="targetIsLakehouse" label="目标 Catalog" name="targetCatalog" :rules="requiredRule('请输入目标 Catalog')">
+            <a-input v-model:value="form.targetCatalog" />
+          </a-form-item>
+
+          <a-form-item label="目标库" name="targetDatabase" :rules="requiredRule('请输入目标库')">
+            <a-input v-model:value="form.targetDatabase" />
+          </a-form-item>
+
+          <a-form-item label="目标表" name="targetTable" :rules="requiredRule('请输入目标表')">
+            <a-input v-model:value="form.targetTable" />
+          </a-form-item>
+
+          <a-form-item label="同步模式" name="syncMode" :rules="requiredRule('请选择同步模式')">
+            <a-select v-model:value="form.syncMode" :options="syncModeOptions" />
+          </a-form-item>
+
+          <a-form-item v-if="allowSqlMode" label="SQL 模式" name="sqlMode" :rules="requiredRule('请选择 SQL 模式')">
+            <a-select v-model:value="form.sqlMode" :options="sqlModeOptions" />
+          </a-form-item>
+
+          <a-form-item label="并行度" :name="['resources', 'parallelism']" :rules="requiredRule('请输入并行度')">
+            <a-input-number v-model:value="form.resources.parallelism" class="ant-config-number" :min="1" />
+          </a-form-item>
+
+          <a-form-item label="TaskManager 副本" :name="['resources', 'taskManagerReplicas']" :rules="requiredRule('请输入 TaskManager 副本数')">
+            <a-input-number v-model:value="form.resources.taskManagerReplicas" class="ant-config-number" :min="1" />
+          </a-form-item>
+        </div>
+      </section>
+
+      <section v-if="showIncrementalConfig" class="ant-job-config-section">
+        <div class="ant-job-config-inline-head">
+          <div>
+            <h3>增量字段配置</h3>
+            <p>{{ form.incremental.enabled ? '按字段生成窗口过滤条件' : '不添加窗口过滤条件' }}</p>
+          </div>
+          <a-switch :checked="form.incremental.enabled" @change="$emit('toggle-incremental')" />
+        </div>
+
+        <div v-if="form.incremental.enabled" class="ant-incremental-list">
+          <div
+            v-for="(condition, index) in form.incremental.conditions"
+            :key="`incremental-${index}`"
+            class="ant-incremental-row"
+          >
+            <a-select
+              v-if="index > 0"
+              v-model:value="condition.logic"
+              class="ant-incremental-logic"
+              :options="incrementalLogicOptions"
+            />
+            <span v-else class="ant-incremental-where">WHERE</span>
+            <a-select
+              v-model:value="condition.field"
+              class="ant-incremental-field"
+              :filter-option="filterSelectOption"
+              :options="incrementalFieldOptions"
+              placeholder="选择增量字段"
+              show-search
+            />
+            <a-button
+              danger
+              :disabled="form.incremental.conditions.length <= 1"
+              html-type="button"
+              @click="$emit('remove-incremental', index)"
+            >
+              删除
+            </a-button>
+          </div>
+          <a-space>
+            <a-button html-type="button" @click="$emit('add-incremental')">增加字段</a-button>
+            <a-button html-type="button" @click="$emit('clear-incremental')">选择无</a-button>
+          </a-space>
+        </div>
+      </section>
+
+      <section class="ant-job-config-section">
+        <div class="ant-job-config-inline-head">
+          <div>
+            <h3>调度配置</h3>
+            <p>{{ form.schedule.enabled ? '启用 Kubernetes CronJob' : '单次执行' }}</p>
+          </div>
+          <a-switch v-model:checked="form.schedule.enabled" />
+        </div>
+
+        <a-form-item v-if="form.schedule.enabled" label="K8s CronJob 表达式" :name="['schedule', 'cron']" :rules="requiredRule('请输入 CronJob 表达式')">
+          <a-input v-model:value="form.schedule.cron" placeholder="*/30 * * * *" />
+        </a-form-item>
+      </section>
+
+      <section v-if="allowSqlMode && form.sqlMode === 'custom'" class="ant-job-config-section">
+        <a-form-item label="自定义 SQL" name="sqlOverride" :rules="requiredRule('请输入自定义 Flink SQL')">
+          <a-textarea
+            v-model:value="form.sqlOverride"
+            :auto-size="{ minRows: 8, maxRows: 14 }"
+            :placeholder="customSqlPlaceholder"
+          />
+        </a-form-item>
+      </section>
+
+    <div class="ant-job-config-footer">
+      <a-space>
+        <a-button type="primary" html-type="button" :loading="saving" @click="submitForm">{{ submitLabel }}</a-button>
+        <a-button html-type="button" @click="$emit('cancel')">{{ cancelLabel }}</a-button>
+      </a-space>
+    </div>
+  </a-form>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import type { IncrementalConfig, ResourceSpec, ScheduleSpec, SQLMode, SyncMode } from '../types/domain'
+
+type SelectValue = string | number
+
+interface SelectOption {
+  label: string
+  value: SelectValue
+  disabled?: boolean
+  description?: string
+  keywords?: string[]
+}
+
+interface JobConfigFormModel {
+  name: string
+  sourceId: string
+  sourceTableId: string
+  sourceCatalog: string
+  sourceDatabase: string
+  sourceTable: string
+  targetSourceId: string
+  targetCatalog: string
+  targetDatabase: string
+  targetTable: string
+  syncMode: SyncMode
+  sqlMode?: SQLMode
+  schedule: ScheduleSpec
+  resources: ResourceSpec
+  incremental: IncrementalConfig
+  sqlOverride?: string
+}
+
+interface FormExpose {
+  validate: () => Promise<unknown>
+  scrollToField?: (name: string | number | Array<string | number>) => void
+}
+
+interface FormValidationError {
+  errorFields?: Array<{
+    name?: string | number | Array<string | number>
+  }>
+}
+
+const props = withDefaults(
+  defineProps<{
+    form: JobConfigFormModel
+    mode: 'create' | 'detail'
+    sourceOptions: ReadonlyArray<SelectOption>
+    tableOptions: ReadonlyArray<SelectOption>
+    targetOptions: ReadonlyArray<SelectOption>
+    syncModeOptions: ReadonlyArray<SelectOption>
+    sqlModeOptions?: ReadonlyArray<SelectOption>
+    incrementalLogicOptions: ReadonlyArray<SelectOption>
+    incrementalFieldOptions: ReadonlyArray<SelectOption>
+    sourceIsLakehouse: boolean
+    targetIsLakehouse: boolean
+    showIncrementalConfig: boolean
+    isDraft?: boolean
+    allowSqlMode?: boolean
+    saving?: boolean
+    readonlySourceLabel?: string
+    customSqlPlaceholder?: string
+  }>(),
+  {
+    allowSqlMode: false,
+    customSqlPlaceholder: '输入自定义 Flink SQL',
+    isDraft: true,
+    readonlySourceLabel: '',
+    saving: false,
+    sqlModeOptions: () => []
+  }
+)
+
+const emit = defineEmits<{
+  (event: 'submit'): void
+  (event: 'submit-failed'): void
+  (event: 'cancel'): void
+  (event: 'source-change'): void
+  (event: 'target-change'): void
+  (event: 'toggle-incremental'): void
+  (event: 'add-incremental'): void
+  (event: 'remove-incremental', index: number): void
+  (event: 'clear-incremental'): void
+}>()
+
+const formRef = ref<FormExpose | null>(null)
+
+const submitLabel = props.mode === 'create' ? '保存任务' : '保存任务配置'
+const cancelLabel = props.mode === 'create' ? '取消' : '关闭'
+
+function normalizeText(value: unknown) {
+  return String(value ?? '').toLocaleLowerCase()
+}
+
+function filterSelectOption(input: string, option?: SelectOption) {
+  const keyword = normalizeText(input)
+  const texts = [option?.label, option?.description, ...(option?.keywords ?? [])]
+  return texts.some((text) => normalizeText(text).includes(keyword))
+}
+
+function requiredRule(message: string) {
+  return [{ required: true, message }]
+}
+
+function scrollToFirstError(error: unknown) {
+  const firstName = (error as FormValidationError)?.errorFields?.[0]?.name
+  if (firstName !== undefined) {
+    formRef.value?.scrollToField?.(firstName)
+  }
+}
+
+function handleFinish() {
+  emit('submit')
+}
+
+function handleFinishFailed(error: unknown) {
+  scrollToFirstError(error)
+  emit('submit-failed')
+}
+
+async function submitForm() {
+  try {
+    await formRef.value?.validate()
+    emit('submit')
+  } catch (error) {
+    scrollToFirstError(error)
+    emit('submit-failed')
+  }
+}
+</script>
+
+<style scoped>
+.ant-job-config-form {
+  min-width: 0;
+}
+
+.ant-job-config-section {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 0 0 18px;
+  margin-bottom: 18px;
+}
+
+.ant-job-config-section:last-of-type {
+  border-bottom: 0;
+}
+
+.ant-job-config-section-head,
+.ant-job-config-inline-head {
+  margin-bottom: 14px;
+}
+
+.ant-job-config-section-head h3,
+.ant-job-config-inline-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 16px;
+}
+
+.ant-job-config-inline-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+}
+
+.ant-job-config-inline-head p {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.ant-job-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 16px;
+}
+
+.ant-config-number {
+  width: 100%;
+}
+
+.ant-incremental-list {
+  display: grid;
+  gap: 12px;
+}
+
+.ant-incremental-row {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.ant-incremental-where {
+  color: #64748b;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+}
+
+.ant-incremental-logic,
+.ant-incremental-field {
+  width: 100%;
+}
+
+.ant-job-config-footer {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -4px -4px;
+  padding: 14px 4px 4px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), #fff 42%);
+}
+
+@media (max-width: 720px) {
+  .ant-job-config-grid,
+  .ant-incremental-row {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

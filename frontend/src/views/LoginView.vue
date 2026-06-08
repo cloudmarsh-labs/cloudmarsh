@@ -6,6 +6,7 @@
         <div>
           <h1>湖仓平台</h1>
           <p class="muted">请输入账号密码登录管理台。</p>
+          <p v-if="isMockApiEnabled" class="muted">本地演示账号：admin / admin</p>
         </div>
       </div>
 
@@ -43,6 +44,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '../api/client'
+import { isMockApiEnabled } from '../api/mock'
 import { setSession } from '../auth'
 
 const router = useRouter()
@@ -50,8 +52,8 @@ const submitting = ref(false)
 const errorMessage = ref('')
 
 const form = reactive({
-  username: '',
-  password: ''
+  username: isMockApiEnabled ? 'admin' : '',
+  password: isMockApiEnabled ? 'admin' : ''
 })
 
 async function submitLogin() {
@@ -68,7 +70,7 @@ async function submitLogin() {
       currentTenantRole: result.currentTenantRole,
       tenants: result.tenants
     })
-    await router.replace('/')
+    await router.replace(isMockApiEnabled ? '/jobs' : '/')
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登录失败'
   } finally {
