@@ -18,6 +18,7 @@ import type {
   SourceTable,
   SyncJob
 } from '../types/domain'
+import type { LineageMap } from '../types/lineage'
 import { clearSession, authState, type AuthContext } from '../auth'
 import { isMockApiEnabled, mockApi } from './mock'
 
@@ -351,6 +352,12 @@ export const api = {
       return mockApi.getDashboard()
     }
     return request<DashboardSummary>('/dashboard')
+  },
+  getLineageMap() {
+    if (isMockApiEnabled) {
+      return mockApi.getLineageMap()
+    }
+    return request<LineageMap>('/lineage/map')
   },
   listTenants() {
     return request<TenantSummary[]>('/admin/tenants')

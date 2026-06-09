@@ -1,5 +1,11 @@
 <template>
-  <a-layout class="ant-shell" :class="{ 'is-sider-collapsed': sidebarCollapsed }">
+  <a-layout
+    class="ant-shell"
+    :class="{
+      'is-sider-collapsed': sidebarCollapsed,
+      'is-ai-console-route': isAiConsoleRoute
+    }"
+  >
     <a-layout-sider
       class="ant-shell-sider"
       :class="{ 'is-collapsed': sidebarCollapsed }"
@@ -99,6 +105,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ApartmentOutlined,
+  BranchesOutlined,
   DatabaseOutlined,
   DownOutlined,
   HomeOutlined,
@@ -117,6 +124,7 @@ import { authState, canManageAccess, canManageSources, clearSession, setCurrentT
 const router = useRouter()
 const route = useRoute()
 const sidebarCollapsed = ref(false)
+const isAiConsoleRoute = computed(() => route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis'))
 
 const navItems = computed(() => {
   const items = [
@@ -129,6 +137,7 @@ const navItems = computed(() => {
   }
 
   items.push(
+    { to: '/lineage', title: '血缘地图', note: '依赖影响面', icon: BranchesOutlined },
     { to: '/jobs', title: '同步任务', note: '发布与回滚', icon: SyncOutlined },
     { to: '/dags', title: 'DAG 编排', note: '上下游调度', icon: ApartmentOutlined },
     { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard', icon: MonitorOutlined }
@@ -146,6 +155,7 @@ const pageSubtitle = computed(() => String(route.meta.subtitle ?? ''))
 const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 'U').toUpperCase())
 const activeMenuKey = computed(() => {
   if (route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis')) return '/ai-task-console'
+  if (route.path.startsWith('/lineage')) return '/lineage'
   if (route.path.startsWith('/sources')) return '/sources'
   if (route.path.startsWith('/jobs')) return '/jobs'
   if (route.path.startsWith('/dags')) return '/dags'

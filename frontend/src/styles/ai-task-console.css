@@ -162,6 +162,38 @@
   margin: 0;
 }
 
+@media (min-width: 1081px) {
+  .ant-shell.is-ai-console-route {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-main {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-content {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell.is-ai-console-route .content-surface:has(.ai-task-console-page),
+  .ant-shell.is-ai-console-route .ai-task-console-page,
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .ant-shell.is-ai-console-route .content-surface:has(.ai-task-console-page) {
+    display: grid;
+    overflow: hidden;
+  }
+}
+
 @media (max-width: 980px) {
   .ai-task-console-page {
     height: calc(100vh - 126px);
@@ -184,6 +216,66 @@
   }
 }
 
+@media (max-width: 1080px) {
+  .ant-shell.is-ai-console-route .ant-shell-sider {
+    padding: 12px 16px;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-brand {
+    margin-bottom: 10px;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-section,
+  .ant-shell.is-ai-console-route .ant-shell-header {
+    display: none;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-menu.ant-menu {
+    display: flex;
+    grid-template-columns: none;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-menu.ant-menu .ant-menu-item {
+    flex: 0 0 156px;
+    min-width: 156px;
+    height: 58px;
+    margin: 0;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-content {
+    padding: 12px 16px 16px;
+  }
+
+  .ant-shell.is-ai-console-route .content-surface:has(.ai-task-console-page) {
+    height: calc(100dvh - 160px);
+    min-height: 0;
+  }
+
+  .ant-shell.is-ai-console-route .ai-task-console-page,
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    height: 100%;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1080px) {
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+
+  .ant-shell.is-ai-console-route .conversation-rail {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    border-right: 1px solid rgba(148, 163, 184, 0.2);
+    border-bottom: none;
+  }
+
+  .ant-shell.is-ai-console-route .ai-conversations {
+    max-height: none;
+  }
+}
+
 @media (max-width: 640px) {
   .ai-task-console-page {
     min-height: 0;
@@ -192,6 +284,29 @@
   .ai-console-shell {
     min-height: calc(100vh - 86px);
     border-radius: 14px;
+  }
+
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    min-height: 0;
+  }
+
+  .ant-shell.is-ai-console-route .conversation-rail {
+    padding: 10px;
+  }
+
+  .ant-shell.is-ai-console-route .ai-conversations {
+    max-height: 96px;
+  }
+
+  .ant-shell.is-ai-console-route .chat-header {
+    gap: 8px;
+    padding-top: 12px;
+    padding-bottom: 10px;
+  }
+
+  .ant-shell.is-ai-console-route .chat-title p:last-child,
+  .ant-shell.is-ai-console-route .capability-strip {
+    display: none;
   }
 
   .chat-header,

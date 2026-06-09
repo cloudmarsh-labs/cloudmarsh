@@ -2188,6 +2188,40 @@ textarea:not([class*="ant-"]):focus {
   padding: 0 22px 22px;
 }
 
+@media (min-width: 1081px) {
+  #app:has(> .ant-shell) {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell-main {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .ant-shell .content-surface {
+    flex: 1 0 auto;
+    min-height: 100%;
+    width: 100%;
+  }
+}
+
 .job-config-drawer .ant-drawer-body {
   padding: 22px 24px 24px;
 }

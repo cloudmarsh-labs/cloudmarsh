@@ -1,0 +1,333 @@
+package service
+
+import (
+	"testing"
+
+	"lakehouse-platform/backend/internal/domain"
+)
+
+func TestParseLineageSQLJoinSources(t *testing.T) {
+	relations := parseLineageSQL(`
+INSERT INTO lakehouse.ads.ads_user_order_summary
+SELECT u.user_id, count(o.order_id)
+FROM lakehouse.dwd.dwd_users u
+JOIN lakehouse.dwd.dwd_orders o ON u.user_id = o.user_id
+JOIN lakehouse.dim.dim_region r ON u.region_id = r.region_id;
+`)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 relation, got %d", len(relations))
+	}
+	if got := relations[0].Target.Raw; got != "lakehouse.ads.ads_user_order_summary" {
+		t.Fatalf("unexpected target: %s", got)
+	}
+	assertLineageSQLTables(t, relations[0].Sources, []string{
+		"lakehouse.dwd.dwd_users",
+		"lakehouse.dwd.dwd_orders",
+		"lakehouse.dim.dim_region",
+	})
+}
+
+func TestParseLineageSQLExpandsCTE(t *testing.T) {
+	relations := parseLineageSQL(`
+INSERT INTO lakehouse.ads.ads_order_metric
+WITH snap AS (
+  SELECT *
+  FROM lakehouse.dwd.dwd_orders o
+  JOIN lakehouse.dim.dim_region r ON o.region_id = r.region_id
+)
+SELECT * FROM snap;
+`)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 relation, got %d", len(relations))
+	}
+	assertLineageSQLTables(t, relations[0].Sources, []string{
+		"lakehouse.dwd.dwd_orders",
+		"lakehouse.dim.dim_region",
+	})
+}
+
+func TestParseLineageSQLExpandsCTEBeforeInsert(t *testing.T) {
+	relations := parseLineageSQL(`
+WITH snap AS (
+  SELECT * FROM lakehouse.dwd.dwd_orders
+)
+INSERT INTO lakehouse.ads.ads_order_metric
+SELECT * FROM snap;
+`)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 relation, got %d", len(relations))
+	}
+	assertLineageSQLTables(t, relations[0].Sources, []string{
+		"lakehouse.dwd.dwd_orders",
+	})
+}
+
+func TestParseLineageSQLExpandsTemporaryView(t *testing.T) {
+	relations := parseLineageSQL(`
+CREATE TEMPORARY VIEW recent_orders AS
+SELECT * FROM lakehouse.dwd.dwd_orders;
+
+INSERT INTO lakehouse.ads.ads_recent_order_metric
+SELECT *
+FROM recent_orders ro
+JOIN lakehouse.dim.dim_region r ON ro.region_id = r.region_id;
+`)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 relation, got %d", len(relations))
+	}
+	assertLineageSQLTables(t, relations[0].Sources, []string{
+		"lakehouse.dwd.dwd_orders",
+		"lakehouse.dim.dim_region",
+	})
+}
+
+func TestLineageRelationsFromSQLMapsSnapshotToExternalSource(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-users",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-users",
+		SourceDatabase: "app",
+		SourceTable:    "users",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ods",
+		TargetTable:    "ods_users_mf",
+	}
+	table := domain.SourceTable{
+		ID:           "tbl-users",
+		SourceID:     "src-mysql",
+		DatabaseName: "app",
+		TableName:    "users",
+	}
+	tableIndex := lineageTableIndex{
+		byID: map[string]domain.SourceTable{
+			lineageTableIDKey(table.SourceID, table.ID): table,
+		},
+		byName: map[string]domain.SourceTable{},
+	}
+	sql := `INSERT INTO lakehouse.ods.ods_users_mf
+SELECT *
+FROM default_catalog.default_database.` + sourceSnapshotTableName(job, table) + `;`
+
+	relations := lineageRelationsFromSQL(job, sql, tableIndex)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d", len(relations))
+	}
+	if relations[0].Source.Table != "users" {
+		t.Fatalf("expected external source table users, got %s", relations[0].Source.Table)
+	}
+	if relations[0].Target.Table != "ods_users_mf" {
+		t.Fatalf("expected target ods_users_mf, got %s", relations[0].Target.Table)
+	}
+}
+
+func TestLineageRelationsFromSQLIgnoresAliasFieldPaths(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-ads",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "dwd",
+		SourceTable:    "dwd_users",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ads",
+		TargetTable:    "ads_users",
+	}
+	sql := `
+INSERT INTO lakehouse.ads.ads_users
+SELECT u.user_id, f.value
+FROM lakehouse.dwd.dwd_users u
+JOIN u.user_id f ON u.user_id = f.value;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "lakehouse.dwd.dwd_users" {
+		t.Fatalf("expected only dwd_users source, got %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.FullName != "lakehouse.ads.ads_users" {
+		t.Fatalf("unexpected target: %s", relations[0].Target.FullName)
+	}
+}
+
+func TestLineageRelationsFromSQLKeepsQualifiedPhysicalTableOverTempView(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-agg-wide",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "agg",
+		SourceTable:    "aggcollector",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ads",
+		TargetTable:    "ads_traffic_data_95_mf",
+	}
+	sql := `
+CREATE TEMPORARY VIEW aggcollector AS
+SELECT * FROM default_catalog.default_database.runtime_input;
+
+INSERT INTO lakehouse.ads.ads_traffic_data_95_mf
+SELECT *
+FROM lakehouse.agg.aggcollector;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "lakehouse.agg.aggcollector" {
+		t.Fatalf("expected physical agg table source, got %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.FullName != "lakehouse.ads.ads_traffic_data_95_mf" {
+		t.Fatalf("unexpected target: %s", relations[0].Target.FullName)
+	}
+}
+
+func TestLineageRelationsFromSQLExpandsSingleTemporaryObjectBeforeKnownTable(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-agg-wide",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "agg",
+		SourceTable:    "aggcollector",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ads",
+		TargetTable:    "ads_traffic_data_95_mf",
+	}
+	sql := `
+CREATE TEMPORARY VIEW aggcollector AS
+SELECT * FROM lakehouse.ods.ods_aggcollector_raw;
+
+INSERT INTO lakehouse.ads.ads_traffic_data_95_mf
+SELECT *
+FROM aggcollector;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "lakehouse.ods.ods_aggcollector_raw" {
+		t.Fatalf("expected temp view source expansion, got %s", relations[0].Source.FullName)
+	}
+}
+
+func TestLineageRelationsFromSQLExpandsAggNamedCTE(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-night-high",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "business_data_agg",
+		SourceTable:    "dwd_traffic_data_business_kw1_mf",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "business_data_ads",
+		TargetTable:    "ads_traffic_data_ninght_high_mf",
+	}
+	sql := `
+CREATE TABLE IF NOT EXISTS ads_traffic_data_ninght_high_mf (
+  ftimestmp_month STRING,
+  dt TIMESTAMP(3)
+);
+
+INSERT OVERWRITE ads_traffic_data_ninght_high_mf
+WITH agg_5min AS (
+    SELECT ftimestmp_month, timestmp, SUM(COALESCE(netsentspeed, 0.0)) AS netsentspeed
+    FROM lakehouse.business_data_agg.dwd_traffic_data_business_kw1_mf
+    GROUP BY ftimestmp_month, timestmp
+)
+SELECT ftimestmp_month, CAST(DATE_FORMAT(CURRENT_TIMESTAMP, 'yyyy-MM-01') AS TIMESTAMP(6)) AS dt
+FROM (
+    SELECT *, row_number() over (partition by ftimestmp_month order by netsentspeed desc) as rn
+    FROM agg_5min
+) t1
+WHERE rn = 15;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "lakehouse.business_data_agg.dwd_traffic_data_business_kw1_mf" {
+		t.Fatalf("expected physical source table, got %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.FullName != "lakehouse.business_data_ads.ads_traffic_data_ninght_high_mf" {
+		t.Fatalf("unexpected target: %s", relations[0].Target.FullName)
+	}
+}
+
+func TestLineageRelationsFromSQLDoesNotResolvePrefixLikeUnknownSingleName(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-prefix",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "dwd",
+		SourceTable:    "dwd_users",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ads",
+		TargetTable:    "ads_users",
+	}
+	sql := `
+INSERT INTO lakehouse.ads.ads_users
+SELECT *
+FROM agg_5min;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{})
+	if len(relations) != 0 {
+		t.Fatalf("expected prefix-like unknown name to be ignored, got %#v", relations)
+	}
+}
+
+func TestLineageEdgeTypeClassifiesStages(t *testing.T) {
+	external := tableRef("source", "src-clickhouse", "app", "users", "src-clickhouse", domain.PlatformTenantID, "external")
+	lakehouse := tableRef("lakehouse", "lakehouse", "ods", "ods_users", domain.LakehouseSourceID, domain.PlatformTenantID, "lakehouse")
+	wide := tableRef("lakehouse", "lakehouse", "ads", "ads_users", domain.LakehouseSourceID, domain.PlatformTenantID, "lakehouse")
+
+	if got := lineageEdgeType(external, lakehouse); got != "ingest" {
+		t.Fatalf("expected ingest, got %s", got)
+	}
+	if got := lineageEdgeType(lakehouse, wide); got != "model" {
+		t.Fatalf("expected model, got %s", got)
+	}
+	if got := lineageEdgeType(wide, external); got != "export" {
+		t.Fatalf("expected export, got %s", got)
+	}
+}
+
+func TestParseLineageSQLQuotedKeywordColumnsAreNotSources(t *testing.T) {
+	relations := parseLineageSQL(`
+INSERT INTO lakehouse.ads.ads_keyword_fields
+SELECT u.` + "`from`" + `, u.` + "`join`" + `
+FROM lakehouse.dwd.dwd_users u
+WHERE u.` + "`from`" + ` IS NOT NULL;
+`)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 relation, got %d", len(relations))
+	}
+	assertLineageSQLTables(t, relations[0].Sources, []string{
+		"lakehouse.dwd.dwd_users",
+	})
+}
+
+func assertLineageSQLTables(t *testing.T, tables []lineageSQLTableName, expected []string) {
+	t.Helper()
+	if len(tables) != len(expected) {
+		t.Fatalf("expected %d tables, got %d: %#v", len(expected), len(tables), tables)
+	}
+	for index, table := range tables {
+		if table.Raw != expected[index] {
+			t.Fatalf("table %d: expected %s, got %s", index, expected[index], table.Raw)
+		}
+	}
+}

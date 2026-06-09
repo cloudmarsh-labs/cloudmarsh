@@ -72,6 +72,15 @@ const router = createRouter({
       }
     },
     {
+      path: '/lineage',
+      name: 'lineage',
+      component: () => import('../views/LineageMapView.vue'),
+      meta: {
+        title: '血缘地图',
+        subtitle: '全租户表依赖关系与失败影响面'
+      }
+    },
+    {
       path: '/jobs',
       name: 'jobs',
       component: () => import('../views/JobsView.vue'),

@@ -15,17 +15,19 @@ type Handler struct {
 	sources       *service.SourceService
 	jobs          *service.JobService
 	dags          *service.DAGService
+	lineage       *service.LineageService
 	aiTaskConsole *service.AITaskConsoleService
 	repo          *store.Repository
 }
 
-func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, aiTaskConsole *service.AITaskConsoleService, repo *store.Repository) *gin.Engine {
+func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, lineage *service.LineageService, aiTaskConsole *service.AITaskConsoleService, repo *store.Repository) *gin.Engine {
 	handler := &Handler{
 		auth:          auth,
 		admin:         admin,
 		sources:       sources,
 		jobs:          jobs,
 		dags:          dags,
+		lineage:       lineage,
 		aiTaskConsole: aiTaskConsole,
 		repo:          repo,
 	}
@@ -42,6 +44,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.Use(authMiddleware(auth))
 		secured.GET("/auth/me", handler.me)
 		secured.GET("/dashboard", handler.dashboard)
+		secured.GET("/lineage/map", handler.lineageMap)
 		secured.GET("/admin/tenants", handler.listTenants)
 		secured.POST("/admin/tenants", handler.createTenant)
 		secured.PUT("/admin/tenants/:id", handler.updateTenant)
