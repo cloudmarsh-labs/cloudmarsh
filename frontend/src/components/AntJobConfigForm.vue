@@ -33,13 +33,36 @@
 
           <template v-if="sourceIsLakehouse">
             <a-form-item label="湖仓 Catalog" name="sourceCatalog" :rules="requiredRule('请输入源 Catalog')">
-              <a-input v-model:value="form.sourceCatalog" placeholder="lakehouse" />
+              <a-auto-complete
+                v-model:value="form.sourceCatalog"
+                class="ant-lakehouse-autocomplete"
+                :filter-option="filterAutoCompleteOption"
+                :not-found-content="lakehouseNoOptionsText"
+                :options="sourceLakehouseOptions.catalogs"
+                placeholder="lakehouse"
+              />
             </a-form-item>
             <a-form-item label="源库" name="sourceDatabase" :rules="requiredRule('请输入源库')">
-              <a-input v-model:value="form.sourceDatabase" placeholder="sync_sample_v2" />
+              <a-auto-complete
+                v-model:value="form.sourceDatabase"
+                class="ant-lakehouse-autocomplete"
+                :disabled="!form.sourceCatalog.trim()"
+                :filter-option="filterAutoCompleteOption"
+                :not-found-content="lakehouseNoOptionsText"
+                :options="sourceLakehouseOptions.databases"
+                placeholder="选择或输入源库"
+              />
             </a-form-item>
             <a-form-item label="源表" name="sourceTable" :rules="requiredRule('请输入源表')">
-              <a-input v-model:value="form.sourceTable" placeholder="origin_host_traffic_data" />
+              <a-auto-complete
+                v-model:value="form.sourceTable"
+                class="ant-lakehouse-autocomplete"
+                :disabled="!form.sourceCatalog.trim() || !form.sourceDatabase.trim()"
+                :filter-option="filterAutoCompleteOption"
+                :not-found-content="lakehouseNoOptionsText"
+                :options="sourceLakehouseOptions.tables"
+                placeholder="选择或输入源表"
+              />
             </a-form-item>
           </template>
 
@@ -64,17 +87,29 @@
             />
           </a-form-item>
 
-          <a-form-item v-if="targetIsLakehouse" label="目标 Catalog" name="targetCatalog" :rules="requiredRule('请输入目标 Catalog')">
-            <a-input v-model:value="form.targetCatalog" />
-          </a-form-item>
+          <template v-if="targetIsLakehouse">
+            <a-form-item label="目标 Catalog" name="targetCatalog" :rules="requiredRule('请输入目标 Catalog')">
+              <a-input v-model:value="form.targetCatalog" placeholder="lakehouse" />
+            </a-form-item>
 
-          <a-form-item label="目标库" name="targetDatabase" :rules="requiredRule('请输入目标库')">
-            <a-input v-model:value="form.targetDatabase" />
-          </a-form-item>
+            <a-form-item label="目标库" name="targetDatabase" :rules="requiredRule('请输入目标库')">
+              <a-input v-model:value="form.targetDatabase" placeholder="请输入目标库" />
+            </a-form-item>
 
-          <a-form-item label="目标表" name="targetTable" :rules="requiredRule('请输入目标表')">
-            <a-input v-model:value="form.targetTable" />
-          </a-form-item>
+            <a-form-item label="目标表" name="targetTable" :rules="requiredRule('请输入目标表')">
+              <a-input v-model:value="form.targetTable" placeholder="请输入目标表" />
+            </a-form-item>
+          </template>
+
+          <template v-else>
+            <a-form-item label="目标库" name="targetDatabase" :rules="requiredRule('请输入目标库')">
+              <a-input v-model:value="form.targetDatabase" />
+            </a-form-item>
+
+            <a-form-item label="目标表" name="targetTable" :rules="requiredRule('请输入目标表')">
+              <a-input v-model:value="form.targetTable" />
+            </a-form-item>
+          </template>
 
           <a-form-item label="同步模式" name="syncMode" :rules="requiredRule('请选择同步模式')">
             <a-select v-model:value="form.syncMode" :options="syncModeOptions" />
@@ -174,8 +209,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { IncrementalConfig, ResourceSpec, ScheduleSpec, SQLMode, SyncMode } from '../types/domain'
+import type { LakehouseFieldOptions } from '../utils/lakehouseCatalog'
 
 type SelectValue = string | number
 
@@ -228,6 +264,9 @@ const props = withDefaults(
     sqlModeOptions?: ReadonlyArray<SelectOption>
     incrementalLogicOptions: ReadonlyArray<SelectOption>
     incrementalFieldOptions: ReadonlyArray<SelectOption>
+    sourceLakehouseOptions?: LakehouseFieldOptions
+    lakehouseCatalogLoading?: boolean
+    lakehouseCatalogError?: string
     sourceIsLakehouse: boolean
     targetIsLakehouse: boolean
     showIncrementalConfig: boolean
@@ -241,8 +280,11 @@ const props = withDefaults(
     allowSqlMode: false,
     customSqlPlaceholder: '输入自定义 Flink SQL',
     isDraft: true,
+    lakehouseCatalogError: '',
+    lakehouseCatalogLoading: false,
     readonlySourceLabel: '',
     saving: false,
+    sourceLakehouseOptions: () => ({ catalogs: [], databases: [], tables: [] }),
     sqlModeOptions: () => []
   }
 )
@@ -263,6 +305,15 @@ const formRef = ref<FormExpose | null>(null)
 
 const submitLabel = props.mode === 'create' ? '保存任务' : '保存任务配置'
 const cancelLabel = props.mode === 'create' ? '取消' : '关闭'
+const lakehouseNoOptionsText = computed(() => {
+  if (props.lakehouseCatalogLoading) {
+    return '正在加载湖仓元数据...'
+  }
+  if (props.lakehouseCatalogError) {
+    return props.lakehouseCatalogError
+  }
+  return '暂无湖仓库表，可直接输入'
+})
 
 function normalizeText(value: unknown) {
   return String(value ?? '').toLocaleLowerCase()
@@ -272,6 +323,10 @@ function filterSelectOption(input: string, option?: SelectOption) {
   const keyword = normalizeText(input)
   const texts = [option?.label, option?.description, ...(option?.keywords ?? [])]
   return texts.some((text) => normalizeText(text).includes(keyword))
+}
+
+function filterAutoCompleteOption(input: string, option?: { value?: string }) {
+  return normalizeText(option?.value).includes(normalizeText(input))
 }
 
 function requiredRule(message: string) {
@@ -352,6 +407,10 @@ async function submitForm() {
 }
 
 .ant-config-number {
+  width: 100%;
+}
+
+.ant-lakehouse-autocomplete {
   width: 100%;
 }
 

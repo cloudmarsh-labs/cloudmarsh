@@ -68,6 +68,12 @@ export interface UsableSourceTable {
   scope: string
 }
 
+export interface LakehouseCatalogTable {
+  catalog: string
+  database: string
+  table: string
+}
+
 export interface CreateSourcePayload {
   name: string
   type: 'mysql' | 'clickhouse'
@@ -491,6 +497,12 @@ export const api = {
       return mockApi.listUsableSources()
     }
     return request<UsableSource[]>('/jobs/catalog/sources')
+  },
+  listLakehouseCatalogTables() {
+    if (isMockApiEnabled) {
+      return mockApi.listLakehouseCatalogTables()
+    }
+    return request<LakehouseCatalogTable[]>('/jobs/catalog/lakehouse/tables')
   },
   listUsableSourceTables(id: string) {
     if (isMockApiEnabled) {

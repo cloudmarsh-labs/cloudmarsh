@@ -66,6 +66,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.GET("/jobs", handler.listJobs)
 		secured.GET("/jobs/page", handler.listJobsPage)
 		secured.GET("/jobs/catalog/sources", handler.listUsableSources)
+		secured.GET("/jobs/catalog/lakehouse/tables", handler.listLakehouseCatalogTables)
 		secured.GET("/jobs/catalog/sources/:id/tables", handler.listUsableSourceTables)
 		secured.GET("/jobs/monitors", handler.listJobMonitors)
 		secured.POST("/jobs", handler.createJob)

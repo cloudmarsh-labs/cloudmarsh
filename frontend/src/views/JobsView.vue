@@ -61,6 +61,9 @@
         :sql-mode-options="sqlModeOptions"
         :incremental-logic-options="incrementalLogicOptions"
         :incremental-field-options="incrementalFieldOptions"
+        :source-lakehouse-options="createSourceLakehouseOptions"
+        :lakehouse-catalog-loading="lakehouseCatalogLoading"
+        :lakehouse-catalog-error="lakehouseCatalogError"
         :source-is-lakehouse="isLakehouseId(form.sourceId)"
         :target-is-lakehouse="isLakehouseId(form.targetSourceId)"
         :show-incremental-config="showCreateIncrementalConfig"
@@ -101,6 +104,9 @@
           :sync-mode-options="syncModeOptions"
           :incremental-logic-options="incrementalLogicOptions"
           :incremental-field-options="detailIncrementalFieldOptions"
+          :source-lakehouse-options="detailSourceLakehouseOptions"
+          :lakehouse-catalog-loading="lakehouseCatalogLoading"
+          :lakehouse-catalog-error="lakehouseCatalogError"
           :source-is-lakehouse="isLakehouseId(detailForm.sourceId)"
           :target-is-lakehouse="isLakehouseId(detailForm.targetSourceId)"
           :show-incremental-config="showDetailIncrementalConfig"
@@ -397,7 +403,8 @@ import type {
   SyncJob,
   SyncMode
 } from '../types/domain'
-import type { UsableSource, UsableSourceTable } from '../api/client'
+import type { LakehouseCatalogTable, UsableSource, UsableSourceTable } from '../api/client'
+import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 
 interface JobForm {
   name: string
@@ -427,6 +434,9 @@ const jobs = ref<SyncJob[]>([])
 const sources = ref<UsableSource[]>([])
 const tables = ref<UsableSourceTable[]>([])
 const detailTables = ref<UsableSourceTable[]>([])
+const lakehouseCatalogTables = ref<LakehouseCatalogTable[]>([])
+const lakehouseCatalogLoading = ref(false)
+const lakehouseCatalogError = ref('')
 const releases = ref<JobRelease[]>([])
 const artifact = ref<ArtifactPreview | null>(null)
 const activeJob = ref<SyncJob | null>(null)
@@ -594,6 +604,14 @@ const detailTableOptions = computed(() =>
     value: table.id,
     keywords: [table.tableName]
   }))
+)
+
+const createSourceLakehouseOptions = computed(() =>
+  buildLakehouseFieldOptions(lakehouseCatalogTables.value, form.sourceCatalog, form.sourceDatabase)
+)
+
+const detailSourceLakehouseOptions = computed(() =>
+  buildLakehouseFieldOptions(lakehouseCatalogTables.value, detailForm.sourceCatalog, detailForm.sourceDatabase)
 )
 
 const selectedCreateTable = computed(() =>
@@ -789,6 +807,9 @@ async function openDetailDrawer(id: string) {
     const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
     activeJob.value = job
     syncDetailForm(job)
+    if (isLakehouseId(detailForm.sourceId)) {
+      void ensureLakehouseCatalogTables()
+    }
     await loadDetailTables()
     releases.value = jobReleases
     await previewArtifacts()
@@ -864,6 +885,39 @@ async function loadSources() {
     form.sourceId = sources.value[0].id
     await loadTables()
   }
+}
+
+async function loadLakehouseCatalogTables(options: { notify?: boolean } = {}) {
+  if (lakehouseCatalogLoading.value) {
+    return lakehouseCatalogTables.value.length > 0
+  }
+  lakehouseCatalogLoading.value = true
+  lakehouseCatalogError.value = ''
+  try {
+    const tables = await api.listLakehouseCatalogTables()
+    lakehouseCatalogTables.value = tables
+    if (options.notify && tables.length === 0) {
+      pushToast('info', '湖仓元数据为空', '没有从 Amoro Catalog 读取到库表；可以先手动输入库表。')
+    }
+    return tables.length > 0
+  } catch (error) {
+    const text = error instanceof Error ? error.message : '湖仓元数据加载失败'
+    lakehouseCatalogError.value = text
+    lakehouseCatalogTables.value = []
+    if (options.notify) {
+      pushToast('error', '湖仓元数据加载失败', text)
+    }
+    return false
+  } finally {
+    lakehouseCatalogLoading.value = false
+  }
+}
+
+async function ensureLakehouseCatalogTables() {
+  if (lakehouseCatalogTables.value.length > 0) {
+    return true
+  }
+  return loadLakehouseCatalogTables({ notify: true })
 }
 
 async function loadTables() {
@@ -1054,24 +1108,32 @@ async function handleSourceChange() {
   clearCreateIncremental()
   if (!isLakehouseId(form.sourceId)) {
     form.targetSourceId = LAKEHOUSE_SOURCE_ID
+    form.targetCatalog = 'lakehouse'
     form.targetTable = ''
   } else {
-    const firstClickHouse = sources.value.find((source) => source.type === 'clickhouse')
-    if (firstClickHouse && isLakehouseId(form.targetSourceId)) {
-      form.targetSourceId = firstClickHouse.id
+    form.sourceCatalog = 'lakehouse'
+    form.sourceDatabase = ''
+    form.sourceTable = ''
+    if (isLakehouseId(form.targetSourceId)) {
+      form.targetCatalog = 'lakehouse'
+      form.targetTable = ''
     }
+    await ensureLakehouseCatalogTables()
   }
   await loadTables()
 }
 
-function handleTargetChange() {
+async function handleTargetChange() {
   clearCreateIncremental()
   if (!isLakehouseId(form.targetSourceId)) {
     form.sourceId = LAKEHOUSE_SOURCE_ID
+    form.sourceCatalog = 'lakehouse'
     form.sourceTableId = ''
     tables.value = []
     return
   }
+  form.targetCatalog = 'lakehouse'
+  form.targetTable = ''
 }
 
 async function handleDetailSourceChange() {
@@ -1079,23 +1141,32 @@ async function handleDetailSourceChange() {
   clearDetailIncremental()
   if (!isLakehouseId(detailForm.sourceId)) {
     detailForm.targetSourceId = LAKEHOUSE_SOURCE_ID
+    detailForm.targetCatalog = 'lakehouse'
     detailForm.targetTable = ''
   } else {
-    const firstClickHouse = sources.value.find((source) => source.type === 'clickhouse')
-    if (firstClickHouse && isLakehouseId(detailForm.targetSourceId)) {
-      detailForm.targetSourceId = firstClickHouse.id
+    detailForm.sourceCatalog = 'lakehouse'
+    detailForm.sourceDatabase = ''
+    detailForm.sourceTable = ''
+    if (isLakehouseId(detailForm.targetSourceId)) {
+      detailForm.targetCatalog = 'lakehouse'
+      detailForm.targetTable = ''
     }
+    await ensureLakehouseCatalogTables()
   }
   await loadDetailTables()
 }
 
-function handleDetailTargetChange() {
+async function handleDetailTargetChange() {
   clearDetailIncremental()
   if (!isLakehouseId(detailForm.targetSourceId)) {
     detailForm.sourceId = LAKEHOUSE_SOURCE_ID
+    detailForm.sourceCatalog = 'lakehouse'
     detailForm.sourceTableId = ''
     detailTables.value = []
+    return
   }
+  detailForm.targetCatalog = 'lakehouse'
+  detailForm.targetTable = ''
 }
 
 async function loadJobs(page = jobPage.value) {
@@ -1481,7 +1552,6 @@ async function saveJobConfig() {
     })
     activeJob.value = job
     syncDetailForm(job)
-
     const scheduleChanged =
       previousSchedule.enabled !== job.schedule.enabled ||
       (job.schedule.enabled && previousSchedule.cron !== (job.schedule.cron ?? ''))

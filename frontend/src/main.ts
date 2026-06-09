@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import {
   Alert,
+  AutoComplete,
   Avatar,
   Button,
   Card,
@@ -29,6 +30,7 @@ import './styles.css'
 
 createApp(App)
   .use(Alert)
+  .use(AutoComplete)
   .use(Avatar)
   .use(Button)
   .use(Card)
