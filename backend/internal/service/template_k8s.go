@@ -31,8 +31,23 @@ data:
 }
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
+	if isLakehouseEndpoint(job.SourceID) && isLakehouseEndpoint(job.TargetSourceID) {
+		return s.buildGeneratedLakehouseFlinkDeployment(job)
+	}
+	return s.buildGeneratedDefaultFlinkDeployment(job)
+}
+
+func (s *ArtifactTemplateService) buildGeneratedDefaultFlinkDeployment(job domain.SyncJob) string {
+	return s.buildGeneratedFlinkDeploymentWithTemplate(job, s.flinkDeploymentTemplateFormat())
+}
+
+func (s *ArtifactTemplateService) buildGeneratedLakehouseFlinkDeployment(job domain.SyncJob) string {
+	return s.buildGeneratedFlinkDeploymentWithTemplate(job, s.lakehouseFlinkDeploymentTemplateFormat())
+}
+
+func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job domain.SyncJob, template string) string {
 	resources := s.ResourceRefs(job)
-	return fmt.Sprintf(s.flinkDeploymentTemplateFormat(),
+	return fmt.Sprintf(template,
 		resources.FlinkDeploymentName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),

@@ -740,6 +740,111 @@ func TestGeneratedFlinkDeploymentSetsBusyBoxTimezoneAndWindowScript(t *testing.T
 	}
 }
 
+func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) {
+	defaultTemplate := defaultFlinkDeploymentTemplate()
+	lakehouseTemplate := strings.Replace(
+		defaultTemplate,
+		`restart-strategy.fixed-delay.delay: "10s"`,
+		`restart-strategy.fixed-delay.delay: "66s"`,
+		1,
+	)
+	if lakehouseTemplate == defaultTemplate {
+		t.Fatal("test template marker was not applied")
+	}
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:       "lakehouse",
+		KubernetesFlinkImage:      "flink:1.20",
+		KubernetesFlinkSA:         "flink-sa",
+		FetchDepsImage:            "busybox:latest",
+		FlinkJarsPVC:              "flink-jars",
+		FlinkStateRoot:            "s3://flink-state/flink",
+		S3Endpoint:                "http://minio:9000",
+		S3PathStyleAccess:         "true",
+		S3AccessKey:               "ak",
+		S3SecretKey:               "sk",
+		FlinkRunnerJarURL:         "runner.jar",
+		IcebergRuntimeJarURL:      "iceberg-runtime.jar",
+		IcebergAWSBundleJarURL:    "iceberg-aws.jar",
+		MySQLDriverJarURL:         "mysql.jar",
+		ClickHouseDriverJarURL:    "clickhouse.jar",
+		ClickHouseFlinkJarURL:     "clickhouse-flink.jar",
+		HadoopClientAPIJarURL:     "hadoop-api.jar",
+		HadoopClientRuntimeJarURL: "hadoop-runtime.jar",
+		S3PrestoPluginJarURL:      "s3-presto.jar",
+		FlinkParquetJarURL:        "flink-parquet.jar",
+		FlinkJDBCConnectorJarURL:  "flink-jdbc.jar",
+		HTTPCore5JarURL:           "httpcore5.jar",
+		HTTPClient5JarURL:         "httpclient5.jar",
+		HTTPCore5H2JarURL:         "httpcore5-h2.jar",
+	}, flinkDeploymentTemplate: defaultTemplate, lakehouseFlinkDeploymentTemplate: lakehouseTemplate}
+	lakehouseJob := domain.SyncJob{
+		ID:             "job-lakehouse",
+		Name:           "dwd-to-ads",
+		SourceID:       domain.LakehouseSourceID,
+		TargetSourceID: domain.LakehouseSourceID,
+		Resources: domain.ResourceSpec{
+			TaskManagerReplicas: 1,
+			Parallelism:         1,
+		},
+	}
+	defaultJob := lakehouseJob
+	defaultJob.SourceID = "src-mysql"
+
+	lakehouseYAML := service.buildGeneratedFlinkDeployment(lakehouseJob)
+	expectedSharedParts := []string{
+		"- name: render-sql",
+		"- name: fetch-deps",
+		"runner.jar",
+		"iceberg-runtime.jar",
+		"iceberg-aws.jar",
+		"mysql-connector-j.jar",
+		"clickhouse-jdbc.jar",
+		"flink-parquet.jar",
+		"s3-presto.jar",
+		"/rendered-sql/statements.sql",
+	}
+	for _, part := range expectedSharedParts {
+		if !strings.Contains(lakehouseYAML, part) {
+			t.Fatalf("lakehouse FlinkDeployment missing %q:\n%s", part, lakehouseYAML)
+		}
+	}
+	if !strings.Contains(lakehouseYAML, `restart-strategy.fixed-delay.delay: "66s"`) {
+		t.Fatalf("lakehouse FlinkDeployment should use dedicated template content:\n%s", lakehouseYAML)
+	}
+	if strings.Contains(lakehouseYAML, `restart-strategy.fixed-delay.delay: "10s"`) {
+		t.Fatalf("lakehouse FlinkDeployment should not use default template marker:\n%s", lakehouseYAML)
+	}
+
+	defaultYAML := service.buildGeneratedFlinkDeployment(defaultJob)
+	for _, part := range expectedSharedParts {
+		if !strings.Contains(defaultYAML, part) {
+			t.Fatalf("default FlinkDeployment missing %q:\n%s", part, defaultYAML)
+		}
+	}
+	if !strings.Contains(defaultYAML, `restart-strategy.fixed-delay.delay: "10s"`) {
+		t.Fatalf("default FlinkDeployment should keep original template content:\n%s", defaultYAML)
+	}
+	if strings.Contains(defaultYAML, `restart-strategy.fixed-delay.delay: "66s"`) {
+		t.Fatalf("default FlinkDeployment should not use lakehouse template marker:\n%s", defaultYAML)
+	}
+}
+
+func TestDeprecatedLakehouseFlinkDeploymentTemplateDetection(t *testing.T) {
+	if isDeprecatedLakehouseFlinkDeploymentTemplate(defaultFlinkDeploymentTemplate()) {
+		t.Fatal("default FlinkDeployment template should not be treated as deprecated")
+	}
+	deprecatedTemplate := `
+      initContainers:
+        - name: fetch-lakehouse-deps
+      job:
+        args:
+          - /sql-template/statements.sql
+`
+	if !isDeprecatedLakehouseFlinkDeploymentTemplate(deprecatedTemplate) {
+		t.Fatal("old lightweight lakehouse template should be treated as deprecated")
+	}
+}
+
 func TestBuildLakehouseToClickHouseSQLInjectsClickHouseSink(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{

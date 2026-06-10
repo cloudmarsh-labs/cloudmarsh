@@ -427,7 +427,8 @@ type JobRelease struct {
 type RuntimeTemplateType string
 
 const (
-	RuntimeTemplateTypeFlinkDeployment RuntimeTemplateType = "flink_deployment"
+	RuntimeTemplateTypeFlinkDeployment          RuntimeTemplateType = "flink_deployment"
+	RuntimeTemplateTypeLakehouseFlinkDeployment RuntimeTemplateType = "lakehouse_flink_deployment"
 )
 
 type RuntimeTemplate struct {

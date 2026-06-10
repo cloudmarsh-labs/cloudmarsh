@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -17,6 +18,15 @@ func (r *Repository) GetDefaultRuntimeTemplate(templateType domain.RuntimeTempla
 		return domain.RuntimeTemplate{}, normalizeNotFound(err, "runtime template")
 	}
 	return template, nil
+}
+
+func (r *Repository) UpdateRuntimeTemplateContent(id string, content string) error {
+	return r.db.Model(&domain.RuntimeTemplate{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"content":    content,
+			"updated_at": time.Now(),
+		}).Error
 }
 
 func (r *Repository) EnsureDefaultRuntimeTemplate(template domain.RuntimeTemplate) (domain.RuntimeTemplate, error) {

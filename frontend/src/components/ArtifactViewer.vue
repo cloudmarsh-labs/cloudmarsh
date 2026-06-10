@@ -127,6 +127,7 @@ function emitSave() {
 }
 
 .artifact-actions {
-  justify-content: flex-end;
+  width: 100%;
+  justify-content: flex-start;
 }
 </style>
