@@ -129,15 +129,22 @@
             >
               日志
             </a-button>
-            <a-button
-              type="link"
-              danger
-              size="small"
-              :loading="deletingJobId === record.id"
-              @click="$emit('delete', record)"
-            >
-              删除
-            </a-button>
+            <a-dropdown :trigger="['hover', 'click']">
+              <a-button type="link" size="small">
+                更多
+              </a-button>
+              <template #overlay>
+                <a-menu @click="handleMoreAction($event, record)">
+                  <a-menu-item key="monitor" :disabled="record.status !== 'published'">
+                    任务监控
+                  </a-menu-item>
+                  <a-menu-divider />
+                  <a-menu-item key="delete" danger :disabled="deletingJobId === record.id">
+                    {{ deletingJobId === record.id ? '删除中...' : '删除' }}
+                  </a-menu-item>
+                </a-menu>
+              </template>
+            </a-dropdown>
           </a-space>
         </template>
       </template>
@@ -194,6 +201,7 @@ const emit = defineEmits<{
   (event: 'configure', id: string): void
   (event: 'details', id: string): void
   (event: 'logs', job: SyncJob): void
+  (event: 'monitor', job: SyncJob): void
   (event: 'delete', job: SyncJob): void
   (event: 'page', page: number): void
 }>()
@@ -226,6 +234,16 @@ function rowKey(record: SyncJob) {
 
 function handleSearch(value: string) {
   emit('update:searchTerm', value)
+}
+
+function handleMoreAction(event: { key: string | number }, job: SyncJob) {
+  if (event.key === 'monitor') {
+    emit('monitor', job)
+    return
+  }
+  if (event.key === 'delete') {
+    emit('delete', job)
+  }
 }
 
 function formatDate(value?: string) {

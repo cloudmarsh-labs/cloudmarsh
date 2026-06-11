@@ -6,6 +6,17 @@
       </AppShell>
       <component :is="Component" v-else />
     </RouterView>
+    <VersionUpdateModal
+      :open="updateVisible"
+      :version="displayVersion"
+      @dismiss="postponeUpdate"
+      @refresh="refreshForUpdate"
+    />
+    <VersionUpdateNudge
+      :open="updateNudgeVisible"
+      :version="displayVersion"
+      @refresh="refreshForUpdate"
+    />
   </a-config-provider>
 </template>
 
@@ -14,8 +25,12 @@ import { RouterView, useRoute } from 'vue-router'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 
 import AppShell from './layouts/AppShell.vue'
+import VersionUpdateModal from './components/VersionUpdateModal.vue'
+import VersionUpdateNudge from './components/VersionUpdateNudge.vue'
+import { useVersionUpdate } from './composables/useVersionUpdate'
 
 const route = useRoute()
+const { displayVersion, postponeUpdate, updateNudgeVisible, updateVisible, refreshForUpdate } = useVersionUpdate()
 const antTheme = {
   token: {
     colorPrimary: '#0284c7',

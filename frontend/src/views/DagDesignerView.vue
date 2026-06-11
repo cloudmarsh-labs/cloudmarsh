@@ -155,7 +155,7 @@
               shape="circle"
               size="small"
               title="删除这条依赖"
-              :style="{ left: `${edge.deleteX}px`, top: `${edge.deleteY}px` }"
+              :style="{ transform: `translate3d(${edge.deleteX}px, ${edge.deleteY}px, 0)` }"
               @click="removeEdge(edge.id)"
             >
               <template #icon><CloseOutlined /></template>
@@ -992,6 +992,8 @@ onBeforeUnmount(() => {
 
 .dag-edge-delete {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: 3;
   width: 1.45rem;
   height: 1.45rem;
@@ -1000,6 +1002,12 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);
   pointer-events: auto;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    color 120ms ease;
+  will-change: transform;
 }
 
 .dag-edge-delete:hover {

@@ -31,6 +31,7 @@
       @configure="openConfigDrawer"
       @details="openJobRunsModal"
       @logs="openRuntimeLogs"
+      @monitor="openJobDashboard"
       @delete="deleteJob"
       @page="goJobPage"
     />
@@ -368,6 +369,12 @@
       @refresh="refreshJobRunsModal"
     />
 
+    <AntJobDashboardModal
+      :open="jobDashboardOpen"
+      :job="jobDashboardJob"
+      @close="closeJobDashboard"
+    />
+
     <ConfirmDialog
       :open="confirmDialog.open"
       :title="confirmDialog.title"
@@ -383,6 +390,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api/client'
 import AntJobConfigForm from '../components/AntJobConfigForm.vue'
+import AntJobDashboardModal from '../components/AntJobDashboardModal.vue'
 import AntJobRunsModal from '../components/AntJobRunsModal.vue'
 import AntJobsTable from '../components/AntJobsTable.vue'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
@@ -446,6 +454,7 @@ const createOpen = ref(false)
 const detailOpen = ref(false)
 const logOpen = ref(false)
 const jobRunsOpen = ref(false)
+const jobDashboardOpen = ref(false)
 const artifactSaving = ref(false)
 const createSaving = ref(false)
 const jobSaving = ref(false)
@@ -464,6 +473,7 @@ const logLoading = ref(false)
 const jobRunsLoading = ref(false)
 const jobRunsOverview = ref<JobRunOverview | null>(null)
 const jobRunsJob = ref<SyncJob | null>(null)
+const jobDashboardJob = ref<SyncJob | null>(null)
 const jobRunsError = ref('')
 const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
 const logAnalysisLoading = ref(false)
@@ -853,6 +863,15 @@ async function openJobRunsModal(id: string) {
 
 function closeJobRunsModal() {
   jobRunsOpen.value = false
+}
+
+function openJobDashboard(job: SyncJob) {
+  jobDashboardJob.value = job
+  jobDashboardOpen.value = true
+}
+
+function closeJobDashboard() {
+  jobDashboardOpen.value = false
 }
 
 async function refreshJobRunsModal() {

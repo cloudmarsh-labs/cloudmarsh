@@ -16,10 +16,12 @@
       collapsible
     >
       <div class="ant-shell-brand">
-        <div class="brand-mark">LH</div>
+        <div class="brand-mark">
+          <img class="brand-logo" src="../assets/brand/logo.svg" alt="湖仓数据中台" />
+        </div>
         <div class="brand-copy">
-          <h1>Lakehouse</h1>
-          <p>管理台</p>
+          <h1>数据中台</h1>
+          <p>湖仓管理台</p>
         </div>
         <a-button class="ant-sider-collapse" type="text" @click="sidebarCollapsed = !sidebarCollapsed">
           <template #icon>
@@ -112,7 +114,6 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  MonitorOutlined,
   RobotOutlined,
   SyncOutlined,
   TeamOutlined
@@ -139,8 +140,7 @@ const navItems = computed(() => {
   items.push(
     { to: '/lineage', title: '血缘地图', note: '依赖影响面', icon: BranchesOutlined },
     { to: '/jobs', title: '同步任务', note: '发布与回滚', icon: SyncOutlined },
-    { to: '/dags', title: 'DAG 编排', note: '上下游调度', icon: ApartmentOutlined },
-    { to: '/monitoring', title: '任务监控', note: 'Flink Dashboard', icon: MonitorOutlined }
+    { to: '/dags', title: 'DAG 编排', note: '上下游调度', icon: ApartmentOutlined }
   )
 
   if (canManageAccess()) {
@@ -150,7 +150,7 @@ const navItems = computed(() => {
   return items
 })
 
-const pageTitle = computed(() => String(route.meta.title ?? '湖仓平台'))
+const pageTitle = computed(() => String(route.meta.title ?? '湖仓数据中台'))
 const pageSubtitle = computed(() => String(route.meta.subtitle ?? ''))
 const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 'U').toUpperCase())
 const activeMenuKey = computed(() => {
@@ -159,7 +159,7 @@ const activeMenuKey = computed(() => {
   if (route.path.startsWith('/sources')) return '/sources'
   if (route.path.startsWith('/jobs')) return '/jobs'
   if (route.path.startsWith('/dags')) return '/dags'
-  if (route.path.startsWith('/monitoring')) return '/monitoring'
+  if (route.path.startsWith('/monitoring')) return '/jobs'
   if (route.path.startsWith('/access')) return '/access'
   return '/'
 })
