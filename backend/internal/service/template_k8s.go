@@ -31,6 +31,9 @@ data:
 }
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
+	if isCDCJob(job) {
+		return s.patchCDCDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))
+	}
 	if isLakehouseEndpoint(job.SourceID) && isLakehouseEndpoint(job.TargetSourceID) {
 		return s.buildGeneratedLakehouseFlinkDeployment(job)
 	}
@@ -177,7 +180,7 @@ func (s *ArtifactTemplateService) flinkSavepointDir(job domain.SyncJob) string {
 }
 
 func (s *ArtifactTemplateService) checkpointInterval(job domain.SyncJob) string {
-	if job.SyncMode == domain.SyncModeIncremental {
+	if job.SyncMode == domain.SyncModeIncremental || job.SyncMode == domain.SyncModeCDC {
 		return "60s"
 	}
 	return "120s"

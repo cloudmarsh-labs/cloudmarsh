@@ -190,6 +190,7 @@ export interface UpdateJobPayload {
   resources: SyncJob['resources']
   clickHouseSink?: SyncJob['clickHouseSink']
   incremental: SyncJob['incremental']
+  cdc?: SyncJob['cdc']
 }
 
 export interface JobPageResponse {
@@ -202,6 +203,14 @@ export interface JobPageResponse {
 export interface JobPageQuery {
   query?: string
   lastRunStatus?: JobRun['status']
+}
+
+export interface LineageMapQuery {
+  mode?: 'full' | 'overview' | 'neighborhood'
+  nodeId?: string
+  q?: string
+  depth?: number
+  refresh?: boolean
 }
 
 export interface CreateDAGPayload {
@@ -359,11 +368,18 @@ export const api = {
     }
     return request<DashboardSummary>('/dashboard')
   },
-  getLineageMap() {
+  getLineageMap(query: LineageMapQuery = {}) {
     if (isMockApiEnabled) {
-      return mockApi.getLineageMap()
+      return mockApi.getLineageMap(query)
     }
-    return request<LineageMap>('/lineage/map')
+    const params = new URLSearchParams()
+    if (query.mode) params.set('mode', query.mode)
+    if (query.nodeId) params.set('nodeId', query.nodeId)
+    if (query.q) params.set('q', query.q)
+    if (query.depth) params.set('depth', String(query.depth))
+    if (query.refresh) params.set('refresh', 'true')
+    const suffix = params.toString()
+    return request<LineageMap>(`/lineage/map${suffix ? `?${suffix}` : ''}`)
   },
   listTenants() {
     return request<TenantSummary[]>('/admin/tenants')

@@ -45,6 +45,7 @@ type SyncMode string
 const (
 	SyncModeOverwrite   SyncMode = "overwrite"
 	SyncModeIncremental SyncMode = "incremental"
+	SyncModeCDC         SyncMode = "cdc"
 )
 
 type SQLMode string
@@ -237,6 +238,26 @@ type ClickHouseSinkConfig struct {
 	ColumnsSQL string `json:"columnsSql"`
 }
 
+type CDCStartupMode string
+
+const (
+	CDCStartupModeInitial        CDCStartupMode = "initial"
+	CDCStartupModeEarliestOffset CDCStartupMode = "earliest-offset"
+	CDCStartupModeLatestOffset   CDCStartupMode = "latest-offset"
+	CDCStartupModeSpecificOffset CDCStartupMode = "specific-offset"
+	CDCStartupModeTimestamp      CDCStartupMode = "timestamp"
+)
+
+type CDCConfig struct {
+	Enabled                bool           `json:"enabled"`
+	StartupMode            CDCStartupMode `json:"startupMode"`
+	StartupTimestampMillis string         `json:"startupTimestampMillis,omitempty"`
+	StartupOffsetFile      string         `json:"startupOffsetFile,omitempty"`
+	StartupOffsetPos       string         `json:"startupOffsetPos,omitempty"`
+	ServerID               string         `json:"serverId,omitempty"`
+	ServerTimeZone         string         `json:"serverTimeZone,omitempty"`
+}
+
 type SyncJob struct {
 	ID                      string               `gorm:"primaryKey;type:varchar(64)" json:"id"`
 	TenantID                string               `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
@@ -259,6 +280,7 @@ type SyncJob struct {
 	Resources               ResourceSpec         `gorm:"type:jsonb;serializer:json" json:"resources"`
 	ClickHouseSink          ClickHouseSinkConfig `gorm:"type:jsonb;serializer:json" json:"clickHouseSink,omitempty"`
 	Incremental             IncrementalConfig    `gorm:"type:jsonb;serializer:json" json:"incremental"`
+	CDC                     CDCConfig            `gorm:"type:jsonb;serializer:json" json:"cdc"`
 	SQLOverride             string               `gorm:"type:text" json:"sqlOverride,omitempty"`
 	FlinkDeploymentOverride string               `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
 	CronJobOverride         string               `gorm:"type:text" json:"cronJobOverride,omitempty"`
@@ -422,6 +444,50 @@ type JobRelease struct {
 	FlinkDeploymentYAML string        `gorm:"type:text;not null" json:"flinkDeploymentYaml"`
 	CronJobYAML         string        `gorm:"type:text;not null" json:"cronJobYaml"`
 	CreatedAt           time.Time     `json:"createdAt"`
+}
+
+type LineageNodeRecord struct {
+	ID            string        `gorm:"primaryKey;type:varchar(512)" json:"id"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	Label         string        `gorm:"type:varchar(255);not null" json:"label"`
+	FullName      string        `gorm:"type:varchar(512);index;not null" json:"fullName"`
+	Catalog       string        `gorm:"type:varchar(128)" json:"catalog,omitempty"`
+	Database      string        `gorm:"type:varchar(128);index" json:"database"`
+	Table         string        `gorm:"type:varchar(255);index" json:"table"`
+	SourceID      string        `gorm:"type:varchar(128);index" json:"sourceId,omitempty"`
+	Kind          string        `gorm:"type:varchar(32);index;not null" json:"kind"`
+	SearchText    string        `gorm:"type:text" json:"searchText"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+}
+
+type LineageEdgeRecord struct {
+	ID            string        `gorm:"primaryKey;type:varchar(128)" json:"id"`
+	JobID         string        `gorm:"type:varchar(64);index;not null" json:"jobId"`
+	JobName       string        `gorm:"type:varchar(128);index;not null" json:"jobName"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	SourceNodeID  string        `gorm:"type:varchar(512);index;not null" json:"sourceNodeId"`
+	TargetNodeID  string        `gorm:"type:varchar(512);index;not null" json:"targetNodeId"`
+	LineageType   string        `gorm:"type:varchar(32);index;not null" json:"lineageType"`
+	Status        string        `gorm:"type:varchar(32);index;not null;default:normal" json:"status"`
+	LastRunStatus JobRunStatus  `gorm:"type:varchar(32);index" json:"lastRunStatus,omitempty"`
+	ErrorSummary  string        `gorm:"type:text" json:"errorSummary,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+}
+
+type LineageJobBuildRecord struct {
+	JobID         string        `gorm:"primaryKey;type:varchar(64)" json:"jobId"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	SQLHash       string        `gorm:"type:varchar(64);index;not null" json:"sqlHash"`
+	ParserVersion int           `gorm:"not null;default:0;index" json:"parserVersion"`
+	EdgeCount     int           `gorm:"not null;default:0" json:"edgeCount"`
+	BuiltAt       time.Time     `json:"builtAt"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
 }
 
 type RuntimeTemplateType string

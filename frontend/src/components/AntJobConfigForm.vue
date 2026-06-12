@@ -129,6 +129,58 @@
         </div>
       </section>
 
+      <section v-if="form.syncMode === 'cdc'" class="ant-job-config-section">
+        <div class="ant-job-config-section-head">
+          <h3>CDC 启动位点</h3>
+        </div>
+
+        <a-alert
+          class="ant-cdc-alert"
+          message="CDC 任务会以常驻 FlinkDeployment 运行，不使用 Kubernetes CronJob 调度。"
+          type="info"
+          show-icon
+        />
+
+        <div class="ant-job-config-grid">
+          <a-form-item label="启动模式" :name="['cdc', 'startupMode']" :rules="requiredRule('请选择启动模式')">
+            <a-select v-model:value="form.cdc.startupMode" :options="cdcStartupModeOptions" />
+          </a-form-item>
+
+          <a-form-item
+            v-if="form.cdc.startupMode === 'timestamp'"
+            label="开始消费时间"
+            :name="['cdc', 'startupTimestampMillis']"
+            :rules="requiredRule('请选择开始消费时间')"
+          >
+            <a-date-picker
+              v-model:value="form.cdc.startupTimestampMillis"
+              class="ant-config-date"
+              show-time
+              value-format="x"
+              placeholder="选择从哪个时间点开始消费 binlog"
+            />
+          </a-form-item>
+
+          <template v-if="form.cdc.startupMode === 'specific-offset'">
+            <a-form-item label="binlog 文件" :name="['cdc', 'startupOffsetFile']" :rules="requiredRule('请输入 binlog 文件')">
+              <a-input v-model:value="form.cdc.startupOffsetFile" placeholder="mysql-bin.000123" />
+            </a-form-item>
+
+            <a-form-item label="binlog pos" :name="['cdc', 'startupOffsetPos']" :rules="requiredRule('请输入 binlog pos')">
+              <a-input v-model:value="form.cdc.startupOffsetPos" placeholder="456789" />
+            </a-form-item>
+          </template>
+
+          <a-form-item label="server-id 范围" :name="['cdc', 'serverId']">
+            <a-input v-model:value="form.cdc.serverId" placeholder="留空则平台自动生成，例如 5400-5499" />
+          </a-form-item>
+
+          <a-form-item label="时区" :name="['cdc', 'serverTimeZone']">
+            <a-input v-model:value="form.cdc.serverTimeZone" placeholder="Asia/Shanghai" />
+          </a-form-item>
+        </div>
+      </section>
+
       <section v-if="showIncrementalConfig" class="ant-job-config-section">
         <div class="ant-job-config-inline-head">
           <div>
@@ -179,12 +231,12 @@
         <div class="ant-job-config-inline-head">
           <div>
             <h3>调度配置</h3>
-            <p>{{ form.schedule.enabled ? '启用 Kubernetes CronJob' : '单次执行' }}</p>
+            <p>{{ form.syncMode === 'cdc' ? 'CDC 常驻运行，不启用 CronJob' : form.schedule.enabled ? '启用 Kubernetes CronJob' : '单次执行' }}</p>
           </div>
-          <a-switch v-model:checked="form.schedule.enabled" />
+          <a-switch v-model:checked="form.schedule.enabled" :disabled="form.syncMode === 'cdc'" />
         </div>
 
-        <a-form-item v-if="form.schedule.enabled" label="K8s CronJob 表达式" :name="['schedule', 'cron']" :rules="requiredRule('请输入 CronJob 表达式')">
+        <a-form-item v-if="form.schedule.enabled && form.syncMode !== 'cdc'" label="K8s CronJob 表达式" :name="['schedule', 'cron']" :rules="requiredRule('请输入 CronJob 表达式')">
           <a-input v-model:value="form.schedule.cron" placeholder="*/30 * * * *" />
         </a-form-item>
       </section>
@@ -210,7 +262,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { IncrementalConfig, ResourceSpec, ScheduleSpec, SQLMode, SyncMode } from '../types/domain'
+import type { CDCConfig, IncrementalConfig, ResourceSpec, ScheduleSpec, SQLMode, SyncMode } from '../types/domain'
 import type { LakehouseFieldOptions } from '../utils/lakehouseCatalog'
 
 type SelectValue = string | number
@@ -239,6 +291,7 @@ interface JobConfigFormModel {
   schedule: ScheduleSpec
   resources: ResourceSpec
   incremental: IncrementalConfig
+  cdc: CDCConfig
   sqlOverride?: string
 }
 
@@ -264,6 +317,7 @@ const props = withDefaults(
     sqlModeOptions?: ReadonlyArray<SelectOption>
     incrementalLogicOptions: ReadonlyArray<SelectOption>
     incrementalFieldOptions: ReadonlyArray<SelectOption>
+    cdcStartupModeOptions?: ReadonlyArray<SelectOption>
     sourceLakehouseOptions?: LakehouseFieldOptions
     lakehouseCatalogLoading?: boolean
     lakehouseCatalogError?: string
@@ -284,6 +338,7 @@ const props = withDefaults(
     lakehouseCatalogLoading: false,
     readonlySourceLabel: '',
     saving: false,
+    cdcStartupModeOptions: () => [],
     sourceLakehouseOptions: () => ({ catalogs: [], databases: [], tables: [] }),
     sqlModeOptions: () => []
   }
@@ -408,6 +463,14 @@ async function submitForm() {
 
 .ant-config-number {
   width: 100%;
+}
+
+.ant-config-date {
+  width: 100%;
+}
+
+.ant-cdc-alert {
+  margin-bottom: 14px;
 }
 
 .ant-lakehouse-autocomplete {

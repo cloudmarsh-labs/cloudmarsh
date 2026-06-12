@@ -1,5 +1,6 @@
 import type { SyncJob } from '../types/domain'
 import type { LineageEdge, LineageMap, LineageNode } from '../types/lineage'
+import type { LineageMapQuery } from './client'
 
 interface LineageRef {
   id: string
@@ -13,7 +14,15 @@ interface LineageRef {
   kind: LineageNode['kind']
 }
 
-export function buildMockLineageMap(jobs: SyncJob[]): LineageMap {
+export function buildMockLineageMap(jobs: SyncJob[], query: LineageMapQuery = {}): LineageMap {
+  const fullMap = buildMockFullLineageMap(jobs)
+  if (query.mode === 'neighborhood') {
+    return buildNeighborhoodMap(fullMap, query)
+  }
+  return fullMap
+}
+
+function buildMockFullLineageMap(jobs: SyncJob[]): LineageMap {
   const nodesById = new Map<string, LineageNode>()
   const edges: LineageEdge[] = []
   const downstream = new Map<string, number[]>()
@@ -42,6 +51,7 @@ export function buildMockLineageMap(jobs: SyncJob[]): LineageMap {
       jobId: job.id,
       jobName: job.name,
       tenantId,
+      lineageType: lineageEdgeType(source, target),
       status: failed ? 'failed' : 'normal',
       lastRunStatus: job.lastRun?.status,
       errorSummary: job.lastRun?.errorSummary,
@@ -75,6 +85,212 @@ export function buildMockLineageMap(jobs: SyncJob[]): LineageMap {
       tenantCount: tenantIds.size || 1
     }
   }
+}
+
+function buildOverviewMap(fullMap: LineageMap): LineageMap {
+  const groups = new Map<string, LineageNode>()
+  const groupEdges = new Map<string, LineageEdge>()
+  const nodeLookup = new Map(fullMap.nodes.map((node) => [node.id, node]))
+
+  fullMap.nodes.forEach((node) => {
+    const groupId = overviewGroupId(node)
+    const existing = groups.get(groupId)
+    if (existing) {
+      existing.searchText = `${existing.searchText} ${node.searchText}`
+      if (node.status === 'failed' || (node.status === 'impacted' && existing.status === 'normal')) {
+        existing.status = node.status
+      }
+      return
+    }
+    groups.set(groupId, overviewNode(node, groupId))
+  })
+
+  fullMap.edges.forEach((edge) => {
+    const source = nodeLookup.get(edge.source)
+    const target = nodeLookup.get(edge.target)
+    if (!source || !target) return
+    const sourceGroupId = overviewGroupId(source)
+    const targetGroupId = overviewGroupId(target)
+    if (sourceGroupId === targetGroupId) return
+
+    const key = `${sourceGroupId}->${targetGroupId}`
+    const existing = groupEdges.get(key)
+    const next: LineageEdge =
+      existing ?? {
+        id: `overview:${key}`,
+        source: sourceGroupId,
+        target: targetGroupId,
+        label: overviewEdgeLabel(edge.lineageType),
+        jobId: edge.jobId,
+        jobName: edge.jobName,
+        tenantId: edge.tenantId,
+        lineageType: edge.lineageType,
+        status: 'normal',
+        lastRunStatus: edge.lastRunStatus,
+        errorSummary: edge.errorSummary,
+        updatedAt: edge.updatedAt
+      }
+    if (edge.status === 'failed' || (edge.status === 'impacted' && next.status === 'normal')) {
+      next.status = edge.status
+      next.jobId = edge.jobId
+      next.jobName = edge.jobName
+      next.errorSummary = edge.errorSummary
+    }
+    if (new Date(edge.updatedAt).getTime() > new Date(next.updatedAt).getTime()) {
+      next.updatedAt = edge.updatedAt
+    }
+    groupEdges.set(key, next)
+  })
+
+  const nodesById = new Map<string, LineageNode>()
+  groups.forEach((node) => {
+    node.upstream = 0
+    node.downstream = 0
+    nodesById.set(node.id, node)
+  })
+  const edges = [...groupEdges.values()]
+  const downstream = new Map<string, number[]>()
+  edges.forEach((edge, index) => {
+    const source = nodesById.get(edge.source)
+    const target = nodesById.get(edge.target)
+    if (source) source.downstream += 1
+    if (target) {
+      target.upstream += 1
+      if (edge.status === 'failed') target.status = 'failed'
+    }
+    downstream.set(edge.source, [...(downstream.get(edge.source) ?? []), index])
+  })
+  markDownstreamImpact(nodesById, edges, downstream)
+
+  return {
+    nodes: [...nodesById.values()],
+    edges,
+    stats: {
+      ...fullMap.stats,
+      failedEdgeCount: edges.filter((edge) => edge.status === 'failed').length,
+      impactedEdgeCount: edges.filter((edge) => edge.status === 'impacted').length
+    }
+  }
+}
+
+function buildNeighborhoodMap(fullMap: LineageMap, query: LineageMapQuery): LineageMap {
+  const nodeLookup = new Map(fullMap.nodes.map((node) => [node.id, node]))
+  const centerId = query.nodeId || matchNode(fullMap.nodes, query.q ?? '')?.id
+  if (!centerId) {
+    return {
+      nodes: [],
+      edges: [],
+      stats: { ...fullMap.stats, nodeCount: 0, edgeCount: 0, failedEdgeCount: 0, impactedEdgeCount: 0 }
+    }
+  }
+
+  const depth = Math.max(1, Math.min(query.depth ?? 2, 5))
+  const edgeByNode = new Map<string, LineageEdge[]>()
+  fullMap.edges.forEach((edge) => {
+    edgeByNode.set(edge.source, [...(edgeByNode.get(edge.source) ?? []), edge])
+    edgeByNode.set(edge.target, [...(edgeByNode.get(edge.target) ?? []), edge])
+  })
+
+  const selectedNodes = new Set<string>([centerId])
+  const selectedEdges = new Set<string>()
+  let frontier = [centerId]
+  for (let currentDepth = 0; currentDepth < depth; currentDepth += 1) {
+    const next: string[] = []
+    frontier.forEach((nodeId) => {
+      ;(edgeByNode.get(nodeId) ?? []).forEach((edge) => {
+        selectedEdges.add(edge.id)
+        const other = edge.source === nodeId ? edge.target : edge.source
+        if (selectedNodes.has(other)) return
+        selectedNodes.add(other)
+        next.push(other)
+      })
+    })
+    frontier = next
+    if (frontier.length === 0) break
+  }
+
+  const nodesById = new Map<string, LineageNode>()
+  selectedNodes.forEach((nodeId) => {
+    const node = nodeLookup.get(nodeId)
+    if (!node) return
+    nodesById.set(nodeId, { ...node, upstream: 0, downstream: 0, status: 'normal' })
+  })
+
+  const edges = fullMap.edges.filter((edge) => selectedEdges.has(edge.id) && nodesById.has(edge.source) && nodesById.has(edge.target))
+  const downstream = new Map<string, number[]>()
+  edges.forEach((edge, index) => {
+    nodesById.get(edge.source)!.downstream += 1
+    const target = nodesById.get(edge.target)!
+    target.upstream += 1
+    if (edge.status === 'failed') target.status = 'failed'
+    downstream.set(edge.source, [...(downstream.get(edge.source) ?? []), index])
+  })
+  markDownstreamImpact(nodesById, edges, downstream)
+  const nodes = [...nodesById.values()]
+  return {
+    nodes,
+    edges,
+    stats: {
+      nodeCount: nodes.length,
+      edgeCount: edges.length,
+      failedEdgeCount: edges.filter((edge) => edge.status === 'failed').length,
+      impactedEdgeCount: edges.filter((edge) => edge.status === 'impacted').length,
+      tenantCount: new Set(edges.map((edge) => edge.tenantId).filter(Boolean)).size || 1
+    }
+  }
+}
+
+function matchNode(nodes: LineageNode[], keyword: string) {
+  const cleanKeyword = keyword.trim().toLowerCase()
+  if (!cleanKeyword) return undefined
+  return (
+    nodes.find(
+      (node) =>
+        node.id.toLowerCase() === cleanKeyword ||
+        node.fullName.toLowerCase() === cleanKeyword ||
+        node.table.toLowerCase() === cleanKeyword
+    ) ?? nodes.find((node) => node.searchText.includes(cleanKeyword))
+  )
+}
+
+function overviewGroupId(node: LineageNode) {
+  if (node.kind === 'external') {
+    return ['overview', 'external', node.sourceId || node.catalog, node.database].filter(Boolean).join(':').toLowerCase()
+  }
+  return ['overview', 'lakehouse', node.catalog || 'lakehouse', node.database].filter(Boolean).join(':').toLowerCase()
+}
+
+function overviewNode(node: LineageNode, id: string): LineageNode {
+  const label = node.kind === 'external' ? node.database || node.sourceId || '外部数据源' : node.database || node.label
+  const fullName =
+    node.kind === 'external'
+      ? [node.sourceId, node.database].filter(Boolean).join('.')
+      : [node.catalog, node.database].filter(Boolean).join('.')
+  return {
+    ...node,
+    id,
+    label,
+    fullName: fullName || label,
+    table: '',
+    upstream: 0,
+    downstream: 0
+  }
+}
+
+function overviewEdgeLabel(type?: LineageEdge['lineageType']) {
+  if (type === 'ingest') return '入湖'
+  if (type === 'model') return '建模'
+  if (type === 'export') return '出湖'
+  if (type === 'external') return '外部'
+  return '依赖'
+}
+
+function lineageEdgeType(source: LineageRef, target: LineageRef): LineageEdge['lineageType'] {
+  if (source.kind === 'external' && target.kind === 'lakehouse') return 'ingest'
+  if (source.kind === 'lakehouse' && target.kind === 'lakehouse') return 'model'
+  if (source.kind === 'lakehouse' && target.kind === 'external') return 'export'
+  if (source.kind === 'external' && target.kind === 'external') return 'external'
+  return 'unknown'
 }
 
 function sourceRef(job: SyncJob): LineageRef {

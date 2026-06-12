@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   ConfigProvider,
+  DatePicker,
   Drawer,
   Dropdown,
   Form,
@@ -35,6 +36,7 @@ createApp(App)
   .use(Button)
   .use(Card)
   .use(ConfigProvider)
+  .use(DatePicker)
   .use(Drawer)
   .use(Dropdown)
   .use(Form)

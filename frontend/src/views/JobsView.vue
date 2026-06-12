@@ -58,10 +58,11 @@
         :source-options="syncSourceOptions"
         :table-options="tableOptions"
         :target-options="syncTargetOptions"
-        :sync-mode-options="syncModeOptions"
+        :sync-mode-options="createSyncModeOptions"
         :sql-mode-options="sqlModeOptions"
         :incremental-logic-options="incrementalLogicOptions"
         :incremental-field-options="incrementalFieldOptions"
+        :cdc-startup-mode-options="cdcStartupModeOptions"
         :source-lakehouse-options="createSourceLakehouseOptions"
         :lakehouse-catalog-loading="lakehouseCatalogLoading"
         :lakehouse-catalog-error="lakehouseCatalogError"
@@ -102,9 +103,10 @@
           :source-options="syncSourceOptions"
           :table-options="detailTableOptions"
           :target-options="syncTargetOptions"
-          :sync-mode-options="syncModeOptions"
+          :sync-mode-options="detailSyncModeOptions"
           :incremental-logic-options="incrementalLogicOptions"
           :incremental-field-options="detailIncrementalFieldOptions"
+          :cdc-startup-mode-options="cdcStartupModeOptions"
           :source-lakehouse-options="detailSourceLakehouseOptions"
           :lakehouse-catalog-loading="lakehouseCatalogLoading"
           :lakehouse-catalog-error="lakehouseCatalogError"
@@ -136,7 +138,7 @@
           </div>
           <div>
             <span class="detail-label">同步模式</span>
-            <strong>{{ activeJob.syncMode }}</strong>
+            <strong>{{ syncModeLabel(activeJob.syncMode) }}</strong>
           </div>
           <div>
             <span class="detail-label">调度</span>
@@ -400,6 +402,7 @@ import ToastStack from '../components/ToastStack.vue'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
+  CDCConfig,
   IncrementalConfig,
   IncrementalLogic,
   JobRunOverview,
@@ -413,6 +416,7 @@ import type {
 } from '../types/domain'
 import type { LakehouseCatalogTable, UsableSource, UsableSourceTable } from '../api/client'
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
+import { syncModeLabel } from '../utils/syncMode'
 
 interface JobForm {
   name: string
@@ -430,6 +434,7 @@ interface JobForm {
   schedule: ScheduleSpec
   resources: ResourceSpec
   incremental: IncrementalConfig
+  cdc: CDCConfig
   sqlOverride: string
 }
 
@@ -504,6 +509,18 @@ const clickHouseSQLPlaceholder = `INSERT INTO default_catalog.default_database.c
 SELECT ...
 FROM lakehouse.db.table;`
 
+function defaultCDCConfig(): CDCConfig {
+  return {
+    enabled: false,
+    startupMode: 'timestamp',
+    startupTimestampMillis: '',
+    startupOffsetFile: '',
+    startupOffsetPos: '',
+    serverId: '',
+    serverTimeZone: 'Asia/Shanghai'
+  }
+}
+
 const form = reactive<JobForm>({
   name: '',
   sourceId: '',
@@ -533,6 +550,7 @@ const form = reactive<JobForm>({
     enabled: false,
     conditions: []
   },
+  cdc: defaultCDCConfig(),
   sqlOverride: ''
 })
 
@@ -563,7 +581,8 @@ const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
   incremental: {
     enabled: false,
     conditions: []
-  }
+  },
+  cdc: defaultCDCConfig()
 })
 
 const aiDiffLines = computed<DiffLine[]>(() => {
@@ -646,14 +665,24 @@ const showDetailIncrementalConfig = computed(
     isLakehouseId(detailForm.targetSourceId)
 )
 
+const createSyncModeOptions = computed(() =>
+  syncModeOptionsFor(form.sourceId, form.targetSourceId, form.syncMode)
+)
+
+const detailSyncModeOptions = computed(() =>
+  syncModeOptionsFor(detailForm.sourceId, detailForm.targetSourceId, detailForm.syncMode)
+)
+
 const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTable.value))
 
 const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTable.value))
 
-const syncModeOptions = [
+const baseSyncModeOptions: Array<{ label: string; value: SyncMode }> = [
   { label: '全量覆盖', value: 'overwrite' },
   { label: '增量同步', value: 'incremental' }
-] as const
+]
+
+const cdcSyncModeOption: { label: string; value: SyncMode } = { label: 'CDC 实时', value: 'cdc' }
 
 const incrementalLogicOptions = [
   { label: 'AND', value: 'AND' },
@@ -663,6 +692,14 @@ const incrementalLogicOptions = [
 const sqlModeOptions = [
   { label: '模板生成', value: 'template' },
   { label: '自定义 SQL', value: 'custom' }
+] as const
+
+const cdcStartupModeOptions = [
+  { label: '从时间点开始', value: 'timestamp' },
+  { label: '从最新位点开始', value: 'latest-offset' },
+  { label: '从指定 binlog offset 开始', value: 'specific-offset' },
+  { label: '全量快照后继续 CDC', value: 'initial' },
+  { label: '从最早可用 binlog 开始', value: 'earliest-offset' }
 ] as const
 
 const aiDiffSummary = computed(() => {
@@ -735,6 +772,22 @@ function isClickHouseTarget(id?: string | null) {
   return sourceById(id ?? '')?.type === 'clickhouse'
 }
 
+function isMySQLSource(id?: string | null) {
+  return sourceById(id ?? '')?.type === 'mysql'
+}
+
+function supportsCDCMode(sourceId: string, targetSourceId: string) {
+  return isMySQLSource(sourceId) && isLakehouseId(targetSourceId)
+}
+
+function syncModeOptionsFor(sourceId: string, targetSourceId: string, currentMode: SyncMode) {
+  const options = [...baseSyncModeOptions]
+  if (supportsCDCMode(sourceId, targetSourceId) || currentMode === 'cdc') {
+    options.push(cdcSyncModeOption)
+  }
+  return options
+}
+
 function sourceEndpointLabel(job: SyncJob) {
   if (isLakehouseId(job.sourceId)) return '湖仓'
   return sourceById(job.sourceId)?.name ?? '外部源'
@@ -786,6 +839,7 @@ function resetCreateForm() {
   form.resources.parallelism = 1
   form.incremental.enabled = false
   form.incremental.conditions = []
+  Object.assign(form.cdc, defaultCDCConfig())
   form.sqlOverride = ''
 }
 
@@ -1014,6 +1068,30 @@ function normalizeIncrementalForSubmit(
   return { enabled: true, conditions }
 }
 
+function normalizeCDCForSubmit(cdc: CDCConfig, syncMode: SyncMode): CDCConfig {
+  if (syncMode !== 'cdc') {
+    return { ...defaultCDCConfig(), enabled: false }
+  }
+  const next: CDCConfig = {
+    ...defaultCDCConfig(),
+    ...cdc,
+    enabled: true,
+    serverTimeZone: cdc.serverTimeZone?.trim() || 'Asia/Shanghai',
+    serverId: cdc.serverId?.trim() || '',
+    startupTimestampMillis: cdc.startupTimestampMillis?.trim() || '',
+    startupOffsetFile: cdc.startupOffsetFile?.trim() || '',
+    startupOffsetPos: cdc.startupOffsetPos?.trim() || ''
+  }
+  if (next.startupMode !== 'timestamp') {
+    next.startupTimestampMillis = ''
+  }
+  if (next.startupMode !== 'specific-offset') {
+    next.startupOffsetFile = ''
+    next.startupOffsetPos = ''
+  }
+  return next
+}
+
 function ensureCreateIncrementalCondition() {
   if (!form.incremental.conditions.length) {
     form.incremental.conditions = [
@@ -1098,6 +1176,23 @@ function clearDetailIncremental() {
   detailForm.incremental.conditions = []
 }
 
+function resetCDCConfig(cdc: CDCConfig) {
+  Object.assign(cdc, defaultCDCConfig())
+}
+
+function alignCDCMode(formModel: Pick<JobForm, 'sourceId' | 'targetSourceId' | 'syncMode' | 'schedule' | 'cdc'>) {
+  if (formModel.syncMode === 'cdc' && !supportsCDCMode(formModel.sourceId, formModel.targetSourceId)) {
+    formModel.syncMode = 'overwrite'
+  }
+  if (formModel.syncMode === 'cdc') {
+    formModel.schedule.enabled = false
+    formModel.schedule.cron = ''
+    formModel.cdc.enabled = true
+    return
+  }
+  resetCDCConfig(formModel.cdc)
+}
+
 function alignIncrementalConditions(
   incremental: IncrementalConfig,
   options: ReturnType<typeof buildIncrementalFieldOptions>
@@ -1125,6 +1220,7 @@ function alignIncrementalConditions(
 async function handleSourceChange() {
   form.sourceTableId = ''
   clearCreateIncremental()
+  alignCDCMode(form)
   if (!isLakehouseId(form.sourceId)) {
     form.targetSourceId = LAKEHOUSE_SOURCE_ID
     form.targetCatalog = 'lakehouse'
@@ -1140,10 +1236,12 @@ async function handleSourceChange() {
     await ensureLakehouseCatalogTables()
   }
   await loadTables()
+  alignCDCMode(form)
 }
 
 async function handleTargetChange() {
   clearCreateIncremental()
+  alignCDCMode(form)
   if (!isLakehouseId(form.targetSourceId)) {
     form.sourceId = LAKEHOUSE_SOURCE_ID
     form.sourceCatalog = 'lakehouse'
@@ -1153,11 +1251,13 @@ async function handleTargetChange() {
   }
   form.targetCatalog = 'lakehouse'
   form.targetTable = ''
+  alignCDCMode(form)
 }
 
 async function handleDetailSourceChange() {
   detailForm.sourceTableId = ''
   clearDetailIncremental()
+  alignCDCMode(detailForm)
   if (!isLakehouseId(detailForm.sourceId)) {
     detailForm.targetSourceId = LAKEHOUSE_SOURCE_ID
     detailForm.targetCatalog = 'lakehouse'
@@ -1173,10 +1273,12 @@ async function handleDetailSourceChange() {
     await ensureLakehouseCatalogTables()
   }
   await loadDetailTables()
+  alignCDCMode(detailForm)
 }
 
 async function handleDetailTargetChange() {
   clearDetailIncremental()
+  alignCDCMode(detailForm)
   if (!isLakehouseId(detailForm.targetSourceId)) {
     detailForm.sourceId = LAKEHOUSE_SOURCE_ID
     detailForm.sourceCatalog = 'lakehouse'
@@ -1186,6 +1288,7 @@ async function handleDetailTargetChange() {
   }
   detailForm.targetCatalog = 'lakehouse'
   detailForm.targetTable = ''
+  alignCDCMode(detailForm)
 }
 
 async function loadJobs(page = jobPage.value) {
@@ -1369,12 +1472,16 @@ async function submitJob() {
   try {
     const payload = {
       ...form,
+      schedule: form.syncMode === 'cdc'
+        ? { enabled: false, cron: '' }
+        : { enabled: form.schedule.enabled, cron: form.schedule.enabled ? form.schedule.cron : '' },
       incremental: normalizeIncrementalForSubmit(
         form.incremental,
         incrementalFieldOptions.value,
         form.syncMode,
         showCreateIncrementalConfig.value
-      )
+      ),
+      cdc: normalizeCDCForSubmit(form.cdc, form.syncMode)
     }
     const job = await api.createJob(payload)
     message.value = { type: 'success', text: '同步任务已创建。' }
@@ -1418,6 +1525,10 @@ function syncDetailForm(job: SyncJob) {
     field: condition.field,
     logic: index === 0 ? undefined : condition.logic === 'OR' ? 'OR' : 'AND'
   }))
+  Object.assign(detailForm.cdc, {
+    ...defaultCDCConfig(),
+    ...(job.cdc ?? {})
+  })
 }
 
 function normalizeArtifactForDisplay(
@@ -1557,17 +1668,20 @@ async function saveJobConfig() {
       targetDatabase: detailForm.targetDatabase,
       targetTable: detailForm.targetTable,
       syncMode: detailForm.syncMode,
-      schedule: {
-        enabled: detailForm.schedule.enabled,
-        cron: detailForm.schedule.enabled ? detailForm.schedule.cron : ''
-      },
+      schedule: detailForm.syncMode === 'cdc'
+        ? { enabled: false, cron: '' }
+        : {
+            enabled: detailForm.schedule.enabled,
+            cron: detailForm.schedule.enabled ? detailForm.schedule.cron : ''
+          },
       resources: { ...detailForm.resources },
       incremental: normalizeIncrementalForSubmit(
         detailForm.incremental,
         detailIncrementalFieldOptions.value,
         detailForm.syncMode,
         showDetailIncrementalConfig.value
-      )
+      ),
+      cdc: normalizeCDCForSubmit(detailForm.cdc, detailForm.syncMode)
     })
     activeJob.value = job
     syncDetailForm(job)
@@ -1885,6 +1999,16 @@ watch(showDetailIncrementalConfig, (visible) => {
     clearDetailIncremental()
   }
 })
+
+watch(
+  () => form.syncMode,
+  () => alignCDCMode(form)
+)
+
+watch(
+  () => detailForm.syncMode,
+  () => alignCDCMode(detailForm)
+)
 
 watch(incrementalFieldOptions, (options) => {
   alignIncrementalConditions(form.incremental, options)

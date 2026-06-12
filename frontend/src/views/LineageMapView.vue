@@ -2,7 +2,7 @@
   <div class="lineage-map-view">
     <div class="lineage-map-toolbar">
       <div class="lineage-map-stats">
-        <strong>全租户血缘</strong>
+        <strong>{{ mapTitle }}</strong>
         <span>{{ lineageMap.stats.nodeCount }} 表</span>
         <span>{{ lineageMap.stats.edgeCount }} 依赖</span>
         <span v-if="lineageMap.stats.failedEdgeCount > 0" class="is-danger">
@@ -37,7 +37,7 @@
           </template>
           全局
         </a-button>
-        <a-button :loading="loading" @click="loadLineage">
+        <a-button :loading="loading" @click="refreshLineage">
           <template #icon>
             <ReloadOutlined />
           </template>
@@ -142,7 +142,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { AimOutlined, CloseOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 
-import { api } from '../api/client'
+import { api, type LineageMapQuery } from '../api/client'
 import LineageGraphCanvas from '../components/LineageGraphCanvas.vue'
 import type { LineageEdge, LineageMap, LineageNode } from '../types/lineage'
 import { buildLineageSearchOptions, matchLineageNode } from '../utils/lineageGraph'
@@ -172,10 +172,12 @@ const selectedNodeId = ref<string>()
 const focusedNodeId = ref('')
 const inspection = ref<LineageInspection | null>(null)
 const graphCanvasRef = ref<InstanceType<typeof LineageGraphCanvas> | null>(null)
+const activeQuery = ref<LineageMapQuery>({ mode: 'full', depth: 2 })
 
 const searchOptions = computed(() => buildLineageSearchOptions(lineageMap.value.nodes))
 const nodeLookup = computed(() => new Map(lineageMap.value.nodes.map((node) => [node.id, node])))
 const edgeLookup = computed(() => new Map(lineageMap.value.edges.map((edge) => [edge.id, edge])))
+const mapTitle = computed(() => (activeQuery.value.mode === 'neighborhood' ? '局部血缘' : '全租户血缘'))
 const inspectionTitle = computed(() => {
   if (!inspection.value) return ''
   return inspection.value.type === 'node' ? inspection.value.node.fullName : inspection.value.edge.jobName
@@ -193,11 +195,13 @@ onMounted(() => {
   void loadLineage()
 })
 
-async function loadLineage() {
+async function loadLineage(query: LineageMapQuery = activeQuery.value) {
   loading.value = true
   notice.value = ''
   try {
-    lineageMap.value = await api.getLineageMap()
+    const nextQuery: LineageMapQuery = { mode: query.mode ?? 'full', depth: query.depth ?? 2, nodeId: query.nodeId, q: query.q }
+    activeQuery.value = nextQuery
+    lineageMap.value = await api.getLineageMap({ ...nextQuery, refresh: query.refresh })
     if (selectedNodeId.value && !lineageMap.value.nodes.some((node) => node.id === selectedNodeId.value)) {
       selectedNodeId.value = undefined
       focusedNodeId.value = ''
@@ -210,6 +214,10 @@ async function loadLineage() {
   }
 }
 
+async function refreshLineage() {
+  await loadLineage({ ...activeQuery.value, refresh: true })
+}
+
 function handleNodeSelect(value: string | number | undefined) {
   const nextValue = value == null ? '' : String(value)
   selectedNodeId.value = nextValue || undefined
@@ -217,9 +225,14 @@ function handleNodeSelect(value: string | number | undefined) {
   inspection.value = nextValue ? nodeInspection(nextValue) : null
 }
 
-function handleKeywordSearch(value: string) {
+async function handleKeywordSearch(value: string) {
   notice.value = ''
-  const matched = matchLineageNode(lineageMap.value.nodes, value)
+  const cleanValue = value.trim()
+  if (!cleanValue) {
+    await loadLineage({ mode: 'full', depth: 2 })
+    return
+  }
+  const matched = matchLineageNode(lineageMap.value.nodes, cleanValue)
   if (!matched) {
     notice.value = '没有匹配到对应表'
     return
@@ -230,10 +243,14 @@ function handleKeywordSearch(value: string) {
   inspection.value = nodeInspection(matched.id)
 }
 
-function fitGraph() {
+async function fitGraph() {
   focusedNodeId.value = ''
   selectedNodeId.value = undefined
   inspection.value = null
+  if (activeQuery.value.mode === 'neighborhood') {
+    keyword.value = ''
+    await loadLineage({ mode: 'full', depth: 2 })
+  }
   void graphCanvasRef.value?.fitView()
 }
 

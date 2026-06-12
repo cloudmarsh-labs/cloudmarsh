@@ -20,6 +20,7 @@ type JobRunTrackerService struct {
 	templates *ArtifactTemplateService
 	ai        *AISQLService
 	alerts    *alert.Service
+	lineage   *LineageService
 	interval  time.Duration
 }
 
@@ -38,6 +39,10 @@ func NewJobRunTrackerService(
 		alerts:    alerts,
 		interval:  defaultJobRunSyncInterval,
 	}
+}
+
+func (s *JobRunTrackerService) SetLineageService(lineage *LineageService) {
+	s.lineage = lineage
 }
 
 func (s *JobRunTrackerService) StartBackgroundSync(ctx context.Context) {
@@ -109,6 +114,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 			if err != nil {
 				return err
 			}
+			s.updateLineageStatus(job, saved)
 			if saved.Status == domain.JobRunStatusFailed && latestRun.Status != domain.JobRunStatusFailed {
 				s.notifyJobFailure(job, saved)
 			}
@@ -125,6 +131,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 		if err != nil {
 			return err
 		}
+		s.updateLineageStatus(job, saved)
 		s.notifyJobFailure(job, saved)
 	}
 
@@ -162,6 +169,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 		if err != nil {
 			return err
 		}
+		s.updateLineageStatus(job, saved)
 		if saved.Status == domain.JobRunStatusFailed && (existing == nil || existing.Status != domain.JobRunStatusFailed) {
 			s.notifyJobFailure(job, saved)
 		}
@@ -188,9 +196,11 @@ func (s *JobRunTrackerService) RecordManualRelease(job domain.SyncJob, releaseID
 		UpdatedAt:     now,
 	}
 
-	if _, err := s.store.SaveJobRun(run); err != nil {
+	saved, err := s.store.SaveJobRun(run)
+	if err != nil {
 		return err
 	}
+	s.updateLineageStatus(job, saved)
 
 	return nil
 }
@@ -213,6 +223,7 @@ func (s *JobRunTrackerService) RecordManualReleaseFailure(job domain.SyncJob, re
 
 	saved, err := s.store.SaveJobRun(run)
 	if err == nil {
+		s.updateLineageStatus(job, saved)
 		s.notifyJobFailure(job, saved)
 	}
 	return err
@@ -233,7 +244,10 @@ func (s *JobRunTrackerService) RecordManualReleaseRunning(job domain.SyncJob, re
 		UpdatedAt:     now,
 	}
 
-	_, err := s.store.SaveJobRun(run)
+	saved, err := s.store.SaveJobRun(run)
+	if err == nil {
+		s.updateLineageStatus(job, saved)
+	}
 	return err
 }
 
@@ -253,8 +267,18 @@ func (s *JobRunTrackerService) RecordOffline(job domain.SyncJob, reason string) 
 		UpdatedAt:     now,
 	}
 
-	_, err := s.store.SaveJobRun(run)
+	saved, err := s.store.SaveJobRun(run)
+	if err == nil {
+		s.updateLineageStatus(job, saved)
+	}
 	return err
+}
+
+func (s *JobRunTrackerService) updateLineageStatus(job domain.SyncJob, run domain.JobRun) {
+	if s.lineage == nil {
+		return
+	}
+	s.lineage.UpdateJobRunStatus(job, run)
 }
 
 func (s *JobRunTrackerService) notifyJobFailure(job domain.SyncJob, run domain.JobRun) {

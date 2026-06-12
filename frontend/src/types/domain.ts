@@ -1,6 +1,6 @@
 export type SourceType = 'mysql' | 'clickhouse' | 'excel'
 export type ClickHouseProtocol = 'http' | 'native'
-export type SyncMode = 'overwrite' | 'incremental'
+export type SyncMode = 'overwrite' | 'incremental' | 'cdc'
 export type SQLMode = 'template' | 'custom'
 export type JobStatus = 'draft' | 'published' | 'paused'
 export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
@@ -79,6 +79,18 @@ export interface ClickHouseSinkConfig {
   columnsSql: string
 }
 
+export type CDCStartupMode = 'initial' | 'earliest-offset' | 'latest-offset' | 'specific-offset' | 'timestamp'
+
+export interface CDCConfig {
+  enabled: boolean
+  startupMode: CDCStartupMode
+  startupTimestampMillis?: string
+  startupOffsetFile?: string
+  startupOffsetPos?: string
+  serverId?: string
+  serverTimeZone?: string
+}
+
 export interface SyncJob {
   id: string
   name: string
@@ -98,6 +110,7 @@ export interface SyncJob {
   resources: ResourceSpec
   clickHouseSink?: ClickHouseSinkConfig
   incremental?: IncrementalConfig
+  cdc?: CDCConfig
   sqlOverride?: string
   lastRun?: JobRun
   createdAt: string

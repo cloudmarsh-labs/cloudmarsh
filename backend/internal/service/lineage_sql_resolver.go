@@ -41,6 +41,24 @@ func (s *LineageService) lineageSQLForJob(
 	return preview.SQL
 }
 
+func (s *LineageService) lineageCurrentSQLForJob(
+	auth AuthContext,
+	job domain.SyncJob,
+	tableIndex lineageTableIndex,
+) string {
+	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
+		return job.SQLOverride
+	}
+	if s.templates == nil {
+		return ""
+	}
+	preview, err := s.buildLineagePreview(auth, job, tableIndex)
+	if err != nil {
+		return ""
+	}
+	return preview.SQL
+}
+
 func (s *LineageService) buildLineagePreview(auth AuthContext, job domain.SyncJob, tableIndex lineageTableIndex) (domain.ArtifactPreview, error) {
 	tenantID := lineageJobTenantID(auth, job)
 	if isLakehouseEndpoint(job.TargetSourceID) {
@@ -110,6 +128,17 @@ func lineageRelationsFromSQL(job domain.SyncJob, sql string, tableIndex lineageT
 	return dedupeLineageResolvedRelations(relations)
 }
 
+func lineageRelationsForJob(job domain.SyncJob, sql string, tableIndex lineageTableIndex) []lineageResolvedRelation {
+	relations := lineageRelationsFromSQL(job, sql, tableIndex)
+	if len(relations) > 0 {
+		return relations
+	}
+	return []lineageResolvedRelation{{
+		Source: sourceLineageRef(job),
+		Target: targetLineageRef(job),
+	}}
+}
+
 func resolveLineageSQLTableRef(
 	job domain.SyncJob,
 	table lineageSQLTableName,
@@ -131,7 +160,13 @@ func resolveLineageSQLTableRef(
 	}
 
 	if role == lineageSQLTargetRole {
-		if lineageSQLTableMatchesClickHouseSink(job, parts) || lineageSQLTableMatchesJobTarget(job, parts) {
+		if !isLakehouseEndpoint(job.TargetSourceID) {
+			if lineageSQLTableMatchesClickHouseSink(job, parts) || lineageSQLTableIsExternalSinkFallback(job, parts) {
+				return targetLineageRef(job), true
+			}
+			return lineageTableRef{}, false
+		}
+		if lineageSQLTableMatchesJobTarget(job, parts) {
 			return targetLineageRef(job), true
 		}
 	}
@@ -248,7 +283,24 @@ func lineageSQLTableMatchesClickHouseSink(job domain.SyncJob, parts []string) bo
 	if isLakehouseEndpoint(job.TargetSourceID) {
 		return false
 	}
-	return strings.EqualFold(lineageSQLLastPart(parts), clickHouseSinkTableName(job))
+	table := lineageSQLLastPart(parts)
+	targetTable := strings.TrimSpace(job.TargetTable)
+	if table == "" || targetTable == "" {
+		return false
+	}
+	if len(parts) >= 2 && !isLineageSQLDefaultCatalogTable(parts) {
+		return false
+	}
+	return strings.EqualFold(table, clickHouseSinkTableName(job)) ||
+		strings.EqualFold(table, targetTable) ||
+		strings.HasSuffix(strings.ToLower(table), "_"+strings.ToLower(targetTable)+"_sink")
+}
+
+func lineageSQLTableIsExternalSinkFallback(job domain.SyncJob, parts []string) bool {
+	if isLakehouseEndpoint(job.TargetSourceID) {
+		return false
+	}
+	return lineageSQLPathMatches(parts, "", job.TargetDatabase, job.TargetTable)
 }
 
 func lineageSQLPathMatches(parts []string, catalog string, database string, table string) bool {

@@ -3,7 +3,7 @@ package service
 import (
 	"testing"
 
-	"lakehouse-platform/internal/domain"
+	"lakehouse-platform/backend/internal/domain"
 )
 
 func TestValidateScheduleAcceptsKubernetesCronJobExpressions(t *testing.T) {

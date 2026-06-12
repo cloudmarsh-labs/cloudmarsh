@@ -20,6 +20,7 @@ type JobService struct {
 	releaser  *KubernetesReleaseService
 	ai        *AISQLService
 	runs      *JobRunTrackerService
+	lineage   *LineageService
 }
 
 type JobPage struct {
@@ -51,6 +52,7 @@ type CreateJobInput struct {
 	Resources      domain.ResourceSpec         `json:"resources"`
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
+	CDC            domain.CDCConfig            `json:"cdc"`
 	SQLOverride    string                      `json:"sqlOverride"`
 }
 
@@ -70,6 +72,7 @@ type UpdateJobInput struct {
 	Resources      domain.ResourceSpec         `json:"resources"`
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
+	CDC            domain.CDCConfig            `json:"cdc"`
 }
 
 type UpdateJobArtifactsInput struct {
@@ -98,6 +101,13 @@ func NewJobService(store *store.Repository, templates *ArtifactTemplateService, 
 	}
 	runs := NewJobRunTrackerService(store, releaser, templates, ai, alertService)
 	return &JobService{store: store, templates: templates, releaser: releaser, ai: ai, runs: runs}
+}
+
+func (s *JobService) SetLineageService(lineage *LineageService) {
+	s.lineage = lineage
+	if s.runs != nil {
+		s.runs.SetLineageService(lineage)
+	}
 }
 
 func (s *JobService) StartRunTracker(ctx context.Context) {
@@ -164,6 +174,10 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if err := s.validateJobEndpoints(auth, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
+	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.CDC)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
 	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.Incremental)
 	if err != nil {
 		return domain.SyncJob{}, err
@@ -172,6 +186,9 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	now := time.Now()
 	tenantID, scope := auth.TenantScope()
 	schedule := normalizeSchedule(input.Schedule)
+	if input.SyncMode == domain.SyncModeCDC {
+		schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
+	}
 	if err := validateSchedule(schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
@@ -197,13 +214,19 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		Resources:               input.Resources,
 		ClickHouseSink:          normalizeClickHouseSinkInput(input.ClickHouseSink),
 		Incremental:             incremental,
+		CDC:                     cdc,
 		SQLOverride:             stripManagedBootstrapSQL(input.SQLOverride),
 		FlinkDeploymentOverride: "",
 		CronJobOverride:         "",
 		CreatedAt:               now,
 		UpdatedAt:               now,
 	}
-	return s.store.CreateJob(job)
+	created, err := s.store.CreateJob(job)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	rebuildLineageBestEffort(s.lineage, auth, created, "")
+	return created, nil
 }
 
 func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (domain.SyncJob, error) {
@@ -246,10 +269,18 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err := s.validateJobEndpoints(auth, sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
+	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.CDC)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
 	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.Incremental)
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
+	if input.SyncMode == domain.SyncModeCDC {
+		nextSchedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
+	}
+	scheduleChanged = job.Schedule.Enabled != nextSchedule.Enabled || job.Schedule.Cron != nextSchedule.Cron
 
 	job.Name = input.Name
 	job.SourceID = sourceID
@@ -266,6 +297,7 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	job.Resources = input.Resources
 	job.ClickHouseSink = clickHouseSink
 	job.Incremental = incremental
+	job.CDC = cdc
 	if scheduleChanged {
 		job.CronJobOverride = ""
 	}
@@ -277,6 +309,7 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.SyncJob{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, "")
 	return job, nil
 }
 
@@ -349,6 +382,7 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
 
 	return preview, nil
 }
@@ -374,6 +408,7 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
 
 	return preview, nil
 }
@@ -412,6 +447,7 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
 	if s.runs != nil {
 		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
 			return domain.JobRelease{}, err
@@ -529,6 +565,7 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
 	return preview, nil
 }
 
@@ -621,6 +658,7 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
 	if s.runs != nil {
 		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
 			return domain.JobRelease{}, err
@@ -669,7 +707,11 @@ func (s *JobService) Delete(auth AuthContext, id string) error {
 		return err
 	}
 
-	return normalizeStoreNotFound(s.store.DeleteJob(id), "job")
+	if err := normalizeStoreNotFound(s.store.DeleteJob(id), "job"); err != nil {
+		return err
+	}
+	deleteLineageBestEffort(s.lineage, id)
+	return nil
 }
 
 func (s *JobService) Monitors(auth AuthContext) ([]domain.JobMonitor, error) {

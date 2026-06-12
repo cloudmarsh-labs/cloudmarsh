@@ -47,7 +47,9 @@ var dagRunCmd = &cobra.Command{
 		releaser := service.NewKubernetesReleaseService(cfg)
 		alerts := alert.NewService(cfg)
 		ai := service.NewAISQLService(cfg)
+		lineage := service.NewLineageService(repo, templates)
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
+		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
 
 		auth := service.AuthContext{

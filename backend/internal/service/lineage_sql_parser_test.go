@@ -289,6 +289,164 @@ FROM agg_5min;
 	}
 }
 
+func TestLineageRelationsFromSQLFallsBackExternalTargetFromLocalSink(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-export",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "business_data_ads",
+		SourceTable:    "ads_user_wide",
+		TargetSourceID: "src-clickhouse",
+		TargetDatabase: "lakehouse_sync",
+		TargetTable:    "ads_user_wide",
+	}
+	sql := `
+INSERT INTO default_catalog.default_database.ck_job_1780000000000000000_ads_user_wide_sink
+SELECT *
+FROM lakehouse.business_data_ads.ads_user_wide;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "lakehouse.business_data_ads.ads_user_wide" {
+		t.Fatalf("expected SQL lakehouse source, got %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.Kind != "external" {
+		t.Fatalf("expected external target fallback, got %s", relations[0].Target.Kind)
+	}
+	if relations[0].Target.FullName != "src-clickhouse.lakehouse_sync.ads_user_wide" {
+		t.Fatalf("unexpected target fallback: %s", relations[0].Target.FullName)
+	}
+	if got := lineageEdgeType(relations[0].Source, relations[0].Target); got != "export" {
+		t.Fatalf("expected export edge, got %s", got)
+	}
+}
+
+func TestLineageRelationsFromSQLTreatsExternalJobTargetAsExternal(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-export-qualified",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "business_data_ads",
+		SourceTable:    "ads_user_wide",
+		TargetSourceID: "src-clickhouse",
+		TargetDatabase: "lakehouse_sync",
+		TargetTable:    "ads_user_wide",
+	}
+	tableIndex := lineageTableIndex{
+		lakehouseByPath: map[string]struct{}{
+			lineageKnownLakehouseTableKey("lakehouse", "business_data_ads", "ads_user_wide"): {},
+			lineageKnownLakehouseTableKey("", "business_data_ads", "ads_user_wide"):          {},
+		},
+		lakehouseByTable: map[string]lineageKnownLakehouseTable{
+			"ads_user_wide": {
+				Catalog:  "lakehouse",
+				Database: "business_data_ads",
+				Table:    "ads_user_wide",
+				Count:    1,
+			},
+		},
+	}
+	sql := `
+INSERT INTO clickhouse_catalog.lakehouse_sync.ads_user_wide
+SELECT *
+FROM lakehouse.business_data_ads.ads_user_wide;
+`
+
+	relations := lineageRelationsFromSQL(job, sql, tableIndex)
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 resolved relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Target.Kind != "external" {
+		t.Fatalf("expected external target, got %s", relations[0].Target.Kind)
+	}
+	if relations[0].Target.FullName != "src-clickhouse.lakehouse_sync.ads_user_wide" {
+		t.Fatalf("unexpected target: %s", relations[0].Target.FullName)
+	}
+	if got := lineageEdgeType(relations[0].Source, relations[0].Target); got != "export" {
+		t.Fatalf("expected export edge, got %s", got)
+	}
+}
+
+func TestLineageRelationsFromSQLDoesNotTreatMismatchedExternalTargetAsLakehouse(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-export-mismatch",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "business_data_ads",
+		SourceTable:    "ads_user_wide",
+		TargetSourceID: "src-clickhouse",
+		TargetDatabase: "lakehouse_sync",
+		TargetTable:    "ads_user_wide",
+	}
+	sql := `
+INSERT INTO clickhouse_catalog.other_db.ads_user_wide
+SELECT *
+FROM lakehouse.business_data_ads.ads_user_wide;
+`
+
+	if relations := lineageRelationsFromSQL(job, sql, lineageTableIndex{}); len(relations) != 0 {
+		t.Fatalf("expected mismatched external target to stay unresolved, got %#v", relations)
+	}
+
+	relations := lineageRelationsForJob(job, sql, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected configured fallback relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Target.Kind != "external" {
+		t.Fatalf("expected configured external fallback target, got %s", relations[0].Target.Kind)
+	}
+}
+
+func TestLineageRelationsForJobFallsBackToConfiguredTables(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-config-fallback",
+		TenantID:       domain.PlatformTenantID,
+		SourceID:       "src-mysql",
+		SourceDatabase: "app",
+		SourceTable:    "users",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ods",
+		TargetTable:    "ods_users",
+	}
+
+	relations := lineageRelationsForJob(job, "SELECT 1", lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 fallback relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "src-mysql.app.users" {
+		t.Fatalf("unexpected fallback source: %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.FullName != "lakehouse.ods.ods_users" {
+		t.Fatalf("unexpected fallback target: %s", relations[0].Target.FullName)
+	}
+	if got := lineageEdgeType(relations[0].Source, relations[0].Target); got != "ingest" {
+		t.Fatalf("expected ingest edge, got %s", got)
+	}
+}
+
+func TestLineageBuildNeedsRefreshWhenParserVersionChanges(t *testing.T) {
+	job := domain.SyncJob{ID: "job-lineage-version"}
+	build := domain.LineageJobBuildRecord{
+		JobID:         job.ID,
+		ParserVersion: lineageParserVersion - 1,
+	}
+
+	if !lineageBuildNeedsRefresh(job, build, true) {
+		t.Fatal("expected old parser version build to refresh")
+	}
+	build.ParserVersion = lineageParserVersion
+	if lineageBuildNeedsRefresh(job, build, true) {
+		t.Fatal("expected current parser version build to stay valid")
+	}
+}
+
 func TestLineageEdgeTypeClassifiesStages(t *testing.T) {
 	external := tableRef("source", "src-clickhouse", "app", "users", "src-clickhouse", domain.PlatformTenantID, "external")
 	lakehouse := tableRef("lakehouse", "lakehouse", "ods", "ods_users", domain.LakehouseSourceID, domain.PlatformTenantID, "lakehouse")

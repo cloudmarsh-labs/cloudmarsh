@@ -47,6 +47,7 @@ type Config struct {
 	S3PrestoPluginJarURL      string
 	FlinkParquetJarURL        string
 	FlinkJDBCConnectorJarURL  string
+	FlinkMySQLCDCJarURL       string
 	HTTPCore5JarURL           string
 	HTTPClient5JarURL         string
 	HTTPCore5H2JarURL         string
@@ -97,6 +98,7 @@ func Load() Config {
 	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-s3-fs-presto-1.20.3.jar")
 	flinkParquetJarURL := firstNonEmpty(os.Getenv("FLINK_PARQUET_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar")
 	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar")
+	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.4.0/flink-sql-connector-mysql-cdc-3.4.0.jar")
 	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar")
 	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar")
 	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-h2-5.2.4.jar")
@@ -151,6 +153,7 @@ func Load() Config {
 			S3PrestoPluginJarURL:      s3PrestoPluginJarURL,
 			FlinkParquetJarURL:        flinkParquetJarURL,
 			FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
+			FlinkMySQLCDCJarURL:       flinkMySQLCDCJarURL,
 			HTTPCore5JarURL:           httpCore5JarURL,
 			HTTPClient5JarURL:         httpClient5JarURL,
 			HTTPCore5H2JarURL:         httpCore5H2JarURL,
@@ -210,6 +213,7 @@ func Load() Config {
 		S3PrestoPluginJarURL:      s3PrestoPluginJarURL,
 		FlinkParquetJarURL:        flinkParquetJarURL,
 		FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
+		FlinkMySQLCDCJarURL:       flinkMySQLCDCJarURL,
 		HTTPCore5JarURL:           httpCore5JarURL,
 		HTTPClient5JarURL:         httpClient5JarURL,
 		HTTPCore5H2JarURL:         httpCore5H2JarURL,

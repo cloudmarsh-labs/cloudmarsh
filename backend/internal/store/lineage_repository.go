@@ -3,6 +3,9 @@ package store
 import (
 	"strings"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
 	"lakehouse-platform/backend/internal/domain"
 )
 
@@ -16,6 +19,121 @@ func (r *Repository) ListLineageJobs(tenantID string, includeAllTenants bool) ([
 		return nil, err
 	}
 	return jobs, nil
+}
+
+func (r *Repository) ReplaceLineageForJob(build domain.LineageJobBuildRecord, nodes []domain.LineageNodeRecord, edges []domain.LineageEdgeRecord) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("job_id = ?", build.JobID).Delete(&domain.LineageEdgeRecord{}).Error; err != nil {
+			return err
+		}
+		if len(nodes) > 0 {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "id"}},
+				DoUpdates: clause.AssignmentColumns([]string{
+					"tenant_id",
+					"resource_scope",
+					"label",
+					"full_name",
+					"catalog",
+					"database",
+					"table",
+					"source_id",
+					"kind",
+					"search_text",
+					"updated_at",
+				}),
+			}).Create(&nodes).Error; err != nil {
+				return err
+			}
+		}
+		if len(edges) > 0 {
+			if err := tx.Create(&edges).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "job_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"tenant_id",
+				"resource_scope",
+				"sql_hash",
+				"parser_version",
+				"edge_count",
+				"built_at",
+				"updated_at",
+			}),
+		}).Create(&build).Error; err != nil {
+			return err
+		}
+		return deleteOrphanLineageNodes(tx)
+	})
+}
+
+func (r *Repository) DeleteLineageForJob(jobID string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageEdgeRecord{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageJobBuildRecord{}).Error; err != nil {
+			return err
+		}
+		return deleteOrphanLineageNodes(tx)
+	})
+}
+
+func (r *Repository) ListLineageBuildRecords(tenantID string, includeAllTenants bool) ([]domain.LineageJobBuildRecord, error) {
+	var builds []domain.LineageJobBuildRecord
+	query := r.db.Model(&domain.LineageJobBuildRecord{})
+	if !includeAllTenants {
+		query = applyResourceScope(query, tenantID)
+	}
+	if err := query.Find(&builds).Error; err != nil {
+		return nil, err
+	}
+	return builds, nil
+}
+
+func (r *Repository) UpdateLineageJobRunStatus(job domain.SyncJob, run domain.JobRun) error {
+	status := "normal"
+	if run.Status == domain.JobRunStatusFailed {
+		status = "failed"
+	}
+	return r.db.Model(&domain.LineageEdgeRecord{}).
+		Where("job_id = ?", job.ID).
+		Updates(map[string]any{
+			"status":          status,
+			"last_run_status": run.Status,
+			"error_summary":   strings.TrimSpace(run.ErrorSummary),
+			"updated_at":      run.UpdatedAt,
+		}).Error
+}
+
+func (r *Repository) ListLineageGraphRecords(tenantID string, includeAllTenants bool) ([]domain.LineageNodeRecord, []domain.LineageEdgeRecord, error) {
+	var edges []domain.LineageEdgeRecord
+	edgeQuery := r.db.Model(&domain.LineageEdgeRecord{})
+	if !includeAllTenants {
+		edgeQuery = applyResourceScope(edgeQuery, tenantID)
+	}
+	if err := edgeQuery.Order("updated_at desc").Find(&edges).Error; err != nil {
+		return nil, nil, err
+	}
+
+	nodeIDs := make([]string, 0, len(edges)*2)
+	for _, edge := range edges {
+		nodeIDs = append(nodeIDs, edge.SourceNodeID, edge.TargetNodeID)
+	}
+	nodeIDs = uniqueNonEmptyStrings(nodeIDs)
+	if len(nodeIDs) == 0 {
+		return []domain.LineageNodeRecord{}, edges, nil
+	}
+
+	var nodes []domain.LineageNodeRecord
+	if err := r.db.Model(&domain.LineageNodeRecord{}).
+		Where("id IN ?", nodeIDs).
+		Find(&nodes).Error; err != nil {
+		return nil, nil, err
+	}
+	return nodes, edges, nil
 }
 
 func (r *Repository) LatestLineageJobRuns(jobIDs []string, includeAllTenants bool, tenantID string) (map[string]domain.JobRun, error) {
@@ -112,4 +230,16 @@ func uniqueNonEmptyStrings(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func deleteOrphanLineageNodes(tx *gorm.DB) error {
+	return tx.Where(
+		"NOT EXISTS (?) AND NOT EXISTS (?)",
+		tx.Model(&domain.LineageEdgeRecord{}).
+			Select("1").
+			Where("lineage_edge_records.source_node_id = lineage_node_records.id"),
+		tx.Model(&domain.LineageEdgeRecord{}).
+			Select("1").
+			Where("lineage_edge_records.target_node_id = lineage_node_records.id"),
+	).Delete(&domain.LineageNodeRecord{}).Error
 }

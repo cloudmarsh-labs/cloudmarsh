@@ -63,6 +63,12 @@ func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.Artifa
 }
 
 func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if isCDCJob(job) {
+		if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
+			return stripManagedMetadataSQL(strings.TrimSpace(job.SQLOverride)), nil
+		}
+		return s.buildMySQLCDCSQL(job, source, table)
+	}
 	if isLakehouseEndpoint(job.SourceID) && isLakehouseEndpoint(job.TargetSourceID) {
 		return s.buildLakehouseToLakehouseSQL(job), nil
 	}

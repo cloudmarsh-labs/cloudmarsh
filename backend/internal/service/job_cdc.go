@@ -1,0 +1,92 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"strconv"
+	"strings"
+
+	"lakehouse-platform/backend/internal/domain"
+)
+
+func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.SyncMode, sourceID string, sourceTableID string, targetSourceID string, input domain.CDCConfig) (domain.CDCConfig, error) {
+	if syncMode != domain.SyncModeCDC {
+		return domain.CDCConfig{Enabled: false}, nil
+	}
+	if isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
+		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 入湖")
+	}
+
+	source, table, err := s.loadUsableSourceTableForTemplate(auth, sourceID, sourceTableID)
+	if err != nil {
+		return domain.CDCConfig{}, err
+	}
+	if source.Type != domain.SourceTypeMySQL {
+		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 数据源")
+	}
+	if len(primaryKeyColumns(table)) == 0 {
+		return domain.CDCConfig{}, fmt.Errorf("CDC 任务需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
+	}
+
+	config := normalizeCDCConfig(input)
+	if config.ServerID == "" {
+		config.ServerID = defaultCDCServerIDRange(sourceID, sourceTableID)
+	}
+	if err := validateCDCStartupConfig(config); err != nil {
+		return domain.CDCConfig{}, err
+	}
+	return config, nil
+}
+
+func normalizeCDCConfig(input domain.CDCConfig) domain.CDCConfig {
+	input.Enabled = true
+	input.StartupMode = domain.CDCStartupMode(strings.TrimSpace(string(input.StartupMode)))
+	input.StartupTimestampMillis = strings.TrimSpace(input.StartupTimestampMillis)
+	input.StartupOffsetFile = strings.TrimSpace(input.StartupOffsetFile)
+	input.StartupOffsetPos = strings.TrimSpace(input.StartupOffsetPos)
+	input.ServerID = strings.TrimSpace(input.ServerID)
+	input.ServerTimeZone = strings.TrimSpace(input.ServerTimeZone)
+	if input.StartupMode == "" {
+		input.StartupMode = domain.CDCStartupModeTimestamp
+	}
+	if input.ServerTimeZone == "" {
+		input.ServerTimeZone = "Asia/Shanghai"
+	}
+	return input
+}
+
+func validateCDCStartupConfig(config domain.CDCConfig) error {
+	switch config.StartupMode {
+	case domain.CDCStartupModeInitial, domain.CDCStartupModeEarliestOffset, domain.CDCStartupModeLatestOffset:
+		return nil
+	case domain.CDCStartupModeTimestamp:
+		if config.StartupTimestampMillis == "" {
+			return errors.New("CDC timestamp 启动模式需要选择开始消费时间")
+		}
+		if _, err := strconv.ParseInt(config.StartupTimestampMillis, 10, 64); err != nil {
+			return errors.New("CDC timestamp 启动时间必须是毫秒时间戳")
+		}
+		return nil
+	case domain.CDCStartupModeSpecificOffset:
+		if config.StartupOffsetFile == "" || config.StartupOffsetPos == "" {
+			return errors.New("CDC specific-offset 启动模式需要填写 binlog 文件和 pos")
+		}
+		if _, err := strconv.ParseInt(config.StartupOffsetPos, 10, 64); err != nil {
+			return errors.New("CDC specific-offset 的 pos 必须是数字")
+		}
+		return nil
+	default:
+		return errors.New("不支持的 CDC 启动模式")
+	}
+}
+
+func defaultCDCServerIDRange(parts ...string) string {
+	hash := fnv.New32a()
+	for _, part := range parts {
+		_, _ = hash.Write([]byte(strings.TrimSpace(part)))
+		_, _ = hash.Write([]byte{0})
+	}
+	start := 5400 + int(hash.Sum32()%50000)
+	return fmt.Sprintf("%d-%d", start, start+99)
+}

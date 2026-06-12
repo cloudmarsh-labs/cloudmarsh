@@ -298,6 +298,12 @@ func (r *Repository) UpdateJob(job domain.SyncJob) error {
 
 func (r *Repository) DeleteJob(jobID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageEdgeRecord{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageJobBuildRecord{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRun{}).Error; err != nil {
 			return err
 		}
@@ -311,7 +317,7 @@ func (r *Repository) DeleteJob(jobID string) error {
 		if result.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		return nil
+		return deleteOrphanLineageNodes(tx)
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"lakehouse-platform/backend/internal/domain"
@@ -13,6 +14,25 @@ import (
 type LineageService struct {
 	store     *store.Repository
 	templates *ArtifactTemplateService
+	cache     lineageMapCache
+}
+
+type lineageMapCache struct {
+	mu      sync.Mutex
+	entries map[string]lineageMapCacheEntry
+}
+
+type lineageMapCacheEntry struct {
+	value     LineageMap
+	expiresAt time.Time
+}
+
+type LineageMapQuery struct {
+	Mode         string
+	NodeID       string
+	Query        string
+	Depth        int
+	ForceRefresh bool
 }
 
 type LineageMap struct {
@@ -80,110 +100,12 @@ func NewLineageService(store *store.Repository, templates ...*ArtifactTemplateSe
 	return &LineageService{store: store, templates: templateService}
 }
 
-func (s *LineageService) Map(auth AuthContext) (LineageMap, error) {
-	includeAllTenants := auth.GlobalRole == domain.GlobalRoleSuperAdmin
-	jobs, err := s.store.ListLineageJobs(auth.CurrentTenantID, includeAllTenants)
-	if err != nil {
-		return LineageMap{}, err
+func (s *LineageService) Map(auth AuthContext, queries ...LineageMapQuery) (LineageMap, error) {
+	query := LineageMapQuery{}
+	if len(queries) > 0 {
+		query = queries[0]
 	}
-
-	jobIDs := make([]string, 0, len(jobs))
-	for _, job := range jobs {
-		jobIDs = append(jobIDs, job.ID)
-	}
-	latestRuns, err := s.store.LatestLineageJobRuns(jobIDs, includeAllTenants, auth.CurrentTenantID)
-	if err != nil {
-		return LineageMap{}, err
-	}
-	latestReleases, err := s.store.LatestLineageJobReleases(jobIDs, includeAllTenants, auth.CurrentTenantID)
-	if err != nil {
-		return LineageMap{}, err
-	}
-	tableIndex, err := s.lineageTableIndex(jobs, auth.CurrentTenantID, includeAllTenants)
-	if err != nil {
-		return LineageMap{}, err
-	}
-
-	nodesByID := make(map[string]*LineageNode)
-	edges := make([]LineageEdge, 0, len(jobs)*2)
-	downstream := make(map[string][]int)
-	tenantIDs := make(map[string]struct{})
-
-	for _, job := range jobs {
-		job = hydrateLineageJobTables(job, tableIndex)
-		if job.TenantID != "" {
-			tenantIDs[job.TenantID] = struct{}{}
-		}
-
-		status := "normal"
-		var lastRunStatus domain.JobRunStatus
-		var errorSummary string
-		if run, ok := latestRuns[job.ID]; ok {
-			lastRunStatus = run.Status
-			errorSummary = run.ErrorSummary
-			if run.Status == domain.JobRunStatusFailed {
-				status = "failed"
-			}
-		}
-
-		release, hasRelease := latestReleases[job.ID]
-		sql := s.lineageSQLForJob(auth, job, release, hasRelease, tableIndex)
-		relations := lineageRelationsFromSQL(job, sql, tableIndex)
-		if len(relations) == 0 {
-			relations = []lineageResolvedRelation{{
-				Source: sourceLineageRef(job),
-				Target: targetLineageRef(job),
-			}}
-		}
-
-		for index, relation := range relations {
-			source := relation.Source
-			target := relation.Target
-			ensureLineageNode(nodesByID, source)
-			ensureLineageNode(nodesByID, target)
-			nodesByID[source.ID].Downstream++
-			nodesByID[target.ID].Upstream++
-			if status == "failed" {
-				nodesByID[target.ID].Status = "failed"
-			}
-
-			edge := LineageEdge{
-				ID:            lineageEdgeID(job.ID, index, len(relations)),
-				Source:        source.ID,
-				Target:        target.ID,
-				Label:         job.Name,
-				JobID:         job.ID,
-				JobName:       job.Name,
-				TenantID:      job.TenantID,
-				LineageType:   lineageEdgeType(source, target),
-				Status:        status,
-				LastRunStatus: lastRunStatus,
-				ErrorSummary:  errorSummary,
-				UpdatedAt:     job.UpdatedAt,
-			}
-			downstream[source.ID] = append(downstream[source.ID], len(edges))
-			edges = append(edges, edge)
-		}
-	}
-
-	markImpactedLineage(nodesByID, edges, downstream)
-	nodes := sortedLineageNodes(nodesByID)
-
-	stats := LineageStats{
-		NodeCount:   len(nodes),
-		EdgeCount:   len(edges),
-		TenantCount: len(tenantIDs),
-	}
-	for _, edge := range edges {
-		switch edge.Status {
-		case "failed":
-			stats.FailedEdgeCount++
-		case "impacted":
-			stats.ImpactedEdgeCount++
-		}
-	}
-
-	return LineageMap{Nodes: nodes, Edges: edges, Stats: stats}, nil
+	return s.persistedMap(auth, query)
 }
 
 func lineageEdgeID(jobID string, index int, total int) string {

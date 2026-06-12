@@ -92,9 +92,7 @@
         </template>
 
         <template v-else-if="column.key === 'syncMode'">
-          <a-tag :color="record.syncMode === 'incremental' ? 'cyan' : 'geekblue'">
-            {{ record.syncMode === 'incremental' ? '增量同步' : '全量覆盖' }}
-          </a-tag>
+          <a-tag :color="syncModeTagColor(record.syncMode)">{{ syncModeLabel(record.syncMode) }}</a-tag>
         </template>
 
         <template v-else-if="column.key === 'schedule'">
@@ -171,6 +169,7 @@ import { computed } from 'vue'
 import { BarsOutlined, CloudUploadOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 
 import type { JobRun, JobStatus, SyncJob } from '../types/domain'
+import { syncModeLabel, syncModeTagColor } from '../utils/syncMode'
 
 const props = defineProps<{
   jobs: SyncJob[]
