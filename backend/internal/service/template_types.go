@@ -15,6 +15,8 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 	switch {
 	case sourceType == domain.SourceTypeMySQL && strings.Contains(normalized, "tinyint(1)"):
 		return "TINYINT"
+	case sourceType == domain.SourceTypeMongoDB && strings.HasPrefix(normalized, "decimal("):
+		return formatDeclaredDecimalType(normalized)
 	case strings.Contains(normalized, "bool"):
 		return "BOOLEAN"
 	case sourceType == domain.SourceTypeMySQL && isMySQLUnsignedBigIntType(normalized):
@@ -173,6 +175,8 @@ func mapSinkType(dataType string) string {
 	switch {
 	case strings.Contains(normalized, "tinyint(1)"):
 		return "TINYINT"
+	case normalized == "decimal(38,18)" || normalized == "decimal(38, 18)":
+		return formatDeclaredDecimalType(normalized)
 	case strings.Contains(normalized, "bool"):
 		return "BOOLEAN"
 	case isMySQLUnsignedBigIntType(normalized):
@@ -202,6 +206,11 @@ func mapSinkType(dataType string) string {
 	default:
 		return "STRING"
 	}
+}
+
+func formatDeclaredDecimalType(normalized string) string {
+	normalized = strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(normalized)), " ", "")
+	return strings.ReplaceAll(normalized, ",", ", ")
 }
 
 func shouldCastGeneratedSinkSelect(column domain.SourceColumn, source domain.SourceInstance, targetType string) bool {

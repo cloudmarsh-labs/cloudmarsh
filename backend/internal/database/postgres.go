@@ -38,6 +38,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.ExcelSheetData{},
 		&domain.SyncJob{},
 		&domain.JobRun{},
+		&domain.JobRunEvent{},
 		&domain.JobRelease{},
 		&domain.LineageNodeRecord{},
 		&domain.LineageEdgeRecord{},
@@ -52,11 +53,15 @@ func Migrate(db *gorm.DB) error {
 		&domain.AIMessage{},
 		&domain.AIToolCall{},
 		&domain.AIActionAudit{},
+		&domain.OperationAudit{},
 	); err != nil {
 		return err
 	}
 
 	if err := migrateLegacySourceCredentials(db); err != nil {
+		return err
+	}
+	if err := migrateSourceConnectionMetadata(db); err != nil {
 		return err
 	}
 	if err := backfillMultiTenantDefaults(db); err != nil {
@@ -77,6 +82,21 @@ func migrateLegacySourceCredentials(db *gorm.DB) error {
 	for _, statement := range statements {
 		if err := db.Exec(statement).Error; err != nil {
 			return fmt.Errorf("run legacy migration %q: %w", statement, err)
+		}
+	}
+
+	return nil
+}
+
+func migrateSourceConnectionMetadata(db *gorm.DB) error {
+	statements := []string{
+		`ALTER TABLE source_instances ALTER COLUMN host TYPE text;`,
+		`ALTER TABLE source_instances ADD COLUMN IF NOT EXISTS connection_options text;`,
+	}
+
+	for _, statement := range statements {
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("run source connection metadata migration %q: %w", statement, err)
 		}
 	}
 

@@ -12,6 +12,61 @@ func isCDCJob(job domain.SyncJob) bool {
 	return job.SyncMode == domain.SyncModeCDC
 }
 
+func (s *ArtifactTemplateService) buildCDCSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	switch source.Type {
+	case domain.SourceTypeMySQL:
+		return s.buildMySQLCDCSQL(job, source, table)
+	case domain.SourceTypeMongoDB:
+		return s.buildMongoDBCDCSQL(job, source, table)
+	default:
+		return "", errors.New("CDC SQL 仅支持 MySQL 或 MongoDB 数据源")
+	}
+}
+
+func (s *ArtifactTemplateService) buildCustomCDCSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, userSQL string) (string, error) {
+	userSQL = strings.TrimSpace(stripManagedMetadataSQL(userSQL))
+	if userSQL == "" {
+		return s.buildCDCSQL(job, source, table)
+	}
+	userSQL = s.injectManagedMetadataSQL(job, table, userSQL)
+
+	bootstrapSQL, err := s.buildCDCManagedBootstrapSQL(job, source, table)
+	if err != nil {
+		return "", err
+	}
+	return bootstrapSQL + "\n\n" + userSQL, nil
+}
+
+func (s *ArtifactTemplateService) buildCDCManagedBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	primaryKeys := primaryKeyColumns(table)
+	if len(primaryKeys) == 0 {
+		return "", fmt.Errorf("CDC 任务需要源表 %s 存在主键", table.TableName)
+	}
+
+	sourceTableName := cdcSourceTableName(job, table)
+	sections := []string{
+		s.buildManagedCatalogBootstrapSQL(job),
+		s.buildManagedContextBootstrapSQL(job),
+	}
+	switch source.Type {
+	case domain.SourceTypeMySQL:
+		sections = []string{
+			s.buildManagedCatalogBootstrapSQL(job),
+			s.buildManagedCDCSourceBootstrapSQL(job, source, table, sourceTableName),
+			s.buildManagedContextBootstrapSQL(job),
+		}
+	case domain.SourceTypeMongoDB:
+		sections = []string{
+			s.buildManagedCatalogBootstrapSQL(job),
+			s.buildManagedMongoDBCDCSourceBootstrapSQL(job, source, table, sourceTableName),
+			s.buildManagedContextBootstrapSQL(job),
+		}
+	default:
+		return "", errors.New("CDC SQL 仅支持 MySQL 或 MongoDB 数据源")
+	}
+	return wrapManagedBootstrapSQL(sections), nil
+}
+
 func (s *ArtifactTemplateService) buildMySQLCDCSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
 	if source.Type != domain.SourceTypeMySQL {
 		return "", errors.New("CDC SQL 仅支持 MySQL 数据源")
@@ -29,6 +84,7 @@ func (s *ArtifactTemplateService) buildMySQLCDCSQL(job domain.SyncJob, source do
 	}
 
 	userSQL := s.buildGeneratedMySQLCDCUserSQL(job, source, table, sourceTableName, primaryKeys)
+	userSQL = s.injectManagedMetadataSQL(job, table, userSQL)
 	return wrapManagedBootstrapSQL(sections) + "\n\n" + userSQL, nil
 }
 
@@ -49,7 +105,7 @@ CREATE TABLE default_catalog.default_database.%s (
 func (s *ArtifactTemplateService) buildGeneratedMySQLCDCUserSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, cdcTableName string, primaryKeys []string) string {
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 %s
-) WITH (
+) PARTITIONED BY (`+"`dt`"+`) WITH (
   'format-version' = '2',
   'write.target-file-size-bytes' = '268435456',
   'write.distribution-mode' = 'hash',
@@ -113,9 +169,19 @@ func cdcSinkColumnDefs(table domain.SourceTable, primaryKeys []string) []string 
 		"  window_end TIMESTAMP(3)",
 		"  batch_id STRING",
 		"  dt STRING",
-		fmt.Sprintf("  PRIMARY KEY (%s) NOT ENFORCED", quoteColumnList(primaryKeys)),
+		fmt.Sprintf("  PRIMARY KEY (%s) NOT ENFORCED", quoteColumnList(cdcSinkPrimaryKeyColumns(primaryKeys))),
 	)
 	return defs
+}
+
+func cdcSinkPrimaryKeyColumns(primaryKeys []string) []string {
+	keys := append([]string{}, primaryKeys...)
+	for _, key := range keys {
+		if strings.EqualFold(strings.TrimSpace(key), "dt") {
+			return keys
+		}
+	}
+	return append(keys, "dt")
 }
 
 func mysqlCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) []string {

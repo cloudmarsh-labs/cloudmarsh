@@ -174,6 +174,9 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if err := s.validateJobEndpoints(auth, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
+	if err := s.validateSyncModeForSource(auth, input.SyncMode, input.SourceID, input.TargetSourceID); err != nil {
+		return domain.SyncJob{}, err
+	}
 	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.CDC)
 	if err != nil {
 		return domain.SyncJob{}, err
@@ -267,6 +270,9 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	}
 	clickHouseSink := normalizeClickHouseSinkInput(input.ClickHouseSink)
 	if err := s.validateJobEndpoints(auth, sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
+		return domain.SyncJob{}, err
+	}
+	if err := s.validateSyncModeForSource(auth, input.SyncMode, sourceID, targetSourceID); err != nil {
 		return domain.SyncJob{}, err
 	}
 	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.CDC)
@@ -486,6 +492,10 @@ func (s *JobService) RunOverview(auth AuthContext, id string) (domain.JobRunOver
 	}
 
 	runs, err := s.store.ListJobRuns(auth.CurrentTenantID, job.ID, 20)
+	if err != nil {
+		return domain.JobRunOverview{}, err
+	}
+	runs, err = s.store.AttachJobRunEvents(auth.CurrentTenantID, runs, 20)
 	if err != nil {
 		return domain.JobRunOverview{}, err
 	}
@@ -1005,6 +1015,20 @@ func (s *JobService) validateJobEndpoints(auth AuthContext, sourceID string, sou
 		return err
 	}
 	return validateJobSourceCompatibility(target)
+}
+
+func (s *JobService) validateSyncModeForSource(auth AuthContext, syncMode domain.SyncMode, sourceID string, targetSourceID string) error {
+	if isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
+		return nil
+	}
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID)
+	if err != nil {
+		return err
+	}
+	if source.Type == domain.SourceTypeMongoDB && syncMode != domain.SyncModeCDC {
+		return errors.New("MongoDB 数据源当前仅支持 CDC 实时入湖")
+	}
+	return nil
 }
 
 func (s *JobService) resolveClickHouseTargetTable(auth AuthContext, target domain.SourceInstance, databaseName string, tableName string) (domain.SourceTable, error) {

@@ -8,6 +8,7 @@ const (
 	SourceTypeMySQL      SourceType = "mysql"
 	SourceTypeClickHouse SourceType = "clickhouse"
 	SourceTypeExcel      SourceType = "excel"
+	SourceTypeMongoDB    SourceType = "mongodb"
 )
 
 const PlatformTenantID = "tenant-platform"
@@ -106,22 +107,23 @@ type UserTenantMembership struct {
 }
 
 type SourceInstance struct {
-	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	CreatedBy     string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
-	Name          string        `gorm:"type:varchar(128);not null" json:"name"`
-	Type          SourceType    `gorm:"type:varchar(32);index;not null" json:"type"`
-	Protocol      string        `gorm:"type:varchar(32)" json:"protocol,omitempty"`
-	Host          string        `gorm:"type:varchar(255);not null" json:"host"`
-	Port          int           `gorm:"not null" json:"port"`
-	DatabaseName  string        `gorm:"type:varchar(128);not null" json:"databaseName"`
-	Username      string        `gorm:"type:varchar(128);not null" json:"username"`
-	Password      string        `gorm:"type:text;not null" json:"-"`
-	Status        string        `gorm:"type:varchar(32);not null" json:"status"`
-	LastTestedAt  *time.Time    `json:"lastTestedAt,omitempty"`
-	CreatedAt     time.Time     `json:"createdAt"`
-	UpdatedAt     time.Time     `json:"updatedAt"`
+	ID                string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID          string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope     ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy         string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name              string        `gorm:"type:varchar(128);not null" json:"name"`
+	Type              SourceType    `gorm:"type:varchar(32);index;not null" json:"type"`
+	Protocol          string        `gorm:"type:varchar(32)" json:"protocol,omitempty"`
+	Host              string        `gorm:"type:text;not null" json:"host"`
+	Port              int           `gorm:"not null" json:"port"`
+	DatabaseName      string        `gorm:"type:varchar(128);not null" json:"databaseName"`
+	Username          string        `gorm:"type:varchar(128);not null" json:"username"`
+	Password          string        `gorm:"type:text;not null" json:"-"`
+	ConnectionOptions string        `gorm:"type:text" json:"connectionOptions,omitempty"`
+	Status            string        `gorm:"type:varchar(32);not null" json:"status"`
+	LastTestedAt      *time.Time    `json:"lastTestedAt,omitempty"`
+	CreatedAt         time.Time     `json:"createdAt"`
+	UpdatedAt         time.Time     `json:"updatedAt"`
 }
 
 type SourceColumn struct {
@@ -303,8 +305,27 @@ type JobRun struct {
 	FlinkJobName      string        `gorm:"type:varchar(255)" json:"flinkJobName,omitempty"`
 	KubernetesJobName string        `gorm:"type:varchar(255)" json:"kubernetesJobName,omitempty"`
 	ErrorSummary      string        `gorm:"type:text" json:"errorSummary,omitempty"`
+	Events            []JobRunEvent `gorm:"-" json:"events,omitempty"`
 	CreatedAt         time.Time     `json:"createdAt"`
 	UpdatedAt         time.Time     `json:"updatedAt"`
+}
+
+type JobRunEvent struct {
+	ID                string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	JobRunID          string        `gorm:"type:varchar(64);index;not null" json:"jobRunId"`
+	JobID             string        `gorm:"type:varchar(64);index;not null" json:"jobId"`
+	TenantID          string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope     ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	RunKey            string        `gorm:"type:varchar(255);index;not null" json:"runKey"`
+	FromStatus        JobRunStatus  `gorm:"type:varchar(32)" json:"fromStatus,omitempty"`
+	ToStatus          JobRunStatus  `gorm:"type:varchar(32);not null" json:"toStatus"`
+	Source            string        `gorm:"type:varchar(32);index;not null" json:"source"`
+	Message           string        `gorm:"type:text" json:"message,omitempty"`
+	FlinkJobID        string        `gorm:"type:varchar(128)" json:"flinkJobId,omitempty"`
+	FlinkJobName      string        `gorm:"type:varchar(255)" json:"flinkJobName,omitempty"`
+	KubernetesJobName string        `gorm:"type:varchar(255)" json:"kubernetesJobName,omitempty"`
+	ObservedAt        time.Time     `gorm:"index;not null" json:"observedAt"`
+	CreatedAt         time.Time     `json:"createdAt"`
 }
 
 type JobRunOverview struct {

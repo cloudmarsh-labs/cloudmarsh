@@ -21,6 +21,20 @@
         </a-form-item>
 
         <a-form-item
+          v-if="form.type === 'mongodb'"
+          class="ant-editor-full"
+          label="MongoDB URI"
+          name="connectionUri"
+          :rules="mongodbUriRules"
+        >
+          <a-textarea
+            v-model:value="form.connectionUri"
+            :auto-size="{ minRows: 3, maxRows: 5 }"
+            :placeholder="editingSourceId ? '留空则保持当前连接信息不变' : 'mongodb://user:password@host1:3717,host2:3717/admin?replicaSet=rs0'"
+          />
+        </a-form-item>
+
+        <a-form-item
           v-if="form.type === 'clickhouse'"
           label="协议"
           name="protocol"
@@ -29,29 +43,37 @@
           <a-select v-model:value="form.protocol" :options="clickhouseProtocolOptions" placeholder="选择协议" />
         </a-form-item>
 
-        <a-form-item label="主机" name="host" :rules="requiredRule('请输入主机地址')">
+        <a-form-item v-if="form.type !== 'mongodb'" label="主机" name="host" :rules="requiredRule('请输入主机地址')">
           <a-input v-model:value="form.host" placeholder="svc-9c202c3e.example.invalid" />
         </a-form-item>
 
-        <a-form-item label="端口" name="port" :rules="requiredRule('请输入端口')">
+        <a-form-item v-if="form.type !== 'mongodb'" label="端口" name="port" :rules="requiredRule('请输入端口')">
           <a-input-number v-model:value="form.port" :min="1" :max="65535" />
         </a-form-item>
 
-        <a-form-item label="数据库" name="databaseName" :rules="requiredRule('请输入数据库')">
-          <a-input v-model:value="form.databaseName" placeholder="sample" />
+        <a-form-item :label="form.type === 'mongodb' ? '探测数据库' : '数据库'" name="databaseName" :rules="requiredRule('请输入数据库')">
+          <a-input v-model:value="form.databaseName" :placeholder="form.type === 'mongodb' ? '业务库名，例如 sample' : 'sample'" />
         </a-form-item>
 
-        <a-form-item label="用户名" name="username" :rules="requiredRule('请输入用户名')">
+        <a-form-item v-if="form.type !== 'mongodb'" label="用户名" name="username" :rules="requiredRule('请输入用户名')">
           <a-input v-model:value="form.username" placeholder="readonly" />
         </a-form-item>
 
-        <a-form-item class="ant-editor-full" label="密码" name="password" :rules="passwordRules">
+        <a-form-item v-if="form.type !== 'mongodb'" class="ant-editor-full" label="密码" name="password" :rules="passwordRules">
           <a-input-password
             v-model:value="form.password"
             autocomplete="new-password"
             :placeholder="editingSourceId ? '留空则保持当前密码不变' : '请输入数据库密码'"
           />
         </a-form-item>
+
+        <a-alert
+          v-if="form.type === 'mongodb'"
+          class="ant-editor-full ant-mongodb-tip"
+          type="info"
+          show-icon
+          message="URI 会在后端拆分保存，密码不会回显；MongoDB 当前用于 CDC 实时入湖。"
+        />
       </div>
 
       <div class="ant-modal-actions">
@@ -81,7 +103,8 @@ defineEmits<{
 
 const sourceTypeOptions = [
   { label: 'MySQL', value: 'mysql' },
-  { label: 'ClickHouse', value: 'clickhouse' }
+  { label: 'ClickHouse', value: 'clickhouse' },
+  { label: 'MongoDB', value: 'mongodb' }
 ]
 
 const clickhouseProtocolOptions = [
@@ -90,22 +113,35 @@ const clickhouseProtocolOptions = [
 ]
 
 const passwordRules = computed(() => (
-  props.editingSourceId ? [] : requiredRule('请输入数据库密码')
+  props.form.type === 'mongodb' || props.editingSourceId ? [] : requiredRule('请输入数据库密码')
+))
+
+const mongodbUriRules = computed(() => (
+  props.editingSourceId ? [] : requiredRule('请输入 MongoDB URI')
 ))
 
 watch(
   () => props.form.type,
   (type) => {
+    if (type === 'mongodb') {
+      props.form.protocol = 'mongodb'
+      props.form.host = ''
+      props.form.port = 0
+      props.form.username = ''
+      props.form.password = ''
+      return
+    }
+
     if (type === 'clickhouse') {
       props.form.protocol = (props.form.protocol as ClickHouseProtocol | undefined) ?? 'http'
-      if (props.form.port === 3306) {
+      if (props.form.port === 3306 || props.form.port === 0) {
         props.form.port = 8123
       }
       return
     }
 
     props.form.protocol = undefined
-    if (props.form.port === 8123 || props.form.port === 9000 || props.form.port === 8443 || props.form.port === 9440) {
+    if (props.form.port === 0 || props.form.port === 8123 || props.form.port === 9000 || props.form.port === 8443 || props.form.port === 9440) {
       props.form.port = 3306
     }
   }
@@ -136,6 +172,10 @@ function requiredRule(message: string) {
   justify-content: flex-end;
   gap: 10px;
   padding-top: 8px;
+}
+
+.ant-mongodb-tip {
+  margin-bottom: 8px;
 }
 
 @media (max-width: 640px) {

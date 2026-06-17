@@ -1,5 +1,6 @@
-export type SourceType = 'mysql' | 'clickhouse' | 'excel'
+export type SourceType = 'mysql' | 'clickhouse' | 'excel' | 'mongodb'
 export type ClickHouseProtocol = 'http' | 'native'
+export type MongoDBProtocol = 'mongodb' | 'mongodb+srv'
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc'
 export type SQLMode = 'template' | 'custom'
 export type JobStatus = 'draft' | 'published' | 'paused'
@@ -12,11 +13,12 @@ export interface SourceInstance {
   id: string
   name: string
   type: SourceType
-  protocol?: ClickHouseProtocol
+  protocol?: ClickHouseProtocol | MongoDBProtocol
   host: string
   port: number
   databaseName: string
   username: string
+  connectionOptions?: string
   status: string
   lastTestedAt?: string
   createdAt: string
@@ -129,8 +131,25 @@ export interface JobRun {
   flinkJobName?: string
   kubernetesJobName?: string
   errorSummary?: string
+  events?: JobRunEvent[]
   createdAt: string
   updatedAt: string
+}
+
+export interface JobRunEvent {
+  id: string
+  jobRunId: string
+  jobId: string
+  runKey: string
+  fromStatus?: JobRunStatus
+  toStatus: JobRunStatus
+  source: string
+  message?: string
+  flinkJobId?: string
+  flinkJobName?: string
+  kubernetesJobName?: string
+  observedAt: string
+  createdAt: string
 }
 
 export interface JobRunOverview {

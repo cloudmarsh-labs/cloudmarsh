@@ -17,10 +17,10 @@
     >
       <div class="ant-shell-brand">
         <div class="brand-mark">
-          <img class="brand-logo" src="../assets/brand/logo.svg" alt="湖仓数据中台" />
+          <img class="brand-logo" src="../assets/brand/logo.svg" alt="湖仓中台" />
         </div>
         <div class="brand-copy">
-          <h1>数据中台</h1>
+          <h1>湖仓中台</h1>
           <p>湖仓管理台</p>
         </div>
         <a-button class="ant-sider-collapse" type="text" @click="sidebarCollapsed = !sidebarCollapsed">
@@ -110,6 +110,7 @@ import {
   BranchesOutlined,
   DatabaseOutlined,
   DownOutlined,
+  FileSearchOutlined,
   HomeOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -120,7 +121,7 @@ import {
 } from '@ant-design/icons-vue'
 
 import { api } from '../api/client'
-import { authState, canManageAccess, canManageSources, clearSession, setCurrentTenant, updateAuthContext } from '../auth'
+import { authState, canManageAccess, canManageSources, clearSession, isSuperAdmin, setCurrentTenant, updateAuthContext } from '../auth'
 
 const router = useRouter()
 const route = useRoute()
@@ -147,10 +148,14 @@ const navItems = computed(() => {
     items.push({ to: '/access', title: '租户与权限', note: '空间与成员管理', icon: TeamOutlined })
   }
 
+  if (isSuperAdmin()) {
+    items.push({ to: '/audits', title: '审计日志', note: '操作追踪', icon: FileSearchOutlined })
+  }
+
   return items
 })
 
-const pageTitle = computed(() => String(route.meta.title ?? '湖仓数据中台'))
+const pageTitle = computed(() => String(route.meta.title ?? '湖仓中台'))
 const pageSubtitle = computed(() => String(route.meta.subtitle ?? ''))
 const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 'U').toUpperCase())
 const activeMenuKey = computed(() => {
@@ -161,6 +166,7 @@ const activeMenuKey = computed(() => {
   if (route.path.startsWith('/dags')) return '/dags'
   if (route.path.startsWith('/monitoring')) return '/jobs'
   if (route.path.startsWith('/access')) return '/access'
+  if (route.path.startsWith('/audits')) return '/audits'
   return '/'
 })
 const tenantOptions = computed(() =>

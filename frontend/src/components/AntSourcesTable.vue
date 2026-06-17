@@ -116,18 +116,23 @@ function sourceAddress(source: SourceInstance) {
   if (source.type === 'excel') {
     return 'Excel 文件'
   }
+  if (source.type === 'mongodb') {
+    return source.host
+  }
   return `${source.host}:${source.port}`
 }
 
 function sourceTypeLabel(type: SourceType) {
   if (type === 'clickhouse') return 'ClickHouse'
   if (type === 'excel') return 'Excel'
+  if (type === 'mongodb') return 'MongoDB'
   return 'MySQL'
 }
 
 function sourceTypeColor(type: SourceType) {
   if (type === 'clickhouse') return 'gold'
   if (type === 'excel') return 'purple'
+  if (type === 'mongodb') return 'green'
   return 'blue'
 }
 

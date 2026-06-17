@@ -17,10 +17,11 @@ type Handler struct {
 	dags          *service.DAGService
 	lineage       *service.LineageService
 	aiTaskConsole *service.AITaskConsoleService
+	audit         *service.AuditService
 	repo          *store.Repository
 }
 
-func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, lineage *service.LineageService, aiTaskConsole *service.AITaskConsoleService, repo *store.Repository) *gin.Engine {
+func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, lineage *service.LineageService, aiTaskConsole *service.AITaskConsoleService, audit *service.AuditService, repo *store.Repository) *gin.Engine {
 	handler := &Handler{
 		auth:          auth,
 		admin:         admin,
@@ -29,6 +30,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		dags:          dags,
 		lineage:       lineage,
 		aiTaskConsole: aiTaskConsole,
+		audit:         audit,
 		repo:          repo,
 	}
 
@@ -42,9 +44,11 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 
 		secured := v1.Group("/")
 		secured.Use(authMiddleware(auth))
+		secured.Use(auditMiddleware(audit))
 		secured.GET("/auth/me", handler.me)
 		secured.GET("/dashboard", handler.dashboard)
 		secured.GET("/lineage/map", handler.lineageMap)
+		secured.GET("/admin/audits", handler.listOperationAudits)
 		secured.GET("/admin/tenants", handler.listTenants)
 		secured.POST("/admin/tenants", handler.createTenant)
 		secured.PUT("/admin/tenants/:id", handler.updateTenant)

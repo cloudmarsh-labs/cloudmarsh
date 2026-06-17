@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	mongodbconnector "lakehouse-platform/backend/internal/connectors/mongodb"
 	"lakehouse-platform/backend/internal/domain"
 )
 
@@ -35,6 +36,8 @@ func newSourceProbe(source domain.SourceInstance) (sourceProbe, error) {
 		return mysqlSourceProbe{source: source}, nil
 	case domain.SourceTypeClickHouse:
 		return clickHouseSourceProbe{source: source}, nil
+	case domain.SourceTypeMongoDB:
+		return mongodbconnector.NewProbe(source), nil
 	default:
 		return nil, fmt.Errorf("unsupported source type: %s", source.Type)
 	}

@@ -62,7 +62,8 @@
         :sql-mode-options="sqlModeOptions"
         :incremental-logic-options="incrementalLogicOptions"
         :incremental-field-options="incrementalFieldOptions"
-        :cdc-startup-mode-options="cdcStartupModeOptions"
+        :cdc-startup-mode-options="createCDCStartupModeOptions"
+        :cdc-source-type="cdcSourceTypeFor(form.sourceId)"
         :source-lakehouse-options="createSourceLakehouseOptions"
         :lakehouse-catalog-loading="lakehouseCatalogLoading"
         :lakehouse-catalog-error="lakehouseCatalogError"
@@ -106,7 +107,8 @@
           :sync-mode-options="detailSyncModeOptions"
           :incremental-logic-options="incrementalLogicOptions"
           :incremental-field-options="detailIncrementalFieldOptions"
-          :cdc-startup-mode-options="cdcStartupModeOptions"
+          :cdc-startup-mode-options="detailCDCStartupModeOptions"
+          :cdc-source-type="cdcSourceTypeFor(detailForm.sourceId)"
           :source-lakehouse-options="detailSourceLakehouseOptions"
           :lakehouse-catalog-loading="lakehouseCatalogLoading"
           :lakehouse-catalog-error="lakehouseCatalogError"
@@ -338,7 +340,7 @@
           </a-button>
         </div>
         <div class="log-preview-shell">
-          <pre class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
+          <pre ref="logPreviewRef" class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
           <a-button
             class="log-ai-button"
             type="primary"
@@ -389,7 +391,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api/client'
 import AntJobConfigForm from '../components/AntJobConfigForm.vue'
 import AntJobDashboardModal from '../components/AntJobDashboardModal.vue'
@@ -484,6 +486,7 @@ const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
 const logAnalysisLoading = ref(false)
 const logAnalysisStreamingText = ref('')
 const runtimeLogJob = ref<SyncJob | null>(null)
+const logPreviewRef = ref<HTMLElement | null>(null)
 const aiUserPrompt = ref('')
 const jobSearchTerm = ref('')
 const jobPage = ref(1)
@@ -503,8 +506,13 @@ const confirmDialog = reactive({
 let confirmResolver: ((value: boolean) => void) | null = null
 let logAnalysisAbortController: AbortController | null = null
 let jobSearchTimer: number | null = null
+let jobsRefreshTimer: number | null = null
+let runtimeLogRefreshTimer: number | null = null
+let runtimeLogRefreshing = false
 let jobsRequestId = 0
 const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
+const JOB_STATUS_REFRESH_INTERVAL_MS = 30000
+const RUNTIME_LOG_REFRESH_INTERVAL_MS = 10000
 const clickHouseSQLPlaceholder = `INSERT INTO default_catalog.default_database.ck_<目标表>_sink
 SELECT ...
 FROM lakehouse.db.table;`
@@ -673,6 +681,10 @@ const detailSyncModeOptions = computed(() =>
   syncModeOptionsFor(detailForm.sourceId, detailForm.targetSourceId, detailForm.syncMode)
 )
 
+const createCDCStartupModeOptions = computed(() => cdcStartupModeOptionsFor(form.sourceId))
+
+const detailCDCStartupModeOptions = computed(() => cdcStartupModeOptionsFor(detailForm.sourceId))
+
 const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTable.value))
 
 const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTable.value))
@@ -694,12 +706,18 @@ const sqlModeOptions = [
   { label: '自定义 SQL', value: 'custom' }
 ] as const
 
-const cdcStartupModeOptions = [
+const mysqlCDCStartupModeOptions = [
   { label: '从时间点开始', value: 'timestamp' },
   { label: '从最新位点开始', value: 'latest-offset' },
   { label: '从指定 binlog offset 开始', value: 'specific-offset' },
   { label: '全量快照后继续 CDC', value: 'initial' },
   { label: '从最早可用 binlog 开始', value: 'earliest-offset' }
+] as const
+
+const mongoCDCStartupModeOptions = [
+  { label: '从时间点开始', value: 'timestamp' },
+  { label: '从最新位点开始', value: 'latest-offset' },
+  { label: '全量快照后继续 CDC', value: 'initial' }
 ] as const
 
 const aiDiffSummary = computed(() => {
@@ -776,16 +794,37 @@ function isMySQLSource(id?: string | null) {
   return sourceById(id ?? '')?.type === 'mysql'
 }
 
+function isMongoDBSource(id?: string | null) {
+  return sourceById(id ?? '')?.type === 'mongodb'
+}
+
 function supportsCDCMode(sourceId: string, targetSourceId: string) {
-  return isMySQLSource(sourceId) && isLakehouseId(targetSourceId)
+  return (isMySQLSource(sourceId) || isMongoDBSource(sourceId)) && isLakehouseId(targetSourceId)
+}
+
+function requiresCDCMode(sourceId: string, targetSourceId: string) {
+  return isMongoDBSource(sourceId) && isLakehouseId(targetSourceId)
 }
 
 function syncModeOptionsFor(sourceId: string, targetSourceId: string, currentMode: SyncMode) {
+  if (requiresCDCMode(sourceId, targetSourceId)) {
+    return [cdcSyncModeOption]
+  }
   const options = [...baseSyncModeOptions]
   if (supportsCDCMode(sourceId, targetSourceId) || currentMode === 'cdc') {
     options.push(cdcSyncModeOption)
   }
   return options
+}
+
+function cdcSourceTypeFor(sourceId: string) {
+  if (isMongoDBSource(sourceId)) return 'mongodb'
+  if (isMySQLSource(sourceId)) return 'mysql'
+  return 'unknown'
+}
+
+function cdcStartupModeOptionsFor(sourceId: string) {
+  return isMongoDBSource(sourceId) ? mongoCDCStartupModeOptions : mysqlCDCStartupModeOptions
 }
 
 function sourceEndpointLabel(job: SyncJob) {
@@ -935,6 +974,7 @@ async function refreshJobRunsModal() {
 
 function closeLogModal() {
   dismissLogAnalysis()
+  stopRuntimeLogRefresh()
   logOpen.value = false
 }
 
@@ -1181,10 +1221,16 @@ function resetCDCConfig(cdc: CDCConfig) {
 }
 
 function alignCDCMode(formModel: Pick<JobForm, 'sourceId' | 'targetSourceId' | 'syncMode' | 'schedule' | 'cdc'>) {
+  if (requiresCDCMode(formModel.sourceId, formModel.targetSourceId)) {
+    formModel.syncMode = 'cdc'
+  }
   if (formModel.syncMode === 'cdc' && !supportsCDCMode(formModel.sourceId, formModel.targetSourceId)) {
     formModel.syncMode = 'overwrite'
   }
   if (formModel.syncMode === 'cdc') {
+    if (isMongoDBSource(formModel.sourceId) && (formModel.cdc.startupMode === 'specific-offset' || formModel.cdc.startupMode === 'earliest-offset')) {
+      formModel.cdc.startupMode = 'timestamp'
+    }
     formModel.schedule.enabled = false
     formModel.schedule.cron = ''
     formModel.cdc.enabled = true
@@ -1291,9 +1337,11 @@ async function handleDetailTargetChange() {
   alignCDCMode(detailForm)
 }
 
-async function loadJobs(page = jobPage.value) {
+async function loadJobs(page = jobPage.value, options: { silent?: boolean } = {}) {
   const requestId = ++jobsRequestId
-  jobsLoading.value = true
+  if (!options.silent) {
+    jobsLoading.value = true
+  }
   try {
     const keyword = jobSearchTerm.value.trim()
     const result = await api.listJobsPage(page, jobPageSize.value, {
@@ -1309,7 +1357,7 @@ async function loadJobs(page = jobPage.value) {
     const currentIDs = new Set(jobs.value.map((job) => job.id))
     selectedJobIds.value = selectedJobIds.value.filter((id) => currentIDs.has(id))
   } finally {
-    if (requestId === jobsRequestId) {
+    if (requestId === jobsRequestId && !options.silent) {
       jobsLoading.value = false
     }
   }
@@ -1863,18 +1911,51 @@ async function openRuntimeLogs(job?: SyncJob) {
   dismissLogAnalysis()
   logOpen.value = true
   await refreshRuntimeLogs()
+  startRuntimeLogRefresh()
 }
 
-async function refreshRuntimeLogs() {
+async function refreshRuntimeLogs(options: { silent?: boolean } = {}) {
   if (!runtimeLogJob.value) return
-  logLoading.value = true
+  if (runtimeLogRefreshing) return
+  runtimeLogRefreshing = true
+  if (!options.silent) {
+    logLoading.value = true
+  }
   try {
     runtimeLogs.value = await api.jobRuntimeLogs(runtimeLogJob.value.id)
+    await scrollRuntimeLogsToBottom()
   } catch (error) {
     pushToast('error', '获取日志失败', error instanceof Error ? error.message : '获取日志失败')
   } finally {
-    logLoading.value = false
+    runtimeLogRefreshing = false
+    if (!options.silent) {
+      logLoading.value = false
+    }
   }
+}
+
+function startRuntimeLogRefresh() {
+  if (typeof window === 'undefined') return
+  stopRuntimeLogRefresh()
+  runtimeLogRefreshTimer = window.setInterval(() => {
+    if (!logOpen.value || document.hidden) {
+      return
+    }
+    void refreshRuntimeLogs({ silent: true })
+  }, RUNTIME_LOG_REFRESH_INTERVAL_MS)
+}
+
+function stopRuntimeLogRefresh() {
+  if (typeof window === 'undefined' || runtimeLogRefreshTimer === null) return
+  window.clearInterval(runtimeLogRefreshTimer)
+  runtimeLogRefreshTimer = null
+}
+
+async function scrollRuntimeLogsToBottom() {
+  await nextTick()
+  const preview = logPreviewRef.value
+  if (!preview) return
+  preview.scrollTop = preview.scrollHeight
 }
 
 async function analyzeRuntimeLogs() {
@@ -1977,6 +2058,7 @@ function buildDiff(currentSQL: string, generatedSQL: string): DiffLine[] {
 
 onMounted(async () => {
   await Promise.all([loadSources(), loadJobs()])
+  startJobsStatusRefresh()
 })
 
 watch(jobRunsOpen, (open) => {
@@ -2034,9 +2116,37 @@ onBeforeUnmount(() => {
     if (jobSearchTimer !== null) {
       window.clearTimeout(jobSearchTimer)
     }
+    stopJobsStatusRefresh()
+    stopRuntimeLogRefresh()
+    document.removeEventListener('visibilitychange', handleJobsVisibilityChange)
     window.removeEventListener('keydown', handleJobRunsKeydown)
   }
 })
+
+function startJobsStatusRefresh() {
+  if (typeof window === 'undefined') return
+  stopJobsStatusRefresh()
+  jobsRefreshTimer = window.setInterval(() => {
+    if (document.hidden || jobsLoading.value) {
+      return
+    }
+    void loadJobs(jobPage.value, { silent: true })
+  }, JOB_STATUS_REFRESH_INTERVAL_MS)
+  document.addEventListener('visibilitychange', handleJobsVisibilityChange)
+}
+
+function stopJobsStatusRefresh() {
+  if (typeof window === 'undefined' || jobsRefreshTimer === null) return
+  window.clearInterval(jobsRefreshTimer)
+  jobsRefreshTimer = null
+}
+
+function handleJobsVisibilityChange() {
+  if (document.hidden || jobsLoading.value) {
+    return
+  }
+  void loadJobs(jobPage.value, { silent: true })
+}
 
 function handleJobRunsKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && jobRunsOpen.value) {

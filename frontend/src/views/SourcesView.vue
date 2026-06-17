@@ -112,7 +112,9 @@ const form = reactive<UpdateSourcePayload>({
   port: 3306,
   databaseName: '',
   username: '',
-  password: ''
+  password: '',
+  connectionUri: '',
+  connectionOptions: ''
 })
 
 function resetForm() {
@@ -124,7 +126,9 @@ function resetForm() {
     port: 3306,
     databaseName: '',
     username: '',
-    password: ''
+    password: '',
+    connectionUri: '',
+    connectionOptions: ''
   })
 }
 
@@ -173,12 +177,14 @@ function openEditModal(source: SourceInstance) {
   Object.assign(form, {
     name: source.name,
     type: source.type,
-    protocol: source.type === 'clickhouse' ? (source.protocol ?? 'http') : undefined,
-    host: source.host,
-    port: source.port,
+    protocol: source.type === 'clickhouse' ? (source.protocol ?? 'http') : source.type === 'mongodb' ? (source.protocol ?? 'mongodb') : undefined,
+    host: source.type === 'mongodb' ? '' : source.host,
+    port: source.type === 'mongodb' ? 0 : source.port,
     databaseName: source.databaseName,
-    username: source.username,
-    password: ''
+    username: source.type === 'mongodb' ? '' : source.username,
+    password: '',
+    connectionUri: '',
+    connectionOptions: source.connectionOptions ?? ''
   })
   createOpen.value = true
 }

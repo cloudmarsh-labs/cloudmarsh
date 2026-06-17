@@ -2,6 +2,7 @@ import type {
   AISQLSuggestion,
   ArtifactPreview,
   ClickHouseProtocol,
+  MongoDBProtocol,
   DAGEdge,
   DAGNode,
   DAGRun,
@@ -19,6 +20,7 @@ import type {
   SyncJob
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
+import type { OperationAuditPage, OperationAuditQuery } from '../types/audit'
 import { clearSession, authState, type AuthContext } from '../auth'
 import { isMockApiEnabled, mockApi } from './mock'
 
@@ -52,7 +54,7 @@ export interface ManagedUser {
 export interface UsableSource {
   id: string
   name: string
-  type: 'mysql' | 'clickhouse' | 'excel'
+  type: 'mysql' | 'clickhouse' | 'excel' | 'mongodb'
   databaseName: string
   scope: string
 }
@@ -76,24 +78,28 @@ export interface LakehouseCatalogTable {
 
 export interface CreateSourcePayload {
   name: string
-  type: 'mysql' | 'clickhouse'
-  protocol?: ClickHouseProtocol
+  type: 'mysql' | 'clickhouse' | 'mongodb'
+  protocol?: ClickHouseProtocol | MongoDBProtocol
   host: string
   port: number
   databaseName: string
   username: string
   password: string
+  connectionUri?: string
+  connectionOptions?: string
 }
 
 export interface UpdateSourcePayload {
   name: string
-  type: 'mysql' | 'clickhouse'
-  protocol?: ClickHouseProtocol
+  type: 'mysql' | 'clickhouse' | 'mongodb'
+  protocol?: ClickHouseProtocol | MongoDBProtocol
   host: string
   port: number
   databaseName: string
   username: string
   password?: string
+  connectionUri?: string
+  connectionOptions?: string
 }
 
 export interface ExcelUploadResult {
@@ -420,6 +426,22 @@ export const api = {
     return request<void>(`/admin/users/${id}`, {
       method: 'DELETE'
     })
+  },
+  listOperationAudits(page = 1, pageSize = 20, query: OperationAuditQuery = {}) {
+    if (isMockApiEnabled) {
+      return mockApi.listOperationAudits(page, pageSize, query)
+    }
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize)
+    })
+    if (query.q?.trim()) params.set('q', query.q.trim())
+    if (query.method) params.set('method', query.method)
+    if (typeof query.success === 'boolean') params.set('success', String(query.success))
+    if (query.tenantId?.trim()) params.set('tenantId', query.tenantId.trim())
+    if (query.userId?.trim()) params.set('userId', query.userId.trim())
+    if (query.resourceType?.trim()) params.set('resourceType', query.resourceType.trim())
+    return request<OperationAuditPage>(`/admin/audits?${params.toString()}`)
   },
   listSources() {
     if (isMockApiEnabled) {

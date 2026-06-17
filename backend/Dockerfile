@@ -1,9 +1,10 @@
-# syntax=docker/dockerfile:1.7
-
 ARG GO_BUILDER_IMAGE=golang:1.24-alpine
 ARG RUNTIME_BASE_IMAGE=alpine:3.20
+ARG GOPROXY=https://goproxy.cn,direct
 
 FROM ${GO_BUILDER_IMAGE} AS builder
+ARG GOPROXY
+ENV GOPROXY=${GOPROXY}
 
 WORKDIR /src
 

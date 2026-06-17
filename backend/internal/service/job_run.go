@@ -339,6 +339,10 @@ func (s *JobRunTrackerService) BuildOverview(tenantID string, job domain.SyncJob
 	if err != nil {
 		return domain.JobRunOverview{}, err
 	}
+	runs, err = s.store.AttachJobRunEvents(tenantID, runs, 20)
+	if err != nil {
+		return domain.JobRunOverview{}, err
+	}
 
 	return domain.JobRunOverview{
 		RecentRuns:  runs,

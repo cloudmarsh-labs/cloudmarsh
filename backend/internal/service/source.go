@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"lakehouse-platform/backend/internal/config"
@@ -36,25 +37,29 @@ type UsableSourceTable struct {
 }
 
 type CreateSourceInput struct {
-	Name         string            `json:"name"`
-	Type         domain.SourceType `json:"type"`
-	Protocol     string            `json:"protocol"`
-	Host         string            `json:"host"`
-	Port         int               `json:"port"`
-	DatabaseName string            `json:"databaseName"`
-	Username     string            `json:"username"`
-	Password     string            `json:"password"`
+	Name              string            `json:"name"`
+	Type              domain.SourceType `json:"type"`
+	Protocol          string            `json:"protocol"`
+	Host              string            `json:"host"`
+	Port              int               `json:"port"`
+	DatabaseName      string            `json:"databaseName"`
+	Username          string            `json:"username"`
+	Password          string            `json:"password"`
+	ConnectionURI     string            `json:"connectionUri"`
+	ConnectionOptions string            `json:"connectionOptions"`
 }
 
 type UpdateSourceInput struct {
-	Name         string            `json:"name"`
-	Type         domain.SourceType `json:"type"`
-	Protocol     string            `json:"protocol"`
-	Host         string            `json:"host"`
-	Port         int               `json:"port"`
-	DatabaseName string            `json:"databaseName"`
-	Username     string            `json:"username"`
-	Password     string            `json:"password"`
+	Name              string            `json:"name"`
+	Type              domain.SourceType `json:"type"`
+	Protocol          string            `json:"protocol"`
+	Host              string            `json:"host"`
+	Port              int               `json:"port"`
+	DatabaseName      string            `json:"databaseName"`
+	Username          string            `json:"username"`
+	Password          string            `json:"password"`
+	ConnectionURI     string            `json:"connectionUri"`
+	ConnectionOptions string            `json:"connectionOptions"`
 }
 
 func NewSourceService(store *store.Repository, cfg config.Config) *SourceService {
@@ -98,24 +103,30 @@ func (s *SourceService) Create(auth AuthContext, input CreateSourceInput) (domai
 	if input.Type == domain.SourceTypeExcel {
 		return domain.SourceInstance{}, errors.New("Excel 数据源请使用上传入口创建")
 	}
+	var err error
+	input, err = normalizeCreateSourceInput(input)
+	if err != nil {
+		return domain.SourceInstance{}, err
+	}
 	now := time.Now()
 	tenantID, scope := auth.TenantScope()
 	source := domain.SourceInstance{
-		ID:            store.NewID("src"),
-		TenantID:      tenantID,
-		ResourceScope: scope,
-		CreatedBy:     auth.User.ID,
-		Name:          input.Name,
-		Type:          input.Type,
-		Protocol:      normalizeSourceProtocol(input.Type, input.Protocol),
-		Host:          input.Host,
-		Port:          input.Port,
-		DatabaseName:  input.DatabaseName,
-		Username:      input.Username,
-		Password:      input.Password,
-		Status:        "draft",
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:                store.NewID("src"),
+		TenantID:          tenantID,
+		ResourceScope:     scope,
+		CreatedBy:         auth.User.ID,
+		Name:              input.Name,
+		Type:              input.Type,
+		Protocol:          normalizeSourceProtocol(input.Type, input.Protocol),
+		Host:              input.Host,
+		Port:              input.Port,
+		DatabaseName:      input.DatabaseName,
+		Username:          input.Username,
+		Password:          input.Password,
+		ConnectionOptions: input.ConnectionOptions,
+		Status:            "draft",
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 	return s.store.CreateSource(source)
 }
@@ -134,6 +145,10 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	if input.Type == domain.SourceTypeExcel {
 		return domain.SourceInstance{}, errors.New("Excel 数据源请使用上传入口创建")
 	}
+	input, err = normalizeUpdateSourceInput(source, input)
+	if err != nil {
+		return domain.SourceInstance{}, err
+	}
 
 	source.Name = input.Name
 	source.Type = input.Type
@@ -142,9 +157,12 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	source.Port = input.Port
 	source.DatabaseName = input.DatabaseName
 	source.Username = input.Username
-	if input.Password != "" {
+	if input.Type == domain.SourceTypeMongoDB {
+		source.Password = input.Password
+	} else if input.Password != "" {
 		source.Password = input.Password
 	}
+	source.ConnectionOptions = input.ConnectionOptions
 	source.Status = "draft"
 	source.LastTestedAt = nil
 	source.UpdatedAt = time.Now()
@@ -295,6 +313,9 @@ func (s *SourceService) Delete(auth AuthContext, id string) error {
 }
 
 func normalizeSourceProtocol(sourceType domain.SourceType, protocol string) string {
+	if sourceType == domain.SourceTypeMongoDB {
+		return normalizeMongoDBProtocol(protocol)
+	}
 	if sourceType != domain.SourceTypeClickHouse {
 		return ""
 	}
@@ -306,5 +327,40 @@ func normalizeSourceProtocol(sourceType domain.SourceType, protocol string) stri
 		return string(domain.ClickHouseProtocolNative)
 	default:
 		return ""
+	}
+}
+
+func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, error) {
+	switch input.Type {
+	case domain.SourceTypeMySQL, domain.SourceTypeClickHouse:
+		input.Name = strings.TrimSpace(input.Name)
+		input.Host = strings.TrimSpace(input.Host)
+		input.DatabaseName = strings.TrimSpace(input.DatabaseName)
+		input.Username = strings.TrimSpace(input.Username)
+		input.Password = strings.TrimSpace(input.Password)
+		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
+		return input, nil
+	case domain.SourceTypeMongoDB:
+		return normalizeMongoDBCreateInput(input)
+	default:
+		return input, fmt.Errorf("unsupported source type: %s", input.Type)
+	}
+}
+
+func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSourceInput) (UpdateSourceInput, error) {
+	switch input.Type {
+	case domain.SourceTypeMySQL, domain.SourceTypeClickHouse:
+		input.Name = strings.TrimSpace(input.Name)
+		input.Host = strings.TrimSpace(input.Host)
+		input.DatabaseName = strings.TrimSpace(input.DatabaseName)
+		input.Username = strings.TrimSpace(input.Username)
+		input.Password = strings.TrimSpace(input.Password)
+		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
+		input.ConnectionOptions = ""
+		return input, nil
+	case domain.SourceTypeMongoDB:
+		return normalizeMongoDBUpdateInput(existing, input)
+	default:
+		return input, fmt.Errorf("unsupported source type: %s", input.Type)
 	}
 }

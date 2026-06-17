@@ -157,11 +157,11 @@
               class="ant-config-date"
               show-time
               value-format="x"
-              placeholder="选择从哪个时间点开始消费 binlog"
+              :placeholder="isMongoCDC ? '选择从哪个时间点开始消费 MongoDB change stream' : '选择从哪个时间点开始消费 binlog'"
             />
           </a-form-item>
 
-          <template v-if="form.cdc.startupMode === 'specific-offset'">
+          <template v-if="!isMongoCDC && form.cdc.startupMode === 'specific-offset'">
             <a-form-item label="binlog 文件" :name="['cdc', 'startupOffsetFile']" :rules="requiredRule('请输入 binlog 文件')">
               <a-input v-model:value="form.cdc.startupOffsetFile" placeholder="mysql-bin.000123" />
             </a-form-item>
@@ -171,11 +171,11 @@
             </a-form-item>
           </template>
 
-          <a-form-item label="server-id 范围" :name="['cdc', 'serverId']">
+          <a-form-item v-if="!isMongoCDC" label="server-id 范围" :name="['cdc', 'serverId']">
             <a-input v-model:value="form.cdc.serverId" placeholder="留空则平台自动生成，例如 5400-5499" />
           </a-form-item>
 
-          <a-form-item label="时区" :name="['cdc', 'serverTimeZone']">
+          <a-form-item v-if="!isMongoCDC" label="时区" :name="['cdc', 'serverTimeZone']">
             <a-input v-model:value="form.cdc.serverTimeZone" placeholder="Asia/Shanghai" />
           </a-form-item>
         </div>
@@ -318,6 +318,7 @@ const props = withDefaults(
     incrementalLogicOptions: ReadonlyArray<SelectOption>
     incrementalFieldOptions: ReadonlyArray<SelectOption>
     cdcStartupModeOptions?: ReadonlyArray<SelectOption>
+    cdcSourceType?: 'mysql' | 'mongodb' | 'unknown'
     sourceLakehouseOptions?: LakehouseFieldOptions
     lakehouseCatalogLoading?: boolean
     lakehouseCatalogError?: string
@@ -339,6 +340,7 @@ const props = withDefaults(
     readonlySourceLabel: '',
     saving: false,
     cdcStartupModeOptions: () => [],
+    cdcSourceType: 'unknown',
     sourceLakehouseOptions: () => ({ catalogs: [], databases: [], tables: [] }),
     sqlModeOptions: () => []
   }
@@ -360,6 +362,7 @@ const formRef = ref<FormExpose | null>(null)
 
 const submitLabel = props.mode === 'create' ? '保存任务' : '保存任务配置'
 const cancelLabel = props.mode === 'create' ? '取消' : '关闭'
+const isMongoCDC = computed(() => props.cdcSourceType === 'mongodb')
 const lakehouseNoOptionsText = computed(() => {
   if (props.lakehouseCatalogLoading) {
     return '正在加载湖仓元数据...'

@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { canManageAccess, canManageSources, isAuthenticated } from '../auth'
+import { canManageAccess, canManageSources, isAuthenticated, isSuperAdmin } from '../auth'
 
 const CHUNK_RELOAD_KEY = 'lakehouse-platform:chunk-reload-attempted'
 const chunkLoadErrorPatterns = [
@@ -156,6 +156,16 @@ const router = createRouter({
         subtitle: '管理租户空间、用户账号和成员分配',
         requiresAccessAdmin: true
       }
+    },
+    {
+      path: '/audits',
+      name: 'audits',
+      component: () => import('../views/AuditView.vue'),
+      meta: {
+        title: '审计日志',
+        subtitle: '查看平台操作记录、失败请求和风险动作',
+        requiresSuperAdmin: true
+      }
     }
   ]
 })
@@ -177,6 +187,10 @@ router.beforeEach((to) => {
   }
 
   if (to.meta.requiresSourceAdmin && !canManageSources()) {
+    return '/'
+  }
+
+  if (to.meta.requiresSuperAdmin && !isSuperAdmin()) {
     return '/'
   }
 

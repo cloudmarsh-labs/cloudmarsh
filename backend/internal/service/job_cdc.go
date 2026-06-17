@@ -15,25 +15,29 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 		return domain.CDCConfig{Enabled: false}, nil
 	}
 	if isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
-		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 入湖")
+		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 或 MongoDB 入湖")
 	}
 
 	source, table, err := s.loadUsableSourceTableForTemplate(auth, sourceID, sourceTableID)
 	if err != nil {
 		return domain.CDCConfig{}, err
 	}
-	if source.Type != domain.SourceTypeMySQL {
-		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 数据源")
+	if source.Type != domain.SourceTypeMySQL && source.Type != domain.SourceTypeMongoDB {
+		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 或 MongoDB 数据源")
 	}
 	if len(primaryKeyColumns(table)) == 0 {
 		return domain.CDCConfig{}, fmt.Errorf("CDC 任务需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
 	}
 
 	config := normalizeCDCConfig(input)
-	if config.ServerID == "" {
+	if source.Type == domain.SourceTypeMySQL && config.ServerID == "" {
 		config.ServerID = defaultCDCServerIDRange(sourceID, sourceTableID)
 	}
-	if err := validateCDCStartupConfig(config); err != nil {
+	if source.Type == domain.SourceTypeMongoDB {
+		config.ServerID = ""
+		config.ServerTimeZone = ""
+	}
+	if err := validateCDCStartupConfig(source.Type, config); err != nil {
 		return domain.CDCConfig{}, err
 	}
 	return config, nil
@@ -56,7 +60,10 @@ func normalizeCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 	return input
 }
 
-func validateCDCStartupConfig(config domain.CDCConfig) error {
+func validateCDCStartupConfig(sourceType domain.SourceType, config domain.CDCConfig) error {
+	if sourceType == domain.SourceTypeMongoDB {
+		return validateMongoDBCDCStartupConfig(config)
+	}
 	switch config.StartupMode {
 	case domain.CDCStartupModeInitial, domain.CDCStartupModeEarliestOffset, domain.CDCStartupModeLatestOffset:
 		return nil
@@ -78,6 +85,23 @@ func validateCDCStartupConfig(config domain.CDCConfig) error {
 		return nil
 	default:
 		return errors.New("不支持的 CDC 启动模式")
+	}
+}
+
+func validateMongoDBCDCStartupConfig(config domain.CDCConfig) error {
+	switch config.StartupMode {
+	case domain.CDCStartupModeInitial, domain.CDCStartupModeLatestOffset:
+		return nil
+	case domain.CDCStartupModeTimestamp:
+		if config.StartupTimestampMillis == "" {
+			return errors.New("MongoDB CDC timestamp 启动模式需要选择开始消费时间")
+		}
+		if _, err := strconv.ParseInt(config.StartupTimestampMillis, 10, 64); err != nil {
+			return errors.New("MongoDB CDC timestamp 启动时间必须是毫秒时间戳")
+		}
+		return nil
+	default:
+		return errors.New("MongoDB CDC 当前仅支持 initial、latest-offset、timestamp 启动模式")
 	}
 }
 

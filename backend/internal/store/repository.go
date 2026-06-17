@@ -304,6 +304,9 @@ func (r *Repository) DeleteJob(jobID string) error {
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageJobBuildRecord{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRunEvent{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRun{}).Error; err != nil {
 			return err
 		}
@@ -337,9 +340,28 @@ func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 			if err := tx.Create(&run).Error; err != nil {
 				return err
 			}
+			if err := recordJobRunEvent(tx, domain.JobRunEvent{
+				ID:                NewID("runevt"),
+				JobRunID:          run.ID,
+				JobID:             run.JobID,
+				TenantID:          run.TenantID,
+				ResourceScope:     run.ResourceScope,
+				RunKey:            run.RunKey,
+				ToStatus:          run.Status,
+				Source:            inferJobRunEventSource(run),
+				Message:           run.ErrorSummary,
+				FlinkJobID:        run.FlinkJobID,
+				FlinkJobName:      run.FlinkJobName,
+				KubernetesJobName: run.KubernetesJobName,
+				ObservedAt:        jobRunEventObservedAt(run),
+				CreatedAt:         time.Now(),
+			}); err != nil {
+				return err
+			}
 		case err != nil:
 			return err
 		default:
+			previousStatus := existing.Status
 			existing.Status = run.Status
 			existing.TriggeredAt = run.TriggeredAt
 			existing.StartedAt = run.StartedAt
@@ -353,6 +375,27 @@ func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 				return err
 			}
 			run = existing
+			if previousStatus != run.Status {
+				if err := recordJobRunEvent(tx, domain.JobRunEvent{
+					ID:                NewID("runevt"),
+					JobRunID:          run.ID,
+					JobID:             run.JobID,
+					TenantID:          run.TenantID,
+					ResourceScope:     run.ResourceScope,
+					RunKey:            run.RunKey,
+					FromStatus:        previousStatus,
+					ToStatus:          run.Status,
+					Source:            inferJobRunEventSource(run),
+					Message:           run.ErrorSummary,
+					FlinkJobID:        run.FlinkJobID,
+					FlinkJobName:      run.FlinkJobName,
+					KubernetesJobName: run.KubernetesJobName,
+					ObservedAt:        jobRunEventObservedAt(run),
+					CreatedAt:         time.Now(),
+				}); err != nil {
+					return err
+				}
+			}
 		}
 		return trimJobRunHistory(tx, run.JobID, maxJobRunHistory)
 	}); err != nil {
@@ -496,6 +539,9 @@ func trimJobRunHistory(tx *gorm.DB, jobID string, keep int) error {
 	}
 	if len(staleIDs) == 0 {
 		return nil
+	}
+	if err := tx.Delete(&domain.JobRunEvent{}, "job_run_id IN ?", staleIDs).Error; err != nil {
+		return err
 	}
 	return tx.Delete(&domain.JobRun{}, "id IN ?", staleIDs).Error
 }

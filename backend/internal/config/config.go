@@ -48,6 +48,7 @@ type Config struct {
 	FlinkParquetJarURL        string
 	FlinkJDBCConnectorJarURL  string
 	FlinkMySQLCDCJarURL       string
+	FlinkMongoDBCDCJarURL     string
 	HTTPCore5JarURL           string
 	HTTPClient5JarURL         string
 	HTTPCore5H2JarURL         string
@@ -99,6 +100,7 @@ func Load() Config {
 	flinkParquetJarURL := firstNonEmpty(os.Getenv("FLINK_PARQUET_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar")
 	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar")
 	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.4.0/flink-sql-connector-mysql-cdc-3.4.0.jar")
+	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.4.0/flink-sql-connector-mongodb-cdc-3.4.0.jar")
 	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar")
 	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar")
 	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-h2-5.2.4.jar")
@@ -154,6 +156,7 @@ func Load() Config {
 			FlinkParquetJarURL:        flinkParquetJarURL,
 			FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
 			FlinkMySQLCDCJarURL:       flinkMySQLCDCJarURL,
+			FlinkMongoDBCDCJarURL:     flinkMongoDBCDCJarURL,
 			HTTPCore5JarURL:           httpCore5JarURL,
 			HTTPClient5JarURL:         httpClient5JarURL,
 			HTTPCore5H2JarURL:         httpCore5H2JarURL,
@@ -214,6 +217,7 @@ func Load() Config {
 		FlinkParquetJarURL:        flinkParquetJarURL,
 		FlinkJDBCConnectorJarURL:  flinkJDBCConnectorJarURL,
 		FlinkMySQLCDCJarURL:       flinkMySQLCDCJarURL,
+		FlinkMongoDBCDCJarURL:     flinkMongoDBCDCJarURL,
 		HTTPCore5JarURL:           httpCore5JarURL,
 		HTTPClient5JarURL:         httpClient5JarURL,
 		HTTPCore5H2JarURL:         httpCore5H2JarURL,

@@ -59,6 +59,10 @@
         table-layout="fixed"
         :scroll="{ x: 940 }"
       >
+        <template #expandedRowRender="{ record }">
+          <AntJobRunEvents :events="record.events ?? []" />
+        </template>
+
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'status'">
             <span class="ant-job-run-pill" :class="runStatusClass(record.status)">
@@ -104,6 +108,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import AntJobRunEvents from './AntJobRunEvents.vue'
 import type { JobRun, JobRunOverview, SyncJob } from '../types/domain'
 
 const props = defineProps<{

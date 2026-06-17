@@ -4,6 +4,8 @@
 
 当前目录结构：
 
+- `docs/`
+  - [租户使用手册](docs/tenant-user-manual.md)
 - `skills/`
   - 平台架构与实施规划 skill
 - `backend/`

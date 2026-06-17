@@ -38,20 +38,27 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="run in overview.recentRuns" :key="run.id">
-                <td>
-                  <span class="run-pill" :class="runStatusClass(run.status)">
-                    <span class="run-pill-dot"></span>
-                    {{ runStatusLabel(run.status) }}
-                  </span>
-                </td>
-                <td>{{ formatDate(run.triggeredAt) }}</td>
-                <td>{{ formatDate(run.startedAt) }}</td>
-                <td>{{ formatDate(run.finishedAt) }}</td>
-                <td class="job-runs-mono">{{ run.flinkJobId || '-' }}</td>
-                <td class="job-runs-mono">{{ run.kubernetesJobName || '-' }}</td>
-                <td class="job-runs-error">{{ run.errorSummary || '-' }}</td>
-              </tr>
+              <template v-for="run in overview.recentRuns" :key="run.id">
+                <tr>
+                  <td>
+                    <span class="run-pill" :class="runStatusClass(run.status)">
+                      <span class="run-pill-dot"></span>
+                      {{ runStatusLabel(run.status) }}
+                    </span>
+                  </td>
+                  <td>{{ formatDate(run.triggeredAt) }}</td>
+                  <td>{{ formatDate(run.startedAt) }}</td>
+                  <td>{{ formatDate(run.finishedAt) }}</td>
+                  <td class="job-runs-mono">{{ run.flinkJobId || '-' }}</td>
+                  <td class="job-runs-mono">{{ run.kubernetesJobName || '-' }}</td>
+                  <td class="job-runs-error">{{ run.errorSummary || '-' }}</td>
+                </tr>
+                <tr class="job-runs-events-row">
+                  <td colspan="7">
+                    <AntJobRunEvents :events="run.events ?? []" />
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
@@ -66,6 +73,7 @@ import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api/client'
+import AntJobRunEvents from '../components/AntJobRunEvents.vue'
 import PanelCard from '../components/PanelCard.vue'
 import type { JobRun, JobRunOverview, SyncJob } from '../types/domain'
 
@@ -231,6 +239,11 @@ onMounted(loadData)
   white-space: normal;
   line-height: 1.5;
   color: #475569;
+}
+
+.job-runs-events-row td {
+  padding: 0.35rem 0.5rem 1rem;
+  background: #f8fafc;
 }
 
 @media (max-width: 720px) {
