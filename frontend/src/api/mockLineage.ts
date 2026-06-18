@@ -14,19 +14,30 @@ interface LineageRef {
   kind: LineageNode['kind']
 }
 
-export function buildMockLineageMap(jobs: SyncJob[], query: LineageMapQuery = {}): LineageMap {
-  const fullMap = buildMockFullLineageMap(jobs)
+interface MockLineageTenant {
+  id: string
+  code: string
+  name: string
+}
+
+export function buildMockLineageMap(
+  jobs: SyncJob[],
+  query: LineageMapQuery = {},
+  tenants: MockLineageTenant[] = []
+): LineageMap {
+  const fullMap = buildMockFullLineageMap(jobs, tenants)
   if (query.mode === 'neighborhood') {
     return buildNeighborhoodMap(fullMap, query)
   }
   return fullMap
 }
 
-function buildMockFullLineageMap(jobs: SyncJob[]): LineageMap {
+function buildMockFullLineageMap(jobs: SyncJob[], tenants: MockLineageTenant[]): LineageMap {
   const nodesById = new Map<string, LineageNode>()
   const edges: LineageEdge[] = []
   const downstream = new Map<string, number[]>()
   const tenantIds = new Set<string>()
+  const tenantsById = new Map(tenants.map((tenant) => [tenant.id, tenant]))
 
   jobs.forEach((job) => {
     const source = sourceRef(job)
@@ -43,6 +54,7 @@ function buildMockFullLineageMap(jobs: SyncJob[]): LineageMap {
     }
 
     const failed = job.lastRun?.status === 'failed'
+    const tenant = tenantsById.get(tenantId)
     const edge: LineageEdge = {
       id: job.id,
       source: source.id,
@@ -51,6 +63,8 @@ function buildMockFullLineageMap(jobs: SyncJob[]): LineageMap {
       jobId: job.id,
       jobName: job.name,
       tenantId,
+      tenantCode: tenant?.code,
+      tenantName: tenant?.name,
       lineageType: lineageEdgeType(source, target),
       status: failed ? 'failed' : 'normal',
       lastRunStatus: job.lastRun?.status,
@@ -124,6 +138,8 @@ function buildOverviewMap(fullMap: LineageMap): LineageMap {
         jobId: edge.jobId,
         jobName: edge.jobName,
         tenantId: edge.tenantId,
+        tenantCode: edge.tenantCode,
+        tenantName: edge.tenantName,
         lineageType: edge.lineageType,
         status: 'normal',
         lastRunStatus: edge.lastRunStatus,
@@ -134,6 +150,9 @@ function buildOverviewMap(fullMap: LineageMap): LineageMap {
       next.status = edge.status
       next.jobId = edge.jobId
       next.jobName = edge.jobName
+      next.tenantId = edge.tenantId
+      next.tenantCode = edge.tenantCode
+      next.tenantName = edge.tenantName
       next.errorSummary = edge.errorSummary
     }
     if (new Date(edge.updatedAt).getTime() > new Date(next.updatedAt).getTime()) {

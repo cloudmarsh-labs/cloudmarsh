@@ -740,6 +740,84 @@ func TestGeneratedFlinkDeploymentSetsBusyBoxTimezoneAndWindowScript(t *testing.T
 	}
 }
 
+func TestResourceRefsUseStableRuntimeNameAfterJobRename(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
+	job := domain.SyncJob{
+		ID:          "job-1781612230344519054",
+		Name:        "origin-host-traffic",
+		RuntimeName: newJobRuntimeName("job-1781612230344519054"),
+	}
+
+	before := service.ResourceRefs(job)
+	job.Name = "renamed-business-task"
+	after := service.ResourceRefs(job)
+
+	if before.FlinkDeploymentName != after.FlinkDeploymentName {
+		t.Fatalf("FlinkDeploymentName changed after job rename: before=%s after=%s", before.FlinkDeploymentName, after.FlinkDeploymentName)
+	}
+	if before.FlinkDeploymentName != "sync-1781612230344519054" {
+		t.Fatalf("unexpected stable runtime name: %s", before.FlinkDeploymentName)
+	}
+	if before.CronJobName != after.CronJobName || before.ConfigMapName != after.ConfigMapName {
+		t.Fatalf("runtime resource refs changed after job rename: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestResourceRefsKeepLegacyFallbackWhenRuntimeNameIsEmpty(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
+	job := domain.SyncJob{ID: "job-1781612230344519054", Name: "origin-host-traffic"}
+
+	resources := service.ResourceRefs(job)
+
+	if resources.FlinkDeploymentName != "origin-host-traffic-44519054" {
+		t.Fatalf("legacy resource name changed unexpectedly: %s", resources.FlinkDeploymentName)
+	}
+}
+
+func TestValidateRuntimeArtifactNamesRejectsChangedFlinkDeploymentName(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
+	job := domain.SyncJob{
+		ID:          "job-1781612230344519054",
+		Name:        "origin-host-traffic",
+		RuntimeName: "sync-1781612230344519054",
+	}
+	manifest := `apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: edited-runtime-name
+  namespace: lakehouse
+`
+
+	if err := service.ValidateRuntimeArtifactNames(job, manifest, ""); err == nil {
+		t.Fatal("expected metadata.name validation error")
+	}
+}
+
+func TestValidateRuntimeArtifactNamesAcceptsExpectedNames(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
+	job := domain.SyncJob{
+		ID:          "job-1781612230344519054",
+		Name:        "origin-host-traffic",
+		RuntimeName: "sync-1781612230344519054",
+	}
+	flinkDeployment := `apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: sync-1781612230344519054
+  namespace: lakehouse
+`
+	cronJob := `apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sync-1781612230344519054-scheduler
+  namespace: lakehouse
+`
+
+	if err := service.ValidateRuntimeArtifactNames(job, flinkDeployment, cronJob); err != nil {
+		t.Fatalf("expected runtime artifact names to pass: %v", err)
+	}
+}
+
 func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) {
 	defaultTemplate := defaultFlinkDeploymentTemplate()
 	lakehouseTemplate := strings.Replace(

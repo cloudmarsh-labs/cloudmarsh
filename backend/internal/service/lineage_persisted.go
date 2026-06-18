@@ -65,12 +65,12 @@ func (s *LineageService) persistedMap(auth AuthContext, query LineageMapQuery) (
 		}
 	}
 
-	includeAllTenants := auth.GlobalRole == domain.GlobalRoleSuperAdmin
+	includeAllTenants := lineageQueryIncludesAllTenants(query)
 	if query.ForceRefresh {
-		if err := s.rebuildVisibleLineage(auth); err != nil {
+		if err := s.rebuildVisibleLineage(auth, includeAllTenants); err != nil {
 			return LineageMap{}, err
 		}
-	} else if err := s.ensureVisibleLineageBuilt(auth); err != nil {
+	} else if err := s.ensureVisibleLineageBuilt(auth, includeAllTenants); err != nil {
 		return LineageMap{}, err
 	}
 	nodes, edges, err := s.store.ListLineageGraphRecords(auth.CurrentTenantID, includeAllTenants)
@@ -78,7 +78,11 @@ func (s *LineageService) persistedMap(auth AuthContext, query LineageMapQuery) (
 		return LineageMap{}, err
 	}
 
-	fullMap := buildPersistedLineageMap(nodes, edges)
+	tenantByID, err := s.lineageTenantLookup(edges)
+	if err != nil {
+		return LineageMap{}, err
+	}
+	fullMap := buildPersistedLineageMap(nodes, edges, tenantByID)
 	var result LineageMap
 	if query.Mode == "neighborhood" {
 		result = buildLineageNeighborhoodMap(fullMap, query)
@@ -89,8 +93,7 @@ func (s *LineageService) persistedMap(auth AuthContext, query LineageMapQuery) (
 	return result, nil
 }
 
-func (s *LineageService) ensureVisibleLineageBuilt(auth AuthContext) error {
-	includeAllTenants := auth.GlobalRole == domain.GlobalRoleSuperAdmin
+func (s *LineageService) ensureVisibleLineageBuilt(auth AuthContext, includeAllTenants bool) error {
 	jobs, err := s.store.ListLineageJobs(auth.CurrentTenantID, includeAllTenants)
 	if err != nil {
 		return err
@@ -116,11 +119,10 @@ func (s *LineageService) ensureVisibleLineageBuilt(auth AuthContext) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return s.rebuildLineageJobs(auth, jobs, missing)
+	return s.rebuildLineageJobs(auth, jobs, missing, includeAllTenants)
 }
 
-func (s *LineageService) rebuildVisibleLineage(auth AuthContext) error {
-	includeAllTenants := auth.GlobalRole == domain.GlobalRoleSuperAdmin
+func (s *LineageService) rebuildVisibleLineage(auth AuthContext, includeAllTenants bool) error {
 	jobs, err := s.store.ListLineageJobs(auth.CurrentTenantID, includeAllTenants)
 	if err != nil {
 		return err
@@ -128,11 +130,10 @@ func (s *LineageService) rebuildVisibleLineage(auth AuthContext) error {
 	if len(jobs) == 0 {
 		return nil
 	}
-	return s.rebuildLineageJobs(auth, jobs, jobs)
+	return s.rebuildLineageJobs(auth, jobs, jobs, includeAllTenants)
 }
 
-func (s *LineageService) rebuildLineageJobs(auth AuthContext, allJobs []domain.SyncJob, targetJobs []domain.SyncJob) error {
-	includeAllTenants := auth.GlobalRole == domain.GlobalRoleSuperAdmin
+func (s *LineageService) rebuildLineageJobs(auth AuthContext, allJobs []domain.SyncJob, targetJobs []domain.SyncJob, includeAllTenants bool) error {
 	tableIndex, err := s.lineageTableIndex(allJobs, auth.CurrentTenantID, includeAllTenants)
 	if err != nil {
 		return err
@@ -249,7 +250,32 @@ func lineageNodeRecord(job domain.SyncJob, ref lineageTableRef, now time.Time) d
 	}
 }
 
-func buildPersistedLineageMap(records []domain.LineageNodeRecord, edgeRecords []domain.LineageEdgeRecord) LineageMap {
+func (s *LineageService) lineageTenantLookup(edges []domain.LineageEdgeRecord) (map[string]domain.Tenant, error) {
+	tenantIDs := make([]string, 0, len(edges))
+	seen := make(map[string]struct{})
+	for _, edge := range edges {
+		tenantID := strings.TrimSpace(edge.TenantID)
+		if tenantID == "" {
+			continue
+		}
+		if _, ok := seen[tenantID]; ok {
+			continue
+		}
+		seen[tenantID] = struct{}{}
+		tenantIDs = append(tenantIDs, tenantID)
+	}
+	tenants, err := s.store.ListTenantsByIDs(tenantIDs)
+	if err != nil {
+		return nil, err
+	}
+	tenantByID := make(map[string]domain.Tenant, len(tenants))
+	for _, tenant := range tenants {
+		tenantByID[tenant.ID] = tenant
+	}
+	return tenantByID, nil
+}
+
+func buildPersistedLineageMap(records []domain.LineageNodeRecord, edgeRecords []domain.LineageEdgeRecord, tenantByID map[string]domain.Tenant) LineageMap {
 	nodesByID := make(map[string]*LineageNode, len(records))
 	for _, record := range records {
 		nodesByID[record.ID] = &LineageNode{
@@ -288,6 +314,7 @@ func buildPersistedLineageMap(records []domain.LineageNodeRecord, edgeRecords []
 		if status == "failed" {
 			target.Status = "failed"
 		}
+		tenant := tenantByID[record.TenantID]
 		edge := LineageEdge{
 			ID:            record.ID,
 			Source:        record.SourceNodeID,
@@ -296,6 +323,8 @@ func buildPersistedLineageMap(records []domain.LineageNodeRecord, edgeRecords []
 			JobID:         record.JobID,
 			JobName:       record.JobName,
 			TenantID:      record.TenantID,
+			TenantCode:    tenant.Code,
+			TenantName:    tenant.Name,
 			LineageType:   record.LineageType,
 			Status:        status,
 			LastRunStatus: record.LastRunStatus,
@@ -354,6 +383,8 @@ func buildLineageOverviewMap(full LineageMap) LineageMap {
 				JobID:         edge.JobID,
 				JobName:       edge.JobName,
 				TenantID:      edge.TenantID,
+				TenantCode:    edge.TenantCode,
+				TenantName:    edge.TenantName,
 				LineageType:   edge.LineageType,
 				Status:        "normal",
 				LastRunStatus: edge.LastRunStatus,
@@ -365,6 +396,9 @@ func buildLineageOverviewMap(full LineageMap) LineageMap {
 			groupEdge.Status = edge.Status
 			groupEdge.JobID = edge.JobID
 			groupEdge.JobName = edge.JobName
+			groupEdge.TenantID = edge.TenantID
+			groupEdge.TenantCode = edge.TenantCode
+			groupEdge.TenantName = edge.TenantName
 			groupEdge.ErrorSummary = edge.ErrorSummary
 		}
 		if edge.UpdatedAt.After(groupEdge.UpdatedAt) {
@@ -495,6 +529,10 @@ func buildLineageNeighborhoodMap(full LineageMap, query LineageMapQuery) Lineage
 
 func normalizeLineageMapQuery(query LineageMapQuery) LineageMapQuery {
 	query.Mode = strings.TrimSpace(query.Mode)
+	query.Scope = strings.TrimSpace(strings.ToLower(query.Scope))
+	if query.Scope != "current" {
+		query.Scope = "global"
+	}
 	query.NodeID = strings.TrimSpace(query.NodeID)
 	query.Query = strings.TrimSpace(query.Query)
 	if query.Depth <= 0 {
@@ -507,6 +545,10 @@ func normalizeLineageMapQuery(query LineageMapQuery) LineageMapQuery {
 		query.Mode = "full"
 	}
 	return query
+}
+
+func lineageQueryIncludesAllTenants(query LineageMapQuery) bool {
+	return query.Scope == "global"
 }
 
 func lineageStats(nodes []LineageNode, edges []LineageEdge, tenantIDs map[string]struct{}) LineageStats {
@@ -611,10 +653,10 @@ func lineageOverviewEdgeLabel(edgeType string) string {
 
 func lineageCacheKey(auth AuthContext, query LineageMapQuery) string {
 	scope := auth.CurrentTenantID
-	if auth.GlobalRole == domain.GlobalRoleSuperAdmin {
+	if lineageQueryIncludesAllTenants(query) {
 		scope = "all"
 	}
-	return fmt.Sprintf("%s|%s|%s|%s|%d", scope, query.Mode, query.NodeID, strings.ToLower(query.Query), query.Depth)
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%d", scope, query.Scope, query.Mode, query.NodeID, strings.ToLower(query.Query), query.Depth)
 }
 
 func (s *LineageService) cachedMap(key string) (LineageMap, bool) {

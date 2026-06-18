@@ -29,6 +29,8 @@ export interface LineageEdge {
   jobId: string
   jobName: string
   tenantId?: string
+  tenantCode?: string
+  tenantName?: string
   lineageType?: LineageEdgeType
   status: LineageEdgeStatus
   lastRunStatus?: JobRunStatus

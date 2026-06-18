@@ -19,6 +19,7 @@ func (h *Handler) lineageMap(c *gin.Context) {
 	depth, _ := strconv.Atoi(c.DefaultQuery("depth", "2"))
 	result, err := h.lineage.Map(authContext, service.LineageMapQuery{
 		Mode:         c.Query("mode"),
+		Scope:        c.Query("scope"),
 		NodeID:       c.Query("nodeId"),
 		Query:        c.Query("q"),
 		Depth:        depth,

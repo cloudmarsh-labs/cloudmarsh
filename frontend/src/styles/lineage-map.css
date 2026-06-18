@@ -276,10 +276,25 @@
   background: #f8fbff;
 }
 
+.lineage-task-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
 .lineage-task-row strong {
   min-width: 0;
   font-size: 12px;
   line-height: 1.4;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.lineage-task-row small {
+  min-width: 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.35;
   word-break: break-word;
   overflow-wrap: anywhere;
 }

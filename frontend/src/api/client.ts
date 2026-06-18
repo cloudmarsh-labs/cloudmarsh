@@ -213,6 +213,7 @@ export interface JobPageQuery {
 
 export interface LineageMapQuery {
   mode?: 'full' | 'overview' | 'neighborhood'
+  scope?: 'global' | 'current'
   nodeId?: string
   q?: string
   depth?: number
@@ -380,6 +381,7 @@ export const api = {
     }
     const params = new URLSearchParams()
     if (query.mode) params.set('mode', query.mode)
+    if (query.scope) params.set('scope', query.scope)
     if (query.nodeId) params.set('nodeId', query.nodeId)
     if (query.q) params.set('q', query.q)
     if (query.depth) params.set('depth', String(query.depth))

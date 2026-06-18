@@ -158,6 +158,9 @@ func (s *JobService) ConfirmResourceScaleUp(auth AuthContext, input resourceScal
 	if strings.TrimSpace(input.FlinkDeploymentYAML) == "" {
 		return ResourceScaleUpResult{}, fmt.Errorf("扩容发布缺少 FlinkDeployment YAML")
 	}
+	if err := s.templates.ValidateRuntimeArtifactNames(job, input.FlinkDeploymentYAML, ""); err != nil {
+		return ResourceScaleUpResult{}, err
+	}
 
 	job.FlinkDeploymentOverride = input.FlinkDeploymentYAML
 	job.UpdatedAt = time.Now()

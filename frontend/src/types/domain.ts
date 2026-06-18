@@ -96,6 +96,7 @@ export interface CDCConfig {
 export interface SyncJob {
   id: string
   name: string
+  runtimeName?: string
   sourceId: string
   sourceTableId: string
   sourceCatalog: string

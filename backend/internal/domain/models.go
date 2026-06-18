@@ -266,6 +266,7 @@ type SyncJob struct {
 	ResourceScope           ResourceScope        `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
 	CreatedBy               string               `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
 	Name                    string               `gorm:"type:varchar(128);index;not null" json:"name"`
+	RuntimeName             string               `gorm:"type:varchar(40);index;not null;default:''" json:"runtimeName,omitempty"`
 	SourceID                string               `gorm:"type:varchar(64);index;not null" json:"sourceId"`
 	SourceTableID           string               `gorm:"type:varchar(64);index;not null" json:"sourceTableId"`
 	SourceCatalog           string               `gorm:"type:varchar(64);not null;default:''" json:"sourceCatalog"`

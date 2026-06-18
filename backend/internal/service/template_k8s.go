@@ -216,15 +216,6 @@ func k8sJoinedName(base, suffix string, maxLen int) string {
 	return strings.Trim(joined[:maxLen], "-")
 }
 
-func (s *ArtifactTemplateService) resourceBaseName(job domain.SyncJob) string {
-	namePart := trimK8sToken(k8sName(job.Name), 28)
-	if namePart == "" {
-		namePart = "lakehouse-job"
-	}
-	suffix := shortK8sSuffix(job.ID)
-	return k8sJoinedName(namePart, suffix, 40)
-}
-
 func (s *ArtifactTemplateService) resourceLabelsYAML(job domain.SyncJob, spaces int) string {
 	padding := strings.Repeat(" ", spaces)
 	safeName := s.resourceBaseName(job)

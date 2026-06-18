@@ -195,12 +195,14 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if err := validateSchedule(schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
+	jobID := store.NewID("job")
 	job := domain.SyncJob{
-		ID:                      store.NewID("job"),
+		ID:                      jobID,
 		TenantID:                tenantID,
 		ResourceScope:           scope,
 		CreatedBy:               auth.User.ID,
 		Name:                    input.Name,
+		RuntimeName:             newJobRuntimeName(jobID),
 		SourceID:                input.SourceID,
 		SourceTableID:           input.SourceTableID,
 		SourceCatalog:           input.SourceCatalog,
@@ -385,6 +387,9 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -426,6 +431,9 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 	}
 	preview, err := s.Preview(auth, id)
 	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
 	}
 	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
@@ -643,6 +651,9 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 		FlinkDeploymentYAML: release.FlinkDeploymentYAML,
 		CronJobYAML:         release.CronJobYAML,
 		Resources:           s.templates.ResourceRefs(job),
+	}
+	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
+		return domain.JobRelease{}, err
 	}
 	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
 

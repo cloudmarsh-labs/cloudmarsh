@@ -96,7 +96,10 @@
             type="button"
             @click="inspectEdge(edge.id)"
           >
-            <strong>{{ edge.jobName }}</strong>
+            <span class="lineage-task-main">
+              <strong>{{ edge.jobName }}</strong>
+              <small>{{ tenantLabel(edge) }}</small>
+            </span>
             <em :class="`lineage-status-${edge.status}`">{{ statusText(edge.status) }}</em>
           </button>
         </div>
@@ -110,7 +113,10 @@
             type="button"
             @click="inspectEdge(edge.id)"
           >
-            <strong>{{ edge.jobName }}</strong>
+            <span class="lineage-task-main">
+              <strong>{{ edge.jobName }}</strong>
+              <small>{{ tenantLabel(edge) }}</small>
+            </span>
             <em :class="`lineage-status-${edge.status}`">{{ statusText(edge.status) }}</em>
           </button>
         </div>
@@ -126,6 +132,8 @@
           <strong>{{ tableName(inspection.edge.target) }}</strong>
           <span>链路类型</span>
           <strong>{{ lineageTypeText(inspection.edge.lineageType) }}</strong>
+          <span>所在空间</span>
+          <strong>{{ tenantLabel(inspection.edge) }}</strong>
           <span>任务ID</span>
           <strong>{{ inspection.edge.jobId }}</strong>
         </div>
@@ -172,7 +180,7 @@ const selectedNodeId = ref<string>()
 const focusedNodeId = ref('')
 const inspection = ref<LineageInspection | null>(null)
 const graphCanvasRef = ref<InstanceType<typeof LineageGraphCanvas> | null>(null)
-const activeQuery = ref<LineageMapQuery>({ mode: 'full', depth: 2 })
+const activeQuery = ref<LineageMapQuery>({ mode: 'full', scope: 'global', depth: 2 })
 
 const searchOptions = computed(() => buildLineageSearchOptions(lineageMap.value.nodes))
 const nodeLookup = computed(() => new Map(lineageMap.value.nodes.map((node) => [node.id, node])))
@@ -199,7 +207,13 @@ async function loadLineage(query: LineageMapQuery = activeQuery.value) {
   loading.value = true
   notice.value = ''
   try {
-    const nextQuery: LineageMapQuery = { mode: query.mode ?? 'full', depth: query.depth ?? 2, nodeId: query.nodeId, q: query.q }
+    const nextQuery: LineageMapQuery = {
+      mode: query.mode ?? 'full',
+      scope: query.scope ?? 'global',
+      depth: query.depth ?? 2,
+      nodeId: query.nodeId,
+      q: query.q
+    }
     activeQuery.value = nextQuery
     lineageMap.value = await api.getLineageMap({ ...nextQuery, refresh: query.refresh })
     if (selectedNodeId.value && !lineageMap.value.nodes.some((node) => node.id === selectedNodeId.value)) {
@@ -229,7 +243,7 @@ async function handleKeywordSearch(value: string) {
   notice.value = ''
   const cleanValue = value.trim()
   if (!cleanValue) {
-    await loadLineage({ mode: 'full', depth: 2 })
+    await loadLineage({ mode: 'full', scope: 'global', depth: 2 })
     return
   }
   const matched = matchLineageNode(lineageMap.value.nodes, cleanValue)
@@ -249,7 +263,7 @@ async function fitGraph() {
   inspection.value = null
   if (activeQuery.value.mode === 'neighborhood') {
     keyword.value = ''
-    await loadLineage({ mode: 'full', depth: 2 })
+    await loadLineage({ mode: 'full', scope: 'global', depth: 2 })
   }
   void graphCanvasRef.value?.fitView()
 }
@@ -275,6 +289,10 @@ function inspectEdge(id: string) {
 
 function tableName(id: string) {
   return nodeLookup.value.get(id)?.fullName ?? id
+}
+
+function tenantLabel(edge: LineageEdge) {
+  return edge.tenantName || edge.tenantCode || edge.tenantId || '未标记空间'
 }
 
 function statusText(status: string) {

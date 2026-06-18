@@ -29,6 +29,7 @@ type lineageMapCacheEntry struct {
 
 type LineageMapQuery struct {
 	Mode         string
+	Scope        string
 	NodeID       string
 	Query        string
 	Depth        int
@@ -65,6 +66,8 @@ type LineageEdge struct {
 	JobID         string              `json:"jobId"`
 	JobName       string              `json:"jobName"`
 	TenantID      string              `json:"tenantId,omitempty"`
+	TenantCode    string              `json:"tenantCode,omitempty"`
+	TenantName    string              `json:"tenantName,omitempty"`
 	LineageType   string              `json:"lineageType"`
 	Status        string              `json:"status"`
 	LastRunStatus domain.JobRunStatus `json:"lastRunStatus,omitempty"`
