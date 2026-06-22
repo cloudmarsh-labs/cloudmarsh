@@ -22,7 +22,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 
 const props = defineProps<{
   open: boolean
@@ -31,9 +31,34 @@ const props = defineProps<{
   size?: 'default' | 'wide'
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
 const sizeClass = computed(() => (props.size === 'wide' ? 'overlay-modal-wide' : ''))
+
+function handleEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.open) {
+    emit('close')
+  }
+}
+
+watch(
+  () => props.open,
+  (open) => {
+    if (typeof window === 'undefined') return
+    if (open) {
+      window.addEventListener('keydown', handleEscape)
+      return
+    }
+    window.removeEventListener('keydown', handleEscape)
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleEscape)
+  }
+})
 </script>

@@ -9,6 +9,7 @@
 
     <AntJobsTable
       v-model:search-term="jobSearchTerm"
+      v-model:run-status-filter="jobRunStatusFilter"
       v-model:selected-job-ids="selectedJobIds"
       :jobs="filteredJobs"
       :batch-mode="batchMode"
@@ -408,6 +409,7 @@ import type {
   IncrementalConfig,
   IncrementalLogic,
   JobRunOverview,
+  JobRunStatus,
   JobRelease,
   ResourceSpec,
   RuntimeLogSnapshot,
@@ -489,6 +491,7 @@ const runtimeLogJob = ref<SyncJob | null>(null)
 const logPreviewRef = ref<HTMLElement | null>(null)
 const aiUserPrompt = ref('')
 const jobSearchTerm = ref('')
+const jobRunStatusFilter = ref<JobRunStatus | ''>('')
 const jobPage = ref(1)
 const jobPageSize = ref(20)
 const jobTotal = ref(0)
@@ -732,11 +735,18 @@ const aiDiffSummary = computed(() => {
 
 const filteredJobs = computed(() => {
   const keyword = jobSearchTerm.value.trim().toLowerCase()
-  if (!keyword) {
+  const runStatus = jobRunStatusFilter.value
+  if (!keyword && !runStatus) {
     return jobs.value
   }
 
   return jobs.value.filter((job) => {
+    if (runStatus && job.lastRun?.status !== runStatus) {
+      return false
+    }
+    if (!keyword) {
+      return true
+    }
     const haystacks = [
       job.id,
       job.name,
@@ -1345,7 +1355,8 @@ async function loadJobs(page = jobPage.value, options: { silent?: boolean } = {}
   try {
     const keyword = jobSearchTerm.value.trim()
     const result = await api.listJobsPage(page, jobPageSize.value, {
-      query: keyword || undefined
+      query: keyword || undefined,
+      lastRunStatus: jobRunStatusFilter.value || undefined
     })
     if (requestId !== jobsRequestId) {
       return
@@ -2108,6 +2119,10 @@ watch(jobSearchTerm, () => {
   jobSearchTimer = window.setTimeout(() => {
     void loadJobs(1)
   }, 250)
+})
+
+watch(jobRunStatusFilter, () => {
+  void loadJobs(1)
 })
 
 onBeforeUnmount(() => {

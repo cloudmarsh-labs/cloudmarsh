@@ -8,15 +8,28 @@
     </template>
 
     <div class="ant-jobs-toolbar">
-      <a-input-search
-        :value="searchTerm"
-        allow-clear
-        class="ant-jobs-search"
-        placeholder="搜索任务名 / Job ID / 目标表"
-        @search="handleSearch"
-        @update:value="handleSearch"
-      />
-      <a-space>
+      <div class="ant-jobs-filterbar">
+        <a-input-search
+          :value="searchTerm"
+          allow-clear
+          class="ant-jobs-search"
+          placeholder="搜索任务名 / Job ID / 目标表"
+          @search="handleSearch"
+          @update:value="handleSearch"
+        />
+        <div class="ant-jobs-status-field">
+          <span class="ant-jobs-filter-label">最近状态</span>
+          <a-select
+            :value="runStatusFilter || undefined"
+            allow-clear
+            class="ant-jobs-status-filter"
+            :options="runStatusFilterOptions"
+            placeholder="全部"
+            @change="handleRunStatusChange"
+          />
+        </div>
+      </div>
+      <a-space class="ant-jobs-actions" wrap>
         <a-button v-if="!batchMode" @click="$emit('enter-batch')">
           <template #icon><BarsOutlined /></template>
           批量操作
@@ -60,7 +73,7 @@
       </template>
     </a-alert>
 
-    <p v-if="searchTerm" class="ant-jobs-hint">
+    <p v-if="searchTerm || runStatusFilter" class="ant-jobs-hint">
       当前页匹配 {{ jobs.length }} 个任务
     </p>
 
@@ -168,12 +181,13 @@
 import { computed } from 'vue'
 import { BarsOutlined, CloudUploadOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 
-import type { JobRun, JobStatus, SyncJob } from '../types/domain'
+import type { JobRun, JobRunStatus, JobStatus, SyncJob } from '../types/domain'
 import { syncModeLabel, syncModeTagColor } from '../utils/syncMode'
 
 const props = defineProps<{
   jobs: SyncJob[]
   searchTerm: string
+  runStatusFilter: JobRunStatus | ''
   batchMode: boolean
   selectedJobIds: string[]
   batchAction: 'release' | 'offline' | ''
@@ -190,6 +204,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'update:searchTerm', value: string): void
+  (event: 'update:runStatusFilter', value: JobRunStatus | ''): void
   (event: 'update:selectedJobIds', value: string[]): void
   (event: 'create'): void
   (event: 'refresh'): void
@@ -217,6 +232,15 @@ const columns = [
   { title: '操作', key: 'actions', width: 176, fixed: 'right' as const }
 ]
 
+const runStatusFilterOptions: Array<{ label: string; value: JobRunStatus }> = [
+  { label: '运行中', value: 'running' },
+  { label: '成功', value: 'success' },
+  { label: '失败', value: 'failed' },
+  { label: '发布中', value: 'deploying' },
+  { label: '已取消', value: 'canceled' },
+  { label: '已下线', value: 'offline' }
+]
+
 const rowSelection = computed(() => {
   if (!props.batchMode) {
     return undefined
@@ -233,6 +257,10 @@ function rowKey(record: SyncJob) {
 
 function handleSearch(value: string) {
   emit('update:searchTerm', value)
+}
+
+function handleRunStatusChange(value: JobRunStatus | undefined) {
+  emit('update:runStatusFilter', value ?? '')
 }
 
 function handleMoreAction(event: { key: string | number }, job: SyncJob) {
@@ -321,8 +349,38 @@ function runStatusColor(status: JobRun['status']) {
   flex-wrap: wrap;
 }
 
+.ant-jobs-filterbar {
+  display: flex;
+  align-items: center;
+  flex: 1 1 560px;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .ant-jobs-search {
   width: min(100%, 360px);
+}
+
+.ant-jobs-status-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ant-jobs-filter-label {
+  color: #64748b;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.ant-jobs-status-filter {
+  width: 132px;
+}
+
+.ant-jobs-actions {
+  margin-left: auto;
 }
 
 .ant-jobs-batch {
