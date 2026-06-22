@@ -175,7 +175,7 @@ func (s *JobService) ConfirmResourceScaleUp(auth AuthContext, input resourceScal
 
 	return ResourceScaleUpResult{
 		Released: true,
-		Message: fmt.Sprintf("已确认任务 `%s` 的失败根因包含 OOM，已提交资源扩容发布，Kubernetes 会按平台现有发布流程异步替换运行时资源。\n\n调整结果：\n- taskManager.resource.memory: `%s`\n- flinkConfiguration.kubernetes.jobmanager.cpu.amount: `%s`\n- flinkConfiguration.kubernetes.taskmanager.cpu.amount: `%s`\n- flinkConfiguration.taskmanager.numberOfTaskSlots: `%s`\n- 发布版本：v%d\n\n证据：%s",
+		Message: fmt.Sprintf("已确认任务 `%s` 的失败根因包含 OOM，已提交资源扩容发布，Kubernetes 会按平台现有发布流程异步更新运行时资源。\n\n调整结果：\n- taskManager.resource.memory: `%s`\n- flinkConfiguration.kubernetes.jobmanager.cpu.amount: `%s`\n- flinkConfiguration.kubernetes.taskmanager.cpu.amount: `%s`\n- flinkConfiguration.taskmanager.numberOfTaskSlots: `%s`\n- 发布版本：v%d\n\n证据：%s",
 			job.Name,
 			input.After.TaskManagerMemory,
 			input.After.JobManagerCPU,

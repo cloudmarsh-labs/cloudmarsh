@@ -467,7 +467,7 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 			return domain.JobRelease{}, err
 		}
 	}
-	s.replaceRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
+	s.applyRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
 	return savedRelease, nil
 }
 
@@ -685,13 +685,23 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 			return domain.JobRelease{}, err
 		}
 	}
-	s.replaceRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
+	s.applyRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
 	return savedRelease, nil
 }
 
-func (s *JobService) replaceRuntimeAsync(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) {
+func (s *JobService) applyRuntimeAsync(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) {
 	go func() {
-		if err := s.releaser.Replace(context.Background(), configMapYAML, preview); err != nil {
+		runtimePreview := preview
+		flinkDeploymentYAML, err := patchFlinkDeploymentRestartNonce(preview.FlinkDeploymentYAML, time.Now().UnixMilli())
+		if err != nil {
+			if s.runs != nil {
+				_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
+			}
+			return
+		}
+		runtimePreview.FlinkDeploymentYAML = flinkDeploymentYAML
+
+		if err := s.releaser.Apply(context.Background(), configMapYAML, runtimePreview); err != nil {
 			if s.runs != nil {
 				_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
 			}

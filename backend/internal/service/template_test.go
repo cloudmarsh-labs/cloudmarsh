@@ -740,6 +740,76 @@ func TestGeneratedFlinkDeploymentSetsBusyBoxTimezoneAndWindowScript(t *testing.T
 	}
 }
 
+func TestBuildConfigMapYAMLOmitsFlinkDeploymentArtifact(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
+	job := domain.SyncJob{ID: "job-1781612230344519054", Name: "origin-host-traffic"}
+	resources := service.ResourceRefs(job)
+	configMap := service.BuildConfigMapYAML(job, domain.ArtifactPreview{
+		SQL:                 "SELECT 1;",
+		FlinkDeploymentYAML: "kind: FlinkDeployment\nmetadata:\n  name: should-not-be-stored\n",
+		Resources:           resources,
+	})
+
+	if !strings.Contains(configMap, "statements.sql: |") {
+		t.Fatalf("ConfigMap missing statements.sql:\n%s", configMap)
+	}
+	if strings.Contains(configMap, "flinkdeployment.yaml") || strings.Contains(configMap, "should-not-be-stored") {
+		t.Fatalf("ConfigMap should not store FlinkDeployment YAML:\n%s", configMap)
+	}
+}
+
+func TestGeneratedCronJobPatchesFlinkDeploymentRestartNonce(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:    "lakehouse",
+		KubernetesCronJobSA:    "cron-sa",
+		KubernetesKubectlImage: "kubectl:latest",
+	}}
+	job := domain.SyncJob{
+		ID:   "job-1781612230344519054",
+		Name: "origin-host-traffic",
+		Schedule: domain.ScheduleSpec{
+			Enabled: true,
+			Cron:    "0 * * * *",
+		},
+	}
+
+	cronJob := service.buildGeneratedCronJob(job)
+	expectedParts := []string{
+		`suspend: false`,
+		`RESTART_NONCE="$(date +%s)"`,
+		`kubectl patch flinkdeployment origin-host-traffic-44519054 -n lakehouse --type merge`,
+		`\"restartNonce\":${RESTART_NONCE}`,
+	}
+	for _, part := range expectedParts {
+		if !strings.Contains(cronJob, part) {
+			t.Fatalf("generated CronJob missing %q:\n%s", part, cronJob)
+		}
+	}
+	for _, forbidden := range []string{"kubectl delete flinkdeployment", "kubectl apply -f", "flinkdeployment.yaml", "flinkdeployment-artifact"} {
+		if strings.Contains(cronJob, forbidden) {
+			t.Fatalf("generated CronJob should not contain %q:\n%s", forbidden, cronJob)
+		}
+	}
+}
+
+func TestGeneratedDisabledCronJobIsSuspended(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:    "lakehouse",
+		KubernetesCronJobSA:    "cron-sa",
+		KubernetesKubectlImage: "kubectl:latest",
+	}}
+	job := domain.SyncJob{ID: "job-1781612230344519054", Name: "origin-host-traffic"}
+
+	cronJob := service.buildGeneratedCronJob(job)
+
+	if !strings.Contains(cronJob, "kind: CronJob") || !strings.Contains(cronJob, "suspend: true") {
+		t.Fatalf("disabled schedule should render a suspended CronJob:\n%s", cronJob)
+	}
+	if strings.Contains(cronJob, "# scheduling disabled") {
+		t.Fatalf("disabled schedule should not render comment-only CronJob:\n%s", cronJob)
+	}
+}
+
 func TestResourceRefsUseStableRuntimeNameAfterJobRename(t *testing.T) {
 	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
 	job := domain.SyncJob{

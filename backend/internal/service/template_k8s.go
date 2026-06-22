@@ -19,14 +19,11 @@ metadata:
 data:
   statements.sql: |
 %s
-  flinkdeployment.yaml: |
-%s
 `,
 		preview.Resources.ConfigMapName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),
 		indentYAML(preview.SQL, 4),
-		indentYAML(preview.FlinkDeploymentYAML, 4),
 	)
 }
 
@@ -88,8 +85,10 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job 
 }
 
 func (s *ArtifactTemplateService) buildGeneratedCronJob(job domain.SyncJob) string {
-	if !job.Schedule.Enabled {
-		return "# scheduling disabled\n"
+	cron := strings.TrimSpace(job.Schedule.Cron)
+	suspend := !job.Schedule.Enabled
+	if cron == "" {
+		cron = "0 0 * * *"
 	}
 	resources := s.ResourceRefs(job)
 	return fmt.Sprintf(`apiVersion: batch/v1
@@ -101,6 +100,7 @@ metadata:
 %s
 spec:
   schedule: "%s"
+  suspend: %t
   timeZone: "Asia/Shanghai"
   startingDeadlineSeconds: 300
   concurrencyPolicy: Replace
@@ -130,24 +130,11 @@ spec:
                 - /bin/sh
                 - -c
                 - |
-                  echo "[$(date)] Deleting old FlinkDeployment..."
-                  kubectl delete flinkdeployment %s -n %s --ignore-not-found=true
-                  echo "[$(date)] Waiting for cleanup..."
-                  sleep 15
-                  echo "[$(date)] Creating new FlinkDeployment..."
-                  kubectl apply -f /opt/flink-deployment/flinkdeployment.yaml
+                  RESTART_NONCE="$(date +%%s)"
+                  echo "[$(date)] Patching FlinkDeployment restartNonce=${RESTART_NONCE}..."
+                  kubectl patch flinkdeployment %s -n %s --type merge -p "{\"spec\":{\"restartNonce\":${RESTART_NONCE}}}"
                   echo "[$(date)] Done."
-              volumeMounts:
-                - name: flinkdeployment-artifact
-                  mountPath: /opt/flink-deployment
-          volumes:
-            - name: flinkdeployment-artifact
-              configMap:
-                name: %s
-                items:
-                  - key: flinkdeployment.yaml
-                    path: flinkdeployment.yaml
-`, resources.CronJobName, s.cfg.KubernetesNamespace, s.resourceLabelsYAML(job, 4), job.Schedule.Cron, s.resourceLabelsYAML(job, 8), s.resourceLabelsYAML(job, 12), s.cfg.KubernetesCronJobSA, s.cfg.KubernetesKubectlImage, resources.FlinkDeploymentName, s.cfg.KubernetesNamespace, resources.ConfigMapName)
+`, resources.CronJobName, s.cfg.KubernetesNamespace, s.resourceLabelsYAML(job, 4), cron, suspend, s.resourceLabelsYAML(job, 8), s.resourceLabelsYAML(job, 12), s.cfg.KubernetesCronJobSA, s.cfg.KubernetesKubectlImage, resources.FlinkDeploymentName, s.cfg.KubernetesNamespace)
 }
 
 func (s *ArtifactTemplateService) configMapName(job domain.SyncJob) string {

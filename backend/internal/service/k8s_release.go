@@ -8,7 +8,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"time"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -72,7 +71,7 @@ func (s *KubernetesReleaseService) Apply(ctx context.Context, configMapYAML stri
 		return fmt.Errorf("apply flinkdeployment: %w", err)
 	}
 
-	if hasEnabledCronJob(preview.CronJobYAML) {
+	if hasCronJobManifest(preview.CronJobYAML) {
 		if err := s.applyManifest(ctx, preview.CronJobYAML); err != nil {
 			return fmt.Errorf("apply cronjob: %w", err)
 		}
@@ -88,20 +87,6 @@ func (s *KubernetesReleaseService) Apply(ctx context.Context, configMapYAML stri
 	return nil
 }
 
-func (s *KubernetesReleaseService) Replace(ctx context.Context, configMapYAML string, preview domain.ArtifactPreview) error {
-	if s.initErr != nil {
-		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
-	}
-
-	if err := s.Delete(ctx, preview.Resources); err != nil {
-		return err
-	}
-	if err := s.waitForReplaceableResources(ctx, preview.Resources, 2*time.Minute); err != nil {
-		return err
-	}
-	return s.Apply(ctx, configMapYAML, preview)
-}
-
 func (s *KubernetesReleaseService) ApplySchedule(ctx context.Context, configMapYAML string, preview domain.ArtifactPreview) error {
 	if s.initErr != nil {
 		return fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
@@ -112,7 +97,7 @@ func (s *KubernetesReleaseService) ApplySchedule(ctx context.Context, configMapY
 		namespace = s.namespace
 	}
 
-	if hasEnabledCronJob(preview.CronJobYAML) {
+	if hasCronJobManifest(preview.CronJobYAML) {
 		if err := s.applyManifest(ctx, configMapYAML); err != nil {
 			return fmt.Errorf("apply schedule configmap: %w", err)
 		}
@@ -145,7 +130,7 @@ func (s *KubernetesReleaseService) ApplyDAGSchedule(ctx context.Context, namespa
 		return errors.New("dag cronjob name is empty")
 	}
 
-	if hasEnabledCronJob(cronJobYAML) {
+	if hasCronJobManifest(cronJobYAML) {
 		if err := s.applyManifest(ctx, cronJobYAML); err != nil {
 			return fmt.Errorf("apply dag cronjob: %w", err)
 		}

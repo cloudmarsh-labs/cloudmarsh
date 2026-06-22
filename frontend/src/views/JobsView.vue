@@ -1683,8 +1683,8 @@ async function releaseJob() {
     await api.releaseJob(jobId)
     await openDetailDrawer(jobId)
     await loadJobs()
-    drawerMessage.value = { type: 'success', text: '发布已提交，旧资源已清理，新资源正在拉起。' }
-    pushToast('success', '发布已提交', '旧资源已清理，新资源正在 Kubernetes 中拉起。')
+    drawerMessage.value = { type: 'success', text: '任务已提交。' }
+    pushToast('success', '任务已提交', '任务已提交。')
   } catch (error) {
     drawerMessage.value = {
       type: 'error',
