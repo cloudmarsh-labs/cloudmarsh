@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"time"
 
 	"lakehouse-platform/backend/internal/domain"
 )
@@ -129,5 +130,129 @@ func TestSkipPendingDAGNodesLeavesCompletedAndFailedNodesAlone(t *testing.T) {
 	}
 	if nodeRuns["success"].Status != domain.DAGNodeRunStatusSuccess {
 		t.Fatalf("success node status = %s, want success", nodeRuns["success"].Status)
+	}
+}
+
+func TestReadyPendingDAGNodesSupportsFanOutAndFanIn(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "root", JobID: "job-root"},
+		{ID: "left", JobID: "job-left"},
+		{ID: "right", JobID: "job-right"},
+		{ID: "join", JobID: "job-join"},
+	}
+	edges := []domain.DAGEdge{
+		{UpstreamNodeID: "root", DownstreamNodeID: "left"},
+		{UpstreamNodeID: "root", DownstreamNodeID: "right"},
+		{UpstreamNodeID: "left", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "right", DownstreamNodeID: "join"},
+	}
+	nodeRuns := map[string]domain.DAGNodeRun{
+		"root":  {DAGNodeID: "root", Status: domain.DAGNodeRunStatusSuccess},
+		"left":  {DAGNodeID: "left", Status: domain.DAGNodeRunStatusPending},
+		"right": {DAGNodeID: "right", Status: domain.DAGNodeRunStatusPending},
+		"join":  {DAGNodeID: "join", Status: domain.DAGNodeRunStatusPending},
+	}
+
+	ready := readyPendingDAGNodes(nodes, edges, nodeRuns)
+	if len(ready) != 2 || ready[0].ID != "left" || ready[1].ID != "right" {
+		t.Fatalf("readyPendingDAGNodes() = %v, want left and right", ready)
+	}
+
+	nodeRuns["left"] = domain.DAGNodeRun{DAGNodeID: "left", Status: domain.DAGNodeRunStatusSuccess}
+	nodeRuns["right"] = domain.DAGNodeRun{DAGNodeID: "right", Status: domain.DAGNodeRunStatusRunning}
+	if ready := readyPendingDAGNodes(nodes, edges, nodeRuns); len(ready) != 0 {
+		t.Fatalf("readyPendingDAGNodes() = %v, want join blocked until both upstreams succeed", ready)
+	}
+
+	nodeRuns["right"] = domain.DAGNodeRun{DAGNodeID: "right", Status: domain.DAGNodeRunStatusSuccess}
+	ready = readyPendingDAGNodes(nodes, edges, nodeRuns)
+	if len(ready) != 1 || ready[0].ID != "join" {
+		t.Fatalf("readyPendingDAGNodes() = %v, want join", ready)
+	}
+}
+
+func TestAllDAGNodeRunsSucceededRequiresEveryNode(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "extract"},
+		{ID: "load"},
+	}
+	nodeRuns := map[string]domain.DAGNodeRun{
+		"extract": {DAGNodeID: "extract", Status: domain.DAGNodeRunStatusSuccess},
+		"load":    {DAGNodeID: "load", Status: domain.DAGNodeRunStatusPending},
+	}
+	if allDAGNodeRunsSucceeded(nodes, nodeRuns) {
+		t.Fatal("allDAGNodeRunsSucceeded() should require every node to succeed")
+	}
+
+	nodeRuns["load"] = domain.DAGNodeRun{DAGNodeID: "load", Status: domain.DAGNodeRunStatusSuccess}
+	if !allDAGNodeRunsSucceeded(nodes, nodeRuns) {
+		t.Fatal("allDAGNodeRunsSucceeded() should accept all-success node runs")
+	}
+}
+
+func TestTerminalJobRunFinishedAtPrefersFinishedAt(t *testing.T) {
+	updatedAt := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
+	finishedAt := updatedAt.Add(-time.Minute)
+
+	got := terminalJobRunFinishedAt(domain.JobRun{
+		FinishedAt: &finishedAt,
+		UpdatedAt:  updatedAt,
+	})
+	if !got.Equal(finishedAt) {
+		t.Fatalf("terminalJobRunFinishedAt() = %s, want %s", got, finishedAt)
+	}
+}
+
+func TestShouldFailDAGNodeFromLatestJobRunAcceptsNewerFailure(t *testing.T) {
+	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-dag",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt.Add(-time.Minute),
+	}
+	latest := domain.JobRun{
+		ID:          "run-latest",
+		Status:      domain.JobRunStatusFailed,
+		TriggeredAt: startedAt.Add(2 * time.Minute),
+	}
+
+	if !shouldFailDAGNodeFromLatestJobRun(nodeRun, latest) {
+		t.Fatal("shouldFailDAGNodeFromLatestJobRun() should accept newer failed job run")
+	}
+}
+
+func TestShouldFailDAGNodeFromLatestJobRunRejectsOlderFailure(t *testing.T) {
+	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-dag",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt,
+	}
+	latest := domain.JobRun{
+		ID:          "run-old",
+		Status:      domain.JobRunStatusFailed,
+		TriggeredAt: startedAt.Add(-10 * time.Minute),
+	}
+
+	if shouldFailDAGNodeFromLatestJobRun(nodeRun, latest) {
+		t.Fatal("shouldFailDAGNodeFromLatestJobRun() should reject failure older than this DAG node run")
+	}
+}
+
+func TestShouldFailDAGNodeFromLatestJobRunRejectsMismatchedSuccess(t *testing.T) {
+	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-dag",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt,
+	}
+	latest := domain.JobRun{
+		ID:          "run-success",
+		Status:      domain.JobRunStatusSuccess,
+		TriggeredAt: startedAt.Add(time.Minute),
+	}
+
+	if shouldFailDAGNodeFromLatestJobRun(nodeRun, latest) {
+		t.Fatal("shouldFailDAGNodeFromLatestJobRun() should not complete DAG nodes from unrelated successful runs")
 	}
 }

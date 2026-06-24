@@ -36,6 +36,29 @@ func (p Probe) Ping(ctx context.Context) error {
 	return client.Ping(ctx, readpref.Primary())
 }
 
+func (p Probe) DiscoverDatabases(ctx context.Context) ([]string, error) {
+	client, err := p.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer disconnect(client)
+
+	names, err := client.ListDatabaseNames(ctx, bson.D{})
+	if err != nil {
+		return nil, fmt.Errorf("query mongodb databases: %w", err)
+	}
+
+	databases := make([]string, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || name == "admin" || name == "config" || name == "local" {
+			continue
+		}
+		databases = append(databases, name)
+	}
+	return databases, nil
+}
+
 func (p Probe) Discover(ctx context.Context) ([]domain.SourceTable, error) {
 	client, err := p.open(ctx)
 	if err != nil {

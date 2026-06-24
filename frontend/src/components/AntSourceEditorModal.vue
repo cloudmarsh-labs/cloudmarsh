@@ -51,7 +51,7 @@
           <a-input-number v-model:value="form.port" :min="1" :max="65535" />
         </a-form-item>
 
-        <a-form-item :label="form.type === 'mongodb' ? '探测数据库' : '数据库'" name="databaseName" :rules="requiredRule('请输入数据库')">
+        <a-form-item :label="form.type === 'mongodb' ? '默认探测库' : '默认数据库'" name="databaseName" :rules="requiredRule('请输入默认数据库')">
           <a-input v-model:value="form.databaseName" :placeholder="form.type === 'mongodb' ? '业务库名，例如 sample' : 'sample'" />
         </a-form-item>
 

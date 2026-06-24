@@ -47,9 +47,11 @@ var serveCmd = &cobra.Command{
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
 		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
+		jobs.SetDAGRunFailer(dags)
 		aiTaskConsole := service.NewAITaskConsoleService(repo, jobs, sources, ai)
 		audit := service.NewAuditService(repo)
 		jobs.StartRunTracker(context.Background())
+		dags.StartBackgroundRecovery(context.Background())
 		router := api.NewRouter(auth, admin, sources, jobs, dags, lineage, aiTaskConsole, audit, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -173,7 +174,13 @@ func (h *Handler) discoverSource(c *gin.Context) {
 		return
 	}
 
-	tables, err := h.sources.Discover(authContext, c.Param("id"))
+	var input service.DiscoverSourceInput
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+
+	tables, err := h.sources.Discover(authContext, c.Param("id"), input)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return

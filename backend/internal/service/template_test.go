@@ -213,6 +213,36 @@ func TestBuildManagedSourceBootstrapSQLKeepsMySQLColumnsUnchanged(t *testing.T) 
 	}
 }
 
+func TestBuildManagedSourceBootstrapSQLUsesTableDatabase(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "default_db",
+		Username:     "readonly",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		DatabaseName: "traffic",
+		TableName:    "orders",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint"},
+		},
+	}
+
+	sql, err := service.buildManagedSourceBootstrapSQL(source, table, "mysql_orders_snapshot")
+	if err != nil {
+		t.Fatalf("buildManagedSourceBootstrapSQL() error = %v", err)
+	}
+	if !strings.Contains(sql, "jdbc:mysql://mysql.example:3306/traffic?") {
+		t.Fatalf("managed MySQL source SQL should use table database:\n%s", sql)
+	}
+	if strings.Contains(sql, "jdbc:mysql://mysql.example:3306/default_db?") {
+		t.Fatalf("managed MySQL source SQL should not use source default database:\n%s", sql)
+	}
+}
+
 func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{

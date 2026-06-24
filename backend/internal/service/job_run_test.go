@@ -68,6 +68,42 @@ func TestShouldApplyObservedToRunAllowsMatchedFlinkJobID(t *testing.T) {
 	}
 }
 
+func TestShouldApplyObservedToRunAllowsTerminalFinishedAfterTrigger(t *testing.T) {
+	triggeredAt := time.Now()
+	finishedAt := triggeredAt.Add(5 * time.Minute)
+	run := domain.JobRun{
+		RunKey:      manualRunKey("rel-terminal"),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:      "job-terminal",
+		State:      "FINISHED",
+		FinishedAt: &finishedAt,
+	}
+
+	if !shouldApplyObservedToRun(run, observed) {
+		t.Fatalf("shouldApplyObservedToRun() = false, want true for terminal job finished after trigger")
+	}
+}
+
+func TestShouldApplyObservedToRunRejectsTerminalFinishedBeforeTrigger(t *testing.T) {
+	triggeredAt := time.Now()
+	finishedAt := triggeredAt.Add(-3 * time.Minute)
+	run := domain.JobRun{
+		RunKey:      manualRunKey("rel-old-terminal"),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:      "old-terminal",
+		State:      "FINISHED",
+		FinishedAt: &finishedAt,
+	}
+
+	if shouldApplyObservedToRun(run, observed) {
+		t.Fatalf("shouldApplyObservedToRun() = true, want false for terminal job finished before trigger")
+	}
+}
+
 func TestIsActiveRunStatusIncludesDeployingAndRunning(t *testing.T) {
 	activeStatuses := []domain.JobRunStatus{
 		domain.JobRunStatusDeploying,

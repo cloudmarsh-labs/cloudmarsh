@@ -117,11 +117,11 @@ JSON 必须固定为：
 {"isOom":false,"rootCause":"","summary":"","evidence":[],"recommendation":"","confidence":""}
 
 判断规则：
-- 只有当运行日志或 Pod事件显示任务失败根因明确是内存不足/OOM/OOMKilled/OutOfMemoryError/Java heap/direct buffer/memory cgroup killed 等，isOom 才能为 true。
+- 只有当运行日志或 Pod事件显示任务失败根因明确是内存不足/OOM/OOMKilled/OutOfMemoryError/Java heap/direct buffer/memory cgroup killed，或 network buffer/network memory/buffer pool/insufficient number of network buffers 等网络缓冲区不足时，isOom 才能为 true。
 - JVM 参数、正常资源配置、启动日志里的 MaxMetaspaceSize、jvm-metaspace.size、JVM Metaspace、heap.size 等只能说明配置存在，不能单独作为 OOM 证据。
 - 如果任务成功、日志只是 INFO、或根因是 SQL/JAR/S3/连接/权限/字段类型/数据格式等，isOom=false。
 - evidence 只能放支持结论的短证据，不要复述敏感值。
-- rootCause 用短枚举：oom/sql_error/jar_missing/s3_error/connection_error/schema_error/data_error/permission_error/success_or_no_failure/unknown。
+- rootCause 用短枚举：oom/network_buffer/sql_error/jar_missing/s3_error/connection_error/schema_error/data_error/permission_error/success_or_no_failure/unknown。
 - summary 直接说明是否允许扩容，以及最可能根因。
 - recommendation 给下一步处理建议。
 - confidence 填 high/medium/low。`
@@ -135,7 +135,7 @@ func buildResourceScaleDecisionPrompt(
 	podEvents string,
 	userPrompt string,
 ) string {
-	return fmt.Sprintf(`用户请求资源扩容。请先判断这个任务失败根因是否明确为 OOM；只有明确 OOM 才允许扩容。
+	return fmt.Sprintf(`用户请求资源扩容。请先判断这个任务失败根因是否明确为内存不足/OOM 或 network buffer 不足；只有明确属于这类资源不足才允许扩容。
 
 任务信息：
 - job_id: %s
@@ -170,7 +170,7 @@ FlinkDeployment：
 		logs.PodName,
 		logs.Container,
 		logs.CollectedAt.Format(time.RFC3339),
-		defaultUserPrompt(userPrompt, "用户请求资源扩容，请判断是否符合 OOM 扩容条件。"),
+		defaultUserPrompt(userPrompt, "用户请求资源扩容，请判断是否符合内存或 network buffer 资源不足扩容条件。"),
 		logs.Content,
 		podEvents,
 		flinkSQL,

@@ -51,6 +51,7 @@ var dagRunCmd = &cobra.Command{
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
 		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
+		jobs.SetDAGRunFailer(dags)
 
 		auth := service.AuthContext{
 			User: service.AuthUser{
@@ -67,10 +68,7 @@ var dagRunCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		log.Printf("dag %s finished with run %s status %s", dagID, run.ID, run.Status)
-		if run.Status != domain.DAGRunStatusSuccess {
-			return fmt.Errorf("dag run finished with status %s: %s", run.Status, run.ErrorSummary)
-		}
+		log.Printf("dag %s submitted run %s status %s", dagID, run.ID, run.Status)
 		return nil
 	},
 }

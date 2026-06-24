@@ -319,9 +319,12 @@ async function deleteSource(source: SourceInstance) {
 async function runTest(id: string) {
   try {
     const source = await api.testSource(id)
-    message.value = { type: 'success', text: `连接测试成功：${source.name}` }
+    const databaseCount = source.databases?.length ?? 0
+    const suffix = databaseCount > 0 ? `，发现 ${databaseCount} 个库` : ''
+    message.value = { type: 'success', text: `连接测试成功：${source.name}${suffix}` }
     if (activeSource.value?.id === id) {
-      drawerMessage.value = { type: 'success', text: `连接测试成功：${source.name}` }
+      activeSource.value = source
+      drawerMessage.value = { type: 'success', text: `连接测试成功：${source.name}${suffix}` }
     }
     await loadSources()
   } catch (error) {
@@ -330,10 +333,13 @@ async function runTest(id: string) {
   }
 }
 
-async function runDiscovery(id: string) {
+async function runDiscovery(id: string, databaseNames?: string[]) {
   try {
-    tables.value = await api.discoverSource(id)
-    drawerMessage.value = { type: 'success', text: `探测完成，发现 ${tables.value.length} 张表。` }
+    const discoveredTables = await api.discoverSource(id, databaseNames)
+    await loadSourceTables(id)
+    const databaseLabel = databaseNames?.length ? `：${databaseNames.join('、')}` : ''
+    drawerMessage.value = { type: 'success', text: `探测完成${databaseLabel}，发现 ${discoveredTables.length} 张表。` }
+    await loadSources()
   } catch (error) {
     showDrawerError(error)
   }

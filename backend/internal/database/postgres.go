@@ -37,6 +37,8 @@ func Migrate(db *gorm.DB) error {
 		&domain.SourceTable{},
 		&domain.ExcelSheetData{},
 		&domain.SyncJob{},
+		&domain.CDCYAMLJobConfig{},
+		&domain.CDCServerIDAllocation{},
 		&domain.JobRun{},
 		&domain.JobRunEvent{},
 		&domain.JobRelease{},

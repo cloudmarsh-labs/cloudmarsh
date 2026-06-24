@@ -27,6 +27,23 @@ func TestStableTableIDHashesLongTableNames(t *testing.T) {
 	}
 }
 
+func TestStableTableIDForDatabaseKeepsDefaultDatabaseCompatible(t *testing.T) {
+	got := stableTableIDForDatabase("src-123", "sample", "sample", "orders")
+	if got != "src-123-orders" {
+		t.Fatalf("stableTableIDForDatabase() = %q, want legacy id", got)
+	}
+}
+
+func TestStableTableIDForDatabaseIncludesNonDefaultDatabase(t *testing.T) {
+	got := stableTableIDForDatabase("src-123", "sample", "ops_report", "orders")
+	if got == "src-123-orders" {
+		t.Fatalf("stableTableIDForDatabase() should not reuse legacy id for non-default database")
+	}
+	if !strings.HasPrefix(got, "src-123-ops_report-orders-") {
+		t.Fatalf("stableTableIDForDatabase() = %q, want readable database-qualified id with hash", got)
+	}
+}
+
 func TestClickHouseProbeContextHidesDeadlineAndKeepsCancellation(t *testing.T) {
 	parent, cancel := context.WithTimeout(context.Background(), time.Minute)
 	wrapped := clickHouseProbeContext(parent)

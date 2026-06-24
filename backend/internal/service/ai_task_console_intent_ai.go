@@ -48,7 +48,7 @@ JSON 必须固定为：
 - 查询任务状态、最近运行、发布版本 => job_query
 - 发布前检查、发布风险 => release_risk_check
 - 修复草稿 => fix_draft
-- 用户明确表达要给任务扩容、加资源、调大内存、调大 CPU、增加 slot、处理 OOM 扩容 => resource_scale_up
+- 用户明确表达要给任务扩容、加资源、调大内存、增加 slot、处理 OOM 扩容、network buffer 不足、网络内存不足、direct buffer 不足 => resource_scale_up
 - 湖仓平台功能咨询、SQL/Flink/湖仓开发运维的一般问答、当前能力范围内但不需要读取具体任务/日志/SQL/数据源的问题 => platform_question
 如果用户的问题不属于湖仓平台、SQL、Flink、任务开发运维、日志、数据源、发布风险检查范围，intent=unsupported。`,
 		},

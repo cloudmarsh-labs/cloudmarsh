@@ -56,10 +56,11 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 	if source.Type == domain.SourceTypeClickHouse {
 		tableName = buildClickHouseSourceTableName(table)
 	}
+	databaseName := effectiveSourceDatabase(source, table)
 
 	options := []string{
 		"  'connector' = 'jdbc'",
-		fmt.Sprintf("  'url' = '%s'", buildSourceJDBCURL(source)),
+		fmt.Sprintf("  'url' = '%s'", buildSourceJDBCURL(source, databaseName)),
 		fmt.Sprintf("  'table-name' = '%s'", escapeSQLString(tableName)),
 		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
 		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
@@ -81,13 +82,21 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 	return options
 }
 
-func buildSourceJDBCURL(source domain.SourceInstance) string {
+func buildSourceJDBCURL(source domain.SourceInstance, databaseName string) string {
 	switch source.Type {
 	case domain.SourceTypeClickHouse:
-		return buildClickHouseJDBCURL(source, source.DatabaseName)
+		return buildClickHouseJDBCURL(source, databaseName)
 	default:
-		return fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&tinyInt1isBit=false", source.Host, source.Port, source.DatabaseName)
+		return fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&tinyInt1isBit=false", source.Host, source.Port, databaseName)
 	}
+}
+
+func effectiveSourceDatabase(source domain.SourceInstance, table domain.SourceTable) string {
+	return valueOrDefault(table.DatabaseName, source.DatabaseName)
+}
+
+func sourceDataSourceLabel(source domain.SourceInstance, table domain.SourceTable) string {
+	return fmt.Sprintf("%s.%s.%s", source.Type, effectiveSourceDatabase(source, table), table.TableName)
 }
 
 func normalizeSelectExpr(column domain.SourceColumn, source domain.SourceInstance) string {

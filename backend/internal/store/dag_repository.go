@@ -1,10 +1,16 @@
 package store
 
 import (
+	"errors"
+	"time"
+
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"lakehouse-platform/backend/internal/domain"
 )
+
+var ErrDAGRunAlreadyRunning = errors.New("DAG 已有运行中的实例，请等待完成后再触发")
 
 func (r *Repository) ListDAGs(tenantID string) ([]domain.DAGWorkflow, error) {
 	var workflows []domain.DAGWorkflow
@@ -124,11 +130,156 @@ func (r *Repository) SaveDAGRun(run domain.DAGRun) (domain.DAGRun, error) {
 	return run, nil
 }
 
+func (r *Repository) CreateDAGRunWithNodeRuns(run domain.DAGRun, nodeRuns []domain.DAGNodeRun) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var workflow domain.DAGWorkflow
+		if err := applyResourceScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&domain.DAGWorkflow{}), run.TenantID).
+			First(&workflow, "id = ?", run.DAGID).Error; err != nil {
+			return err
+		}
+		var runningCount int64
+		if err := applyResourceScope(tx.Model(&domain.DAGRun{}), run.TenantID).
+			Where("dag_id = ? AND status = ?", run.DAGID, domain.DAGRunStatusRunning).
+			Count(&runningCount).Error; err != nil {
+			return err
+		}
+		if runningCount > 0 {
+			return ErrDAGRunAlreadyRunning
+		}
+		if err := tx.Create(&run).Error; err != nil {
+			return err
+		}
+		if len(nodeRuns) > 0 {
+			if err := tx.Create(&nodeRuns).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *Repository) HasRunningDAGRunForDAG(tenantID, dagID string) (bool, error) {
+	var count int64
+	if err := applyResourceScope(r.db.Model(&domain.DAGRun{}), tenantID).
+		Where("dag_id = ? AND status = ?", dagID, domain.DAGRunStatusRunning).
+		Limit(1).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (r *Repository) FinishRunningDAGRun(run domain.DAGRun) (domain.DAGRun, bool, error) {
+	tx := applyResourceScope(r.db.Model(&domain.DAGRun{}), run.TenantID).
+		Where("id = ? AND status = ?", run.ID, domain.DAGRunStatusRunning).
+		Updates(map[string]any{
+			"status":        run.Status,
+			"finished_at":   run.FinishedAt,
+			"error_summary": run.ErrorSummary,
+			"updated_at":    run.UpdatedAt,
+		})
+	if tx.Error != nil {
+		return domain.DAGRun{}, false, tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		return domain.DAGRun{}, false, nil
+	}
+
+	var saved domain.DAGRun
+	if err := applyResourceScope(r.db.Model(&domain.DAGRun{}), run.TenantID).
+		First(&saved, "id = ?", run.ID).Error; err != nil {
+		return domain.DAGRun{}, false, err
+	}
+	return saved, true, nil
+}
+
+func (r *Repository) ListRunningDAGRuns(limit int) ([]domain.DAGRun, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var runs []domain.DAGRun
+	if err := r.db.Model(&domain.DAGRun{}).
+		Where("status = ?", domain.DAGRunStatusRunning).
+		Order("updated_at asc").
+		Limit(limit).
+		Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
+func (r *Repository) TouchRunningDAGRun(tenantID, id string, now time.Time) error {
+	return applyResourceScope(r.db.Model(&domain.DAGRun{}), tenantID).
+		Where("id = ? AND status = ?", id, domain.DAGRunStatusRunning).
+		Update("updated_at", now).Error
+}
+
+func (r *Repository) ListRunningDAGRunsByJobID(tenantID, jobID string) ([]domain.DAGRun, error) {
+	var runs []domain.DAGRun
+	query := r.db.Model(&domain.DAGRun{}).
+		Select("DISTINCT dag_runs.*").
+		Joins("JOIN dag_node_runs ON dag_node_runs.dag_run_id = dag_runs.id").
+		Where("dag_runs.status = ?", domain.DAGRunStatusRunning).
+		Where("dag_node_runs.job_id = ?", jobID).
+		Where("dag_node_runs.status IN ?", []domain.DAGNodeRunStatus{
+			domain.DAGNodeRunStatusPending,
+			domain.DAGNodeRunStatusRunning,
+		})
+	query = applyQualifiedResourceScope(query, "dag_runs", tenantID)
+	query = applyQualifiedResourceScope(query, "dag_node_runs", tenantID)
+	if err := query.Order("dag_runs.updated_at asc").Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
 func (r *Repository) SaveDAGNodeRun(run domain.DAGNodeRun) (domain.DAGNodeRun, error) {
 	if err := r.db.Save(&run).Error; err != nil {
 		return domain.DAGNodeRun{}, err
 	}
 	return run, nil
+}
+
+func (r *Repository) FailActiveDAGNodeRunsForJob(tenantID, dagRunID, jobID, reason string, now time.Time) (int64, error) {
+	tx := applyResourceScope(r.db.Model(&domain.DAGNodeRun{}), tenantID).
+		Where("dag_run_id = ? AND job_id = ?", dagRunID, jobID).
+		Where("status IN ?", []domain.DAGNodeRunStatus{
+			domain.DAGNodeRunStatusPending,
+			domain.DAGNodeRunStatusRunning,
+		}).
+		Updates(map[string]any{
+			"status":        domain.DAGNodeRunStatusFailed,
+			"finished_at":   now,
+			"error_summary": reason,
+			"updated_at":    now,
+		})
+	if tx.Error != nil {
+		return 0, tx.Error
+	}
+	return tx.RowsAffected, nil
+}
+
+func (r *Repository) ClaimPendingDAGNodeRun(tenantID, id string, now time.Time) (domain.DAGNodeRun, bool, error) {
+	tx := applyResourceScope(r.db.Model(&domain.DAGNodeRun{}), tenantID).
+		Where("id = ? AND status = ?", id, domain.DAGNodeRunStatusPending).
+		Updates(map[string]any{
+			"status":     domain.DAGNodeRunStatusRunning,
+			"started_at": now,
+			"updated_at": now,
+		})
+	if tx.Error != nil {
+		return domain.DAGNodeRun{}, false, tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		return domain.DAGNodeRun{}, false, nil
+	}
+
+	var run domain.DAGNodeRun
+	if err := applyResourceScope(r.db.Model(&domain.DAGNodeRun{}), tenantID).
+		First(&run, "id = ?", id).Error; err != nil {
+		return domain.DAGNodeRun{}, false, err
+	}
+	return run, true, nil
 }
 
 func (r *Repository) LatestDAGRunsByDAGIDs(tenantID string, dagIDs []string) (map[string]domain.DAGRun, error) {

@@ -22,6 +22,38 @@ func (p mysqlSourceProbe) Ping(ctx context.Context) error {
 	return db.PingContext(ctx)
 }
 
+func (p mysqlSourceProbe) DiscoverDatabases(ctx context.Context) ([]string, error) {
+	db, err := p.openDatabase("")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT schema_name
+		FROM information_schema.schemata
+		WHERE schema_name NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+		ORDER BY schema_name ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query mysql databases: %w", err)
+	}
+	defer rows.Close()
+
+	databases := make([]string, 0)
+	for rows.Next() {
+		var databaseName string
+		if err := rows.Scan(&databaseName); err != nil {
+			return nil, fmt.Errorf("scan mysql database: %w", err)
+		}
+		databases = append(databases, databaseName)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate mysql databases: %w", err)
+	}
+	return databases, nil
+}
+
 func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, error) {
 	db, err := p.open()
 	if err != nil {
@@ -51,7 +83,7 @@ func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, e
 			return nil, fmt.Errorf("scan mysql table: %w", err)
 		}
 		tableMap[tableName] = &domain.SourceTable{
-			ID:               stableTableID(p.source.ID, tableName),
+			ID:               stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
 			SourceID:         p.source.ID,
 			DatabaseName:     p.source.DatabaseName,
 			TableName:        tableName,
@@ -92,7 +124,7 @@ func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, e
 		table, exists := tableMap[tableName]
 		if !exists {
 			table = &domain.SourceTable{
-				ID:               stableTableID(p.source.ID, tableName),
+				ID:               stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
 				SourceID:         p.source.ID,
 				DatabaseName:     p.source.DatabaseName,
 				TableName:        tableName,
@@ -137,12 +169,16 @@ func (p mysqlSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, e
 }
 
 func (p mysqlSourceProbe) open() (*sql.DB, error) {
+	return p.openDatabase(p.source.DatabaseName)
+}
+
+func (p mysqlSourceProbe) openDatabase(databaseName string) (*sql.DB, error) {
 	cfg := mysqlDriver.NewConfig()
 	cfg.User = p.source.Username
 	cfg.Passwd = p.source.Password
 	cfg.Net = "tcp"
 	cfg.Addr = fmt.Sprintf("%s:%d", p.source.Host, p.source.Port)
-	cfg.DBName = p.source.DatabaseName
+	cfg.DBName = strings.TrimSpace(databaseName)
 	cfg.ParseTime = true
 	cfg.Timeout = 5 * time.Second
 	cfg.ReadTimeout = 10 * time.Second

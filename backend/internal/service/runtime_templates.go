@@ -46,9 +46,23 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 	if err != nil {
 		return err
 	}
+	cdcYAMLFlinkDeploymentTemplate, err := repo.EnsureDefaultRuntimeTemplate(domain.RuntimeTemplate{
+		ID:        store.NewID("rtpl"),
+		Type:      domain.RuntimeTemplateTypeCDCYAMLFlinkDeployment,
+		Name:      "CDC YAML FlinkDeployment 模板",
+		Content:   defaultCDCYAMLFlinkDeploymentTemplate(),
+		Enabled:   true,
+		IsDefault: true,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		return fmt.Errorf("load cdc yaml runtime templates: %w", err)
+	}
 
 	s.flinkDeploymentTemplate = baseFlinkDeploymentContent
 	s.lakehouseFlinkDeploymentTemplate = lakehouseFlinkDeploymentTemplate.Content
+	s.cdcYAMLFlinkDeploymentTemplate = cdcYAMLFlinkDeploymentTemplate.Content
 	return nil
 }
 
@@ -81,6 +95,14 @@ func (s *ArtifactTemplateService) lakehouseFlinkDeploymentTemplateFormat() strin
 		domain.RuntimeTemplateTypeLakehouseFlinkDeployment,
 		&s.lakehouseFlinkDeploymentTemplate,
 		defaultLakehouseFlinkDeploymentTemplate(),
+	)
+}
+
+func (s *ArtifactTemplateService) cdcYAMLFlinkDeploymentTemplateFormat() string {
+	return s.runtimeTemplateFormat(
+		domain.RuntimeTemplateTypeCDCYAMLFlinkDeployment,
+		&s.cdcYAMLFlinkDeploymentTemplate,
+		defaultCDCYAMLFlinkDeploymentTemplate(),
 	)
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"lakehouse-platform/backend/internal/alert"
@@ -13,9 +14,10 @@ import (
 )
 
 type DAGService struct {
-	store  *store.Repository
-	jobs   *JobService
-	alerts *alert.Service
+	store            *store.Repository
+	jobs             *JobService
+	alerts           *alert.Service
+	activeReconciles sync.Map
 }
 
 type CreateDAGInput struct {
@@ -50,8 +52,10 @@ type DAGEdgeInput struct {
 }
 
 const (
-	dagRunPollInterval = 15 * time.Second
-	dagRunMaxWait      = 6 * time.Hour
+	dagRunReconcileInterval       = 30 * time.Second
+	dagRunReconcileBatchSize      = 50
+	dagNodeRunUnboundGrace        = 2 * time.Minute
+	dagNodeRunMissingRecordReason = "DAG 节点已触发但缺少同步任务运行记录，已停止继续推进"
 )
 
 func NewDAGService(store *store.Repository, jobs *JobService, alerts ...*alert.Service) *DAGService {
@@ -60,6 +64,40 @@ func NewDAGService(store *store.Repository, jobs *JobService, alerts ...*alert.S
 		alertService = alerts[0]
 	}
 	return &DAGService{store: store, jobs: jobs, alerts: alertService}
+}
+
+func (s *DAGService) StartBackgroundRecovery(ctx context.Context) {
+	if s == nil || s.store == nil || s.jobs == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(dagRunReconcileInterval)
+		defer ticker.Stop()
+
+		_ = s.RecoverRunningDAGRuns(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = s.RecoverRunningDAGRuns(ctx)
+			}
+		}
+	}()
+}
+
+func (s *DAGService) RecoverRunningDAGRuns(ctx context.Context) error {
+	runs, err := s.store.ListRunningDAGRuns(dagRunReconcileBatchSize)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_ = s.reconcileDAGRun(ctx, run)
+	}
+	return nil
 }
 
 func (s *DAGService) List(auth AuthContext) ([]domain.DAGWorkflow, error) {
@@ -202,6 +240,11 @@ func (s *DAGService) SaveGraph(auth AuthContext, id string, input SaveDAGGraphIn
 	if err != nil {
 		return domain.DAGWorkflow{}, err
 	}
+	if running, err := s.store.HasRunningDAGRunForDAG(auth.CurrentTenantID, workflow.ID); err != nil {
+		return domain.DAGWorkflow{}, err
+	} else if running {
+		return domain.DAGWorkflow{}, errors.New("DAG 正在运行中，请等待本次运行结束后再修改编排")
+	}
 	normalized, err := normalizeDAGGraphInput(input)
 	if err != nil {
 		return domain.DAGWorkflow{}, err
@@ -222,6 +265,9 @@ func (s *DAGService) SaveGraph(auth AuthContext, id string, input SaveDAGGraphIn
 		job, err := s.store.GetJob(auth.CurrentTenantID, node.JobID)
 		if err != nil {
 			return domain.DAGWorkflow{}, err
+		}
+		if job.JobType == domain.JobTypeCDCYAML {
+			return domain.DAGWorkflow{}, fmt.Errorf("任务“%s”为 CDC YAML 常驻任务，暂不支持加入 DAG 编排", job.Name)
 		}
 		if job.Schedule.Enabled {
 			return domain.DAGWorkflow{}, fmt.Errorf("任务“%s”已启用独立调度，加入 DAG 前请先关闭该任务调度", job.Name)
@@ -266,28 +312,36 @@ func (s *DAGService) SaveGraph(auth AuthContext, id string, input SaveDAGGraphIn
 }
 
 func (s *DAGService) RunOnce(auth AuthContext, id string) (domain.DAGRun, error) {
-	run, workflow, nodeRuns, err := s.startDAGRun(auth, id, "manual")
+	run, _, _, err := s.startDAGRun(auth, id, "manual")
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
-	go s.executeDAGRun(auth, workflow, run, nodeRuns)
-	return run, nil
+	if err := s.reconcileDAGRunWithAuth(context.Background(), auth, run); err != nil {
+		return domain.DAGRun{}, err
+	}
+	return s.latestDAGRun(auth.CurrentTenantID, id, run)
 }
 
 func (s *DAGService) RunOnceSync(auth AuthContext, id string, trigger string) (domain.DAGRun, error) {
-	run, workflow, nodeRuns, err := s.startDAGRun(auth, id, trigger)
+	run, _, _, err := s.startDAGRun(auth, id, trigger)
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
-	s.executeDAGRun(auth, workflow, run, nodeRuns)
-	latestRuns, err := s.store.LatestDAGRunsByDAGIDs(auth.CurrentTenantID, []string{id})
+	if err := s.reconcileDAGRunWithAuth(context.Background(), auth, run); err != nil {
+		return domain.DAGRun{}, err
+	}
+	return s.latestDAGRun(auth.CurrentTenantID, id, run)
+}
+
+func (s *DAGService) latestDAGRun(tenantID, dagID string, fallback domain.DAGRun) (domain.DAGRun, error) {
+	latestRuns, err := s.store.LatestDAGRunsByDAGIDs(tenantID, []string{dagID})
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
-	if latest, ok := latestRuns[id]; ok && latest.ID == run.ID {
+	if latest, ok := latestRuns[dagID]; ok && latest.ID == fallback.ID {
 		return latest, nil
 	}
-	return run, nil
+	return fallback, nil
 }
 
 func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (domain.DAGRun, domain.DAGWorkflow, []domain.DAGNodeRun, error) {
@@ -307,6 +361,9 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 	for _, node := range workflow.Nodes {
 		if node.Job == nil {
 			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 节点引用的同步任务不存在")
+		}
+		if node.Job.JobType == domain.JobTypeCDCYAML {
+			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, fmt.Errorf("任务“%s”为 CDC YAML 常驻任务，暂不支持通过 DAG 运行", node.Job.Name)
 		}
 		if node.Job.Schedule.Enabled {
 			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, fmt.Errorf("任务“%s”已启用独立调度，运行 DAG 前请先关闭该任务调度", node.Job.Name)
@@ -334,9 +391,6 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
-	if _, err := s.store.SaveDAGRun(run); err != nil {
-		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
-	}
 
 	nodeRuns := make([]domain.DAGNodeRun, 0, len(workflow.Nodes))
 	for _, node := range workflow.Nodes {
@@ -351,11 +405,13 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}
-		saved, err := s.store.SaveDAGNodeRun(nodeRun)
-		if err != nil {
-			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
+		nodeRuns = append(nodeRuns, nodeRun)
+	}
+	if err := s.store.CreateDAGRunWithNodeRuns(run, nodeRuns); err != nil {
+		if errors.Is(err, store.ErrDAGRunAlreadyRunning) {
+			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 已有运行中的实例，请等待完成后再触发")
 		}
-		nodeRuns = append(nodeRuns, saved)
+		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
 	}
 
 	return run, workflow, nodeRuns, nil
@@ -370,9 +426,23 @@ func (s *DAGService) attachGraph(auth AuthContext, workflow domain.DAGWorkflow) 
 	if err != nil {
 		return domain.DAGWorkflow{}, err
 	}
+	jobIDs := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		if strings.TrimSpace(node.JobID) != "" {
+			jobIDs = append(jobIDs, node.JobID)
+		}
+	}
+	latestJobRuns, err := s.store.LatestJobRunsByJobIDs(auth.CurrentTenantID, jobIDs)
+	if err != nil {
+		return domain.DAGWorkflow{}, err
+	}
 	for i := range nodes {
 		job, err := s.store.GetJob(auth.CurrentTenantID, nodes[i].JobID)
 		if err == nil {
+			if run, ok := latestJobRuns[job.ID]; ok {
+				latest := run
+				job.LastRun = &latest
+			}
 			nodes[i].Job = &job
 		}
 	}
@@ -391,6 +461,51 @@ func (s *DAGService) attachGraph(auth AuthContext, workflow domain.DAGWorkflow) 
 		workflow.LastNodeRuns = nodeRuns
 	}
 	return workflow, nil
+}
+
+func (s *DAGService) FailRunningDAGRunsForJob(ctx context.Context, auth AuthContext, job domain.SyncJob, reason string) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = fmt.Sprintf("同步任务“%s”已下线，DAG 运行终止", job.Name)
+	}
+	tenantID := strings.TrimSpace(auth.CurrentTenantID)
+	if tenantID == "" {
+		tenantID = job.TenantID
+	}
+	runs, err := s.store.ListRunningDAGRunsByJobID(tenantID, job.ID)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		affected, err := s.store.FailActiveDAGNodeRunsForJob(run.TenantID, run.ID, job.ID, reason, time.Now())
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			continue
+		}
+		workflow, err := s.loadDAGRunWorkflow(run)
+		if err != nil {
+			return err
+		}
+		nodeRuns, err := s.store.ListDAGNodeRuns(run.TenantID, run.ID)
+		if err != nil {
+			return err
+		}
+		nodeRunByNodeID := make(map[string]domain.DAGNodeRun, len(nodeRuns))
+		for _, nodeRun := range nodeRuns {
+			nodeRunByNodeID[nodeRun.DAGNodeID] = nodeRun
+		}
+		s.skipPendingDAGNodes(nodeRunByNodeID)
+		s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, reason)
+	}
+	return nil
 }
 
 func (s *DAGService) syncDAGSchedule(workflow domain.DAGWorkflow) error {
@@ -482,101 +597,270 @@ func dagResourceLabelsYAML(workflow domain.DAGWorkflow, spaces int) string {
 	}, "\n")
 }
 
-func (s *DAGService) executeDAGRun(auth AuthContext, workflow domain.DAGWorkflow, run domain.DAGRun, nodeRuns []domain.DAGNodeRun) {
+func (s *DAGService) reconcileDAGRun(ctx context.Context, run domain.DAGRun) error {
+	return s.reconcileDAGRunWithAuth(ctx, systemDAGAuth(run), run)
+}
+
+func (s *DAGService) reconcileDAGRunWithAuth(ctx context.Context, auth AuthContext, run domain.DAGRun) error {
+	if run.Status != domain.DAGRunStatusRunning {
+		return nil
+	}
+	if _, loaded := s.activeReconciles.LoadOrStore(run.ID, struct{}{}); loaded {
+		return nil
+	}
+	defer s.activeReconciles.Delete(run.ID)
+	defer func() {
+		_ = s.store.TouchRunningDAGRun(run.TenantID, run.ID, time.Now())
+	}()
+
+	workflow, err := s.loadDAGRunWorkflow(run)
+	if err != nil {
+		return err
+	}
+	nodeRuns, err := s.store.ListDAGNodeRuns(run.TenantID, run.ID)
+	if err != nil {
+		return err
+	}
+	return s.reconcileDAGRunState(ctx, auth, workflow, run, nodeRuns)
+}
+
+func (s *DAGService) loadDAGRunWorkflow(run domain.DAGRun) (domain.DAGWorkflow, error) {
+	workflow, err := s.store.GetDAG(run.TenantID, run.DAGID)
+	if err != nil {
+		return domain.DAGWorkflow{}, err
+	}
+	nodes, err := s.store.ListDAGNodes(run.TenantID, run.DAGID)
+	if err != nil {
+		return domain.DAGWorkflow{}, err
+	}
+	edges, err := s.store.ListDAGEdges(run.TenantID, run.DAGID)
+	if err != nil {
+		return domain.DAGWorkflow{}, err
+	}
+	workflow.Nodes = nodes
+	workflow.Edges = edges
+	return workflow, nil
+}
+
+func (s *DAGService) reconcileDAGRunState(ctx context.Context, auth AuthContext, workflow domain.DAGWorkflow, run domain.DAGRun, nodeRuns []domain.DAGNodeRun) error {
 	nodeRunByNodeID := make(map[string]domain.DAGNodeRun, len(nodeRuns))
 	for _, nodeRun := range nodeRuns {
 		nodeRunByNodeID[nodeRun.DAGNodeID] = nodeRun
 	}
 
-	orderedNodes, err := topologicalDAGNodes(workflow.Nodes, workflow.Edges)
-	if err != nil {
-		s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, err.Error())
-		return
-	}
-	completed := make(map[string]struct{}, len(orderedNodes))
-	for _, node := range orderedNodes {
-		if !upstreamsCompleted(node.ID, workflow.Edges, completed) {
-			continue
-		}
-		nodeRun := nodeRunByNodeID[node.ID]
-		if err := s.executeDAGNode(auth, node, &nodeRun); err != nil {
-			nodeRunByNodeID[node.ID] = nodeRun
-			s.skipPendingDAGNodes(nodeRunByNodeID)
-			s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, err.Error())
-			return
-		}
-		nodeRunByNodeID[node.ID] = nodeRun
-		completed[node.ID] = struct{}{}
-	}
-	s.finishDAGRun(workflow, run, domain.DAGRunStatusSuccess, "")
-}
-
-func (s *DAGService) executeDAGNode(auth AuthContext, node domain.DAGNode, nodeRun *domain.DAGNodeRun) error {
-	now := time.Now()
-	nodeRun.Status = domain.DAGNodeRunStatusRunning
-	nodeRun.StartedAt = &now
-	nodeRun.UpdatedAt = now
-	if _, err := s.store.SaveDAGNodeRun(*nodeRun); err != nil {
+	if err := s.refreshRunningDAGNodes(ctx, workflow, run, nodeRunByNodeID); err != nil {
 		return err
 	}
-
-	release, err := s.jobs.Release(auth, node.JobID)
-	if err != nil {
-		return s.failDAGNode(nodeRun, err)
+	if failed, summary := firstFailedDAGNodeRun(nodeRunByNodeID); failed {
+		s.skipPendingDAGNodes(nodeRunByNodeID)
+		s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, summary)
+		return nil
+	}
+	if allDAGNodeRunsSucceeded(workflow.Nodes, nodeRunByNodeID) {
+		s.finishDAGRun(workflow, run, domain.DAGRunStatusSuccess, "")
+		return nil
 	}
 
-	jobRun, err := s.waitJobRunTerminal(auth, node.JobID, manualRunKey(release.ID))
-	if err != nil {
-		return s.failDAGNode(nodeRun, err)
-	}
-	if jobRun == nil || jobRun.Status != domain.JobRunStatusSuccess {
-		reason := "同步任务未成功完成"
-		if jobRun != nil {
-			nodeRun.JobRunID = jobRun.ID
-			if strings.TrimSpace(jobRun.ErrorSummary) != "" {
-				reason = jobRun.ErrorSummary
-			}
+	readyNodes := readyPendingDAGNodes(workflow.Nodes, workflow.Edges, nodeRunByNodeID)
+	if len(readyNodes) == 0 {
+		if !hasRunningDAGNodeRun(nodeRunByNodeID) {
+			s.skipPendingDAGNodes(nodeRunByNodeID)
+			s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, "DAG 没有可继续执行的节点，请检查依赖状态")
 		}
-		return s.failDAGNode(nodeRun, errors.New(reason))
+		return nil
 	}
 
-	finishedAt := time.Now()
-	nodeRun.Status = domain.DAGNodeRunStatusSuccess
-	nodeRun.JobRunID = jobRun.ID
-	nodeRun.FinishedAt = &finishedAt
-	nodeRun.UpdatedAt = finishedAt
-	_, err = s.store.SaveDAGNodeRun(*nodeRun)
-	return err
+	results := s.triggerReadyDAGNodes(ctx, auth, readyNodes, nodeRunByNodeID)
+	for _, result := range results {
+		if result.nodeRun.ID != "" {
+			nodeRunByNodeID[result.nodeRun.DAGNodeID] = result.nodeRun
+		}
+		if result.err != nil {
+			if result.nodeRun.ID != "" {
+				nodeRunByNodeID[result.nodeRun.DAGNodeID] = result.nodeRun
+			}
+			s.skipPendingDAGNodes(nodeRunByNodeID)
+			s.finishDAGRun(workflow, run, domain.DAGRunStatusFailed, result.err.Error())
+			return nil
+		}
+	}
+	return nil
 }
 
-func (s *DAGService) waitJobRunTerminal(auth AuthContext, jobID string, runKey string) (*domain.JobRun, error) {
-	deadline := time.Now().Add(dagRunMaxWait)
-	ticker := time.NewTicker(dagRunPollInterval)
-	defer ticker.Stop()
+type dagNodeTriggerResult struct {
+	nodeRun domain.DAGNodeRun
+	err     error
+}
 
-	for {
-		job, err := s.store.GetJob(auth.CurrentTenantID, jobID)
-		if err != nil {
-			return nil, err
-		}
-		if s.jobs.runs != nil {
-			s.jobs.runs.SyncJobBestEffort(context.Background(), job)
-		}
-		run, err := s.store.GetJobRunByKey(auth.CurrentTenantID, jobID, runKey)
-		if err != nil {
-			return nil, err
-		}
-		if run != nil && isTerminalJobRunStatus(run.Status) {
-			return run, nil
-		}
-		if time.Now().After(deadline) {
-			return run, errors.New("等待同步任务完成超时")
-		}
-		<-ticker.C
+func (s *DAGService) triggerReadyDAGNodes(ctx context.Context, auth AuthContext, nodes []domain.DAGNode, nodeRuns map[string]domain.DAGNodeRun) []dagNodeTriggerResult {
+	results := make([]dagNodeTriggerResult, len(nodes))
+	var wg sync.WaitGroup
+	for i, node := range nodes {
+		i, node := i, node
+		nodeRun := nodeRuns[node.ID]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := ctx.Err(); err != nil {
+				results[i].err = err
+				return
+			}
+			results[i].nodeRun, results[i].err = s.triggerDAGNode(auth, node, nodeRun)
+		}()
 	}
+	wg.Wait()
+	return results
+}
+
+func (s *DAGService) triggerDAGNode(auth AuthContext, node domain.DAGNode, nodeRun domain.DAGNodeRun) (domain.DAGNodeRun, error) {
+	now := time.Now()
+	claimed, ok, err := s.store.ClaimPendingDAGNodeRun(auth.CurrentTenantID, nodeRun.ID, now)
+	if err != nil || !ok {
+		return claimed, err
+	}
+	nodeRun = claimed
+
+	release, err := s.jobs.ReleaseSync(auth, node.JobID)
+	if err != nil {
+		return nodeRun, s.failDAGNode(&nodeRun, err)
+	}
+	runKey := manualRunKey(release.ID)
+	if run, err := s.store.GetJobRunByKey(auth.CurrentTenantID, node.JobID, runKey); err != nil {
+		return nodeRun, s.failDAGNode(&nodeRun, err)
+	} else if run != nil {
+		nodeRun.JobRunID = run.ID
+		nodeRun.UpdatedAt = time.Now()
+		if saved, err := s.store.SaveDAGNodeRun(nodeRun); err != nil {
+			return nodeRun, s.failDAGNode(&nodeRun, err)
+		} else {
+			nodeRun = saved
+		}
+		return nodeRun, nil
+	}
+
+	return nodeRun, s.failDAGNode(&nodeRun, errors.New(dagNodeRunMissingRecordReason))
+}
+
+func (s *DAGService) refreshRunningDAGNodes(ctx context.Context, workflow domain.DAGWorkflow, run domain.DAGRun, nodeRuns map[string]domain.DAGNodeRun) error {
+	for nodeID, nodeRun := range nodeRuns {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if nodeRun.Status != domain.DAGNodeRunStatusRunning {
+			continue
+		}
+		if strings.TrimSpace(nodeRun.JobRunID) == "" {
+			if nodeRun.StartedAt != nil && time.Since(*nodeRun.StartedAt) > dagNodeRunUnboundGrace {
+				if err := s.saveFailedDAGNode(&nodeRun, errors.New(dagNodeRunMissingRecordReason)); err != nil {
+					return err
+				}
+				nodeRuns[nodeID] = nodeRun
+			}
+			continue
+		}
+		node := dagNodeByID(workflow.Nodes, nodeID)
+		if node.ID != "" && s.jobs != nil && s.jobs.runs != nil {
+			if job, err := s.store.GetJob(run.TenantID, node.JobID); err == nil {
+				if job.Status == domain.JobStatusPaused {
+					if err := s.saveFailedDAGNode(&nodeRun, errors.New("同步任务已下线或暂停，DAG 节点终止")); err != nil {
+						return err
+					}
+					nodeRuns[nodeID] = nodeRun
+					continue
+				}
+				s.jobs.runs.SyncJobBestEffort(ctx, job)
+			}
+		}
+		jobRun, err := s.store.GetJobRunByID(run.TenantID, nodeRun.JobRunID)
+		if err != nil {
+			return err
+		}
+		if jobRun == nil {
+			if err := s.saveFailedDAGNode(&nodeRun, errors.New("同步任务运行记录已不存在，DAG 节点终止")); err != nil {
+				return err
+			}
+			nodeRuns[nodeID] = nodeRun
+			continue
+		}
+		if !isTerminalJobRunStatus(jobRun.Status) {
+			latestRun, err := s.latestFailedJobRunForDAGNode(run.TenantID, nodeRun)
+			if err != nil {
+				return err
+			}
+			if latestRun != nil {
+				saved, err := s.applyTerminalJobRunToDAGNode(nodeRun, *latestRun)
+				if err != nil {
+					return err
+				}
+				nodeRuns[nodeID] = saved
+			}
+			continue
+		}
+		saved, err := s.applyTerminalJobRunToDAGNode(nodeRun, *jobRun)
+		if err != nil {
+			return err
+		}
+		nodeRuns[nodeID] = saved
+	}
+	return nil
+}
+
+func (s *DAGService) latestFailedJobRunForDAGNode(tenantID string, nodeRun domain.DAGNodeRun) (*domain.JobRun, error) {
+	if s == nil || s.store == nil {
+		return nil, nil
+	}
+	runs, err := s.store.ListJobRuns(tenantID, nodeRun.JobID, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 || !shouldFailDAGNodeFromLatestJobRun(nodeRun, runs[0]) {
+		return nil, nil
+	}
+	return &runs[0], nil
+}
+
+func shouldFailDAGNodeFromLatestJobRun(nodeRun domain.DAGNodeRun, latest domain.JobRun) bool {
+	switch latest.Status {
+	case domain.JobRunStatusFailed, domain.JobRunStatusCanceled, domain.JobRunStatusOffline:
+	default:
+		return false
+	}
+	if strings.TrimSpace(nodeRun.JobRunID) != "" && strings.TrimSpace(nodeRun.JobRunID) == strings.TrimSpace(latest.ID) {
+		return true
+	}
+	baseline := nodeRun.CreatedAt
+	if nodeRun.StartedAt != nil && !nodeRun.StartedAt.IsZero() {
+		baseline = *nodeRun.StartedAt
+	}
+	if baseline.IsZero() {
+		return true
+	}
+	return !latest.TriggeredAt.Add(observedRunMatchLeeway).Before(baseline)
+}
+
+func (s *DAGService) applyTerminalJobRunToDAGNode(nodeRun domain.DAGNodeRun, jobRun domain.JobRun) (domain.DAGNodeRun, error) {
+	finishedAt := terminalJobRunFinishedAt(jobRun)
+	nodeRun.JobRunID = jobRun.ID
+	nodeRun.FinishedAt = &finishedAt
+	nodeRun.UpdatedAt = time.Now()
+	if jobRun.Status == domain.JobRunStatusSuccess {
+		nodeRun.Status = domain.DAGNodeRunStatusSuccess
+		nodeRun.ErrorSummary = ""
+	} else {
+		nodeRun.Status = domain.DAGNodeRunStatusFailed
+		nodeRun.ErrorSummary = firstNonEmptyString(jobRun.ErrorSummary, "同步任务未成功完成")
+	}
+	return s.store.SaveDAGNodeRun(nodeRun)
 }
 
 func (s *DAGService) failDAGNode(nodeRun *domain.DAGNodeRun, cause error) error {
+	if err := s.saveFailedDAGNode(nodeRun, cause); err != nil {
+		return err
+	}
+	return cause
+}
+
+func (s *DAGService) saveFailedDAGNode(nodeRun *domain.DAGNodeRun, cause error) error {
 	finishedAt := time.Now()
 	nodeRun.Status = domain.DAGNodeRunStatusFailed
 	nodeRun.FinishedAt = &finishedAt
@@ -585,7 +869,7 @@ func (s *DAGService) failDAGNode(nodeRun *domain.DAGNodeRun, cause error) error 
 	if _, err := s.store.SaveDAGNodeRun(*nodeRun); err != nil {
 		return err
 	}
-	return cause
+	return nil
 }
 
 func (s *DAGService) skipPendingDAGNodes(nodeRuns map[string]domain.DAGNodeRun) {
@@ -613,8 +897,8 @@ func (s *DAGService) finishDAGRun(workflow domain.DAGWorkflow, run domain.DAGRun
 	run.FinishedAt = &now
 	run.ErrorSummary = strings.TrimSpace(summary)
 	run.UpdatedAt = now
-	saved, err := s.store.SaveDAGRun(run)
-	if err != nil {
+	saved, changed, err := s.store.FinishRunningDAGRun(run)
+	if err != nil || !changed {
 		return
 	}
 	if saved.Status == domain.DAGRunStatusFailed {
@@ -698,6 +982,101 @@ func upstreamsCompleted(nodeID string, edges []domain.DAGEdge, completed map[str
 		}
 	}
 	return true
+}
+
+func readyPendingDAGNodes(nodes []domain.DAGNode, edges []domain.DAGEdge, nodeRuns map[string]domain.DAGNodeRun) []domain.DAGNode {
+	ready := make([]domain.DAGNode, 0, len(nodes))
+	for _, node := range nodes {
+		nodeRun, ok := nodeRuns[node.ID]
+		if !ok || nodeRun.Status != domain.DAGNodeRunStatusPending {
+			continue
+		}
+		if upstreamsSucceeded(node.ID, edges, nodeRuns) {
+			ready = append(ready, node)
+		}
+	}
+	return ready
+}
+
+func upstreamsSucceeded(nodeID string, edges []domain.DAGEdge, nodeRuns map[string]domain.DAGNodeRun) bool {
+	for _, edge := range edges {
+		if edge.DownstreamNodeID != nodeID {
+			continue
+		}
+		upstream, ok := nodeRuns[edge.UpstreamNodeID]
+		if !ok || upstream.Status != domain.DAGNodeRunStatusSuccess {
+			return false
+		}
+	}
+	return true
+}
+
+func hasRunningDAGNodeRun(nodeRuns map[string]domain.DAGNodeRun) bool {
+	for _, nodeRun := range nodeRuns {
+		if nodeRun.Status == domain.DAGNodeRunStatusRunning {
+			return true
+		}
+	}
+	return false
+}
+
+func allDAGNodeRunsSucceeded(nodes []domain.DAGNode, nodeRuns map[string]domain.DAGNodeRun) bool {
+	if len(nodes) == 0 {
+		return false
+	}
+	for _, node := range nodes {
+		nodeRun, ok := nodeRuns[node.ID]
+		if !ok || nodeRun.Status != domain.DAGNodeRunStatusSuccess {
+			return false
+		}
+	}
+	return true
+}
+
+func firstFailedDAGNodeRun(nodeRuns map[string]domain.DAGNodeRun) (bool, string) {
+	for _, nodeRun := range nodeRuns {
+		if nodeRun.Status != domain.DAGNodeRunStatusFailed {
+			continue
+		}
+		return true, firstNonEmptyString(nodeRun.ErrorSummary, "DAG 节点执行失败")
+	}
+	return false, ""
+}
+
+func terminalJobRunFinishedAt(run domain.JobRun) time.Time {
+	if run.FinishedAt != nil && !run.FinishedAt.IsZero() {
+		return *run.FinishedAt
+	}
+	if !run.UpdatedAt.IsZero() {
+		return run.UpdatedAt
+	}
+	return time.Now()
+}
+
+func dagNodeByID(nodes []domain.DAGNode, id string) domain.DAGNode {
+	for _, node := range nodes {
+		if node.ID == id {
+			return node
+		}
+	}
+	return domain.DAGNode{}
+}
+
+func systemDAGAuth(run domain.DAGRun) AuthContext {
+	tenantID := strings.TrimSpace(run.TenantID)
+	if tenantID == "" {
+		tenantID = domain.PlatformTenantID
+	}
+	return AuthContext{
+		User: AuthUser{
+			ID:          "system:dag-reconciler",
+			Username:    "dag-reconciler",
+			DisplayName: "DAG Reconciler",
+		},
+		GlobalRole:        domain.GlobalRoleSuperAdmin,
+		CurrentTenantID:   tenantID,
+		CurrentTenantRole: domain.TenantRoleAdmin,
+	}
 }
 
 func isTerminalJobRunStatus(status domain.JobRunStatus) bool {

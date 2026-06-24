@@ -11,7 +11,7 @@ import (
 func (s *AITaskConsoleService) classifyIntent(message string) string {
 	lower := strings.ToLower(message)
 	switch {
-	case containsAny(lower, "扩容", "加资源", "调大内存", "增加内存", "调大 cpu", "调大cpu", "增加 slot", "增加slot", "oom 扩容", "oom扩容"):
+	case containsAny(lower, "扩容", "加资源", "调大内存", "增加内存", "增加 slot", "增加slot", "oom 扩容", "oom扩容", "network buffer", "network memory", "direct buffer", "buffer不足", "buffer 不足", "网络缓冲", "网络内存"):
 		return "resource_scale_up"
 	case containsAny(lower, "为什么失败", "失败原因", "诊断", "排查", "报错", "挂了"):
 		return "troubleshooting"
@@ -190,5 +190,5 @@ func mustJSON(value any) string {
 }
 
 func supportedTaskConsoleText() string {
-	return "当前AI任务控制台可以帮你做：任务失败诊断、运行日志分析、SQL 草稿/检查、刷新库表、连接测试、字段探测、任务查询、发布前风险检查和 OOM 确认后的任务资源扩容。请提供任务名、任务 ID、数据源名或目标表名。"
+	return "当前AI任务控制台可以帮你做：任务失败诊断、运行日志分析、SQL 草稿/检查、刷新库表、连接测试、字段探测、任务查询、发布前风险检查和内存/网络缓冲资源不足确认后的任务资源扩容。请提供任务名、任务 ID、数据源名或目标表名。"
 }

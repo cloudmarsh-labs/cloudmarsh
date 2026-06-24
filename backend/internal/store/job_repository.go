@@ -15,7 +15,7 @@ type JobListFilter struct {
 
 func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
-	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
 		Order("created_at desc").
 		Find(&jobs).Error; err != nil {
 		return nil, err
@@ -41,7 +41,7 @@ func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filte
 	}
 
 	var jobs []domain.SyncJob
-	if err := applyJobListFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID), filter).
+	if err := applyJobListFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID), filter).
 		Order("created_at desc").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
@@ -53,7 +53,7 @@ func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filte
 
 func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
-	if err := r.db.Model(&domain.SyncJob{}).
+	if err := r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig").
 		Where("status = ?", domain.JobStatusPublished).
 		Order("updated_at desc").
 		Find(&jobs).Error; err != nil {
@@ -67,8 +67,8 @@ func applyJobListFilter(db *gorm.DB, filter JobListFilter) *gorm.DB {
 	if keyword != "" {
 		like := "%" + keyword + "%"
 		db = db.Where(
-			`(id ILIKE ? OR name ILIKE ? OR source_catalog ILIKE ? OR source_database ILIKE ? OR source_table ILIKE ? OR target_catalog ILIKE ? OR target_database ILIKE ? OR target_table ILIKE ?)`,
-			like, like, like, like, like, like, like, like,
+			`(id ILIKE ? OR name ILIKE ? OR job_type ILIKE ? OR source_catalog ILIKE ? OR source_database ILIKE ? OR source_table ILIKE ? OR target_catalog ILIKE ? OR target_database ILIKE ? OR target_table ILIKE ?)`,
+			like, like, like, like, like, like, like, like, like,
 		)
 	}
 

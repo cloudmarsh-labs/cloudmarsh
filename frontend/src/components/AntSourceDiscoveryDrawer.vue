@@ -23,15 +23,25 @@
           <strong class="ant-code-text">{{ sourceAddress(activeSource) }}</strong>
         </div>
         <div>
-          <span>数据库</span>
-          <strong>{{ activeSource.databaseName }}</strong>
+          <span>默认库</span>
+          <strong>{{ activeSource.databaseName || '-' }}</strong>
+        </div>
+        <div>
+          <span>已探测库</span>
+          <strong>{{ databaseSummary }}</strong>
         </div>
       </div>
 
       <div class="ant-discovery-actions">
+        <a-select
+          v-model:value="selectedDatabase"
+          class="ant-discovery-database-picker"
+          :options="databaseOptions"
+          placeholder="按库筛选"
+        />
         <a-button v-if="activeSource.type !== 'excel'" @click="$emit('test', activeSource.id)">测试连接</a-button>
-        <a-button type="primary" @click="$emit('discover', activeSource.id)">
-          {{ activeSource.type === 'excel' ? '刷新表' : '探测表' }}
+        <a-button type="primary" @click="emitDiscover">
+          {{ discoverButtonLabel }}
         </a-button>
       </div>
 
@@ -46,13 +56,16 @@
         class="ant-admin-table"
         size="small"
         :columns="columns"
-        :data-source="tables"
+        :data-source="filteredTables"
         :pagination="{ pageSize: 8, size: 'small' }"
         :row-key="rowKey"
         table-layout="fixed"
         :scroll="{ x: 900 }"
       >
         <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'databaseName'">
+            <a-tag color="blue">{{ record.databaseName }}</a-tag>
+          </template>
           <template v-if="column.key === 'tableName'">
             <strong class="ant-discovery-wrap">{{ record.tableName }}</strong>
           </template>
@@ -77,22 +90,70 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import type { SourceIndex, SourceInstance, SourceTable, SourceType } from '../types/domain'
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   activeSource: SourceInstance | null
   tables: SourceTable[]
   drawerMessage: { type: 'success' | 'error'; text: string } | null
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (event: 'close'): void
   (event: 'test', id: string): void
-  (event: 'discover', id: string): void
+  (event: 'discover', id: string, databaseNames?: string[]): void
 }>()
 
+const selectedDatabase = ref('__all__')
+
+const discoveredDatabases = computed(() => {
+  const names = new Set<string>()
+  props.tables.forEach((table) => {
+    if (table.databaseName) {
+      names.add(table.databaseName)
+    }
+  })
+  props.activeSource?.databases?.forEach((database) => names.add(database))
+  return Array.from(names).sort((left, right) => left.localeCompare(right))
+})
+
+const databaseOptions = computed(() => [
+  { label: `全部库（${props.tables.length} 张表）`, value: '__all__' },
+  ...discoveredDatabases.value.map((database) => ({
+    label: `${database}（${props.tables.filter((table) => table.databaseName === database).length} 张表）`,
+    value: database
+  }))
+])
+
+const filteredTables = computed(() => (
+  selectedDatabase.value === '__all__'
+    ? props.tables
+    : props.tables.filter((table) => table.databaseName === selectedDatabase.value)
+))
+
+const databaseSummary = computed(() => (
+  discoveredDatabases.value.length ? discoveredDatabases.value.join(' / ') : '-'
+))
+
+const discoverButtonLabel = computed(() => {
+  if (props.activeSource?.type === 'excel') {
+    return '刷新表'
+  }
+  return selectedDatabase.value === '__all__' ? '探测默认库' : '探测当前库'
+})
+
+watch(
+  () => props.activeSource?.id,
+  () => {
+    selectedDatabase.value = '__all__'
+  },
+  { immediate: true }
+)
+
 const columns = [
+  { title: '库名', key: 'databaseName', width: 130 },
   { title: '表名', key: 'tableName', width: 180 },
   { title: '主键', key: 'primaryKey', width: 120 },
   { title: '索引', key: 'indexes', width: 180 },
@@ -102,6 +163,15 @@ const columns = [
 
 function rowKey(record: SourceTable) {
   return record.id
+}
+
+function emitDiscover() {
+  const source = props.activeSource
+  if (!source) {
+    return
+  }
+  const databaseName = selectedDatabase.value === '__all__' ? source.databaseName : selectedDatabase.value
+  emit('discover', source.id, databaseName ? [databaseName] : undefined)
 }
 
 function sourceAddress(source: SourceInstance) {
@@ -191,6 +261,10 @@ function formatIndexes(table: SourceTable) {
   justify-content: flex-start;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.ant-discovery-database-picker {
+  min-width: 220px;
 }
 
 .ant-ellipsis-text {

@@ -31,9 +31,7 @@
       </a-space>
     </div>
 
-    <div v-if="message" class="notice-banner" :class="message.type">
-      {{ message.text }}
-    </div>
+    <ToastStack :items="toasts" @dismiss="dismissToast" />
 
     <div class="dag-designer-layout">
       <DagJobPalette
@@ -129,7 +127,24 @@
                 <template #icon><CloseOutlined /></template>
               </a-button>
             </header>
-            <p class="dag-node-id" :title="node.jobId">{{ node.jobId }}</p>
+            <div class="dag-node-id-row">
+              <p class="dag-node-id" :title="node.jobId">{{ node.jobId }}</p>
+              <a-button
+                class="dag-node-copy"
+                :class="{ copied: copiedJobId === node.jobId }"
+                type="text"
+                shape="circle"
+                size="small"
+                :title="copiedJobId === node.jobId ? '已复制' : `复制 Job ID：${node.jobId}`"
+                aria-label="复制 Job ID"
+                @click.stop="copyJobId(node.jobId)"
+              >
+                <template #icon>
+                  <CheckOutlined v-if="copiedJobId === node.jobId" />
+                  <CopyOutlined v-else />
+                </template>
+              </a-button>
+            </div>
             <p class="dag-node-target" :title="jobTargetPath(node.jobId)">{{ jobTargetPath(node.jobId) }}</p>
             <div class="dag-node-badges">
               <a-tag :color="jobStatusColor(jobById(node.jobId)?.status)">
@@ -175,11 +190,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeftOutlined, CloseOutlined, PlayCircleOutlined, SaveOutlined } from '@ant-design/icons-vue'
+import { ArrowLeftOutlined, CheckOutlined, CloseOutlined, CopyOutlined, PlayCircleOutlined, SaveOutlined } from '@ant-design/icons-vue'
 
 import { api } from '../api/client'
 import DagJobPalette from '../components/DagJobPalette.vue'
-import type { DAGEdge, DAGNode, DAGNodeRun, JobStatus, DAGWorkflow, SyncJob } from '../types/domain'
+import ToastStack from '../components/ToastStack.vue'
+import type { DAGEdge, DAGNode, DAGNodeRun, JobRunStatus, JobStatus, DAGWorkflow, SyncJob } from '../types/domain'
 
 interface CanvasNode {
   id: string
@@ -193,6 +209,8 @@ interface CanvasEdge {
   upstreamNodeId: string
   downstreamNodeId: string
 }
+
+type NodeTaskStatus = JobRunStatus | JobStatus | DAGNodeRun['status'] | 'idle'
 
 const route = useRoute()
 const router = useRouter()
@@ -208,7 +226,8 @@ const jobPageSize = ref(20)
 const jobTotal = ref(0)
 const saving = ref(false)
 const runningOnce = ref(false)
-const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
+const copiedJobId = ref('')
+const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const dragging = ref<{
   nodeId: string
   pointerId: number
@@ -233,6 +252,7 @@ const nodeHeight = 132
 const canvasPadding = 24
 const geometryVersion = ref(0)
 let taskSearchTimer: ReturnType<typeof setTimeout> | null = null
+let copiedJobTimer: ReturnType<typeof setTimeout> | null = null
 
 const addedJobIds = computed(() => nodes.value.map((node) => node.jobId))
 
@@ -281,6 +301,10 @@ function mergeJobs(nextJobs: SyncJob[]) {
     byID.set(job.id, job)
   }
   jobs.value = Array.from(byID.values())
+}
+
+function mergeNodeJobs(nextNodes: DAGNode[]) {
+  mergeJobs(nextNodes.map((node) => node.job).filter((job): job is SyncJob => Boolean(job)))
 }
 
 function jobById(id: string) {
@@ -343,7 +367,7 @@ function addNode(jobId: string) {
   if (isJobAdded(jobId)) return
   const job = jobById(jobId)
   if (job && isJobScheduled(job)) {
-    message.value = { type: 'error', text: `任务“${job.name}”已启用独立调度，加入 DAG 前请先关闭调度。` }
+    pushToast('error', '任务无法加入', `任务“${job.name}”已启用独立调度，加入 DAG 前请先关闭调度。`)
     return
   }
   const index = nodes.value.length
@@ -371,7 +395,7 @@ function connectNodes(sourceNodeId: string, targetNodeId: string) {
   )
   if (exists) return
   if (wouldCreateCycle(sourceNodeId, targetNodeId)) {
-    message.value = { type: 'error', text: '这条连线会形成环形依赖，DAG 不能保存成闭环。' }
+    pushToast('error', '连线失败', '这条连线会形成环形依赖，DAG 不能保存成闭环。')
     return
   }
   edges.value = [
@@ -463,18 +487,85 @@ function nodeRun(node: CanvasNode): DAGNodeRun | undefined {
   return dag.value?.lastNodeRuns?.find((run) => run.dagNodeId === node.id)
 }
 
+function nodeTaskStatus(node: CanvasNode): NodeTaskStatus {
+  const job = jobById(node.jobId)
+  const run = nodeRun(node)
+  const latestRun = job?.lastRun
+  if (run?.status && run.status !== 'running') return run.status
+  if (run?.status === 'running' && shouldReflectLatestFailedJobRun(run, latestRun)) return latestRun?.status ?? run.status
+  if (!run && latestRun?.status) return latestRun.status
+  if (run?.jobRunId && latestRun?.id === run.jobRunId) return latestRun.status
+  if (job?.status === 'paused') return 'paused'
+  if (job?.status === 'draft') return 'draft'
+  return run?.status ?? 'idle'
+}
+
+function shouldReflectLatestFailedJobRun(run: DAGNodeRun, latest?: SyncJob['lastRun']) {
+  if (!latest) return false
+  if (latest.status !== 'failed' && latest.status !== 'canceled' && latest.status !== 'offline') return false
+  if (run.jobRunId && latest.id === run.jobRunId) return true
+  const baseline = Date.parse(run.startedAt || run.createdAt || '')
+  const triggeredAt = Date.parse(latest.triggeredAt || '')
+  if (Number.isNaN(baseline) || Number.isNaN(triggeredAt)) return true
+  return triggeredAt + 2 * 60 * 1000 >= baseline
+}
+
 function nodeRunLabel(node: CanvasNode) {
-  const status = nodeRun(node)?.status
+  const status = nodeTaskStatus(node)
+  if (status === 'deploying') return '发布中'
   if (status === 'pending') return '等待中'
   if (status === 'running') return '运行中'
   if (status === 'success') return '成功'
   if (status === 'failed') return '失败'
+  if (status === 'canceled') return '已取消'
+  if (status === 'offline') return '已下线'
+  if (status === 'paused') return '已暂停'
+  if (status === 'draft') return '草稿'
   if (status === 'skipped') return '已跳过'
   return '未运行'
 }
 
 function nodeRunClass(node: CanvasNode) {
-  return `dag-node-run-${nodeRun(node)?.status ?? 'idle'}`
+  return `dag-node-run-${nodeTaskStatus(node)}`
+}
+
+async function copyJobId(jobId: string) {
+  try {
+    await writeClipboardText(jobId)
+    copiedJobId.value = jobId
+    if (copiedJobTimer) {
+      clearTimeout(copiedJobTimer)
+    }
+    copiedJobTimer = setTimeout(() => {
+      if (copiedJobId.value === jobId) {
+        copiedJobId.value = ''
+      }
+    }, 1400)
+  } catch {
+    pushToast('error', '复制失败', '请检查浏览器剪贴板权限。')
+  }
+}
+
+async function writeClipboardText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = value
+  textarea.setAttribute('readonly', 'true')
+  textarea.style.position = 'fixed'
+  textarea.style.left = '-9999px'
+  textarea.style.top = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  try {
+    if (!document.execCommand('copy')) {
+      throw new Error('copy rejected')
+    }
+  } finally {
+    document.body.removeChild(textarea)
+  }
 }
 
 function canvasPoint(event: PointerEvent) {
@@ -635,6 +726,7 @@ function stopDrag() {
 }
 
 function syncGraph(workflow: DAGWorkflow) {
+  mergeNodeJobs(workflow.nodes ?? [])
   nodes.value = (workflow.nodes ?? []).map((node: DAGNode) => ({
     id: node.id,
     jobId: node.jobId,
@@ -654,7 +746,8 @@ async function loadData() {
     const nextDAG = await api.getDAG(dagId())
     dag.value = nextDAG
     syncGraph(nextDAG)
-    await Promise.all([loadJobPalette(1), ensureNodeJobs(nextDAG.nodes ?? [])])
+    await loadJobPalette(1)
+    await ensureNodeJobs(nextDAG.nodes ?? [])
   } catch (error) {
     showError(error)
   }
@@ -669,7 +762,8 @@ async function saveGraph() {
     })
     dag.value = saved
     syncGraph(saved)
-    message.value = { type: 'success', text: 'DAG 编排已保存。' }
+    mergeNodeJobs(saved.nodes ?? [])
+    pushToast('success', '编排已保存', 'DAG 编排已保存。')
     return true
   } catch (error) {
     showError(error)
@@ -681,7 +775,7 @@ async function saveGraph() {
 
 async function runOnce() {
   if (dag.value?.status !== 'active') {
-    message.value = { type: 'error', text: 'DAG 只有启用状态才允许运行；草稿和暂停状态不会被调度，也不能手动运行。' }
+    pushToast('error', '无法运行 DAG', 'DAG 只有启用状态才允许运行；草稿和暂停状态不会被调度，也不能手动运行。')
     return
   }
   runningOnce.value = true
@@ -689,7 +783,7 @@ async function runOnce() {
     const saved = await saveGraph()
     if (!saved) return
     const run = await api.runDAGOnce(dagId())
-    message.value = { type: 'success', text: `DAG 已开始运行：${run.runKey}` }
+    pushToast('success', 'DAG 已开始运行', run.runKey)
     await loadData()
   } catch (error) {
     showError(error)
@@ -703,10 +797,17 @@ function goBack() {
 }
 
 function showError(error: unknown) {
-  message.value = {
-    type: 'error',
-    text: error instanceof Error ? error.message : '请求失败'
-  }
+  pushToast('error', '请求失败', error instanceof Error ? error.message : '请求失败')
+}
+
+function pushToast(type: 'success' | 'error' | 'info', title: string, text: string) {
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  toasts.value = [...toasts.value, { id, type, title, text }]
+  window.setTimeout(() => dismissToast(id), 3200)
+}
+
+function dismissToast(id: string) {
+  toasts.value = toasts.value.filter((item) => item.id !== id)
 }
 
 watch(taskSearch, () => {
@@ -727,6 +828,9 @@ if (typeof window !== 'undefined') {
 onBeforeUnmount(() => {
   if (taskSearchTimer) {
     clearTimeout(taskSearchTimer)
+  }
+  if (copiedJobTimer) {
+    clearTimeout(copiedJobTimer)
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', refreshGeometry)
@@ -907,19 +1011,50 @@ onBeforeUnmount(() => {
   height: 24px;
 }
 
+.dag-node-id-row,
 .dag-node-id,
 .dag-node-target {
   max-width: 100%;
+}
+
+.dag-node-id-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.42rem 0 0.24rem;
+}
+
+.dag-node-id,
+.dag-node-target {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .dag-node-id {
-  margin: 0.42rem 0 0.24rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
   color: #64748b;
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font-size: 0.72rem;
+}
+
+.dag-node-copy {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  color: #64748b;
+}
+
+.dag-node-copy:hover {
+  color: #0f766e;
+  background: #ecfdf5;
+}
+
+.dag-node-copy.copied {
+  color: #047857;
+  background: #d1fae5;
 }
 
 .dag-node-target {
@@ -960,13 +1095,22 @@ onBeforeUnmount(() => {
   color: #0369a1;
 }
 
+.dag-node-run-deploying {
+  border-color: rgba(14, 165, 233, 0.2);
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+}
+
 .dag-node-run-success {
   border-color: rgba(16, 185, 129, 0.22);
   background: rgba(16, 185, 129, 0.14);
   color: #047857;
 }
 
-.dag-node-run-failed {
+.dag-node-run-failed,
+.dag-node-run-canceled,
+.dag-node-run-offline,
+.dag-node-run-paused {
   border-color: rgba(239, 68, 68, 0.2);
   background: rgba(239, 68, 68, 0.12);
   color: #b91c1c;
@@ -978,7 +1122,9 @@ onBeforeUnmount(() => {
   color: #b45309;
 }
 
-.dag-node-run-skipped {
+.dag-node-run-skipped,
+.dag-node-run-idle,
+.dag-node-run-draft {
   border-color: rgba(100, 116, 139, 0.24);
   background: rgba(100, 116, 139, 0.14);
   color: #475569;

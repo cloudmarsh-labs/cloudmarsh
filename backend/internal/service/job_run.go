@@ -105,10 +105,17 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 
 	serviceName := k8sJoinedName(resources.FlinkDeploymentName, "rest", 63)
 	observed, _ := s.releaser.ObserveLatestFlinkJob(ctx, resources.Namespace, serviceName)
+	if deploymentObserved, err := s.releaser.ObserveFlinkDeploymentJob(ctx, resources.Namespace, resources.FlinkDeploymentName); err == nil && deploymentObserved != nil {
+		if observed == nil || isTerminalFlinkState(deploymentObserved.State) {
+			observed = deploymentObserved
+		}
+	}
 
+	manualRunObserved := false
 	if shouldObserveManualRun && observed != nil {
 		manualRun := *latestRun
 		if shouldApplyObservedToRun(manualRun, observed) {
+			manualRunObserved = true
 			applyObservedJobToRun(&manualRun, observed)
 			saved, err := s.store.SaveJobRun(manualRun)
 			if err != nil {
@@ -120,12 +127,12 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 			}
 		}
 	}
-	if shouldObserveManualRun && observed == nil && latestRun.Status == domain.JobRunStatusDeploying && time.Since(latestRun.TriggeredAt) > manualDeployingTimeout {
+	if shouldObserveManualRun && !manualRunObserved && latestRun.Status == domain.JobRunStatusDeploying && time.Since(latestRun.TriggeredAt) > manualDeployingTimeout {
 		manualRun := *latestRun
 		manualRun.Status = domain.JobRunStatusFailed
 		now := time.Now()
 		manualRun.FinishedAt = &now
-		manualRun.ErrorSummary = "发布后长时间未观测到 Flink Job，请检查 Kubernetes 资源或运行日志"
+		manualRun.ErrorSummary = "发布后长时间未观测到本次发布对应的 Flink Job，请检查 Kubernetes 资源或运行日志"
 		manualRun.UpdatedAt = now
 		saved, err := s.store.SaveJobRun(manualRun)
 		if err != nil {
@@ -383,6 +390,15 @@ func statusFromFlinkState(state string) domain.JobRunStatus {
 	}
 }
 
+func isTerminalFlinkState(state string) bool {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "FINISHED", "FAILED", "CANCELED":
+		return true
+	default:
+		return false
+	}
+}
+
 func firstNonEmptyString(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
@@ -438,6 +454,9 @@ func shouldApplyObservedToRun(run domain.JobRun, observed *FlinkObservedJob) boo
 		return true
 	}
 	if observed.StartedAt == nil {
+		if isTerminalFlinkState(observed.State) && observed.FinishedAt != nil {
+			return !observed.FinishedAt.Add(observedRunMatchLeeway).Before(run.TriggeredAt)
+		}
 		return false
 	}
 	return !observed.StartedAt.Add(observedRunMatchLeeway).Before(run.TriggeredAt)

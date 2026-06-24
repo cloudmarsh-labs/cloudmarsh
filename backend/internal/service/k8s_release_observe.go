@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 type CronTriggeredJob struct {
@@ -202,6 +205,64 @@ func (s *KubernetesReleaseService) ObserveLatestFlinkJob(
 	return observed, nil
 }
 
+func (s *KubernetesReleaseService) ObserveFlinkDeploymentJob(
+	ctx context.Context,
+	namespace string,
+	deploymentName string,
+) (*FlinkObservedJob, error) {
+	if s.initErr != nil {
+		return nil, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+	}
+	if strings.TrimSpace(namespace) == "" {
+		namespace = s.namespace
+	}
+	deploymentName = strings.TrimSpace(deploymentName)
+	if deploymentName == "" {
+		return nil, nil
+	}
+
+	resource := schema.GroupVersionResource{
+		Group:    "flink.apache.org",
+		Version:  "v1beta1",
+		Resource: "flinkdeployments",
+	}
+	deployment, err := s.client.Resource(resource).Namespace(namespace).Get(ctx, deploymentName, metav1.GetOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	state, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "state")
+	state = strings.ToUpper(strings.TrimSpace(state))
+	if state == "" {
+		return nil, nil
+	}
+	jobID, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "jobId")
+	jobName, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "jobName")
+	observed := &FlinkObservedJob{
+		JobID:   strings.TrimSpace(jobID),
+		JobName: strings.TrimSpace(jobName),
+		State:   state,
+	}
+	if startedAt, ok := nestedFlinkStatusTime(deployment.Object, "startTime"); ok {
+		observed.StartedAt = &startedAt
+	}
+	if isTerminalFlinkState(state) {
+		if finishedAt, ok := nestedFlinkStatusTime(deployment.Object, "updateTime"); ok {
+			observed.FinishedAt = &finishedAt
+		}
+	}
+	if state == "FAILED" || state == "CANCELED" {
+		observed.ErrorSummary = firstNonEmptyString(
+			nestedFlinkStatusString(deployment.Object, "error"),
+			nestedFlinkStatusString(deployment.Object, "message"),
+		)
+	}
+	return observed, nil
+}
+
 func ownedByCronJob(references []metav1.OwnerReference, cronJobName string) bool {
 	for _, reference := range references {
 		if reference.Kind == "CronJob" && reference.Name == cronJobName {
@@ -258,6 +319,51 @@ func (s *KubernetesReleaseService) getFlinkJSON(
 		return fmt.Errorf("flink rest request failed: %s", strings.TrimSpace(string(body)))
 	}
 	return json.NewDecoder(response.Body).Decode(target)
+}
+
+func nestedFlinkStatusString(object map[string]any, field string) string {
+	value, _, _ := unstructured.NestedString(object, "status", "jobStatus", field)
+	return strings.TrimSpace(value)
+}
+
+func nestedFlinkStatusTime(object map[string]any, field string) (time.Time, bool) {
+	value, exists, _ := unstructured.NestedFieldNoCopy(object, "status", "jobStatus", field)
+	if !exists || value == nil {
+		return time.Time{}, false
+	}
+	return parseFlinkStatusTime(value)
+}
+
+func parseFlinkStatusTime(value any) (time.Time, bool) {
+	switch typed := value.(type) {
+	case int64:
+		if typed <= 0 {
+			return time.Time{}, false
+		}
+		return time.UnixMilli(typed), true
+	case int:
+		if typed <= 0 {
+			return time.Time{}, false
+		}
+		return time.UnixMilli(int64(typed)), true
+	case float64:
+		if typed <= 0 {
+			return time.Time{}, false
+		}
+		return time.UnixMilli(int64(typed)), true
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return time.Time{}, false
+		}
+		if millis, err := strconv.ParseInt(trimmed, 10, 64); err == nil && millis > 0 {
+			return time.UnixMilli(millis), true
+		}
+		if parsed, err := time.Parse(time.RFC3339, trimmed); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func (s *KubernetesReleaseService) flinkJobErrorSummary(

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"lakehouse-platform/backend/internal/domain"
 )
@@ -164,6 +165,32 @@ func (r *Repository) ListUsableSources(tenantID string) ([]domain.SourceInstance
 	return sources, nil
 }
 
+func (r *Repository) ListSourceDatabases(tenantID string, sourceIDs []string) (map[string][]string, error) {
+	result := make(map[string][]string, len(sourceIDs))
+	if len(sourceIDs) == 0 {
+		return result, nil
+	}
+
+	type row struct {
+		SourceID     string
+		DatabaseName string
+	}
+	var rows []row
+	if err := applyUsableSourceScope(r.db.Model(&domain.SourceTable{}), tenantID).
+		Select("source_id, database_name").
+		Where("source_id IN ?", sourceIDs).
+		Where("database_name <> ''").
+		Group("source_id, database_name").
+		Order("source_id asc, database_name asc").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range rows {
+		result[item.SourceID] = append(result[item.SourceID], item.DatabaseName)
+	}
+	return result, nil
+}
+
 func (r *Repository) GetUsableSource(tenantID, id string) (domain.SourceInstance, error) {
 	var source domain.SourceInstance
 	if err := applyUsableSourceScope(r.db.Model(&domain.SourceInstance{}), tenantID).
@@ -227,15 +254,50 @@ func (r *Repository) UpsertTables(sourceID string, tables []domain.SourceTable) 
 	})
 }
 
+func (r *Repository) ReplaceTablesForDatabases(sourceID string, databaseNames []string, tables []domain.SourceTable) error {
+	names := normalizeDatabaseNamesForReplace(databaseNames, tables)
+	if len(names) == 0 {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("source_id = ? AND database_name IN ?", sourceID, names).Delete(&domain.SourceTable{}).Error; err != nil {
+			return err
+		}
+		if len(tables) == 0 {
+			return nil
+		}
+		return tx.Create(&tables).Error
+	})
+}
+
 func (r *Repository) ListTables(tenantID, sourceID string) ([]domain.SourceTable, error) {
 	var tables []domain.SourceTable
 	if err := applyResourceScope(r.db.Model(&domain.SourceTable{}), tenantID).
 		Where("source_id = ?", sourceID).
-		Order("table_name asc").
+		Order("database_name asc, table_name asc").
 		Find(&tables).Error; err != nil {
 		return nil, err
 	}
 	return tables, nil
+}
+
+func normalizeDatabaseNamesForReplace(databaseNames []string, tables []domain.SourceTable) []string {
+	seen := make(map[string]bool, len(databaseNames)+len(tables))
+	result := make([]string, 0, len(databaseNames)+len(tables))
+	add := func(value string) {
+		if value == "" || seen[value] {
+			return
+		}
+		seen[value] = true
+		result = append(result, value)
+	}
+	for _, databaseName := range databaseNames {
+		add(databaseName)
+	}
+	for _, table := range tables {
+		add(table.DatabaseName)
+	}
+	return result
 }
 
 func (r *Repository) GetTable(tenantID, sourceID, tableID string) (domain.SourceTable, error) {
@@ -251,7 +313,7 @@ func (r *Repository) ListUsableTables(tenantID, sourceID string) ([]domain.Sourc
 	var tables []domain.SourceTable
 	if err := applyUsableSourceScope(r.db.Model(&domain.SourceTable{}), tenantID).
 		Where("source_id = ?", sourceID).
-		Order("table_name asc").
+		Order("database_name asc, table_name asc").
 		Find(&tables).Error; err != nil {
 		return nil, err
 	}
@@ -277,15 +339,29 @@ func (r *Repository) GetUsableTableByName(tenantID, sourceID, databaseName, tabl
 }
 
 func (r *Repository) CreateJob(job domain.SyncJob) (domain.SyncJob, error) {
-	if err := r.db.Create(&job).Error; err != nil {
+	config := job.CDCYAMLConfig
+	job.CDCYAMLConfig = nil
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("CDCYAMLConfig").Create(&job).Error; err != nil {
+			return err
+		}
+		if config != nil {
+			config.JobID = job.ID
+			if err := tx.Create(config).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return domain.SyncJob{}, err
 	}
+	job.CDCYAMLConfig = config
 	return job, nil
 }
 
 func (r *Repository) GetJob(tenantID, id string) (domain.SyncJob, error) {
 	var job domain.SyncJob
-	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
 		First(&job, "id = ?", id).Error; err != nil {
 		return domain.SyncJob{}, normalizeNotFound(err, "job")
 	}
@@ -293,11 +369,33 @@ func (r *Repository) GetJob(tenantID, id string) (domain.SyncJob, error) {
 }
 
 func (r *Repository) UpdateJob(job domain.SyncJob) error {
-	return normalizeNotFound(r.db.Save(&job).Error, "job")
+	config := job.CDCYAMLConfig
+	job.CDCYAMLConfig = nil
+	return normalizeNotFound(r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("CDCYAMLConfig").Save(&job).Error; err != nil {
+			return err
+		}
+		if config != nil {
+			config.JobID = job.ID
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "job_id"}},
+				UpdateAll: true,
+			}).Create(config).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}), "job")
 }
 
 func (r *Repository) DeleteJob(jobID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.CDCServerIDAllocation{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.CDCYAMLJobConfig{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageEdgeRecord{}).Error; err != nil {
 			return err
 		}
@@ -363,7 +461,7 @@ func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 		default:
 			previousStatus := existing.Status
 			existing.Status = run.Status
-			existing.TriggeredAt = run.TriggeredAt
+			existing.TriggeredAt = earliestNonZeroTime(existing.TriggeredAt, run.TriggeredAt)
 			existing.StartedAt = run.StartedAt
 			existing.FinishedAt = run.FinishedAt
 			existing.FlinkJobID = run.FlinkJobID
@@ -404,6 +502,16 @@ func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 	return run, nil
 }
 
+func earliestNonZeroTime(left, right time.Time) time.Time {
+	if left.IsZero() {
+		return right
+	}
+	if right.IsZero() || left.Before(right) {
+		return left
+	}
+	return right
+}
+
 func (r *Repository) ListJobRuns(tenantID, jobID string, limit int) ([]domain.JobRun, error) {
 	if limit <= 0 {
 		limit = 20
@@ -441,6 +549,18 @@ func (r *Repository) GetJobRunByKey(tenantID, jobID, runKey string) (*domain.Job
 	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
 		Where("job_id = ? AND run_key = ?", jobID, runKey).
 		First(&run).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (r *Repository) GetJobRunByID(tenantID, id string) (*domain.JobRun, error) {
+	var run domain.JobRun
+	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
+		First(&run, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -641,6 +761,13 @@ func applyResourceScope(db *gorm.DB, tenantID string) *gorm.DB {
 		return db.Where("resource_scope = ?", domain.ResourceScopePlatformInternal)
 	}
 	return db.Where("resource_scope = ? AND tenant_id = ?", domain.ResourceScopeTenantPrivate, tenantID)
+}
+
+func applyQualifiedResourceScope(db *gorm.DB, tableName, tenantID string) *gorm.DB {
+	if tenantID == "" || tenantID == domain.PlatformTenantID {
+		return db.Where(tableName+".resource_scope = ?", domain.ResourceScopePlatformInternal)
+	}
+	return db.Where(tableName+".resource_scope = ? AND "+tableName+".tenant_id = ?", domain.ResourceScopeTenantPrivate, tenantID)
 }
 
 func applyUsableSourceScope(db *gorm.DB, tenantID string) *gorm.DB {

@@ -56,6 +56,13 @@ const (
 	SQLModeCustom   SQLMode = "custom"
 )
 
+type JobType string
+
+const (
+	JobTypeSQLSync JobType = "sql_sync"
+	JobTypeCDCYAML JobType = "cdc_yaml"
+)
+
 const LakehouseSourceID = "__lakehouse__"
 
 type JobStatus string
@@ -107,23 +114,25 @@ type UserTenantMembership struct {
 }
 
 type SourceInstance struct {
-	ID                string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	TenantID          string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope     ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	CreatedBy         string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
-	Name              string        `gorm:"type:varchar(128);not null" json:"name"`
-	Type              SourceType    `gorm:"type:varchar(32);index;not null" json:"type"`
-	Protocol          string        `gorm:"type:varchar(32)" json:"protocol,omitempty"`
-	Host              string        `gorm:"type:text;not null" json:"host"`
-	Port              int           `gorm:"not null" json:"port"`
-	DatabaseName      string        `gorm:"type:varchar(128);not null" json:"databaseName"`
-	Username          string        `gorm:"type:varchar(128);not null" json:"username"`
-	Password          string        `gorm:"type:text;not null" json:"-"`
-	ConnectionOptions string        `gorm:"type:text" json:"connectionOptions,omitempty"`
-	Status            string        `gorm:"type:varchar(32);not null" json:"status"`
-	LastTestedAt      *time.Time    `json:"lastTestedAt,omitempty"`
-	CreatedAt         time.Time     `json:"createdAt"`
-	UpdatedAt         time.Time     `json:"updatedAt"`
+	ID                  string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID            string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope       ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy           string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name                string        `gorm:"type:varchar(128);not null" json:"name"`
+	Type                SourceType    `gorm:"type:varchar(32);index;not null" json:"type"`
+	Protocol            string        `gorm:"type:varchar(32)" json:"protocol,omitempty"`
+	Host                string        `gorm:"type:text;not null" json:"host"`
+	Port                int           `gorm:"not null" json:"port"`
+	DatabaseName        string        `gorm:"type:varchar(128);not null" json:"databaseName"`
+	DiscoveredDatabases []string      `gorm:"type:jsonb;serializer:json" json:"-"`
+	Databases           []string      `gorm:"-" json:"databases,omitempty"`
+	Username            string        `gorm:"type:varchar(128);not null" json:"username"`
+	Password            string        `gorm:"type:text;not null" json:"-"`
+	ConnectionOptions   string        `gorm:"type:text" json:"connectionOptions,omitempty"`
+	Status              string        `gorm:"type:varchar(32);not null" json:"status"`
+	LastTestedAt        *time.Time    `json:"lastTestedAt,omitempty"`
+	CreatedAt           time.Time     `json:"createdAt"`
+	UpdatedAt           time.Time     `json:"updatedAt"`
 }
 
 type SourceColumn struct {
@@ -260,11 +269,57 @@ type CDCConfig struct {
 	ServerTimeZone         string         `json:"serverTimeZone,omitempty"`
 }
 
+type CDCYAMLRouteMode string
+
+const (
+	CDCYAMLRouteSameName       CDCYAMLRouteMode = "same-name"
+	CDCYAMLRouteDatabasePrefix CDCYAMLRouteMode = "database-prefix"
+	CDCYAMLRouteCustom         CDCYAMLRouteMode = "custom"
+)
+
+type CDCYAMLSchemaEvolution string
+
+const (
+	CDCYAMLSchemaEvolutionLenient   CDCYAMLSchemaEvolution = "lenient"
+	CDCYAMLSchemaEvolutionEvolve    CDCYAMLSchemaEvolution = "evolve"
+	CDCYAMLSchemaEvolutionTryEvolve CDCYAMLSchemaEvolution = "try_evolve"
+	CDCYAMLSchemaEvolutionException CDCYAMLSchemaEvolution = "exception"
+	CDCYAMLSchemaEvolutionIgnore    CDCYAMLSchemaEvolution = "ignore"
+)
+
+type CDCYAMLJobConfig struct {
+	ID                     string                 `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	JobID                  string                 `gorm:"type:varchar(64);uniqueIndex;not null" json:"jobId"`
+	TenantID               string                 `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope          ResourceScope          `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	SourceTableIDs         []string               `gorm:"type:jsonb;serializer:json" json:"sourceTableIds"`
+	RouteMode              CDCYAMLRouteMode       `gorm:"type:varchar(32);not null;default:same-name" json:"routeMode"`
+	SchemaEvolution        CDCYAMLSchemaEvolution `gorm:"type:varchar(32);not null;default:lenient" json:"schemaEvolution"`
+	IcebergFormatVersion   string                 `gorm:"type:varchar(16);not null;default:2" json:"icebergFormatVersion"`
+	CheckpointInterval     string                 `gorm:"type:varchar(32);not null;default:60s" json:"checkpointInterval"`
+	ServerID               string                 `gorm:"type:varchar(32);not null;default:''" json:"serverId"`
+	StartupTimestampMillis string                 `gorm:"type:varchar(32);not null;default:''" json:"startupTimestampMillis,omitempty"`
+	CreatedAt              time.Time              `json:"createdAt"`
+	UpdatedAt              time.Time              `json:"updatedAt"`
+}
+
+type CDCServerIDAllocation struct {
+	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	JobID         string        `gorm:"type:varchar(64);uniqueIndex;not null" json:"jobId"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	SourceID      string        `gorm:"type:varchar(64);index;not null" json:"sourceId"`
+	StartID       int           `gorm:"not null;uniqueIndex" json:"startId"`
+	EndID         int           `gorm:"not null;uniqueIndex" json:"endId"`
+	CreatedAt     time.Time     `json:"createdAt"`
+}
+
 type SyncJob struct {
 	ID                      string               `gorm:"primaryKey;type:varchar(64)" json:"id"`
 	TenantID                string               `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
 	ResourceScope           ResourceScope        `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
 	CreatedBy               string               `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	JobType                 JobType              `gorm:"type:varchar(32);index;not null;default:sql_sync" json:"jobType"`
 	Name                    string               `gorm:"type:varchar(128);index;not null" json:"name"`
 	RuntimeName             string               `gorm:"type:varchar(40);index;not null;default:''" json:"runtimeName,omitempty"`
 	SourceID                string               `gorm:"type:varchar(64);index;not null" json:"sourceId"`
@@ -287,6 +342,7 @@ type SyncJob struct {
 	SQLOverride             string               `gorm:"type:text" json:"sqlOverride,omitempty"`
 	FlinkDeploymentOverride string               `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
 	CronJobOverride         string               `gorm:"type:text" json:"cronJobOverride,omitempty"`
+	CDCYAMLConfig           *CDCYAMLJobConfig    `gorm:"foreignKey:JobID;references:ID" json:"cdcYaml,omitempty"`
 	LastRun                 *JobRun              `gorm:"-" json:"lastRun,omitempty"`
 	CreatedAt               time.Time            `json:"createdAt"`
 	UpdatedAt               time.Time            `json:"updatedAt"`
@@ -517,6 +573,7 @@ type RuntimeTemplateType string
 const (
 	RuntimeTemplateTypeFlinkDeployment          RuntimeTemplateType = "flink_deployment"
 	RuntimeTemplateTypeLakehouseFlinkDeployment RuntimeTemplateType = "lakehouse_flink_deployment"
+	RuntimeTemplateTypeCDCYAMLFlinkDeployment   RuntimeTemplateType = "cdc_yaml_flink_deployment"
 )
 
 type RuntimeTemplate struct {

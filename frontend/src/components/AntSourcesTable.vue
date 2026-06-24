@@ -40,7 +40,7 @@
         <template v-else-if="column.key === 'address'">
           <div class="ant-source-stack">
             <span class="ant-code-text">{{ sourceAddress(record) }}</span>
-            <span>{{ record.databaseName }}</span>
+            <span>{{ databaseSummary(record) }}</span>
           </div>
         </template>
 
@@ -99,7 +99,7 @@ defineEmits<{
 const columns = [
   { title: '名称', key: 'name', width: 190 },
   { title: '类型', key: 'type', width: 86 },
-  { title: '连接 / 库名', key: 'address', width: 210 },
+  { title: '连接 / 库', key: 'address', width: 240 },
   { title: '状态 / 最近测试', key: 'status', width: 146 },
   { title: '操作', key: 'actions', width: 140 }
 ]
@@ -120,6 +120,17 @@ function sourceAddress(source: SourceInstance) {
     return source.host
   }
   return `${source.host}:${source.port}`
+}
+
+function databaseSummary(source: SourceInstance) {
+  const databases = source.databases?.length ? source.databases : source.databaseName ? [source.databaseName] : []
+  if (databases.length === 0) {
+    return '未设置默认库'
+  }
+  if (databases.length === 1) {
+    return `默认库 ${databases[0]}`
+  }
+  return `默认库 ${source.databaseName || databases[0]} · 已探测 ${databases.length} 个库`
 }
 
 function sourceTypeLabel(type: SourceType) {

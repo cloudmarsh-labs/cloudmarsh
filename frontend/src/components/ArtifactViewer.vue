@@ -28,6 +28,8 @@ const props = defineProps<{
   artifact: ArtifactPreview
   editable?: boolean
   saving?: boolean
+  primaryLabel?: string
+  showCron?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -35,13 +37,18 @@ const emit = defineEmits<{
   (e: 'reset'): void
 }>()
 
-const tabs = [
-  { key: 'sql', label: 'Flink SQL' },
-  { key: 'flink', label: 'FlinkDeployment' },
-  { key: 'cron', label: 'CronJob' }
-] as const
+const tabs = computed(() => {
+  const items = [
+    { key: 'sql', label: props.primaryLabel || 'Flink SQL' },
+    { key: 'flink', label: 'FlinkDeployment' }
+  ]
+  if (props.showCron !== false) {
+    items.push({ key: 'cron', label: 'CronJob' })
+  }
+  return items
+})
 
-const current = ref<(typeof tabs)[number]['key']>('sql')
+const current = ref<'sql' | 'flink' | 'cron'>('sql')
 const draft = ref<ArtifactPreview>({ ...props.artifact })
 
 watch(
@@ -50,6 +57,16 @@ watch(
     draft.value = { ...value }
   },
   { deep: true, immediate: true }
+)
+
+watch(
+  tabs,
+  (items) => {
+    if (!items.some((item) => item.key === current.value)) {
+      current.value = 'sql'
+    }
+  },
+  { immediate: true }
 )
 
 const currentContent = computed({

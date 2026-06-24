@@ -191,3 +191,26 @@ func stableTableID(sourceID, tableName string) string {
 	}
 	return fmt.Sprintf("%s-%s", strings.Trim(prefix, "-"), hash)
 }
+
+func stableTableIDForDatabase(sourceID, defaultDatabaseName, databaseName, tableName string) string {
+	normalizedDatabase := strings.TrimSpace(databaseName)
+	if normalizedDatabase == "" || normalizedDatabase == strings.TrimSpace(defaultDatabaseName) {
+		return stableTableID(sourceID, tableName)
+	}
+	sum := sha1.Sum([]byte(sourceID + ":" + normalizedDatabase + "." + tableName))
+	hash := hex.EncodeToString(sum[:])[:16]
+	id := fmt.Sprintf("%s-%s-%s-%s", sourceID, tableIDFragment(normalizedDatabase), tableIDFragment(tableName), hash)
+	if len(id) <= 64 {
+		return id
+	}
+	prefix := sourceID
+	if len(prefix) > 40 {
+		prefix = prefix[:40]
+	}
+	return fmt.Sprintf("%s-%s", strings.Trim(prefix, "-"), hash)
+}
+
+func tableIDFragment(value string) string {
+	replacer := strings.NewReplacer(".", "-", "`", "", "\"", "", " ", "-", "/", "-", "\\", "-")
+	return strings.Trim(replacer.Replace(value), "-")
+}

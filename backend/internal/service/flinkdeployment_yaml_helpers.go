@@ -43,6 +43,18 @@ func ensureMappingChild(parent *yaml.Node, key string) *yaml.Node {
 	return valueNode
 }
 
+func mappingChild(parent *yaml.Node, key string) *yaml.Node {
+	if parent == nil || parent.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(parent.Content); index += 2 {
+		if parent.Content[index].Value == key && parent.Content[index+1].Kind == yaml.MappingNode {
+			return parent.Content[index+1]
+		}
+	}
+	return nil
+}
+
 func getScalarValue(parent *yaml.Node, key string) string {
 	if parent == nil || parent.Kind != yaml.MappingNode {
 		return ""

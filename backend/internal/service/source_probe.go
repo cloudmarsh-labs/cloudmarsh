@@ -11,15 +11,18 @@ import (
 
 type sourceProbe interface {
 	Ping(context.Context) error
+	DiscoverDatabases(context.Context) ([]string, error)
 	Discover(context.Context) ([]domain.SourceTable, error)
 }
 
 type mysqlSourceProbe struct {
-	source domain.SourceInstance
+	source              domain.SourceInstance
+	defaultDatabaseName string
 }
 
 type clickHouseSourceProbe struct {
-	source domain.SourceInstance
+	source              domain.SourceInstance
+	defaultDatabaseName string
 }
 
 type noDeadlineContext struct {
@@ -31,11 +34,15 @@ func (c noDeadlineContext) Deadline() (time.Time, bool) {
 }
 
 func newSourceProbe(source domain.SourceInstance) (sourceProbe, error) {
+	return newSourceProbeWithDefault(source, source.DatabaseName)
+}
+
+func newSourceProbeWithDefault(source domain.SourceInstance, defaultDatabaseName string) (sourceProbe, error) {
 	switch source.Type {
 	case domain.SourceTypeMySQL:
-		return mysqlSourceProbe{source: source}, nil
+		return mysqlSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
 	case domain.SourceTypeClickHouse:
-		return clickHouseSourceProbe{source: source}, nil
+		return clickHouseSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
 	case domain.SourceTypeMongoDB:
 		return mongodbconnector.NewProbe(source), nil
 	default:

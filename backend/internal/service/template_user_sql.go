@@ -84,7 +84,7 @@ FROM default_catalog.default_database.%s
 )
 SELECT
 %s,
-  CAST('%s.%s.%s' AS STRING) AS data_source,
+  CAST('%s' AS STRING) AS data_source,
   processed_at AS ingest_ts,
   '%s' AS cdc_op,
   CAST(processed_at AS TIMESTAMP(3)) AS cdc_op_ts,
@@ -102,9 +102,7 @@ FROM snap;
 		snapshotTableName,
 		incrementalWhere,
 		strings.Join(sinkSelects(table, source), ",\n"),
-		source.Type,
-		source.DatabaseName,
-		table.TableName,
+		sourceDataSourceLabel(source, table),
 		cdcOp,
 	)
 }

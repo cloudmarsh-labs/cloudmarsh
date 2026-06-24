@@ -121,7 +121,7 @@ WITH cdc_rows AS (
 )
 SELECT
 %s,
-  CAST('%s.%s.%s' AS STRING) AS data_source,
+  CAST('%s' AS STRING) AS data_source,
   processed_at AS ingest_ts,
   'CDC' AS cdc_op,
   CAST(processed_at AS TIMESTAMP(3)) AS cdc_op_ts,
@@ -136,9 +136,7 @@ FROM cdc_rows;`,
 		strings.Join(sourceSelects(table, source), ",\n"),
 		cdcTableName,
 		strings.Join(sinkSelects(table, source), ",\n"),
-		source.Type,
-		source.DatabaseName,
-		table.TableName,
+		sourceDataSourceLabel(source, table),
 	)
 }
 
@@ -192,7 +190,7 @@ func mysqlCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance, 
 		fmt.Sprintf("  'port' = '%d'", source.Port),
 		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
 		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
-		fmt.Sprintf("  'database-name' = '%s'", escapeSQLString(source.DatabaseName)),
+		fmt.Sprintf("  'database-name' = '%s'", escapeSQLString(effectiveSourceDatabase(source, table))),
 		fmt.Sprintf("  'table-name' = '%s'", escapeSQLString(table.TableName)),
 		fmt.Sprintf("  'server-time-zone' = '%s'", escapeSQLString(config.ServerTimeZone)),
 		fmt.Sprintf("  'scan.startup.mode' = '%s'", escapeSQLString(string(config.StartupMode))),

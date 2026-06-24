@@ -369,7 +369,7 @@ func (s *AITaskConsoleService) executeConfirmedTool(auth AuthContext, call domai
 			return "", "{}", fmt.Errorf("decode tool input: %w", err)
 		}
 		before, _ := s.store.ListUsableTables(auth.CurrentTenantID, input.SourceID)
-		tables, err := s.sources.Discover(auth, input.SourceID)
+		tables, err := s.sources.Discover(auth, input.SourceID, DiscoverSourceInput{})
 		if err != nil {
 			return "", "{}", err
 		}

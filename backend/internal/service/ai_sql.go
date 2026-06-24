@@ -392,7 +392,7 @@ func (s *AISQLService) buildUserPrompt(job domain.SyncJob, source domain.SourceI
 `,
 		source.Type,
 		source.Protocol,
-		source.DatabaseName,
+		effectiveSourceDatabase(source, table),
 		table.TableName,
 		job.TargetCatalog,
 		job.TargetDatabase,

@@ -3,6 +3,7 @@ export type ClickHouseProtocol = 'http' | 'native'
 export type MongoDBProtocol = 'mongodb' | 'mongodb+srv'
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc'
 export type SQLMode = 'template' | 'custom'
+export type JobType = 'sql_sync' | 'cdc_yaml'
 export type JobStatus = 'draft' | 'published' | 'paused'
 export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
 export type DAGStatus = 'draft' | 'active' | 'paused'
@@ -17,6 +18,7 @@ export interface SourceInstance {
   host: string
   port: number
   databaseName: string
+  databases?: string[]
   username: string
   connectionOptions?: string
   status: string
@@ -93,8 +95,24 @@ export interface CDCConfig {
   serverTimeZone?: string
 }
 
+export type CdcYamlRouteMode = 'same-name' | 'database-prefix' | 'custom'
+export type CdcYamlSchemaEvolution = 'lenient' | 'evolve' | 'try_evolve' | 'exception' | 'ignore'
+
+export interface CdcYamlJobConfig {
+  id?: string
+  jobId?: string
+  sourceTableIds: string[]
+  routeMode: CdcYamlRouteMode
+  schemaEvolution: CdcYamlSchemaEvolution
+  icebergFormatVersion: '2'
+  checkpointInterval: '30s' | '60s' | '5min'
+  serverId?: string
+  startupTimestampMillis?: string
+}
+
 export interface SyncJob {
   id: string
+  jobType?: JobType
   name: string
   runtimeName?: string
   sourceId: string
@@ -114,6 +132,7 @@ export interface SyncJob {
   clickHouseSink?: ClickHouseSinkConfig
   incremental?: IncrementalConfig
   cdc?: CDCConfig
+  cdcYaml?: CdcYamlJobConfig
   sqlOverride?: string
   lastRun?: JobRun
   createdAt: string

@@ -7,6 +7,11 @@
     @finish="handleFinish"
     @finishFailed="handleFinishFailed"
   >
+    <div v-if="showTaskKindBack" class="ant-job-config-create-head">
+      <a-button type="link" class="ant-job-config-back" @click="$emit('back')">重新选择任务类型</a-button>
+      <a-tag color="green">{{ taskKindLabel }}</a-tag>
+    </div>
+
     <section class="ant-job-config-section">
       <div class="ant-job-config-section-head">
         <h3>基础配置</h3>
@@ -66,15 +71,29 @@
             </a-form-item>
           </template>
 
-          <a-form-item v-else label="源表" name="sourceTableId" :rules="requiredRule('请选择源表')">
-            <a-select
-              v-model:value="form.sourceTableId"
-              :filter-option="filterSelectOption"
-              :options="tableOptions"
-              placeholder="请选择源表"
-              show-search
-            />
-          </a-form-item>
+          <template v-else>
+            <a-form-item label="源库" name="sourceDatabase" :rules="requiredRule('请选择源库')">
+              <a-select
+                v-model:value="form.sourceDatabase"
+                :filter-option="filterSelectOption"
+                :options="sourceDatabaseOptions"
+                placeholder="请选择源库"
+                show-search
+                @change="$emit('source-database-change')"
+              />
+            </a-form-item>
+
+            <a-form-item label="源表" name="sourceTableId" :rules="requiredRule('请选择源表')">
+              <a-select
+                v-model:value="form.sourceTableId"
+                :disabled="!form.sourceDatabase"
+                :filter-option="filterSelectOption"
+                :options="tableOptions"
+                placeholder="请选择源表"
+                show-search
+              />
+            </a-form-item>
+          </template>
 
           <a-form-item label="同步目标" name="targetSourceId" :rules="requiredRule('请选择同步目标')">
             <a-select
@@ -311,6 +330,7 @@ const props = withDefaults(
     form: JobConfigFormModel
     mode: 'create' | 'detail'
     sourceOptions: ReadonlyArray<SelectOption>
+    sourceDatabaseOptions?: ReadonlyArray<SelectOption>
     tableOptions: ReadonlyArray<SelectOption>
     targetOptions: ReadonlyArray<SelectOption>
     syncModeOptions: ReadonlyArray<SelectOption>
@@ -328,6 +348,8 @@ const props = withDefaults(
     isDraft?: boolean
     allowSqlMode?: boolean
     saving?: boolean
+    showTaskKindBack?: boolean
+    taskKindLabel?: string
     readonlySourceLabel?: string
     customSqlPlaceholder?: string
   }>(),
@@ -339,9 +361,12 @@ const props = withDefaults(
     lakehouseCatalogLoading: false,
     readonlySourceLabel: '',
     saving: false,
+    showTaskKindBack: false,
+    taskKindLabel: 'SQL 加工',
     cdcStartupModeOptions: () => [],
     cdcSourceType: 'unknown',
     sourceLakehouseOptions: () => ({ catalogs: [], databases: [], tables: [] }),
+    sourceDatabaseOptions: () => [],
     sqlModeOptions: () => []
   }
 )
@@ -349,8 +374,10 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: 'submit'): void
   (event: 'submit-failed'): void
+  (event: 'back'): void
   (event: 'cancel'): void
   (event: 'source-change'): void
+  (event: 'source-database-change'): void
   (event: 'target-change'): void
   (event: 'toggle-incremental'): void
   (event: 'add-incremental'): void
@@ -421,6 +448,17 @@ async function submitForm() {
 <style scoped>
 .ant-job-config-form {
   min-width: 0;
+}
+
+.ant-job-config-create-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.ant-job-config-back {
+  padding: 0;
 }
 
 .ant-job-config-section {

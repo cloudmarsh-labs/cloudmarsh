@@ -20,6 +20,36 @@ func (p clickHouseSourceProbe) Ping(ctx context.Context) error {
 	})
 }
 
+func (p clickHouseSourceProbe) DiscoverDatabases(ctx context.Context) ([]string, error) {
+	var databases []string
+	queryCtx := clickHouseProbeContext(ctx)
+	err := p.withDB(ctx, func(db *sql.DB) error {
+		rows, err := db.QueryContext(queryCtx, `
+			SELECT name
+			FROM system.databases
+			WHERE name NOT IN ('INFORMATION_SCHEMA', 'information_schema', 'system')
+			ORDER BY name ASC
+		`)
+		if err != nil {
+			return fmt.Errorf("query clickhouse databases: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var databaseName string
+			if err := rows.Scan(&databaseName); err != nil {
+				return fmt.Errorf("scan clickhouse database: %w", err)
+			}
+			databases = append(databases, databaseName)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate clickhouse databases: %w", err)
+		}
+		return nil
+	})
+	return databases, err
+}
+
 func (p clickHouseSourceProbe) Discover(ctx context.Context) ([]domain.SourceTable, error) {
 	attempts := clickHouseDiscoveryAttempts()
 	discoveries := make([][]domain.SourceTable, 0, attempts)
@@ -67,7 +97,7 @@ func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.Sourc
 				return fmt.Errorf("scan clickhouse table: %w", err)
 			}
 			table := &domain.SourceTable{
-				ID:               stableTableID(p.source.ID, tableName),
+				ID:               stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
 				SourceID:         p.source.ID,
 				DatabaseName:     p.source.DatabaseName,
 				TableName:        tableName,
@@ -109,7 +139,7 @@ func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.Sourc
 			table, exists := tableMap[tableName]
 			if !exists {
 				table = &domain.SourceTable{
-					ID:               stableTableID(p.source.ID, tableName),
+					ID:               stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
 					SourceID:         p.source.ID,
 					DatabaseName:     p.source.DatabaseName,
 					TableName:        tableName,
@@ -162,7 +192,7 @@ func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.Sourc
 				table, exists := tableMap[tableName]
 				if !exists {
 					table = &domain.SourceTable{
-						ID:               stableTableID(p.source.ID, tableName),
+						ID:               stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
 						SourceID:         p.source.ID,
 						DatabaseName:     p.source.DatabaseName,
 						TableName:        tableName,

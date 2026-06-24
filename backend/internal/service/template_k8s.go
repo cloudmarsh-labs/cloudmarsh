@@ -9,6 +9,10 @@ import (
 )
 
 func (s *ArtifactTemplateService) BuildConfigMapYAML(job domain.SyncJob, preview domain.ArtifactPreview) string {
+	artifactName := "statements.sql"
+	if isCDCYAMLJob(job) {
+		artifactName = "pipeline.yaml"
+	}
 	return fmt.Sprintf(`apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -17,17 +21,21 @@ metadata:
   labels:
 %s
 data:
-  statements.sql: |
+  %s: |
 %s
 `,
 		preview.Resources.ConfigMapName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),
+		artifactName,
 		indentYAML(preview.SQL, 4),
 	)
 }
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
+	if isCDCYAMLJob(job) {
+		return s.buildGeneratedCDCYAMLFlinkDeployment(job)
+	}
 	if isCDCJob(job) {
 		return s.patchCDCDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))
 	}
@@ -167,6 +175,9 @@ func (s *ArtifactTemplateService) flinkSavepointDir(job domain.SyncJob) string {
 }
 
 func (s *ArtifactTemplateService) checkpointInterval(job domain.SyncJob) string {
+	if isCDCYAMLJob(job) && job.CDCYAMLConfig != nil && strings.TrimSpace(job.CDCYAMLConfig.CheckpointInterval) != "" {
+		return strings.TrimSpace(job.CDCYAMLConfig.CheckpointInterval)
+	}
 	if job.SyncMode == domain.SyncModeIncremental || job.SyncMode == domain.SyncModeCDC {
 		return "60s"
 	}

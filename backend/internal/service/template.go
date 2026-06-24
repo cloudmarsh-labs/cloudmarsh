@@ -14,6 +14,7 @@ type ArtifactTemplateService struct {
 	runtimeTemplateRepo              *store.Repository
 	flinkDeploymentTemplate          string
 	lakehouseFlinkDeploymentTemplate string
+	cdcYAMLFlinkDeploymentTemplate   string
 }
 
 func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {
@@ -23,7 +24,7 @@ func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {
 }
 
 func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (domain.ArtifactPreview, error) {
-	sql, err := s.buildSQL(job, source, table)
+	sql, err := s.buildPrimaryArtifact(job, source, table)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -36,6 +37,9 @@ func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.Source
 	}
 
 	cronJobYAML := s.buildGeneratedCronJob(job)
+	if isCDCYAMLJob(job) {
+		cronJobYAML = "# CDC YAML tasks run as a long-lived FlinkDeployment; CronJob disabled."
+	}
 	if job.Schedule.Enabled && shouldUseCronJobOverride(job.CronJobOverride) {
 		cronJobYAML = job.CronJobOverride
 	}
@@ -46,6 +50,13 @@ func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.Source
 		CronJobYAML:         cronJobYAML,
 		Resources:           resources,
 	}, nil
+}
+
+func (s *ArtifactTemplateService) buildPrimaryArtifact(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if isCDCYAMLJob(job) {
+		return s.buildCDCYAML(job, source, table)
+	}
+	return s.buildSQL(job, source, table)
 }
 
 func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.ArtifactResources {

@@ -39,7 +39,7 @@ func patchFlinkDeploymentResources(input string) (flinkDeploymentResourcePatch, 
 	spec := ensureMappingChild(doc, "spec")
 	jobResource := ensureMappingChild(ensureMappingChild(spec, "jobManager"), "resource")
 	taskResource := ensureMappingChild(ensureMappingChild(spec, "taskManager"), "resource")
-	flinkConfig := ensureMappingChild(spec, "flinkConfiguration")
+	flinkConfig := mappingChild(spec, "flinkConfiguration")
 
 	before := flinkDeploymentResourceValues{
 		JobManagerMemory:  getScalarValue(jobResource, "memory"),
@@ -51,18 +51,23 @@ func patchFlinkDeploymentResources(input string) (flinkDeploymentResourcePatch, 
 
 	currentMemoryMB := parseMemoryMB(defaultString(before.TaskManagerMemory, "1024m"))
 	targetMemoryMB := nextScaleMemoryMB(currentMemoryMB)
-	if targetMemoryMB == 0 {
+	targetMemory := before.TaskManagerMemory
+	if targetMemoryMB > 0 {
+		targetMemory = strconv.Itoa(targetMemoryMB) + "m"
+	}
+	targetSlots := nextTaskSlots(before.TaskSlots)
+	memoryChanged := targetMemoryMB > 0 && strings.TrimSpace(targetMemory) != strings.TrimSpace(before.TaskManagerMemory)
+	slotsChanged := strings.TrimSpace(targetSlots) != "" && strings.TrimSpace(targetSlots) != strings.TrimSpace(before.TaskSlots)
+	if !memoryChanged && !slotsChanged {
 		return flinkDeploymentResourcePatch{Before: before, After: before, Changed: false}, nil
 	}
-
-	targetMemory := strconv.Itoa(targetMemoryMB) + "m"
-	jobCPU := scaleJobManagerCPU(before.JobManagerCPU, targetMemoryMB)
-	taskCPU := scaleTaskManagerCPU(targetMemoryMB)
-
-	setStringScalar(taskResource, "memory", targetMemory)
-	setStringScalar(flinkConfig, "kubernetes.jobmanager.cpu.amount", jobCPU)
-	setStringScalar(flinkConfig, "kubernetes.taskmanager.cpu.amount", taskCPU)
-	setStringScalar(flinkConfig, "taskmanager.numberOfTaskSlots", "8")
+	if memoryChanged {
+		setStringScalar(taskResource, "memory", targetMemory)
+	}
+	if slotsChanged {
+		flinkConfig = ensureMappingChild(spec, "flinkConfiguration")
+		setStringScalar(flinkConfig, "taskmanager.numberOfTaskSlots", targetSlots)
+	}
 
 	var output bytes.Buffer
 	encoder := yaml.NewEncoder(&output)
@@ -78,9 +83,9 @@ func patchFlinkDeploymentResources(input string) (flinkDeploymentResourcePatch, 
 	after := flinkDeploymentResourceValues{
 		JobManagerMemory:  before.JobManagerMemory,
 		TaskManagerMemory: targetMemory,
-		JobManagerCPU:     jobCPU,
-		TaskManagerCPU:    taskCPU,
-		TaskSlots:         "8",
+		JobManagerCPU:     before.JobManagerCPU,
+		TaskManagerCPU:    before.TaskManagerCPU,
+		TaskSlots:         defaultString(targetSlots, before.TaskSlots),
 	}
 	return flinkDeploymentResourcePatch{
 		YAML:    strings.TrimSpace(output.String()),
@@ -101,18 +106,12 @@ func nextScaleMemoryMB(current int) int {
 	}
 }
 
-func scaleJobManagerCPU(current string, targetMemoryMB int) string {
-	if targetMemoryMB == 2048 {
-		return "1"
-	}
-	if strings.TrimSpace(current) == "" {
-		return "1"
+func nextTaskSlots(current string) string {
+	slots, err := strconv.Atoi(strings.TrimSpace(strings.Trim(current, `"`)))
+	if err != nil || slots < 8 {
+		return "8"
 	}
 	return strings.TrimSpace(current)
-}
-
-func scaleTaskManagerCPU(targetMemoryMB int) string {
-	return "1"
 }
 
 func parseMemoryMB(value string) int {

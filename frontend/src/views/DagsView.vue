@@ -19,9 +19,7 @@
       @delete="deleteDAG"
     />
 
-    <div v-if="message" class="notice-banner" :class="message.type">
-      {{ message.text }}
-    </div>
+    <ToastStack :items="toasts" @dismiss="dismissToast" />
 
     <AntDagEditorModal
       :open="modalOpen"
@@ -50,6 +48,7 @@ import { api, type UpdateDAGPayload } from '../api/client'
 import AntDagEditorModal from '../components/AntDagEditorModal.vue'
 import AntDagsTable from '../components/AntDagsTable.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import ToastStack from '../components/ToastStack.vue'
 import type { DAGWorkflow } from '../types/domain'
 
 const router = useRouter()
@@ -58,7 +57,7 @@ const dagsLoading = ref(false)
 const searchTerm = ref('')
 const modalOpen = ref(false)
 const editingDAGId = ref<string | null>(null)
-const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
+const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const confirmDialog = reactive({
   open: false,
   title: '确认操作',
@@ -160,7 +159,7 @@ async function submitDAG() {
     const dag = editingDAGId.value
       ? await api.updateDAG(editingDAGId.value, payload)
       : await api.createDAG(payload)
-    message.value = { type: 'success', text: isEditing ? 'DAG 配置已保存。' : 'DAG 已创建。' }
+    pushToast('success', isEditing ? 'DAG 配置已保存' : 'DAG 已创建', isEditing ? dag.name : '正在打开 DAG 设计页。')
     closeModal()
     await loadDAGs()
     if (!isEditing && dag.id) {
@@ -180,7 +179,7 @@ async function deleteDAG(dag: DAGWorkflow) {
   if (!confirmed) return
   try {
     await api.deleteDAG(dag.id)
-    message.value = { type: 'success', text: `DAG 已删除：${dag.name}` }
+    pushToast('success', 'DAG 已删除', dag.name)
     await loadDAGs()
   } catch (error) {
     showError(error)
@@ -192,10 +191,17 @@ function openDesigner(id: string) {
 }
 
 function showError(error: unknown) {
-  message.value = {
-    type: 'error',
-    text: error instanceof Error ? error.message : '请求失败'
-  }
+  pushToast('error', '请求失败', error instanceof Error ? error.message : '请求失败')
+}
+
+function pushToast(type: 'success' | 'error' | 'info', title: string, text: string) {
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  toasts.value = [...toasts.value, { id, type, title, text }]
+  window.setTimeout(() => dismissToast(id), 3200)
+}
+
+function dismissToast(id: string) {
+  toasts.value = toasts.value.filter((item) => item.id !== id)
 }
 
 onMounted(loadDAGs)

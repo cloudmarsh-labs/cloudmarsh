@@ -21,6 +21,11 @@ type JobService struct {
 	ai        *AISQLService
 	runs      *JobRunTrackerService
 	lineage   *LineageService
+	dagRuns   dagRunFailer
+}
+
+type dagRunFailer interface {
+	FailRunningDAGRunsForJob(ctx context.Context, auth AuthContext, job domain.SyncJob, reason string) error
 }
 
 type JobPage struct {
@@ -36,6 +41,7 @@ type JobPageFilter struct {
 }
 
 type CreateJobInput struct {
+	JobType        domain.JobType              `json:"jobType"`
 	Name           string                      `json:"name"`
 	SourceID       string                      `json:"sourceId"`
 	SourceTableID  string                      `json:"sourceTableId"`
@@ -53,10 +59,12 @@ type CreateJobInput struct {
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	CDC            domain.CDCConfig            `json:"cdc"`
+	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
 	SQLOverride    string                      `json:"sqlOverride"`
 }
 
 type UpdateJobInput struct {
+	JobType        domain.JobType              `json:"jobType"`
 	Name           string                      `json:"name"`
 	SourceID       string                      `json:"sourceId"`
 	SourceTableID  string                      `json:"sourceTableId"`
@@ -73,6 +81,7 @@ type UpdateJobInput struct {
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	CDC            domain.CDCConfig            `json:"cdc"`
+	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
 }
 
 type UpdateJobArtifactsInput struct {
@@ -108,6 +117,10 @@ func (s *JobService) SetLineageService(lineage *LineageService) {
 	if s.runs != nil {
 		s.runs.SetLineageService(lineage)
 	}
+}
+
+func (s *JobService) SetDAGRunFailer(failer dagRunFailer) {
+	s.dagRuns = failer
 }
 
 func (s *JobService) StartRunTracker(ctx context.Context) {
@@ -171,15 +184,35 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
 	input = normalizeCreateJobInput(input)
+	jobType := normalizeJobType(input.JobType)
+	if jobType == domain.JobTypeCDCYAML {
+		var err error
+		input, err = s.normalizeCDCYAMLCreateInput(auth, input)
+		if err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	if table, ok, err := s.resolveExternalSourceTable(auth, input.SourceID, input.SourceTableID, input.TargetSourceID); err != nil {
+		return domain.SyncJob{}, err
+	} else if ok {
+		input.SourceDatabase = table.DatabaseName
+		input.SourceTable = table.TableName
+	}
 	if err := s.validateJobEndpoints(auth, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
 	if err := s.validateSyncModeForSource(auth, input.SyncMode, input.SourceID, input.TargetSourceID); err != nil {
 		return domain.SyncJob{}, err
 	}
-	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.CDC)
-	if err != nil {
-		return domain.SyncJob{}, err
+	var cdc domain.CDCConfig
+	var err error
+	if jobType == domain.JobTypeCDCYAML {
+		cdc = input.CDC
+	} else {
+		cdc, err = s.normalizeCDCConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.CDC)
+		if err != nil {
+			return domain.SyncJob{}, err
+		}
 	}
 	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.Incremental)
 	if err != nil {
@@ -201,6 +234,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		TenantID:                tenantID,
 		ResourceScope:           scope,
 		CreatedBy:               auth.User.ID,
+		JobType:                 jobType,
 		Name:                    input.Name,
 		RuntimeName:             newJobRuntimeName(jobID),
 		SourceID:                input.SourceID,
@@ -226,11 +260,23 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		CreatedAt:               now,
 		UpdatedAt:               now,
 	}
-	created, err := s.store.CreateJob(job)
+	if jobType == domain.JobTypeCDCYAML {
+		job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
+		job.SQLOverride = strings.TrimSpace(input.SQLOverride)
+		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, now)
+	}
+	var created domain.SyncJob
+	if jobType == domain.JobTypeCDCYAML {
+		created, err = s.store.CreateCDCYAMLJob(job)
+	} else {
+		created, err = s.store.CreateJob(job)
+	}
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	rebuildLineageBestEffort(s.lineage, auth, created, "")
+	if !isCDCYAMLJob(created) {
+		rebuildLineageBestEffort(s.lineage, auth, created, "")
+	}
 	return created, nil
 }
 
@@ -238,6 +284,9 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.SyncJob{}, err
+	}
+	if isCDCYAMLJob(job) {
+		return s.updateCDCYAMLJob(auth, job, input)
 	}
 
 	nextSchedule := normalizeSchedule(input.Schedule)
@@ -269,6 +318,12 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 		if sourceTable == "" {
 			sourceTable = job.SourceTable
 		}
+	}
+	if table, ok, err := s.resolveExternalSourceTable(auth, sourceID, sourceTableID, targetSourceID); err != nil {
+		return domain.SyncJob{}, err
+	} else if ok {
+		sourceDatabase = table.DatabaseName
+		sourceTable = table.TableName
 	}
 	clickHouseSink := normalizeClickHouseSinkInput(input.ClickHouseSink)
 	if err := s.validateJobEndpoints(auth, sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
@@ -375,6 +430,9 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	}
 
 	cleanSQL := stripManagedBootstrapSQL(input.SQL)
+	if isCDCYAMLJob(job) {
+		cleanSQL = strings.TrimSpace(input.SQL)
+	}
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = cleanSQL
 	job.FlinkDeploymentOverride = input.FlinkDeploymentYAML
@@ -393,7 +451,9 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
+	if !isCDCYAMLJob(job) {
+		rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
+	}
 
 	return preview, nil
 }
@@ -419,12 +479,22 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
+	if !isCDCYAMLJob(job) {
+		rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
+	}
 
 	return preview, nil
 }
 
 func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, error) {
+	return s.release(auth, id, false)
+}
+
+func (s *JobService) ReleaseSync(auth AuthContext, id string) (domain.JobRelease, error) {
+	return s.release(auth, id, true)
+}
+
+func (s *JobService) release(auth AuthContext, id string, applySync bool) (domain.JobRelease, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
@@ -461,13 +531,21 @@ func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, er
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
+	if !isCDCYAMLJob(job) {
+		rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
+	}
 	if s.runs != nil {
 		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
 			return domain.JobRelease{}, err
 		}
 	}
-	s.applyRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
+	if applySync {
+		if err := s.applyRuntime(job, savedRelease.ID, configMapYAML, preview); err != nil {
+			return domain.JobRelease{}, err
+		}
+	} else {
+		s.applyRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
+	}
 	return savedRelease, nil
 }
 
@@ -522,6 +600,9 @@ func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string, input 
 	if err != nil {
 		return domain.AISQLSuggestion{}, err
 	}
+	if isCDCYAMLJob(job) {
+		return domain.AISQLSuggestion{}, errors.New("CDC YAML 任务暂不支持 AI 生成 Flink SQL")
+	}
 	source := domain.SourceInstance{}
 	table := domain.SourceTable{}
 	if isLakehouseEndpoint(job.TargetSourceID) {
@@ -567,6 +648,9 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
+	}
+	if isCDCYAMLJob(job) {
+		return domain.ArtifactPreview{}, errors.New("CDC YAML 任务暂不支持 AI 应用 Flink SQL")
 	}
 	if input.SQL == "" {
 		return domain.ArtifactPreview{}, errors.New("AI SQL 草稿为空，无法应用")
@@ -626,6 +710,11 @@ func (s *JobService) DeleteRuntime(auth AuthContext, id string) error {
 			return err
 		}
 	}
+	if s.dagRuns != nil {
+		if err := s.dagRuns.FailRunningDAGRunsForJob(context.Background(), auth, job, "同步任务已下线，DAG 运行终止"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -679,7 +768,9 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
+	if !isCDCYAMLJob(job) {
+		rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
+	}
 	if s.runs != nil {
 		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
 			return domain.JobRelease{}, err
@@ -691,27 +782,38 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 
 func (s *JobService) applyRuntimeAsync(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) {
 	go func() {
-		runtimePreview := preview
-		flinkDeploymentYAML, err := patchFlinkDeploymentRestartNonce(preview.FlinkDeploymentYAML, time.Now().UnixMilli())
-		if err != nil {
-			if s.runs != nil {
-				_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
-			}
-			return
-		}
-		runtimePreview.FlinkDeploymentYAML = flinkDeploymentYAML
-
-		if err := s.releaser.Apply(context.Background(), configMapYAML, runtimePreview); err != nil {
-			if s.runs != nil {
-				_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
-			}
-			return
-		}
-		if s.runs != nil {
-			_ = s.runs.RecordManualReleaseRunning(job, releaseID)
-			s.runs.SyncJobBestEffort(context.Background(), job)
-		}
+		_ = s.applyRuntime(job, releaseID, configMapYAML, preview)
 	}()
+}
+
+func (s *JobService) applyRuntime(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) error {
+	if _, err := s.store.GetJob(job.TenantID, job.ID); err != nil {
+		return err
+	}
+
+	runtimePreview := preview
+	flinkDeploymentYAML, err := patchFlinkDeploymentRestartNonce(preview.FlinkDeploymentYAML, time.Now().UnixMilli())
+	if err != nil {
+		if s.runs != nil {
+			_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
+		}
+		return err
+	}
+	runtimePreview.FlinkDeploymentYAML = flinkDeploymentYAML
+
+	if err := s.releaser.Apply(context.Background(), configMapYAML, runtimePreview); err != nil {
+		if s.runs != nil {
+			_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
+		}
+		return err
+	}
+	if s.runs != nil {
+		if err := s.runs.RecordManualReleaseRunning(job, releaseID); err != nil {
+			return err
+		}
+		s.runs.SyncJobBestEffort(context.Background(), job)
+	}
+	return nil
 }
 
 func (s *JobService) Releases(auth AuthContext, id string) ([]domain.JobRelease, error) {
@@ -873,6 +975,17 @@ func (s *JobService) loadUsableSourceTableForTemplate(auth AuthContext, sourceID
 	return source, table, nil
 }
 
+func (s *JobService) resolveExternalSourceTable(auth AuthContext, sourceID string, tableID string, targetSourceID string) (domain.SourceTable, bool, error) {
+	if isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
+		return domain.SourceTable{}, false, nil
+	}
+	table, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, tableID)
+	if err != nil {
+		return domain.SourceTable{}, true, err
+	}
+	return table, true, nil
+}
+
 func validateSchedule(schedule domain.ScheduleSpec) error {
 	if !schedule.Enabled {
 		return nil
@@ -909,6 +1022,8 @@ func validateKubernetesCron(cron string) error {
 }
 
 func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
+	input.JobType = normalizeJobType(input.JobType)
+	input.Name = strings.TrimSpace(input.Name)
 	input.SourceID = normalizeEndpointID(input.SourceID)
 	input.SourceTableID = strings.TrimSpace(input.SourceTableID)
 	input.SourceCatalog = strings.TrimSpace(input.SourceCatalog)
@@ -919,6 +1034,7 @@ func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
 	input.TargetDatabase = strings.TrimSpace(input.TargetDatabase)
 	input.TargetTable = strings.TrimSpace(input.TargetTable)
 	input.ClickHouseSink = normalizeClickHouseSinkInput(input.ClickHouseSink)
+	input.Resources = normalizeResourceSpec(input.Resources)
 	if isLakehouseEndpoint(input.SourceID) {
 		input.SourceTableID = ""
 		if input.SourceCatalog == "" {

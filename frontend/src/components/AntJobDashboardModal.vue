@@ -13,14 +13,20 @@
   >
     <div class="job-dashboard-layout">
       <div v-if="job" class="job-dashboard-meta">
-        <a-tag color="blue">{{ job.status === 'published' ? '已发布' : '未发布' }}</a-tag>
-        <span class="job-dashboard-id" :title="job.id">{{ job.id }}</span>
+        <div class="job-dashboard-meta-main">
+          <a-tag color="blue">{{ job.status === 'published' ? '已发布' : '未发布' }}</a-tag>
+          <span class="job-dashboard-id" :title="job.id">{{ job.id }}</span>
+        </div>
+        <a-button size="small" @click="reloadDashboard">
+          <template #icon><ReloadOutlined /></template>
+          刷新页面
+        </a-button>
       </div>
 
       <div class="job-dashboard-frame-shell">
         <iframe
           v-if="open && job"
-          :key="job.id"
+          :key="`${job.id}-${frameKey}`"
           class="job-dashboard-frame"
           :src="dashboardUrl"
           loading="lazy"
@@ -33,7 +39,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { ReloadOutlined } from '@ant-design/icons-vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import type { SyncJob } from '../types/domain'
 
@@ -48,11 +55,17 @@ const emit = defineEmits<{
 
 const modalTitle = computed(() => (props.job ? `任务监控 · ${props.job.name}` : '任务监控'))
 const dashboardUrl = computed(() => (props.job ? `/api/v1/jobs/${props.job.id}/dashboard/` : ''))
+const frameKey = ref(0)
 
 let frameWindow: Window | null = null
 
 function closeDashboard() {
   emit('close')
+}
+
+function reloadDashboard() {
+  unbindFrameEscape()
+  frameKey.value += 1
 }
 
 function handleEscape(event: KeyboardEvent) {
@@ -106,6 +119,14 @@ onBeforeUnmount(() => {
 }
 
 .job-dashboard-meta {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.job-dashboard-meta-main {
   align-items: center;
   display: flex;
   gap: 10px;

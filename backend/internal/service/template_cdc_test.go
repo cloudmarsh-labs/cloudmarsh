@@ -83,6 +83,251 @@ func TestBuildMySQLCDCSQLRequiresPrimaryKey(t *testing.T) {
 	}
 }
 
+func TestBuildMySQLCDCSQLUsesTableDatabase(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "ods",
+		TargetTable:    "ods_orders_cdc",
+		SyncMode:       domain.SyncModeCDC,
+		CDC: domain.CDCConfig{
+			Enabled:        true,
+			StartupMode:    domain.CDCStartupModeLatestOffset,
+			ServerTimeZone: "Asia/Shanghai",
+		},
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "default_db",
+		Username:     "sync",
+		Password:     "secret",
+	}
+	table := domain.SourceTable{
+		DatabaseName: "traffic",
+		TableName:    "orders",
+		PrimaryKey:   "id",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint", IsPrimaryKey: true},
+		},
+	}
+
+	sql, err := service.buildMySQLCDCSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildMySQLCDCSQL() error = %v", err)
+	}
+	if !strings.Contains(sql, "'database-name' = 'traffic'") {
+		t.Fatalf("generated CDC SQL should use table database:\n%s", sql)
+	}
+	if strings.Contains(sql, "'database-name' = 'default_db'") {
+		t.Fatalf("generated CDC SQL should not use source default database:\n%s", sql)
+	}
+	if !strings.Contains(sql, "CAST('mysql.traffic.orders' AS STRING) AS data_source") {
+		t.Fatalf("generated CDC SQL should label actual source database:\n%s", sql)
+	}
+}
+
+func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		AmoroRestURI:      "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest",
+		AmoroWarehouse:    "catalog-amoro",
+		AmoroUsername:     "admin",
+		AmoroPassword:     "amoro-secret",
+		S3Endpoint:        "http://minio:9000",
+		S3PathStyleAccess: "true",
+		S3AccessKey:       "ak",
+		S3SecretKey:       "sk",
+	}}
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml",
+		Name:           "servers-cdc-yaml",
+		JobType:        domain.JobTypeCDCYAML,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "test_database",
+		TargetTable:    "test_tables_11",
+		CDC: domain.CDCConfig{
+			StartupMode:    domain.CDCStartupModeInitial,
+			ServerTimeZone: "Asia/Shanghai",
+		},
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			ServerID:             "5400-5499",
+			SchemaEvolution:      domain.CDCYAMLSchemaEvolutionLenient,
+			IcebergFormatVersion: "2",
+		},
+		Resources: domain.ResourceSpec{Parallelism: 1},
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "svc-9c202c3e.example.invalid",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "mysql-secret",
+	}
+	table := domain.SourceTable{
+		DatabaseName: "sample",
+		TableName:    "servers",
+		PrimaryKey:   "id",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint", IsPrimaryKey: true},
+			{Name: "hostname", DataType: "varchar(255)"},
+		},
+	}
+
+	yaml, err := service.buildCDCYAML(job, source, table)
+	if err != nil {
+		t.Fatalf("buildCDCYAML() error = %v", err)
+	}
+
+	for _, want := range []string{
+		`catalog.properties.catalog-impl: org.apache.iceberg.rest.RESTCatalog`,
+		`catalog.properties.uri: "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest"`,
+		`catalog.properties.rest.auth.basic.username: "admin"`,
+		`catalog.properties.s3.path-style-access: "true"`,
+		`table.properties.format-version: "2"`,
+		`sink-table: "test_database.test_tables_11"`,
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("generated CDC YAML missing %q:\n%s", want, yaml)
+		}
+	}
+	for _, forbidden := range []string{
+		`catalog-name:`,
+		`catalog.properties.catalog-type:`,
+		`catalog.properties.type: iceberg`,
+		"\n  format-version:",
+	} {
+		if strings.Contains(yaml, forbidden) {
+			t.Fatalf("generated CDC YAML should not contain %q:\n%s", forbidden, yaml)
+		}
+	}
+}
+
+func TestBuildCDCYAMLUsesSpecificOffsetStartupOptions(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		AmoroRestURI:      "http://amoro-rest",
+		AmoroWarehouse:    "catalog-amoro",
+		AmoroUsername:     "admin",
+		AmoroPassword:     "amoro-secret",
+		S3Endpoint:        "http://minio:9000",
+		S3PathStyleAccess: "true",
+		S3AccessKey:       "ak",
+		S3SecretKey:       "sk",
+	}}
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-offset",
+		Name:           "servers-cdc-yaml-offset",
+		JobType:        domain.JobTypeCDCYAML,
+		TargetDatabase: "test_database",
+		TargetTable:    "servers",
+		CDC: domain.CDCConfig{
+			StartupMode:       domain.CDCStartupModeSpecificOffset,
+			StartupOffsetFile: "mysql-bin.000123",
+			StartupOffsetPos:  "456789",
+			ServerTimeZone:    "Asia/Shanghai",
+		},
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			ServerID:             "5400-5499",
+			SchemaEvolution:      domain.CDCYAMLSchemaEvolutionLenient,
+			IcebergFormatVersion: "2",
+		},
+		Resources: domain.ResourceSpec{Parallelism: 1},
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "mysql-secret",
+	}
+	table := domain.SourceTable{
+		DatabaseName: "sample",
+		TableName:    "servers",
+		PrimaryKey:   "id",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint", IsPrimaryKey: true},
+		},
+	}
+
+	yaml, err := service.buildCDCYAML(job, source, table)
+	if err != nil {
+		t.Fatalf("buildCDCYAML() error = %v", err)
+	}
+
+	for _, want := range []string{
+		`scan.startup.mode: "specific-offset"`,
+		`scan.startup.specific-offset.file: "mysql-bin.000123"`,
+		`scan.startup.specific-offset.pos: "456789"`,
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("generated CDC YAML missing %q:\n%s", want, yaml)
+		}
+	}
+}
+
+func TestGeneratedCDCYAMLFlinkDeploymentUsesLibClasspathForCDCDist(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:           "lakehouse",
+		KubernetesFlinkImage:          "flink:1.20",
+		KubernetesFlinkSA:             "flink-sa",
+		FetchDepsImage:                "busybox:latest",
+		FlinkJarsPVC:                  "flink-jars",
+		FlinkStateRoot:                "s3://flink-state/flink",
+		S3Endpoint:                    "http://minio:9000",
+		S3PathStyleAccess:             "true",
+		S3AccessKey:                   "ak",
+		S3SecretKey:                   "sk",
+		FlinkCDCDistJarURL:            "cdc-dist.jar",
+		FlinkCDCPipelineMySQLJarURL:   "cdc-mysql.jar",
+		FlinkCDCPipelineIcebergJarURL: "cdc-iceberg.jar",
+		IcebergRuntimeJarURL:          "iceberg-runtime.jar",
+		IcebergAWSBundleJarURL:        "iceberg-aws.jar",
+		MySQLDriverJarURL:             "mysql.jar",
+		HadoopClientAPIJarURL:         "hadoop-api.jar",
+		HadoopClientRuntimeJarURL:     "hadoop-runtime.jar",
+		S3PrestoPluginJarURL:          "s3-presto.jar",
+		FlinkParquetJarURL:            "flink-parquet.jar",
+		HTTPCore5JarURL:               "httpcore5.jar",
+		HTTPClient5JarURL:             "httpclient5.jar",
+		HTTPCore5H2JarURL:             "httpcore5-h2.jar",
+	}}
+	job := domain.SyncJob{
+		ID:      "job-cdc-yaml",
+		Name:    "servers-cdc-yaml",
+		JobType: domain.JobTypeCDCYAML,
+		Resources: domain.ResourceSpec{
+			TaskManagerReplicas: 1,
+			Parallelism:         1,
+		},
+	}
+
+	yaml := service.buildGeneratedCDCYAMLFlinkDeployment(job)
+
+	for _, want := range []string{
+		`download_if_missing "${COREJARS_DIR}/flink-cdc-dist.jar" "cdc-dist.jar"`,
+		`marker="${target}.url"`,
+		`printf '%s' "$url" > "$marker"`,
+		`mountPath: /opt/flink/lib/flink-cdc-dist.jar`,
+		`subPath: corejars/flink-cdc-dist.jar`,
+		`jarURI: local:///opt/flink/lib/flink-cdc-dist.jar`,
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("generated CDC YAML FlinkDeployment missing %q:\n%s", want, yaml)
+		}
+	}
+	for _, forbidden := range []string{
+		`USRLIB_DIR=`,
+		`/opt/flink/usrlib/flink-cdc-dist.jar`,
+		`mountPath: /opt/flink/usrlib`,
+	} {
+		if strings.Contains(yaml, forbidden) {
+			t.Fatalf("generated CDC YAML FlinkDeployment should not contain %q:\n%s", forbidden, yaml)
+		}
+	}
+}
+
 func TestBuildCustomCDCSQLKeepsManagedBootstrap(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{

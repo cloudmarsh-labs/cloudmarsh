@@ -62,7 +62,7 @@ WITH cdc_rows AS (
 )
 SELECT
 %s,
-  CAST('%s.%s.%s' AS STRING) AS data_source,
+  CAST('%s' AS STRING) AS data_source,
   processed_at AS ingest_ts,
   'CDC' AS cdc_op,
   CAST(processed_at AS TIMESTAMP(3)) AS cdc_op_ts,
@@ -77,9 +77,7 @@ FROM cdc_rows;`,
 		strings.Join(sourceSelects(table, source), ",\n"),
 		cdcTableName,
 		strings.Join(sinkSelects(table, source), ",\n"),
-		source.Type,
-		source.DatabaseName,
-		table.TableName,
+		sourceDataSourceLabel(source, table),
 	)
 }
 
@@ -88,7 +86,7 @@ func mongoDBCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance
 	options := []string{
 		"  'connector' = 'mongodb-cdc'",
 		fmt.Sprintf("  'hosts' = '%s'", escapeSQLString(source.Host)),
-		fmt.Sprintf("  'database' = '%s'", escapeSQLString(source.DatabaseName)),
+		fmt.Sprintf("  'database' = '%s'", escapeSQLString(effectiveSourceDatabase(source, table))),
 		fmt.Sprintf("  'collection' = '%s'", escapeSQLString(table.TableName)),
 		fmt.Sprintf("  'scan.startup.mode' = '%s'", escapeSQLString(string(config.StartupMode))),
 	}

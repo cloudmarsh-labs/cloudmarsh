@@ -69,10 +69,10 @@ func (s *JobService) PlanResourceScaleUpIfOOM(auth AuthContext, id string, userP
 			message += "\n\n证据：" + strings.Join(decision.Evidence, "；")
 		}
 		if message == "" {
-			message = "AI 判断当前失败根因不是 OOM，因此不会执行资源扩容。"
+			message = "AI 判断当前失败根因不是内存或 network buffer 资源不足，因此不会执行资源扩容。"
 		}
 		return ResourceScaleUpResult{
-			Message: "已完成扩容前置诊断，AI 判断当前根因不是 OOM，所以没有生成扩容发布卡片。\n\n" + message,
+			Message: "已完成扩容前置诊断，AI 判断当前根因不是内存或 network buffer 资源不足，所以没有生成扩容发布卡片。\n\n" + message,
 			BeforeJSON: mustJSON(map[string]any{
 				"jobId":    diagnosisCtx.job.ID,
 				"jobName":  diagnosisCtx.job.Name,
@@ -97,7 +97,7 @@ func (s *JobService) PlanResourceScaleUpIfOOM(auth AuthContext, id string, userP
 	}
 	if !patch.Changed {
 		return ResourceScaleUpResult{
-			Message: fmt.Sprintf("AI 判断任务 `%s` 的失败根因是 OOM，但当前 TaskManager 内存已经达到平台允许的最高上限 4096m，请联系管理员继续处理。\n\n证据：%s", diagnosisCtx.job.Name, strings.Join(decision.Evidence, "；")),
+			Message: fmt.Sprintf("AI 判断任务 `%s` 的失败根因为资源不足，但当前 TaskManager 内存已经达到平台允许的最高上限 4096m，且 slot 已不小于 8，请联系管理员继续处理。\n\n证据：%s", diagnosisCtx.job.Name, strings.Join(decision.Evidence, "；")),
 			BeforeJSON: mustJSON(map[string]any{
 				"jobId":     diagnosisCtx.job.ID,
 				"jobName":   diagnosisCtx.job.Name,
@@ -123,16 +123,9 @@ func (s *JobService) PlanResourceScaleUpIfOOM(auth AuthContext, id string, userP
 	return ResourceScaleUpResult{
 		RequiresConfirmation: true,
 		ToolInputJSON:        mustJSON(input),
-		Message: fmt.Sprintf("AI 判断任务 `%s` 的失败根因是 OOM，建议执行资源扩容。\n\n计划调整：\n- taskManager.resource.memory: `%s` -> `%s`\n- flinkConfiguration.kubernetes.jobmanager.cpu.amount: `%s` -> `%s`\n- flinkConfiguration.kubernetes.taskmanager.cpu.amount: `%s` -> `%s`\n- flinkConfiguration.taskmanager.numberOfTaskSlots: `%s` -> `%s`\n\n诊断结论：%s\n证据：%s\n\n请确认后发布到 Kubernetes。",
+		Message: fmt.Sprintf("AI 判断任务 `%s` 的失败根因为内存或 network buffer 资源不足，建议执行资源扩容。\n\n计划调整：\n%s\n\n诊断结论：%s\n证据：%s\n\n请确认后发布到 Kubernetes。",
 			diagnosisCtx.job.Name,
-			defaultString(patch.Before.TaskManagerMemory, "1024m"),
-			patch.After.TaskManagerMemory,
-			defaultString(patch.Before.JobManagerCPU, "0.5"),
-			patch.After.JobManagerCPU,
-			defaultString(patch.Before.TaskManagerCPU, "0.5"),
-			patch.After.TaskManagerCPU,
-			defaultString(patch.Before.TaskSlots, "1"),
-			patch.After.TaskSlots,
+			resourceScaleChangeLines(patch.Before, patch.After),
 			decision.Summary,
 			strings.Join(decision.Evidence, "；"),
 		),
@@ -175,12 +168,9 @@ func (s *JobService) ConfirmResourceScaleUp(auth AuthContext, input resourceScal
 
 	return ResourceScaleUpResult{
 		Released: true,
-		Message: fmt.Sprintf("已确认任务 `%s` 的失败根因包含 OOM，已提交资源扩容发布，Kubernetes 会按平台现有发布流程异步更新运行时资源。\n\n调整结果：\n- taskManager.resource.memory: `%s`\n- flinkConfiguration.kubernetes.jobmanager.cpu.amount: `%s`\n- flinkConfiguration.kubernetes.taskmanager.cpu.amount: `%s`\n- flinkConfiguration.taskmanager.numberOfTaskSlots: `%s`\n- 发布版本：v%d\n\n证据：%s",
+		Message: fmt.Sprintf("已确认任务 `%s` 的失败根因为内存或 network buffer 资源不足，已提交资源扩容发布，Kubernetes 会按平台现有发布流程异步更新运行时资源。\n\n调整结果：\n%s\n- 发布版本：v%d\n\n证据：%s",
 			job.Name,
-			input.After.TaskManagerMemory,
-			input.After.JobManagerCPU,
-			input.After.TaskManagerCPU,
-			input.After.TaskSlots,
+			resourceScaleResultLines(input.Before, input.After),
 			release.Version,
 			strings.Join(input.Evidence, "；"),
 		),
@@ -197,4 +187,34 @@ func (s *JobService) ConfirmResourceScaleUp(auth AuthContext, input resourceScal
 			"resources": input.After,
 		}),
 	}, nil
+}
+
+func resourceScaleChangeLines(before, after flinkDeploymentResourceValues) string {
+	lines := make([]string, 0, 2)
+	beforeMemory := defaultString(before.TaskManagerMemory, "1024m")
+	if strings.TrimSpace(beforeMemory) != strings.TrimSpace(after.TaskManagerMemory) {
+		lines = append(lines, fmt.Sprintf("- taskManager.resource.memory: `%s` -> `%s`", beforeMemory, after.TaskManagerMemory))
+	}
+	beforeSlots := defaultString(before.TaskSlots, "1")
+	if strings.TrimSpace(beforeSlots) != strings.TrimSpace(after.TaskSlots) {
+		lines = append(lines, fmt.Sprintf("- flinkConfiguration.taskmanager.numberOfTaskSlots: `%s` -> `%s`", beforeSlots, after.TaskSlots))
+	}
+	if len(lines) == 0 {
+		return "- 无资源字段变化"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func resourceScaleResultLines(before, after flinkDeploymentResourceValues) string {
+	lines := make([]string, 0, 2)
+	if strings.TrimSpace(defaultString(before.TaskManagerMemory, "1024m")) != strings.TrimSpace(after.TaskManagerMemory) {
+		lines = append(lines, fmt.Sprintf("- taskManager.resource.memory: `%s`", after.TaskManagerMemory))
+	}
+	if strings.TrimSpace(defaultString(before.TaskSlots, "1")) != strings.TrimSpace(after.TaskSlots) {
+		lines = append(lines, fmt.Sprintf("- flinkConfiguration.taskmanager.numberOfTaskSlots: `%s`", after.TaskSlots))
+	}
+	if len(lines) == 0 {
+		return "- 无资源字段变化"
+	}
+	return strings.Join(lines, "\n")
 }

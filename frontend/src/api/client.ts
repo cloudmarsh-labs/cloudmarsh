@@ -56,6 +56,7 @@ export interface UsableSource {
   name: string
   type: 'mysql' | 'clickhouse' | 'excel' | 'mongodb'
   databaseName: string
+  databases?: string[]
   scope: string
 }
 
@@ -100,6 +101,10 @@ export interface UpdateSourcePayload {
   password?: string
   connectionUri?: string
   connectionOptions?: string
+}
+
+export interface DiscoverSourcePayload {
+  databaseNames?: string[]
 }
 
 export interface ExcelUploadResult {
@@ -197,6 +202,7 @@ export interface UpdateJobPayload {
   clickHouseSink?: SyncJob['clickHouseSink']
   incremental: SyncJob['incremental']
   cdc?: SyncJob['cdc']
+  cdcYaml?: SyncJob['cdcYaml']
 }
 
 export interface JobPageResponse {
@@ -496,12 +502,14 @@ export const api = {
       method: 'POST'
     })
   },
-  discoverSource(id: string) {
+  discoverSource(id: string, databaseNames?: string[]) {
     if (isMockApiEnabled) {
-      return mockApi.discoverSource(id)
+      return mockApi.discoverSource(id, databaseNames)
     }
+    const payload: DiscoverSourcePayload = { databaseNames }
     return request<SourceTable[]>(`/sources/${id}/discover`, {
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify(payload)
     })
   },
   listSourceTables(id: string) {

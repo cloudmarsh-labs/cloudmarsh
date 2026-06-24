@@ -22,6 +22,7 @@ type UsableSource struct {
 	Name         string            `json:"name"`
 	Type         domain.SourceType `json:"type"`
 	DatabaseName string            `json:"databaseName"`
+	Databases    []string          `json:"databases,omitempty"`
 	Scope        string            `json:"scope"`
 }
 
@@ -62,6 +63,10 @@ type UpdateSourceInput struct {
 	ConnectionOptions string            `json:"connectionOptions"`
 }
 
+type DiscoverSourceInput struct {
+	DatabaseNames []string `json:"databaseNames"`
+}
+
 func NewSourceService(store *store.Repository, cfg config.Config) *SourceService {
 	return &SourceService{store: store, cfg: cfg}
 }
@@ -70,7 +75,11 @@ func (s *SourceService) List(auth AuthContext) ([]domain.SourceInstance, error) 
 	if !canManageSources(auth) {
 		return nil, sourceManagePermissionError()
 	}
-	return s.store.ListSources(auth.CurrentTenantID)
+	sources, err := s.store.ListSources(auth.CurrentTenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.attachSourceDatabases(auth, sources)
 }
 
 func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
@@ -78,8 +87,13 @@ func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	sources, err = s.attachSourceDatabases(auth, sources)
+	if err != nil {
+		return nil, err
+	}
 
 	result := make([]UsableSource, 0, len(sources))
+	sourceDatabases := sourceDatabaseMap(sources)
 	for _, source := range sources {
 		scope := "当前租户"
 		if source.ResourceScope == domain.ResourceScopePlatformInternal {
@@ -90,6 +104,7 @@ func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 			Name:         source.Name,
 			Type:         source.Type,
 			DatabaseName: source.DatabaseName,
+			Databases:    sourceDatabases[source.ID],
 			Scope:        scope,
 		})
 	}
@@ -111,23 +126,25 @@ func (s *SourceService) Create(auth AuthContext, input CreateSourceInput) (domai
 	now := time.Now()
 	tenantID, scope := auth.TenantScope()
 	source := domain.SourceInstance{
-		ID:                store.NewID("src"),
-		TenantID:          tenantID,
-		ResourceScope:     scope,
-		CreatedBy:         auth.User.ID,
-		Name:              input.Name,
-		Type:              input.Type,
-		Protocol:          normalizeSourceProtocol(input.Type, input.Protocol),
-		Host:              input.Host,
-		Port:              input.Port,
-		DatabaseName:      input.DatabaseName,
-		Username:          input.Username,
-		Password:          input.Password,
-		ConnectionOptions: input.ConnectionOptions,
-		Status:            "draft",
-		CreatedAt:         now,
-		UpdatedAt:         now,
+		ID:                  store.NewID("src"),
+		TenantID:            tenantID,
+		ResourceScope:       scope,
+		CreatedBy:           auth.User.ID,
+		Name:                input.Name,
+		Type:                input.Type,
+		Protocol:            normalizeSourceProtocol(input.Type, input.Protocol),
+		Host:                input.Host,
+		Port:                input.Port,
+		DatabaseName:        input.DatabaseName,
+		DiscoveredDatabases: normalizeDatabaseNameList(nil, input.DatabaseName),
+		Username:            input.Username,
+		Password:            input.Password,
+		ConnectionOptions:   input.ConnectionOptions,
+		Status:              "draft",
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
+	source.Databases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases)
 	return s.store.CreateSource(source)
 }
 
@@ -156,6 +173,7 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	source.Host = input.Host
 	source.Port = input.Port
 	source.DatabaseName = input.DatabaseName
+	source.DiscoveredDatabases = normalizeDatabaseNameList(nil, source.DatabaseName)
 	source.Username = input.Username
 	if input.Type == domain.SourceTypeMongoDB {
 		source.Password = input.Password
@@ -166,6 +184,7 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	source.Status = "draft"
 	source.LastTestedAt = nil
 	source.UpdatedAt = time.Now()
+	source.Databases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases)
 
 	return source, s.store.UpdateSource(source)
 }
@@ -183,6 +202,7 @@ func (s *SourceService) Test(auth AuthContext, id string) (domain.SourceInstance
 		source.Status = "ready"
 		source.LastTestedAt = &now
 		source.UpdatedAt = now
+		source.Databases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases)
 		return source, s.store.UpdateSource(source)
 	}
 
@@ -196,15 +216,21 @@ func (s *SourceService) Test(auth AuthContext, id string) (domain.SourceInstance
 	if err := probe.Ping(ctx); err != nil {
 		return domain.SourceInstance{}, err
 	}
+	if databases, err := probe.DiscoverDatabases(ctx); err == nil {
+		source.DiscoveredDatabases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases, databases)
+	} else {
+		source.DiscoveredDatabases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases)
+	}
 
 	now := time.Now()
 	source.Status = "ready"
 	source.LastTestedAt = &now
 	source.UpdatedAt = now
+	source.Databases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases)
 	return source, s.store.UpdateSource(source)
 }
 
-func (s *SourceService) Discover(auth AuthContext, id string) ([]domain.SourceTable, error) {
+func (s *SourceService) Discover(auth AuthContext, id string, input DiscoverSourceInput) ([]domain.SourceTable, error) {
 	if !canManageSources(auth) {
 		return nil, sourceManagePermissionError()
 	}
@@ -216,16 +242,26 @@ func (s *SourceService) Discover(auth AuthContext, id string) ([]domain.SourceTa
 		return s.store.ListUsableTables(auth.CurrentTenantID, id)
 	}
 
-	probe, err := newSourceProbe(source)
+	databaseNames, err := s.discoverDatabaseNames(source, input.DatabaseNames)
 	if err != nil {
 		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	tables, err := probe.Discover(ctx)
-	if err != nil {
-		return nil, err
+	tables := make([]domain.SourceTable, 0)
+	for _, databaseName := range databaseNames {
+		probeSource := source
+		probeSource.DatabaseName = databaseName
+		probe, err := newSourceProbeWithDefault(probeSource, source.DatabaseName)
+		if err != nil {
+			return nil, err
+		}
+		discoveredTables, err := probe.Discover(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, discoveredTables...)
 	}
 
 	now := time.Now()
@@ -250,7 +286,7 @@ func (s *SourceService) Discover(auth AuthContext, id string) ([]domain.SourceTa
 		}
 	}
 
-	return tables, s.store.UpsertTables(id, tables)
+	return tables, s.store.ReplaceTablesForDatabases(id, databaseNames, tables)
 }
 
 func (s *SourceService) ListTables(auth AuthContext, id string) ([]domain.SourceTable, error) {
@@ -328,6 +364,70 @@ func normalizeSourceProtocol(sourceType domain.SourceType, protocol string) stri
 	default:
 		return ""
 	}
+}
+
+func (s *SourceService) attachSourceDatabases(auth AuthContext, sources []domain.SourceInstance) ([]domain.SourceInstance, error) {
+	if len(sources) == 0 {
+		return sources, nil
+	}
+	sourceIDs := make([]string, 0, len(sources))
+	for _, source := range sources {
+		sourceIDs = append(sourceIDs, source.ID)
+	}
+	discoveredDatabases, err := s.store.ListSourceDatabases(auth.CurrentTenantID, sourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range sources {
+		sources[i].Databases = mergeDatabaseNames(
+			sources[i].DatabaseName,
+			sources[i].DiscoveredDatabases,
+			discoveredDatabases[sources[i].ID],
+		)
+	}
+	return sources, nil
+}
+
+func sourceDatabaseMap(sources []domain.SourceInstance) map[string][]string {
+	result := make(map[string][]string, len(sources))
+	for _, source := range sources {
+		result[source.ID] = mergeDatabaseNames(source.DatabaseName, source.Databases, source.DiscoveredDatabases)
+	}
+	return result
+}
+
+func (s *SourceService) discoverDatabaseNames(source domain.SourceInstance, requested []string) ([]string, error) {
+	databases := normalizeDatabaseNameList(requested, "")
+	if len(databases) > 0 {
+		return databases, nil
+	}
+	return normalizeDatabaseNameList([]string{source.DatabaseName}, source.DatabaseName), nil
+}
+
+func normalizeDatabaseNameList(values []string, fallback string) []string {
+	seen := make(map[string]bool, len(values)+1)
+	result := make([]string, 0, len(values)+1)
+	add := func(value string) {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" || seen[trimmed] {
+			return
+		}
+		seen[trimmed] = true
+		result = append(result, trimmed)
+	}
+	add(fallback)
+	for _, value := range values {
+		add(value)
+	}
+	return result
+}
+
+func mergeDatabaseNames(fallback string, groups ...[]string) []string {
+	values := make([]string, 0)
+	for _, group := range groups {
+		values = append(values, group...)
+	}
+	return normalizeDatabaseNameList(values, fallback)
 }
 
 func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, error) {

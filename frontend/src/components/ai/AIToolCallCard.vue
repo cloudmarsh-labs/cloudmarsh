@@ -41,6 +41,8 @@ const toolLabel = computed(() => {
       return '刷新库表'
     case 'test_source':
       return '连接测试'
+    case 'resource_scale_up_release':
+      return '资源扩容发布'
     default:
       return props.call.toolName
   }
@@ -63,12 +65,19 @@ const statusLabel = computed(() => {
   }
 })
 
-const riskLabel = computed(() => (props.call.riskLevel === 'medium' ? '需要确认' : props.call.riskLevel))
+const riskLabel = computed(() => {
+  if (props.call.riskLevel === 'high') return '高风险确认'
+  if (props.call.riskLevel === 'medium') return '需要确认'
+  if (props.call.riskLevel === 'draft') return '草稿确认'
+  if (props.call.riskLevel === 'readonly') return '只读'
+  return props.call.riskLevel
+})
 
 const description = computed(() => {
   try {
-    const input = JSON.parse(props.call.inputJson || '{}') as { sourceName?: string }
-    return input.sourceName ? `对象：${input.sourceName}` : ''
+    const input = JSON.parse(props.call.inputJson || '{}') as { sourceName?: string; jobName?: string; jobId?: string }
+    const target = input.sourceName || input.jobName || input.jobId
+    return target ? `对象：${target}` : ''
   } catch {
     return ''
   }

@@ -53,10 +53,28 @@
       :width="760"
       @close="closeCreateDrawer"
     >
+      <div v-if="!createTaskKind" class="create-kind-picker">
+        <div class="create-kind-head">
+          <h3>选择任务类型</h3>
+        </div>
+        <div class="create-kind-grid">
+          <button class="create-kind-card create-kind-card-sql" type="button" @click="selectCreateTaskKind('sql')">
+            <strong>SQL 加工任务</strong>
+            <span>适用于批入湖、跑批、建模</span>
+          </button>
+          <button class="create-kind-card create-kind-card-cdc" type="button" @click="selectCreateTaskKind('cdc-yaml')">
+            <strong>CDC YAML 入湖</strong>
+            <span>适用于 CDC 入湖</span>
+          </button>
+        </div>
+      </div>
+
       <AntJobConfigForm
+        v-else-if="createTaskKind === 'sql'"
         mode="create"
         :form="form"
         :source-options="syncSourceOptions"
+        :source-database-options="sourceDatabaseOptions"
         :table-options="tableOptions"
         :target-options="syncTargetOptions"
         :sync-mode-options="createSyncModeOptions"
@@ -75,16 +93,35 @@
           isClickHouseTarget(form.targetSourceId) ? clickHouseSQLPlaceholder : '输入自定义 Flink SQL'
         "
         :saving="createSaving"
+        show-task-kind-back
+        task-kind-label="SQL 加工"
         allow-sql-mode
+        @back="resetCreateTaskKind"
         @submit="submitJob"
         @submit-failed="handleCreateSubmitFailed"
         @cancel="closeCreateDrawer"
         @source-change="handleSourceChange"
+        @source-database-change="handleSourceDatabaseChange"
         @target-change="handleTargetChange"
         @toggle-incremental="toggleCreateIncremental"
         @add-incremental="addCreateIncrementalCondition"
         @remove-incremental="removeCreateIncrementalCondition"
         @clear-incremental="clearCreateIncremental"
+      />
+
+      <AntCdcYamlCreateForm
+        v-else
+        :form="cdcYamlForm"
+        :source-options="cdcYamlSourceOptions"
+        :source-database-options="cdcYamlDatabaseOptions"
+        :table-options="cdcYamlTableOptions"
+        :table-loading="cdcYamlTablesLoading"
+        :saving="createSaving"
+        @back="resetCreateTaskKind"
+        @cancel="closeCreateDrawer"
+        @submit="submitCdcYamlJob"
+        @source-change="handleCdcYamlSourceChange"
+        @source-database-change="handleCdcYamlDatabaseChange"
       />
     </a-drawer>
 
@@ -103,6 +140,7 @@
           mode="detail"
           :form="detailForm"
           :source-options="syncSourceOptions"
+          :source-database-options="detailSourceDatabaseOptions"
           :table-options="detailTableOptions"
           :target-options="syncTargetOptions"
           :sync-mode-options="detailSyncModeOptions"
@@ -123,6 +161,7 @@
           @submit-failed="handleDetailSubmitFailed"
           @cancel="closeDetailDrawer"
           @source-change="handleDetailSourceChange"
+          @source-database-change="handleDetailSourceDatabaseChange"
           @target-change="handleDetailTargetChange"
           @toggle-incremental="toggleDetailIncremental"
           @add-incremental="addDetailIncrementalCondition"
@@ -141,11 +180,11 @@
           </div>
           <div>
             <span class="detail-label">同步模式</span>
-            <strong>{{ syncModeLabel(activeJob.syncMode) }}</strong>
+            <strong>{{ jobModeLabel(activeJob) }}</strong>
           </div>
           <div>
             <span class="detail-label">调度</span>
-            <strong>{{ activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
+            <strong>{{ isCdcYamlJob(activeJob) ? '常驻运行' : activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
           </div>
         </div>
 
@@ -175,7 +214,7 @@
             </div>
             <div>
               <span class="detail-label">CronJob</span>
-              <strong>{{ activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
+              <strong>{{ isCdcYamlJob(activeJob) ? '不使用' : activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
             </div>
             <div>
               <span class="detail-label">Pod 前缀</span>
@@ -185,7 +224,7 @@
         </section>
 
         <a-space wrap>
-          <a-button :loading="aiGenerating" @click="openAIPrompt">
+          <a-button v-if="!isCdcYamlJob(activeJob)" :loading="aiGenerating" @click="openAIPrompt">
             {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
           </a-button>
           <a-button @click="previewArtifacts">重新生成预览</a-button>
@@ -206,6 +245,8 @@
           :artifact="artifact"
           :editable="true"
           :saving="artifactSaving"
+          :primary-label="artifactPrimaryLabel"
+          :show-cron="showArtifactCron"
           @save="saveArtifacts"
           @reset="resetArtifacts"
         />
@@ -343,6 +384,18 @@
         <div class="log-preview-shell">
           <pre ref="logPreviewRef" class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
           <a-button
+            class="log-copy-button"
+            :class="{ copied: runtimeLogsCopied }"
+            :disabled="!runtimeLogs?.content"
+            :title="runtimeLogsCopied ? '已复制' : '复制全部日志'"
+            @click="copyRuntimeLogs"
+          >
+            <template #icon>
+              <CheckOutlined v-if="runtimeLogsCopied" />
+              <CopyOutlined v-else />
+            </template>
+          </a-button>
+          <a-button
             class="log-ai-button"
             type="primary"
             :loading="logAnalysisLoading"
@@ -393,7 +446,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { CheckOutlined, CopyOutlined } from '@ant-design/icons-vue'
 import { api } from '../api/client'
+import AntCdcYamlCreateForm from '../components/AntCdcYamlCreateForm.vue'
 import AntJobConfigForm from '../components/AntJobConfigForm.vue'
 import AntJobDashboardModal from '../components/AntJobDashboardModal.vue'
 import AntJobRunsModal from '../components/AntJobRunsModal.vue'
@@ -442,6 +497,29 @@ interface JobForm {
   sqlOverride: string
 }
 
+type CreateTaskKind = '' | 'sql' | 'cdc-yaml'
+
+interface CdcYamlCreateForm {
+  name: string
+  sourceId: string
+  sourceDatabase: string
+  sourceTableId: string
+  targetCatalog: string
+  targetDatabase: string
+  targetTable: string
+  routeMode: 'same-name' | 'database-prefix' | 'custom'
+  schemaEvolution: 'lenient' | 'evolve' | 'try_evolve' | 'exception' | 'ignore'
+  icebergFormatVersion: '2'
+  startupMode: 'initial' | 'earliest-offset' | 'latest-offset' | 'specific-offset' | 'timestamp'
+  startupTimestampMillis: string
+  startupOffsetFile: string
+  startupOffsetPos: string
+  serverTimeZone: string
+  checkpointInterval: '30s' | '60s' | '5min'
+  parallelism: number
+  taskManagerReplicas: number
+}
+
 interface DiffLine {
   type: 'context' | 'add' | 'remove'
   text: string
@@ -460,6 +538,7 @@ const activeJob = ref<SyncJob | null>(null)
 const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const drawerMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const createOpen = ref(false)
+const createTaskKind = ref<CreateTaskKind>('')
 const detailOpen = ref(false)
 const logOpen = ref(false)
 const jobRunsOpen = ref(false)
@@ -468,6 +547,8 @@ const artifactSaving = ref(false)
 const createSaving = ref(false)
 const jobSaving = ref(false)
 const jobsLoading = ref(false)
+const cdcYamlTables = ref<UsableSourceTable[]>([])
+const cdcYamlTablesLoading = ref(false)
 const releaseSubmitting = ref(false)
 const aiGenerating = ref(false)
 const aiApplying = ref(false)
@@ -485,6 +566,7 @@ const jobRunsJob = ref<SyncJob | null>(null)
 const jobDashboardJob = ref<SyncJob | null>(null)
 const jobRunsError = ref('')
 const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
+const runtimeLogsCopied = ref(false)
 const logAnalysisLoading = ref(false)
 const logAnalysisStreamingText = ref('')
 const runtimeLogJob = ref<SyncJob | null>(null)
@@ -511,6 +593,7 @@ let logAnalysisAbortController: AbortController | null = null
 let jobSearchTimer: number | null = null
 let jobsRefreshTimer: number | null = null
 let runtimeLogRefreshTimer: number | null = null
+let runtimeLogsCopiedTimer: number | null = null
 let runtimeLogRefreshing = false
 let jobsRequestId = 0
 const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
@@ -565,6 +648,27 @@ const form = reactive<JobForm>({
   sqlOverride: ''
 })
 
+const cdcYamlForm = reactive<CdcYamlCreateForm>({
+  name: '',
+  sourceId: '',
+  sourceDatabase: '',
+  sourceTableId: '',
+  targetCatalog: 'lakehouse',
+  targetDatabase: 'default_database',
+  targetTable: '',
+  routeMode: 'same-name',
+  schemaEvolution: 'lenient',
+  icebergFormatVersion: '2',
+  startupMode: 'initial',
+  startupTimestampMillis: '',
+  startupOffsetFile: '',
+  startupOffsetPos: '',
+  serverTimeZone: 'Asia/Shanghai',
+  checkpointInterval: '60s',
+  parallelism: 1,
+  taskManagerReplicas: 1
+})
+
 const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
   name: '',
   sourceId: '',
@@ -614,7 +718,7 @@ const syncSourceOptions = computed(() => [
   ...sources.value.map((source) => ({
     label: formatSourceOption(source),
     value: source.id,
-    keywords: [source.name, source.databaseName]
+    keywords: [source.name, source.databaseName, ...(source.databases ?? [])]
   }))
 ])
 
@@ -624,25 +728,49 @@ const syncTargetOptions = computed(() =>
     ...sources.value.map((source) => ({
       label: formatSourceOption(source),
       value: source.id,
-      keywords: [source.name, source.databaseName],
+      keywords: [source.name, source.databaseName, ...(source.databases ?? [])],
       disabled: source.type !== 'clickhouse'
     }))
   ]
 )
 
+const cdcYamlSourceOptions = computed(() =>
+  sources.value
+    .filter((source) => source.type === 'mysql')
+    .map((source) => ({
+      label: formatSourceOption(source),
+      value: source.id,
+      keywords: [source.name, source.databaseName, ...(source.databases ?? [])]
+    }))
+)
+
+const sourceDatabaseOptions = computed(() => buildSourceDatabaseOptions(tables.value))
+
 const tableOptions = computed(() =>
-  tables.value.map((table) => ({
+  filterTablesByDatabase(tables.value, form.sourceDatabase).map((table) => ({
     label: formatTableOption(table),
     value: table.id,
-    keywords: [table.tableName]
+    keywords: [table.tableName, table.databaseName]
   }))
 )
 
-const detailTableOptions = computed(() =>
-  detailTables.value.map((table) => ({
+const cdcYamlDatabaseOptions = computed(() => buildSourceDatabaseOptions(cdcYamlTables.value))
+
+const cdcYamlTableOptions = computed(() =>
+  filterTablesByDatabase(cdcYamlTables.value, cdcYamlForm.sourceDatabase).map((table) => ({
     label: formatTableOption(table),
     value: table.id,
-    keywords: [table.tableName]
+    keywords: [table.tableName, table.databaseName]
+  }))
+)
+
+const detailSourceDatabaseOptions = computed(() => buildSourceDatabaseOptions(detailTables.value))
+
+const detailTableOptions = computed(() =>
+  filterTablesByDatabase(detailTables.value, detailForm.sourceDatabase).map((table) => ({
+    label: formatTableOption(table),
+    value: table.id,
+    keywords: [table.tableName, table.databaseName]
   }))
 )
 
@@ -755,6 +883,7 @@ const filteredJobs = computed(() => {
       job.targetTable,
       `${job.targetDatabase}.${job.targetTable}`,
       jobTargetPath(job),
+      jobModeLabel(job),
       sourceEndpointLabel(job),
       targetEndpointLabel(job)
     ]
@@ -765,6 +894,10 @@ const filteredJobs = computed(() => {
 const logAnalysisVisible = computed(
   () => logAnalysisLoading.value || logAnalysisStreamingText.value.trim().length > 0
 )
+
+const artifactPrimaryLabel = computed(() => (isCdcYamlJob(activeJob.value) ? 'pipeline.yaml' : 'Flink SQL'))
+
+const showArtifactCron = computed(() => !isCdcYamlJob(activeJob.value))
 
 const jobPageCount = computed(() => Math.max(1, Math.ceil(jobTotal.value / jobPageSize.value)))
 
@@ -790,6 +923,17 @@ function isLakehouseId(value?: string | null) {
 
 function isDraftJob(job?: SyncJob | null) {
   return job?.status === 'draft'
+}
+
+function isCdcYamlJob(job?: SyncJob | null) {
+  return job?.jobType === 'cdc_yaml'
+}
+
+function jobModeLabel(job: SyncJob) {
+  if (isCdcYamlJob(job)) {
+    return 'CDC YAML 入湖'
+  }
+  return syncModeLabel(job.syncMode)
 }
 
 function sourceById(id?: string) {
@@ -892,10 +1036,47 @@ function resetCreateForm() {
   form.sqlOverride = ''
 }
 
+function resetCdcYamlForm() {
+  const defaultSource = sources.value.find((source) => source.type === 'mysql')
+  cdcYamlForm.name = ''
+  cdcYamlForm.sourceId = defaultSource?.id ?? ''
+  cdcYamlForm.sourceDatabase = ''
+  cdcYamlForm.sourceTableId = ''
+  cdcYamlForm.targetCatalog = 'lakehouse'
+  cdcYamlForm.targetDatabase = 'default_database'
+  cdcYamlForm.targetTable = ''
+  cdcYamlForm.routeMode = 'same-name'
+  cdcYamlForm.schemaEvolution = 'lenient'
+  cdcYamlForm.icebergFormatVersion = '2'
+  cdcYamlForm.startupMode = 'initial'
+  cdcYamlForm.startupTimestampMillis = ''
+  cdcYamlForm.startupOffsetFile = ''
+  cdcYamlForm.startupOffsetPos = ''
+  cdcYamlForm.serverTimeZone = 'Asia/Shanghai'
+  cdcYamlForm.checkpointInterval = '60s'
+  cdcYamlForm.parallelism = 1
+  cdcYamlForm.taskManagerReplicas = 1
+  cdcYamlTables.value = []
+}
+
 function openCreateDrawer() {
   resetCreateForm()
+  resetCdcYamlForm()
+  createTaskKind.value = ''
   createOpen.value = true
-  void loadTables()
+}
+
+function resetCreateTaskKind() {
+  createTaskKind.value = ''
+}
+
+function selectCreateTaskKind(kind: Exclude<CreateTaskKind, ''>) {
+  createTaskKind.value = kind
+  if (kind === 'sql') {
+    void loadTables()
+    return
+  }
+  void loadCdcYamlTables()
 }
 
 function pushToast(type: 'success' | 'error' | 'info', title: string, text: string) {
@@ -910,6 +1091,7 @@ function dismissToast(id: string) {
 
 function closeCreateDrawer() {
   createOpen.value = false
+  createTaskKind.value = ''
 }
 
 async function openDetailDrawer(id: string) {
@@ -985,6 +1167,7 @@ async function refreshJobRunsModal() {
 function closeLogModal() {
   dismissLogAnalysis()
   stopRuntimeLogRefresh()
+  resetRuntimeLogCopyState()
   logOpen.value = false
 }
 
@@ -1049,11 +1232,40 @@ async function loadTables() {
     return
   }
   tables.value = await api.listUsableSourceTables(form.sourceId)
-  if (!form.sourceTableId && tables.value.length > 0) {
-    form.sourceTableId = tables.value[0].id
-    if (!form.targetTable) {
-      form.targetTable = tables.value[0].tableName
+  if (!form.sourceDatabase || !tables.value.some((table) => table.databaseName === form.sourceDatabase)) {
+    form.sourceDatabase = tables.value[0]?.databaseName ?? ''
+  }
+  selectFirstTableInDatabase(form, tables.value)
+}
+
+async function loadCdcYamlTables() {
+  if (!cdcYamlForm.sourceId) {
+    cdcYamlTables.value = []
+    return
+  }
+  cdcYamlTablesLoading.value = true
+  try {
+    const nextTables = await api.listUsableSourceTables(cdcYamlForm.sourceId)
+    cdcYamlTables.value = nextTables
+    if (!cdcYamlForm.sourceDatabase || !nextTables.some((table) => table.databaseName === cdcYamlForm.sourceDatabase)) {
+      cdcYamlForm.sourceDatabase = nextTables[0]?.databaseName ?? ''
     }
+    if (!cdcYamlForm.sourceTableId && nextTables.length > 0) {
+      const firstTable = filterTablesByDatabase(nextTables, cdcYamlForm.sourceDatabase)[0] ?? nextTables[0]
+      cdcYamlForm.sourceTableId = firstTable.id
+      cdcYamlForm.sourceDatabase = firstTable.databaseName
+      if (!cdcYamlForm.name) {
+        cdcYamlForm.name = `${firstTable.tableName}-cdc-yaml`
+      }
+      if (cdcYamlForm.targetDatabase === 'default_database') {
+        cdcYamlForm.targetDatabase = `mysql_sync_${firstTable.databaseName}`
+      }
+      if (!cdcYamlForm.targetTable) {
+        cdcYamlForm.targetTable = firstTable.tableName
+      }
+    }
+  } finally {
+    cdcYamlTablesLoading.value = false
   }
 }
 
@@ -1063,16 +1275,58 @@ async function loadDetailTables() {
     return
   }
   detailTables.value = await api.listUsableSourceTables(detailForm.sourceId)
-  if (!detailForm.sourceTableId && detailTables.value.length > 0) {
-    detailForm.sourceTableId = detailTables.value[0].id
-    if (!detailForm.targetTable) {
-      detailForm.targetTable = detailTables.value[0].tableName
-    }
+  if (!detailForm.sourceDatabase || !detailTables.value.some((table) => table.databaseName === detailForm.sourceDatabase)) {
+    detailForm.sourceDatabase = detailTables.value[0]?.databaseName ?? ''
+  }
+  selectFirstTableInDatabase(detailForm, detailTables.value)
+}
+
+function buildSourceDatabaseOptions(sourceTables: UsableSourceTable[]) {
+  const databases = Array.from(new Set(sourceTables.map((table) => table.databaseName).filter(Boolean)))
+  return databases.sort((left, right) => left.localeCompare(right)).map((database) => ({
+    label: `${database}（${sourceTables.filter((table) => table.databaseName === database).length} 张表）`,
+    value: database,
+    keywords: [database]
+  }))
+}
+
+function filterTablesByDatabase(sourceTables: UsableSourceTable[], database: string) {
+  if (!database) {
+    return sourceTables
+  }
+  return sourceTables.filter((table) => table.databaseName === database)
+}
+
+function selectFirstTableInDatabase(
+  targetForm: { sourceDatabase: string; sourceTableId: string; sourceTable: string; targetTable: string },
+  sourceTables: UsableSourceTable[]
+) {
+  if (!sourceTables.length) {
+    targetForm.sourceTableId = ''
+    targetForm.sourceTable = ''
+    return
+  }
+  const currentTable = sourceTables.find((table) => table.id === targetForm.sourceTableId)
+  if (currentTable && (!targetForm.sourceDatabase || currentTable.databaseName === targetForm.sourceDatabase)) {
+    targetForm.sourceDatabase = currentTable.databaseName
+    targetForm.sourceTable = currentTable.tableName
+    return
+  }
+  const firstTable = filterTablesByDatabase(sourceTables, targetForm.sourceDatabase)[0] ?? sourceTables[0]
+  targetForm.sourceDatabase = firstTable.databaseName
+  targetForm.sourceTableId = firstTable.id
+  targetForm.sourceTable = firstTable.tableName
+  if (!targetForm.targetTable) {
+    targetForm.targetTable = firstTable.tableName
   }
 }
 
 function formatSourceOption(source: UsableSource) {
-  return source.name
+  const databaseCount = source.databases?.length ?? (source.databaseName ? 1 : 0)
+  if (databaseCount > 1) {
+    return `${source.name} · ${databaseCount} 个库`
+  }
+  return source.databaseName ? `${source.name} · 默认库 ${source.databaseName}` : source.name
 }
 
 function formatTableOption(table: UsableSourceTable) {
@@ -1275,6 +1529,8 @@ function alignIncrementalConditions(
 
 async function handleSourceChange() {
   form.sourceTableId = ''
+  form.sourceDatabase = ''
+  form.sourceTable = ''
   clearCreateIncremental()
   alignCDCMode(form)
   if (!isLakehouseId(form.sourceId)) {
@@ -1295,6 +1551,118 @@ async function handleSourceChange() {
   alignCDCMode(form)
 }
 
+function handleSourceDatabaseChange() {
+  form.sourceTableId = ''
+  form.sourceTable = ''
+  selectFirstTableInDatabase(form, tables.value)
+  clearCreateIncremental()
+}
+
+async function handleCdcYamlSourceChange() {
+  cdcYamlForm.sourceDatabase = ''
+  cdcYamlForm.sourceTableId = ''
+  cdcYamlForm.targetTable = ''
+  await loadCdcYamlTables()
+}
+
+function handleCdcYamlDatabaseChange() {
+  cdcYamlForm.sourceTableId = ''
+  const table = filterTablesByDatabase(cdcYamlTables.value, cdcYamlForm.sourceDatabase)[0]
+  if (!table) return
+  cdcYamlForm.sourceTableId = table.id
+  if (!cdcYamlForm.name) {
+    cdcYamlForm.name = `${table.tableName}-cdc-yaml`
+  }
+  if (!cdcYamlForm.targetTable) {
+    cdcYamlForm.targetTable = table.tableName
+  }
+  if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database') {
+    cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
+  }
+}
+
+async function submitCdcYamlJob() {
+  if (createSaving.value) {
+    return
+  }
+  const table = cdcYamlTables.value.find((item) => item.id === cdcYamlForm.sourceTableId)
+  if (!cdcYamlForm.sourceId || !table) {
+    pushToast('error', '任务配置未完成', '请选择 MySQL 数据源和源表。')
+    return
+  }
+  if (cdcYamlForm.startupMode === 'timestamp' && !cdcYamlForm.startupTimestampMillis) {
+    pushToast('error', '任务配置未完成', '请选择开始消费时间。')
+    return
+  }
+  if (cdcYamlForm.startupMode === 'specific-offset' && (!cdcYamlForm.startupOffsetFile.trim() || !cdcYamlForm.startupOffsetPos.trim())) {
+    pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
+    return
+  }
+
+  createSaving.value = true
+  try {
+    const cdc = normalizeCDCForSubmit(
+      {
+        enabled: true,
+        startupMode: cdcYamlForm.startupMode,
+        startupTimestampMillis: cdcYamlForm.startupTimestampMillis,
+        startupOffsetFile: cdcYamlForm.startupOffsetFile,
+        startupOffsetPos: cdcYamlForm.startupOffsetPos,
+        serverId: '',
+        serverTimeZone: cdcYamlForm.serverTimeZone
+      },
+      'cdc'
+    )
+    const job = await api.createJob({
+      jobType: 'cdc_yaml',
+      name: cdcYamlForm.name.trim() || `${table.tableName}-cdc-yaml`,
+      sourceId: cdcYamlForm.sourceId,
+      sourceTableId: table.id,
+      sourceCatalog: '',
+      sourceDatabase: cdcYamlForm.sourceDatabase || table.databaseName,
+      sourceTable: table.tableName,
+      targetSourceId: LAKEHOUSE_SOURCE_ID,
+      targetCatalog: cdcYamlForm.targetCatalog || 'lakehouse',
+      targetDatabase: cdcYamlForm.targetDatabase || `mysql_sync_${table.databaseName}`,
+      targetTable: cdcYamlForm.targetTable || table.tableName,
+      syncMode: 'cdc',
+      sqlMode: 'template',
+      schedule: { enabled: false, cron: '' },
+      resources: {
+        jobManagerCpu: '',
+        jobManagerMemory: '1024m',
+        taskManagerCpu: '',
+        taskManagerMemory: '1024m',
+        taskManagerReplicas: cdcYamlForm.taskManagerReplicas,
+        parallelism: cdcYamlForm.parallelism
+      },
+      incremental: { enabled: false, conditions: [] },
+      cdc,
+      cdcYaml: {
+        sourceTableIds: [table.id],
+        routeMode: cdcYamlForm.routeMode,
+        schemaEvolution: cdcYamlForm.schemaEvolution,
+        icebergFormatVersion: cdcYamlForm.icebergFormatVersion,
+        checkpointInterval: cdcYamlForm.checkpointInterval,
+        startupTimestampMillis: cdcYamlForm.startupTimestampMillis
+      }
+    })
+    message.value = { type: 'success', text: 'CDC YAML 入湖任务已创建。' }
+    pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
+    closeCreateDrawer()
+    await loadJobs()
+    await openDetailDrawer(job.id)
+  } catch (error) {
+    message.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '创建失败'
+    }
+    pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
+  } finally {
+    createSaving.value = false
+  }
+}
+
 async function handleTargetChange() {
   clearCreateIncremental()
   alignCDCMode(form)
@@ -1312,6 +1680,8 @@ async function handleTargetChange() {
 
 async function handleDetailSourceChange() {
   detailForm.sourceTableId = ''
+  detailForm.sourceDatabase = ''
+  detailForm.sourceTable = ''
   clearDetailIncremental()
   alignCDCMode(detailForm)
   if (!isLakehouseId(detailForm.sourceId)) {
@@ -1330,6 +1700,13 @@ async function handleDetailSourceChange() {
   }
   await loadDetailTables()
   alignCDCMode(detailForm)
+}
+
+function handleDetailSourceDatabaseChange() {
+  detailForm.sourceTableId = ''
+  detailForm.sourceTable = ''
+  selectFirstTableInDatabase(detailForm, detailTables.value)
+  clearDetailIncremental()
 }
 
 async function handleDetailTargetChange() {
@@ -1595,6 +1972,12 @@ function normalizeArtifactForDisplay(
   preview: ArtifactPreview,
   preferredSQL?: string
 ) {
+  if (isCdcYamlJob(job)) {
+    return {
+      ...preview,
+      sql: preferredSQL ?? job.sqlOverride ?? preview.sql
+    }
+  }
   const runtimePreviewSQL = stripManagedBootstrapSQL(preview.sql)
   if (job.sqlMode !== 'custom') {
     return {
@@ -1647,7 +2030,7 @@ async function saveArtifacts(nextArtifact: ArtifactPreview) {
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview, nextArtifact.sql)
     drawerMessage.value = { type: 'success', text: '产物修改已保存。' }
-    pushToast('success', '产物已保存', 'SQL 和 YAML 修改已经保存。')
+    pushToast('success', '产物已保存', isCdcYamlJob(activeJob.value) ? 'pipeline.yaml 和 YAML 修改已经保存。' : 'SQL 和 YAML 修改已经保存。')
     await loadJobs()
   } catch (error) {
     drawerMessage.value = {
@@ -1670,7 +2053,7 @@ async function resetArtifacts() {
       sqlMode: 'template',
       sqlOverride: ''
     }
-    artifact.value = preview
+    artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
     drawerMessage.value = { type: 'success', text: '已恢复生成产物。' }
     pushToast('success', '已恢复产物', '已切回平台生成的默认产物。')
     await loadJobs()
@@ -1740,7 +2123,8 @@ async function saveJobConfig() {
         detailForm.syncMode,
         showDetailIncrementalConfig.value
       ),
-      cdc: normalizeCDCForSubmit(detailForm.cdc, detailForm.syncMode)
+      cdc: normalizeCDCForSubmit(detailForm.cdc, detailForm.syncMode),
+      cdcYaml: activeJob.value.cdcYaml
     })
     activeJob.value = job
     syncDetailForm(job)
@@ -1945,6 +2329,49 @@ async function refreshRuntimeLogs(options: { silent?: boolean } = {}) {
   }
 }
 
+async function copyRuntimeLogs() {
+  const content = runtimeLogs.value?.content ?? ''
+  if (!content) {
+    return
+  }
+  try {
+    await writeClipboardText(content)
+    runtimeLogsCopied.value = true
+    if (runtimeLogsCopiedTimer) {
+      window.clearTimeout(runtimeLogsCopiedTimer)
+    }
+    runtimeLogsCopiedTimer = window.setTimeout(() => {
+      runtimeLogsCopied.value = false
+      runtimeLogsCopiedTimer = null
+    }, 1400)
+  } catch {
+    pushToast('error', '复制失败', '请检查浏览器剪贴板权限。')
+  }
+}
+
+async function writeClipboardText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value)
+    return
+  }
+
+  const textarea = document.createElement('textarea')
+  textarea.value = value
+  textarea.setAttribute('readonly', 'true')
+  textarea.style.position = 'fixed'
+  textarea.style.left = '-9999px'
+  textarea.style.top = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  try {
+    if (!document.execCommand('copy')) {
+      throw new Error('copy rejected')
+    }
+  } finally {
+    document.body.removeChild(textarea)
+  }
+}
+
 function startRuntimeLogRefresh() {
   if (typeof window === 'undefined') return
   stopRuntimeLogRefresh()
@@ -1960,6 +2387,16 @@ function stopRuntimeLogRefresh() {
   if (typeof window === 'undefined' || runtimeLogRefreshTimer === null) return
   window.clearInterval(runtimeLogRefreshTimer)
   runtimeLogRefreshTimer = null
+}
+
+function resetRuntimeLogCopyState() {
+  runtimeLogsCopied.value = false
+  if (typeof window === 'undefined' || runtimeLogsCopiedTimer === null) {
+    runtimeLogsCopiedTimer = null
+    return
+  }
+  window.clearTimeout(runtimeLogsCopiedTimer)
+  runtimeLogsCopiedTimer = null
 }
 
 async function scrollRuntimeLogsToBottom() {
@@ -2099,8 +2536,47 @@ watch(
 )
 
 watch(
+  () => form.sourceTableId,
+  (tableID) => {
+    const table = tables.value.find((item) => item.id === tableID)
+    if (!table) return
+    form.sourceDatabase = table.databaseName
+    form.sourceTable = table.tableName
+  }
+)
+
+watch(
   () => detailForm.syncMode,
   () => alignCDCMode(detailForm)
+)
+
+watch(
+  () => detailForm.sourceTableId,
+  (tableID) => {
+    const table = detailTables.value.find((item) => item.id === tableID)
+    if (!table) return
+    detailForm.sourceDatabase = table.databaseName
+    detailForm.sourceTable = table.tableName
+  }
+)
+
+watch(
+  () => cdcYamlForm.sourceTableId,
+  (tableID, previousTableID) => {
+    const table = cdcYamlTables.value.find((item) => item.id === tableID)
+    if (!table) return
+    const previousTable = cdcYamlTables.value.find((item) => item.id === previousTableID)
+    cdcYamlForm.sourceDatabase = table.databaseName
+    if (!cdcYamlForm.name || (previousTable && cdcYamlForm.name === `${previousTable.tableName}-cdc-yaml`)) {
+      cdcYamlForm.name = `${table.tableName}-cdc-yaml`
+    }
+    if (!cdcYamlForm.targetTable || (previousTable && cdcYamlForm.targetTable === previousTable.tableName)) {
+      cdcYamlForm.targetTable = table.tableName
+    }
+    if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database' || (previousTable && cdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
+      cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
+    }
+  }
 )
 
 watch(incrementalFieldOptions, (options) => {
@@ -2127,6 +2603,7 @@ watch(jobRunStatusFilter, () => {
 
 onBeforeUnmount(() => {
   dismissLogAnalysis()
+  resetRuntimeLogCopyState()
   if (typeof window !== 'undefined') {
     if (jobSearchTimer !== null) {
       window.clearTimeout(jobSearchTimer)
@@ -2171,6 +2648,105 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
 </script>
 
 <style scoped>
+.create-kind-picker {
+  display: grid;
+  gap: 14px;
+}
+
+.create-kind-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 16px;
+}
+
+.create-kind-head p {
+  margin: 6px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.create-kind-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.create-kind-card {
+  --create-kind-accent: #94a3b8;
+  --create-kind-bg: #f8fafc;
+  position: relative;
+  display: flex;
+  min-height: 92px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 14px 16px 14px 24px;
+  background: var(--create-kind-bg);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
+}
+
+.create-kind-card::before {
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 12px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--create-kind-accent);
+  content: "";
+}
+
+.create-kind-card:hover {
+  border-color: var(--create-kind-accent);
+  background: #ffffff;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06);
+}
+
+.create-kind-card-sql {
+  --create-kind-accent: #0f766e;
+  --create-kind-bg: #f7fdfb;
+  border-color: #ccfbf1;
+}
+
+.create-kind-card-cdc {
+  --create-kind-accent: #2563eb;
+  --create-kind-bg: #f8fbff;
+  border-color: #dbeafe;
+}
+
+.create-kind-card-kicker {
+  color: #0284c7;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.create-kind-card strong {
+  color: #0f172a;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.create-kind-card span:not(.create-kind-card-kicker) {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 760px) {
+  .create-kind-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .ai-sql-modal :deep(.ant-modal-body) {
   max-height: min(72vh, 760px);
   overflow: auto;
