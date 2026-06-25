@@ -263,7 +263,11 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if jobType == domain.JobTypeCDCYAML {
 		job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 		job.SQLOverride = strings.TrimSpace(input.SQLOverride)
-		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, now)
+		_, table, err := s.loadUsableSourceTableForTemplate(auth, input.SourceID, input.SourceTableID)
+		if err != nil {
+			return domain.SyncJob{}, err
+		}
+		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, table, now)
 	}
 	var created domain.SyncJob
 	if jobType == domain.JobTypeCDCYAML {
@@ -274,9 +278,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	if !isCDCYAMLJob(created) {
-		rebuildLineageBestEffort(s.lineage, auth, created, "")
-	}
+	rebuildLineageBestEffort(s.lineage, auth, created, "")
 	return created, nil
 }
 
@@ -451,9 +453,7 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	if !isCDCYAMLJob(job) {
-		rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
-	}
+	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
 
 	return preview, nil
 }
@@ -479,9 +479,7 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	if !isCDCYAMLJob(job) {
-		rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
-	}
+	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
 
 	return preview, nil
 }
@@ -531,9 +529,7 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	if !isCDCYAMLJob(job) {
-		rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
-	}
+	rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
 	if s.runs != nil {
 		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
 			return domain.JobRelease{}, err
@@ -768,9 +764,7 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	if !isCDCYAMLJob(job) {
-		rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
-	}
+	rebuildLineageBestEffort(s.lineage, auth, job, savedRelease.SQL)
 	if s.runs != nil {
 		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
 			return domain.JobRelease{}, err

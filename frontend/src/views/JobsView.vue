@@ -115,6 +115,8 @@
         :source-options="cdcYamlSourceOptions"
         :source-database-options="cdcYamlDatabaseOptions"
         :table-options="cdcYamlTableOptions"
+        :field-options="cdcYamlFieldOptions"
+        :partition-key-options="cdcYamlPartitionKeyOptions"
         :table-loading="cdcYamlTablesLoading"
         :saving="createSaving"
         @back="resetCreateTaskKind"
@@ -137,6 +139,7 @@
     >
       <div v-if="activeJob" class="stack">
         <AntJobConfigForm
+          v-if="!isCdcYamlJob(activeJob)"
           mode="detail"
           :form="detailForm"
           :source-options="syncSourceOptions"
@@ -167,6 +170,23 @@
           @add-incremental="addDetailIncrementalCondition"
           @remove-incremental="removeDetailIncrementalCondition"
           @clear-incremental="clearDetailIncremental"
+        />
+        <AntCdcYamlCreateForm
+          v-else
+          :form="detailCdcYamlForm"
+          :source-options="cdcYamlSourceOptions"
+          :source-database-options="detailCdcYamlDatabaseOptions"
+          :table-options="detailCdcYamlTableOptions"
+          :field-options="detailCdcYamlFieldOptions"
+          :partition-key-options="detailCdcYamlPartitionKeyOptions"
+          :table-loading="detailCdcYamlTablesLoading"
+          :saving="jobSaving"
+          :show-back="false"
+          submit-label="保存任务"
+          @cancel="closeDetailDrawer"
+          @submit="saveJobConfig"
+          @source-change="handleDetailCdcYamlSourceChange"
+          @source-database-change="handleDetailCdcYamlDatabaseChange"
         />
 
         <div class="detail-grid">
@@ -518,6 +538,15 @@ interface CdcYamlCreateForm {
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
   taskManagerReplicas: number
+  transformFilterEnabled: boolean
+  transformFilter: string
+  transformPrimaryKeysEnabled: boolean
+  transformPrimaryKeys: string[]
+  transformPartitionKeysEnabled: boolean
+  transformPartitionKeys: string[]
+  transformPartitionExpressions: Array<{ field: string; expression: string }>
+  transformPartitionField: string
+  transformPartitionSourceField: string
 }
 
 interface DiffLine {
@@ -548,7 +577,9 @@ const createSaving = ref(false)
 const jobSaving = ref(false)
 const jobsLoading = ref(false)
 const cdcYamlTables = ref<UsableSourceTable[]>([])
+const detailCdcYamlTables = ref<UsableSourceTable[]>([])
 const cdcYamlTablesLoading = ref(false)
+const detailCdcYamlTablesLoading = ref(false)
 const releaseSubmitting = ref(false)
 const aiGenerating = ref(false)
 const aiApplying = ref(false)
@@ -666,7 +697,46 @@ const cdcYamlForm = reactive<CdcYamlCreateForm>({
   serverTimeZone: 'Asia/Shanghai',
   checkpointInterval: '60s',
   parallelism: 1,
-  taskManagerReplicas: 1
+  taskManagerReplicas: 1,
+  transformFilterEnabled: false,
+  transformFilter: '',
+  transformPrimaryKeysEnabled: false,
+  transformPrimaryKeys: [],
+  transformPartitionKeysEnabled: false,
+  transformPartitionKeys: [],
+  transformPartitionExpressions: [],
+  transformPartitionField: '',
+  transformPartitionSourceField: ''
+})
+
+const detailCdcYamlForm = reactive<CdcYamlCreateForm>({
+  name: '',
+  sourceId: '',
+  sourceDatabase: '',
+  sourceTableId: '',
+  targetCatalog: 'lakehouse',
+  targetDatabase: 'default_database',
+  targetTable: '',
+  routeMode: 'same-name',
+  schemaEvolution: 'lenient',
+  icebergFormatVersion: '2',
+  startupMode: 'initial',
+  startupTimestampMillis: '',
+  startupOffsetFile: '',
+  startupOffsetPos: '',
+  serverTimeZone: 'Asia/Shanghai',
+  checkpointInterval: '60s',
+  parallelism: 1,
+  taskManagerReplicas: 1,
+  transformFilterEnabled: false,
+  transformFilter: '',
+  transformPrimaryKeysEnabled: false,
+  transformPrimaryKeys: [],
+  transformPartitionKeysEnabled: false,
+  transformPartitionKeys: [],
+  transformPartitionExpressions: [],
+  transformPartitionField: '',
+  transformPartitionSourceField: ''
 })
 
 const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
@@ -764,6 +834,16 @@ const cdcYamlTableOptions = computed(() =>
   }))
 )
 
+const detailCdcYamlDatabaseOptions = computed(() => buildSourceDatabaseOptions(detailCdcYamlTables.value))
+
+const detailCdcYamlTableOptions = computed(() =>
+  filterTablesByDatabase(detailCdcYamlTables.value, detailCdcYamlForm.sourceDatabase).map((table) => ({
+    label: formatTableOption(table),
+    value: table.id,
+    keywords: [table.tableName, table.databaseName]
+  }))
+)
+
 const detailSourceDatabaseOptions = computed(() => buildSourceDatabaseOptions(detailTables.value))
 
 const detailTableOptions = computed(() =>
@@ -788,6 +868,14 @@ const selectedCreateTable = computed(() =>
 
 const selectedDetailTable = computed(() =>
   detailTables.value.find((table) => table.id === detailForm.sourceTableId) ?? null
+)
+
+const selectedCdcYamlTable = computed(() =>
+  cdcYamlTables.value.find((table) => table.id === cdcYamlForm.sourceTableId) ?? null
+)
+
+const selectedDetailCdcYamlTable = computed(() =>
+  detailCdcYamlTables.value.find((table) => table.id === detailCdcYamlForm.sourceTableId) ?? null
 )
 
 const showCreateIncrementalConfig = computed(
@@ -819,6 +907,18 @@ const detailCDCStartupModeOptions = computed(() => cdcStartupModeOptionsFor(deta
 const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTable.value))
 
 const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTable.value))
+
+const cdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedCdcYamlTable.value))
+
+const detailCdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedDetailCdcYamlTable.value))
+
+const cdcYamlPartitionKeyOptions = computed(() =>
+  buildCdcYamlPartitionKeyOptions(selectedCdcYamlTable.value, cdcYamlForm.transformPartitionExpressions)
+)
+
+const detailCdcYamlPartitionKeyOptions = computed(() =>
+  buildCdcYamlPartitionKeyOptions(selectedDetailCdcYamlTable.value, detailCdcYamlForm.transformPartitionExpressions)
+)
 
 const baseSyncModeOptions: Array<{ label: string; value: SyncMode }> = [
   { label: '全量覆盖', value: 'overwrite' },
@@ -1056,7 +1156,20 @@ function resetCdcYamlForm() {
   cdcYamlForm.checkpointInterval = '60s'
   cdcYamlForm.parallelism = 1
   cdcYamlForm.taskManagerReplicas = 1
+  resetCdcYamlTransform(cdcYamlForm)
   cdcYamlTables.value = []
+}
+
+function resetCdcYamlTransform(target: CdcYamlCreateForm) {
+  target.transformFilterEnabled = false
+  target.transformFilter = ''
+  target.transformPrimaryKeysEnabled = false
+  target.transformPrimaryKeys = []
+  target.transformPartitionKeysEnabled = false
+  target.transformPartitionKeys = []
+  target.transformPartitionExpressions = []
+  target.transformPartitionField = ''
+  target.transformPartitionSourceField = ''
 }
 
 function openCreateDrawer() {
@@ -1102,10 +1215,15 @@ async function openDetailDrawer(id: string) {
     const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
     activeJob.value = job
     syncDetailForm(job)
+    syncDetailCdcYamlForm(job)
     if (isLakehouseId(detailForm.sourceId)) {
       void ensureLakehouseCatalogTables()
     }
-    await loadDetailTables()
+    if (isCdcYamlJob(job)) {
+      await loadDetailCdcYamlTables()
+    } else {
+      await loadDetailTables()
+    }
     releases.value = jobReleases
     await previewArtifacts()
   } catch (error) {
@@ -1269,6 +1387,37 @@ async function loadCdcYamlTables() {
   }
 }
 
+async function loadDetailCdcYamlTables() {
+  if (!detailCdcYamlForm.sourceId) {
+    detailCdcYamlTables.value = []
+    return
+  }
+  detailCdcYamlTablesLoading.value = true
+  try {
+    const nextTables = await api.listUsableSourceTables(detailCdcYamlForm.sourceId)
+    detailCdcYamlTables.value = nextTables
+    if (!detailCdcYamlForm.sourceDatabase || !nextTables.some((table) => table.databaseName === detailCdcYamlForm.sourceDatabase)) {
+      detailCdcYamlForm.sourceDatabase = nextTables[0]?.databaseName ?? ''
+    }
+    if (!detailCdcYamlForm.sourceTableId && nextTables.length > 0) {
+      const firstTable = filterTablesByDatabase(nextTables, detailCdcYamlForm.sourceDatabase)[0] ?? nextTables[0]
+      detailCdcYamlForm.sourceTableId = firstTable.id
+      detailCdcYamlForm.sourceDatabase = firstTable.databaseName
+      if (!detailCdcYamlForm.name) {
+        detailCdcYamlForm.name = `${firstTable.tableName}-cdc-yaml`
+      }
+      if (detailCdcYamlForm.targetDatabase === 'default_database') {
+        detailCdcYamlForm.targetDatabase = `mysql_sync_${firstTable.databaseName}`
+      }
+      if (!detailCdcYamlForm.targetTable) {
+        detailCdcYamlForm.targetTable = firstTable.tableName
+      }
+    }
+  } finally {
+    detailCdcYamlTablesLoading.value = false
+  }
+}
+
 async function loadDetailTables() {
   if (!detailForm.sourceId || isLakehouseId(detailForm.sourceId)) {
     detailTables.value = []
@@ -1345,6 +1494,102 @@ function buildIncrementalFieldOptions(table?: UsableSourceTable | null) {
 
 function defaultIncrementalField(options: ReturnType<typeof buildIncrementalFieldOptions>) {
   return String(options[0]?.value ?? '')
+}
+
+function buildCdcYamlFieldOptions(table?: UsableSourceTable | null) {
+  return buildIncrementalFieldOptions(table)
+}
+
+function normalizeGeneratedFieldName(value: string) {
+  const field = value.trim()
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(field) ? field : ''
+}
+
+function normalizeCdcYamlPartitionExpressions(values: Array<{ field: string; expression: string }>) {
+  const seen = new Set<string>()
+  const result: Array<{ field: string; expression: string }> = []
+  for (const value of values) {
+    const field = normalizeGeneratedFieldName(value.field)
+    const expression = value.expression.trim()
+    const key = field.toLowerCase()
+    if (!field || !expression || seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    result.push({ field, expression })
+  }
+  return result
+}
+
+function buildCdcYamlPartitionKeyOptions(table: UsableSourceTable | null | undefined, expressions: Array<{ field: string; expression: string }>) {
+  const options = buildCdcYamlFieldOptions(table)
+  const seen = new Set(options.map((option) => String(option.value).toLowerCase()))
+  const expressionOptions = normalizeCdcYamlPartitionExpressions(expressions)
+    .filter((expression) => !seen.has(expression.field.toLowerCase()))
+    .map((expression) => {
+      seen.add(expression.field.toLowerCase())
+      return {
+        label: `${expression.field} · 表达式`,
+        value: expression.field,
+        description: expression.expression,
+        keywords: [expression.field, expression.expression, 'partition']
+      }
+    })
+  return [...options, ...expressionOptions]
+}
+
+function legacyCdcYamlPartitionExpressions(targetForm: CdcYamlCreateForm) {
+  const field = normalizeGeneratedFieldName(targetForm.transformPartitionField)
+  const sourceField = targetForm.transformPartitionSourceField.trim()
+  if (!field || !sourceField || targetForm.transformPartitionExpressions.length > 0) {
+    return []
+  }
+  return [{ field, expression: `DATE_FORMAT(${sourceField}, 'yyyy-MM-dd')` }]
+}
+
+function normalizeCdcYamlFieldList(values: string[], options: ReturnType<typeof buildCdcYamlFieldOptions>) {
+  const allowed = new Map(options.map((option) => [String(option.value).toLowerCase(), String(option.value)]))
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const value of values) {
+    const field = allowed.get(String(value).trim().toLowerCase())
+    if (!field || seen.has(field.toLowerCase())) {
+      continue
+    }
+    seen.add(field.toLowerCase())
+    result.push(field)
+  }
+  return result
+}
+
+function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, table: UsableSourceTable): NonNullable<SyncJob['cdcYaml']> {
+  const partitionExpressions = normalizeCdcYamlPartitionExpressions([
+    ...targetForm.transformPartitionExpressions,
+    ...legacyCdcYamlPartitionExpressions(targetForm)
+  ])
+  const primaryOptions = buildCdcYamlPartitionKeyOptions(table, partitionExpressions)
+  const partitionOptions = buildCdcYamlPartitionKeyOptions(table, partitionExpressions)
+  const primaryKeys = normalizeCdcYamlFieldList(targetForm.transformPrimaryKeys, primaryOptions)
+  const partitionKeys = normalizeCdcYamlFieldList(targetForm.transformPartitionKeys, partitionOptions)
+  const filter = targetForm.transformFilter.trim()
+
+  return {
+    sourceTableIds: [table.id],
+    routeMode: targetForm.routeMode,
+    schemaEvolution: targetForm.schemaEvolution,
+    icebergFormatVersion: targetForm.icebergFormatVersion,
+    checkpointInterval: targetForm.checkpointInterval,
+    startupTimestampMillis: targetForm.startupTimestampMillis,
+    transformFilterEnabled: targetForm.transformFilterEnabled && filter.length > 0,
+    transformFilter: targetForm.transformFilterEnabled ? filter : '',
+    transformPrimaryKeysEnabled: targetForm.transformPrimaryKeysEnabled && primaryKeys.length > 0,
+    transformPrimaryKeys: targetForm.transformPrimaryKeysEnabled ? primaryKeys : [],
+    transformPartitionKeysEnabled: targetForm.transformPartitionKeysEnabled && partitionKeys.length > 0,
+    transformPartitionKeys: targetForm.transformPartitionKeysEnabled ? partitionKeys : [],
+    transformPartitionExpressions: targetForm.transformPartitionKeysEnabled ? partitionExpressions : [],
+    transformPartitionField: '',
+    transformPartitionSourceField: ''
+  }
 }
 
 function normalizeIncrementalForSubmit(
@@ -1527,6 +1772,21 @@ function alignIncrementalConditions(
   }
 }
 
+function alignCdcYamlTransformFields(
+  targetForm: CdcYamlCreateForm,
+  fieldOptions: ReturnType<typeof buildCdcYamlFieldOptions>,
+  partitionOptions: ReturnType<typeof buildCdcYamlPartitionKeyOptions>
+) {
+  targetForm.transformPrimaryKeys = normalizeCdcYamlFieldList(targetForm.transformPrimaryKeys, partitionOptions)
+
+  targetForm.transformPartitionKeys = normalizeCdcYamlFieldList(targetForm.transformPartitionKeys, partitionOptions)
+  targetForm.transformPartitionSourceField = normalizeCdcYamlFieldList([targetForm.transformPartitionSourceField], fieldOptions)[0] ?? ''
+
+  if (!targetForm.transformFilterEnabled) {
+    targetForm.transformFilter = ''
+  }
+}
+
 async function handleSourceChange() {
   form.sourceTableId = ''
   form.sourceDatabase = ''
@@ -1562,6 +1822,7 @@ async function handleCdcYamlSourceChange() {
   cdcYamlForm.sourceDatabase = ''
   cdcYamlForm.sourceTableId = ''
   cdcYamlForm.targetTable = ''
+  resetCdcYamlTransform(cdcYamlForm)
   await loadCdcYamlTables()
 }
 
@@ -1579,6 +1840,32 @@ function handleCdcYamlDatabaseChange() {
   if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database') {
     cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
   }
+  resetCdcYamlTransform(cdcYamlForm)
+}
+
+async function handleDetailCdcYamlSourceChange() {
+  detailCdcYamlForm.sourceDatabase = ''
+  detailCdcYamlForm.sourceTableId = ''
+  detailCdcYamlForm.targetTable = ''
+  resetCdcYamlTransform(detailCdcYamlForm)
+  await loadDetailCdcYamlTables()
+}
+
+function handleDetailCdcYamlDatabaseChange() {
+  detailCdcYamlForm.sourceTableId = ''
+  const table = filterTablesByDatabase(detailCdcYamlTables.value, detailCdcYamlForm.sourceDatabase)[0]
+  if (!table) return
+  detailCdcYamlForm.sourceTableId = table.id
+  if (!detailCdcYamlForm.name) {
+    detailCdcYamlForm.name = `${table.tableName}-cdc-yaml`
+  }
+  if (!detailCdcYamlForm.targetTable) {
+    detailCdcYamlForm.targetTable = table.tableName
+  }
+  if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database') {
+    detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
+  }
+  resetCdcYamlTransform(detailCdcYamlForm)
 }
 
 async function submitCdcYamlJob() {
@@ -1638,14 +1925,7 @@ async function submitCdcYamlJob() {
       },
       incremental: { enabled: false, conditions: [] },
       cdc,
-      cdcYaml: {
-        sourceTableIds: [table.id],
-        routeMode: cdcYamlForm.routeMode,
-        schemaEvolution: cdcYamlForm.schemaEvolution,
-        icebergFormatVersion: cdcYamlForm.icebergFormatVersion,
-        checkpointInterval: cdcYamlForm.checkpointInterval,
-        startupTimestampMillis: cdcYamlForm.startupTimestampMillis
-      }
+      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table)
     })
     message.value = { type: 'success', text: 'CDC YAML 入湖任务已创建。' }
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
@@ -1967,6 +2247,37 @@ function syncDetailForm(job: SyncJob) {
   })
 }
 
+function syncDetailCdcYamlForm(job: SyncJob) {
+  const config = job.cdcYaml
+  detailCdcYamlForm.name = job.name
+  detailCdcYamlForm.sourceId = job.sourceId || ''
+  detailCdcYamlForm.sourceDatabase = job.sourceDatabase || ''
+  detailCdcYamlForm.sourceTableId = job.sourceTableId || ''
+  detailCdcYamlForm.targetCatalog = job.targetCatalog || 'lakehouse'
+  detailCdcYamlForm.targetDatabase = job.targetDatabase || 'default_database'
+  detailCdcYamlForm.targetTable = job.targetTable || ''
+  detailCdcYamlForm.routeMode = config?.routeMode ?? 'same-name'
+  detailCdcYamlForm.schemaEvolution = config?.schemaEvolution ?? 'lenient'
+  detailCdcYamlForm.icebergFormatVersion = config?.icebergFormatVersion ?? '2'
+  detailCdcYamlForm.startupMode = job.cdc?.startupMode ?? 'initial'
+  detailCdcYamlForm.startupTimestampMillis = job.cdc?.startupTimestampMillis ?? config?.startupTimestampMillis ?? ''
+  detailCdcYamlForm.startupOffsetFile = job.cdc?.startupOffsetFile ?? ''
+  detailCdcYamlForm.startupOffsetPos = job.cdc?.startupOffsetPos ?? ''
+  detailCdcYamlForm.serverTimeZone = job.cdc?.serverTimeZone ?? 'Asia/Shanghai'
+  detailCdcYamlForm.checkpointInterval = config?.checkpointInterval ?? '60s'
+  detailCdcYamlForm.parallelism = job.resources.parallelism || 1
+  detailCdcYamlForm.taskManagerReplicas = job.resources.taskManagerReplicas || 1
+  detailCdcYamlForm.transformFilterEnabled = config?.transformFilterEnabled ?? false
+  detailCdcYamlForm.transformFilter = config?.transformFilter ?? ''
+  detailCdcYamlForm.transformPrimaryKeysEnabled = config?.transformPrimaryKeysEnabled ?? false
+  detailCdcYamlForm.transformPrimaryKeys = [...(config?.transformPrimaryKeys ?? [])]
+  detailCdcYamlForm.transformPartitionKeysEnabled = config?.transformPartitionKeysEnabled ?? false
+  detailCdcYamlForm.transformPartitionKeys = [...(config?.transformPartitionKeys ?? [])]
+  detailCdcYamlForm.transformPartitionExpressions = [...(config?.transformPartitionExpressions ?? [])]
+  detailCdcYamlForm.transformPartitionField = config?.transformPartitionField ?? ''
+  detailCdcYamlForm.transformPartitionSourceField = config?.transformPartitionSourceField ?? ''
+}
+
 function normalizeArtifactForDisplay(
   job: SyncJob,
   preview: ArtifactPreview,
@@ -2090,8 +2401,86 @@ async function releaseJob() {
   }
 }
 
+async function saveCdcYamlJobConfig() {
+  if (!activeJob.value) return
+  const table = detailCdcYamlTables.value.find((item) => item.id === detailCdcYamlForm.sourceTableId)
+  if (!detailCdcYamlForm.sourceId || !table) {
+    pushToast('error', '任务配置未完成', '请选择 MySQL 数据源和源表。')
+    return
+  }
+  if (detailCdcYamlForm.startupMode === 'timestamp' && !detailCdcYamlForm.startupTimestampMillis) {
+    pushToast('error', '任务配置未完成', '请选择开始消费时间。')
+    return
+  }
+  if (detailCdcYamlForm.startupMode === 'specific-offset' && (!detailCdcYamlForm.startupOffsetFile.trim() || !detailCdcYamlForm.startupOffsetPos.trim())) {
+    pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
+    return
+  }
+
+  jobSaving.value = true
+  try {
+    const cdc = normalizeCDCForSubmit(
+      {
+        enabled: true,
+        startupMode: detailCdcYamlForm.startupMode,
+        startupTimestampMillis: detailCdcYamlForm.startupTimestampMillis,
+        startupOffsetFile: detailCdcYamlForm.startupOffsetFile,
+        startupOffsetPos: detailCdcYamlForm.startupOffsetPos,
+        serverId: activeJob.value.cdc?.serverId ?? activeJob.value.cdcYaml?.serverId ?? '',
+        serverTimeZone: detailCdcYamlForm.serverTimeZone
+      },
+      'cdc'
+    )
+    const job = await api.updateJob(activeJob.value.id, {
+      name: detailCdcYamlForm.name.trim() || `${table.tableName}-cdc-yaml`,
+      sourceId: isDraftJob(activeJob.value) ? detailCdcYamlForm.sourceId : undefined,
+      sourceTableId: isDraftJob(activeJob.value) ? table.id : undefined,
+      sourceCatalog: '',
+      sourceDatabase: detailCdcYamlForm.sourceDatabase || table.databaseName,
+      sourceTable: table.tableName,
+      targetSourceId: LAKEHOUSE_SOURCE_ID,
+      targetCatalog: detailCdcYamlForm.targetCatalog || 'lakehouse',
+      targetDatabase: detailCdcYamlForm.targetDatabase || `mysql_sync_${table.databaseName}`,
+      targetTable: detailCdcYamlForm.targetTable || table.tableName,
+      syncMode: 'cdc',
+      schedule: { enabled: false, cron: '' },
+      resources: {
+        ...activeJob.value.resources,
+        taskManagerReplicas: detailCdcYamlForm.taskManagerReplicas,
+        parallelism: detailCdcYamlForm.parallelism
+      },
+      incremental: { enabled: false, conditions: [] },
+      cdc,
+      cdcYaml: {
+        ...(activeJob.value.cdcYaml ?? {}),
+        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table),
+        serverId: activeJob.value.cdcYaml?.serverId
+      }
+    })
+    activeJob.value = job
+    syncDetailForm(job)
+    syncDetailCdcYamlForm(job)
+    drawerMessage.value = { type: 'success', text: '任务基础配置已保存。' }
+    pushToast('success', '配置已保存', 'CDC YAML 配置已更新。')
+    await previewArtifacts()
+    await loadJobs()
+  } catch (error) {
+    drawerMessage.value = {
+      type: 'error',
+      text: error instanceof Error ? error.message : '保存任务失败'
+    }
+    pushToast('error', '保存任务失败', error instanceof Error ? error.message : '保存任务失败')
+  } finally {
+    jobSaving.value = false
+  }
+}
+
 async function saveJobConfig() {
   if (!activeJob.value) return
+  if (isCdcYamlJob(activeJob.value)) {
+    await saveCdcYamlJobConfig()
+    return
+  }
   jobSaving.value = true
   const previousSchedule = {
     enabled: activeJob.value.schedule.enabled,
@@ -2576,6 +2965,27 @@ watch(
     if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database' || (previousTable && cdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
       cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
+    alignCdcYamlTransformFields(cdcYamlForm, cdcYamlFieldOptions.value, cdcYamlPartitionKeyOptions.value)
+  }
+)
+
+watch(
+  () => detailCdcYamlForm.sourceTableId,
+  (tableID, previousTableID) => {
+    const table = detailCdcYamlTables.value.find((item) => item.id === tableID)
+    if (!table) return
+    const previousTable = detailCdcYamlTables.value.find((item) => item.id === previousTableID)
+    detailCdcYamlForm.sourceDatabase = table.databaseName
+    if (!detailCdcYamlForm.name || (previousTable && detailCdcYamlForm.name === `${previousTable.tableName}-cdc-yaml`)) {
+      detailCdcYamlForm.name = `${table.tableName}-cdc-yaml`
+    }
+    if (!detailCdcYamlForm.targetTable || (previousTable && detailCdcYamlForm.targetTable === previousTable.tableName)) {
+      detailCdcYamlForm.targetTable = table.tableName
+    }
+    if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database' || (previousTable && detailCdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
+      detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
+    }
+    alignCdcYamlTransformFields(detailCdcYamlForm, detailCdcYamlFieldOptions.value, detailCdcYamlPartitionKeyOptions.value)
   }
 )
 
@@ -2585,6 +2995,14 @@ watch(incrementalFieldOptions, (options) => {
 
 watch(detailIncrementalFieldOptions, (options) => {
   alignIncrementalConditions(detailForm.incremental, options)
+})
+
+watch(cdcYamlFieldOptions, (fieldOptions) => {
+  alignCdcYamlTransformFields(cdcYamlForm, fieldOptions, cdcYamlPartitionKeyOptions.value)
+})
+
+watch(detailCdcYamlFieldOptions, (fieldOptions) => {
+  alignCdcYamlTransformFields(detailCdcYamlForm, fieldOptions, detailCdcYamlPartitionKeyOptions.value)
 })
 
 watch(jobSearchTerm, () => {

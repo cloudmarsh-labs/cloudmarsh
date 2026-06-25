@@ -129,6 +129,10 @@ func lineageRelationsFromSQL(job domain.SyncJob, sql string, tableIndex lineageT
 }
 
 func lineageRelationsForJob(job domain.SyncJob, sql string, tableIndex lineageTableIndex) []lineageResolvedRelation {
+	if isCDCYAMLJob(job) {
+		return lineageRelationsForCDCYAMLJob(job, sql)
+	}
+
 	relations := lineageRelationsFromSQL(job, sql, tableIndex)
 	if len(relations) > 0 {
 		return relations

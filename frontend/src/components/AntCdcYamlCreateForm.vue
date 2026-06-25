@@ -1,7 +1,8 @@
 <template>
   <div class="cdc-yaml-create">
     <div class="cdc-yaml-create-head">
-      <a-button type="link" class="cdc-yaml-back" @click="$emit('back')">重新选择任务类型</a-button>
+      <a-button v-if="showBack" type="link" class="cdc-yaml-back" @click="$emit('back')">重新选择任务类型</a-button>
+      <span v-else />
       <a-tag color="blue">CDC YAML</a-tag>
     </div>
 
@@ -82,6 +83,80 @@
 
       <section class="cdc-yaml-section">
         <div class="cdc-yaml-section-head">
+          <h3>入湖字段</h3>
+        </div>
+        <div class="cdc-yaml-grid">
+          <a-form-item label="唯一键">
+            <div class="cdc-yaml-switch-row">
+              <a-switch v-model:checked="form.transformPrimaryKeysEnabled" />
+              <span>{{ form.transformPrimaryKeysEnabled ? '已启用' : '未启用' }}</span>
+            </div>
+          </a-form-item>
+          <a-form-item v-if="form.transformPrimaryKeysEnabled" label="唯一键字段">
+            <a-select
+              v-model:value="form.transformPrimaryKeys"
+              :options="partitionKeyOptions"
+              :filter-option="filterSelectOption"
+              :disabled="partitionKeyOptions.length === 0"
+              mode="multiple"
+              placeholder="选择一个或多个字段"
+              show-search
+            />
+          </a-form-item>
+
+          <a-form-item label="分区键">
+            <div class="cdc-yaml-switch-row">
+              <a-switch v-model:checked="form.transformPartitionKeysEnabled" />
+              <span>{{ form.transformPartitionKeysEnabled ? '已启用' : '未启用' }}</span>
+            </div>
+          </a-form-item>
+          <template v-if="form.transformPartitionKeysEnabled">
+            <a-form-item label="分区字段">
+              <a-select
+                v-model:value="form.transformPartitionKeys"
+                :options="partitionKeyOptions"
+                :filter-option="filterSelectOption"
+                :disabled="partitionKeyOptions.length === 0"
+                mode="multiple"
+                placeholder="选择一个或多个分区字段"
+                show-search
+              />
+            </a-form-item>
+            <div class="cdc-yaml-expression-list">
+              <div class="cdc-yaml-expression-head">
+                <span>分区表达式</span>
+                <a-button size="small" @click="addPartitionExpression">新增表达式</a-button>
+              </div>
+              <div
+                v-for="(expression, index) in form.transformPartitionExpressions"
+                :key="index"
+                class="cdc-yaml-expression-row"
+              >
+                <a-input v-model:value="expression.field" placeholder="输出字段，如 dt" />
+                <a-textarea
+                  v-model:value="expression.expression"
+                  :auto-size="{ minRows: 1, maxRows: 3 }"
+                  placeholder="表达式，如 DATE_FORMAT(timestmp, 'yyyy-MM-dd')"
+                />
+                <a-button danger @click="removePartitionExpression(index)">删除</a-button>
+              </div>
+            </div>
+          </template>
+
+          <a-form-item label="过滤条件">
+            <div class="cdc-yaml-switch-row">
+              <a-switch v-model:checked="form.transformFilterEnabled" />
+              <span>{{ form.transformFilterEnabled ? '已启用' : '未启用' }}</span>
+            </div>
+          </a-form-item>
+          <a-form-item v-if="form.transformFilterEnabled" label="过滤表达式">
+            <a-textarea v-model:value="form.transformFilter" :auto-size="{ minRows: 2, maxRows: 4 }" placeholder="server IS NOT NULL AND timestmp IS NOT NULL" />
+          </a-form-item>
+        </div>
+      </section>
+
+      <section class="cdc-yaml-section">
+        <div class="cdc-yaml-section-head">
           <h3>运行参数</h3>
         </div>
         <div class="cdc-yaml-grid">
@@ -125,7 +200,7 @@
 
       <div class="cdc-yaml-footer">
         <a-space>
-          <a-button type="primary" :loading="saving" @click="$emit('submit')">保存任务</a-button>
+          <a-button type="primary" :loading="saving" @click="$emit('submit')">{{ submitLabel }}</a-button>
           <a-button @click="$emit('cancel')">取消</a-button>
         </a-space>
       </div>
@@ -163,6 +238,15 @@ interface CdcYamlCreateFormModel {
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
   taskManagerReplicas: number
+  transformFilterEnabled: boolean
+  transformFilter: string
+  transformPrimaryKeysEnabled: boolean
+  transformPrimaryKeys: string[]
+  transformPartitionKeysEnabled: boolean
+  transformPartitionKeys: string[]
+  transformPartitionExpressions: Array<{ field: string; expression: string }>
+  transformPartitionField: string
+  transformPartitionSourceField: string
 }
 
 const props = defineProps<{
@@ -170,9 +254,16 @@ const props = defineProps<{
   sourceOptions: ReadonlyArray<SelectOption>
   sourceDatabaseOptions: ReadonlyArray<SelectOption>
   tableOptions: ReadonlyArray<SelectOption>
+  fieldOptions: ReadonlyArray<SelectOption>
+  partitionKeyOptions: ReadonlyArray<SelectOption>
   tableLoading?: boolean
   saving?: boolean
+  showBack?: boolean
+  submitLabel?: string
 }>()
+
+const showBack = props.showBack ?? true
+const submitLabel = props.submitLabel ?? '保存任务'
 
 const emit = defineEmits<{
   (event: 'back'): void
@@ -227,6 +318,14 @@ function handleSourceChange() {
   props.form.sourceTableId = ''
   emit('source-change')
 }
+
+function addPartitionExpression() {
+  props.form.transformPartitionExpressions.push({ field: '', expression: '' })
+}
+
+function removePartitionExpression(index: number) {
+  props.form.transformPartitionExpressions.splice(index, 1)
+}
 </script>
 
 <style scoped>
@@ -279,6 +378,35 @@ function handleSourceChange() {
   width: 100%;
 }
 
+.cdc-yaml-switch-row {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #475569;
+}
+
+.cdc-yaml-expression-list {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+}
+
+.cdc-yaml-expression-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #334155;
+  font-size: 14px;
+}
+
+.cdc-yaml-expression-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.35fr) minmax(260px, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+}
+
 .cdc-yaml-footer {
   display: flex;
   justify-content: flex-end;
@@ -286,6 +414,10 @@ function handleSourceChange() {
 
 @media (max-width: 1100px) {
   .cdc-yaml-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cdc-yaml-expression-row {
     grid-template-columns: 1fr;
   }
 }

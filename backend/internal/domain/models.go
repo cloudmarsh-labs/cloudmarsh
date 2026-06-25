@@ -288,19 +288,33 @@ const (
 )
 
 type CDCYAMLJobConfig struct {
-	ID                     string                 `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	JobID                  string                 `gorm:"type:varchar(64);uniqueIndex;not null" json:"jobId"`
-	TenantID               string                 `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope          ResourceScope          `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	SourceTableIDs         []string               `gorm:"type:jsonb;serializer:json" json:"sourceTableIds"`
-	RouteMode              CDCYAMLRouteMode       `gorm:"type:varchar(32);not null;default:same-name" json:"routeMode"`
-	SchemaEvolution        CDCYAMLSchemaEvolution `gorm:"type:varchar(32);not null;default:lenient" json:"schemaEvolution"`
-	IcebergFormatVersion   string                 `gorm:"type:varchar(16);not null;default:2" json:"icebergFormatVersion"`
-	CheckpointInterval     string                 `gorm:"type:varchar(32);not null;default:60s" json:"checkpointInterval"`
-	ServerID               string                 `gorm:"type:varchar(32);not null;default:''" json:"serverId"`
-	StartupTimestampMillis string                 `gorm:"type:varchar(32);not null;default:''" json:"startupTimestampMillis,omitempty"`
-	CreatedAt              time.Time              `json:"createdAt"`
-	UpdatedAt              time.Time              `json:"updatedAt"`
+	ID                            string                 `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	JobID                         string                 `gorm:"type:varchar(64);uniqueIndex;not null" json:"jobId"`
+	TenantID                      string                 `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope                 ResourceScope          `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	SourceTableIDs                []string               `gorm:"type:jsonb;serializer:json" json:"sourceTableIds"`
+	RouteMode                     CDCYAMLRouteMode       `gorm:"type:varchar(32);not null;default:same-name" json:"routeMode"`
+	SchemaEvolution               CDCYAMLSchemaEvolution `gorm:"type:varchar(32);not null;default:lenient" json:"schemaEvolution"`
+	IcebergFormatVersion          string                 `gorm:"type:varchar(16);not null;default:2" json:"icebergFormatVersion"`
+	CheckpointInterval            string                 `gorm:"type:varchar(32);not null;default:60s" json:"checkpointInterval"`
+	ServerID                      string                 `gorm:"type:varchar(32);not null;default:''" json:"serverId"`
+	StartupTimestampMillis        string                 `gorm:"type:varchar(32);not null;default:''" json:"startupTimestampMillis,omitempty"`
+	TransformFilterEnabled        bool                   `gorm:"not null;default:false" json:"transformFilterEnabled"`
+	TransformFilter               string                 `gorm:"type:text" json:"transformFilter,omitempty"`
+	TransformPrimaryKeysEnabled   bool                   `gorm:"not null;default:false" json:"transformPrimaryKeysEnabled"`
+	TransformPrimaryKeys          []string               `gorm:"type:jsonb;serializer:json" json:"transformPrimaryKeys,omitempty"`
+	TransformPartitionKeysEnabled bool                   `gorm:"not null;default:false" json:"transformPartitionKeysEnabled"`
+	TransformPartitionKeys        []string               `gorm:"type:jsonb;serializer:json" json:"transformPartitionKeys,omitempty"`
+	TransformPartitionExpressions []CDCYAMLPartitionExpr `gorm:"type:jsonb;serializer:json" json:"transformPartitionExpressions,omitempty"`
+	TransformPartitionField       string                 `gorm:"type:varchar(128);not null;default:''" json:"transformPartitionField,omitempty"`
+	TransformPartitionSourceField string                 `gorm:"type:varchar(128);not null;default:''" json:"transformPartitionSourceField,omitempty"`
+	CreatedAt                     time.Time              `json:"createdAt"`
+	UpdatedAt                     time.Time              `json:"updatedAt"`
+}
+
+type CDCYAMLPartitionExpr struct {
+	Field      string `json:"field"`
+	Expression string `json:"expression"`
 }
 
 type CDCServerIDAllocation struct {

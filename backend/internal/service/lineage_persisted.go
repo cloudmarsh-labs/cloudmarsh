@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	lineageMapCacheTTL     = 30 * time.Second
-	defaultLineageMapDepth = 2
-	lineageParserVersion   = 4
+	lineageMapCacheTTL          = 30 * time.Second
+	defaultLineageMapDepth      = 2
+	lineageParserVersion        = 4
+	lineageCDCYAMLParserVersion = 5
 )
 
 func (s *LineageService) RebuildJob(auth AuthContext, job domain.SyncJob, sqlOverride string) error {
@@ -177,7 +178,7 @@ func lineageBuildRecord(job domain.SyncJob, sql string, edgeCount int) domain.Li
 		TenantID:      job.TenantID,
 		ResourceScope: job.ResourceScope,
 		SQLHash:       lineageSQLHash(sql),
-		ParserVersion: lineageParserVersion,
+		ParserVersion: lineageParserVersionForJob(job),
 		EdgeCount:     edgeCount,
 		BuiltAt:       now,
 		CreatedAt:     now,
@@ -189,10 +190,17 @@ func lineageBuildNeedsRefresh(job domain.SyncJob, build domain.LineageJobBuildRe
 	if !exists {
 		return true
 	}
-	if build.ParserVersion != lineageParserVersion {
+	if build.ParserVersion != lineageParserVersionForJob(job) {
 		return true
 	}
 	return build.UpdatedAt.Before(job.UpdatedAt)
+}
+
+func lineageParserVersionForJob(job domain.SyncJob) int {
+	if isCDCYAMLJob(job) {
+		return lineageCDCYAMLParserVersion
+	}
+	return lineageParserVersion
 }
 
 func lineageSQLHash(sql string) string {

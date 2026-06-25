@@ -20,6 +20,7 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 	}
 
 	config := normalizeCDCYAMLConfig(job)
+	normalizeCDCYAMLTransformConfig(&config, table)
 	cdc := normalizeCDCConfig(job.CDC)
 	sourceTable := fmt.Sprintf("%s.%s", effectiveSourceDatabase(source, table), table.TableName)
 	targetTable := fmt.Sprintf("%s.%s", job.TargetDatabase, targetTableNameForCDCYAML(job, table, config))
@@ -63,6 +64,10 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 		fmt.Sprintf("  catalog.properties.s3.access-key-id: %s", yamlString(s.cfg.S3AccessKey)),
 		fmt.Sprintf("  catalog.properties.s3.secret-access-key: %s", yamlString(s.cfg.S3SecretKey)),
 		fmt.Sprintf("  table.properties.format-version: %s", yamlString(config.IcebergFormatVersion)),
+	)
+
+	lines = appendCDCYAMLTransform(lines, source, table, config)
+	lines = append(lines,
 		"",
 		"route:",
 		"  - source-table: "+yamlString(sourceTable),

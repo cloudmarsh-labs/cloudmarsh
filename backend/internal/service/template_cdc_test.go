@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"lakehouse-platform/backend/internal/config"
 	"lakehouse-platform/backend/internal/domain"
@@ -264,6 +265,162 @@ func TestBuildCDCYAMLUsesSpecificOffsetStartupOptions(t *testing.T) {
 		if !strings.Contains(yaml, want) {
 			t.Fatalf("generated CDC YAML missing %q:\n%s", want, yaml)
 		}
+	}
+}
+
+func TestBuildCDCYAMLIncludesTransformProjectionAndOptionalKeys(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		AmoroRestURI:      "http://amoro-rest",
+		AmoroWarehouse:    "catalog-amoro",
+		AmoroUsername:     "admin",
+		AmoroPassword:     "amoro-secret",
+		S3Endpoint:        "http://minio:9000",
+		S3PathStyleAccess: "true",
+		S3AccessKey:       "ak",
+		S3SecretKey:       "sk",
+	}}
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-transform",
+		Name:           "collector-cdc-yaml",
+		JobType:        domain.JobTypeCDCYAML,
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "collector",
+		CDC: domain.CDCConfig{
+			StartupMode:    domain.CDCStartupModeLatestOffset,
+			ServerTimeZone: "Asia/Shanghai",
+		},
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			ServerID:                      "5400-5499",
+			SchemaEvolution:               domain.CDCYAMLSchemaEvolutionEvolve,
+			IcebergFormatVersion:          "2",
+			TransformFilterEnabled:        true,
+			TransformFilter:               "server IS NOT NULL AND server <> '' AND timestmp IS NOT NULL",
+			TransformPrimaryKeysEnabled:   true,
+			TransformPrimaryKeys:          []string{"server", "timestmp", "dt"},
+			TransformPartitionKeysEnabled: true,
+			TransformPartitionKeys:        []string{"dt"},
+			TransformPartitionExpressions: []domain.CDCYAMLPartitionExpr{
+				{Field: "dt", Expression: "DATE_FORMAT(timestmp, 'yyyy-MM-dd')"},
+			},
+		},
+		Resources: domain.ResourceSpec{Parallelism: 1},
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "mysql-secret",
+	}
+	table := domain.SourceTable{
+		DatabaseName: "sample",
+		TableName:    "collector",
+		PrimaryKey:   "server,timestmp",
+		Columns: []domain.SourceColumn{
+			{Name: "server", DataType: "varchar(255)", IsPrimaryKey: true},
+			{Name: "timestmp", DataType: "datetime", IsPrimaryKey: true},
+			{Name: "netsentspeed", DataType: "double"},
+		},
+	}
+
+	yaml, err := service.buildCDCYAML(job, source, table)
+	if err != nil {
+		t.Fatalf("buildCDCYAML() error = %v", err)
+	}
+
+	for _, want := range []string{
+		`transform:`,
+		`  - source-table: "sample.collector"`,
+		`projection: "*, 'mysql.sample.collector' AS data_source`,
+		`localtimestamp AS ingest_ts`,
+		`'CDC' AS cdc_op`,
+		`DATE_FORMAT(localtimestamp, 'yyyyMMddHHmmss') AS batch_id`,
+		"DATE_FORMAT(timestmp, 'yyyy-MM-dd') AS dt",
+		`filter: "server IS NOT NULL AND server <> '' AND timestmp IS NOT NULL"`,
+		`primary-keys: "server, timestmp, dt"`,
+		`partition-keys: "dt"`,
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("generated CDC YAML missing %q:\n%s", want, yaml)
+		}
+	}
+}
+
+func TestNormalizeCDCYAMLTransformDropsInvalidFields(t *testing.T) {
+	now := time.Now()
+	job := domain.SyncJob{
+		ID:            "job-cdc-yaml-normalize",
+		TenantID:      "tenant-platform",
+		ResourceScope: domain.ResourceScopePlatformInternal,
+		SourceTableID: "table-collector",
+	}
+	table := domain.SourceTable{
+		Columns: []domain.SourceColumn{
+			{Name: "server"},
+			{Name: "timestmp"},
+		},
+	}
+
+	config := normalizeCDCYAMLConfigInput(domain.CDCYAMLJobConfig{
+		TransformFilterEnabled:        true,
+		TransformFilter:               "  timestmp IS NOT NULL  ",
+		TransformPrimaryKeysEnabled:   true,
+		TransformPrimaryKeys:          []string{"server", "missing", "DT", "server"},
+		TransformPartitionKeysEnabled: true,
+		TransformPartitionKeys:        []string{"missing"},
+		TransformPartitionExpressions: []domain.CDCYAMLPartitionExpr{
+			{Field: "dt", Expression: "DATE_FORMAT(timestmp, 'yyyy-MM-dd')"},
+			{Field: "broken name", Expression: "timestmp"},
+			{Field: "month_dt", Expression: "  "},
+		},
+	}, job, table, now)
+
+	if config.TransformFilter != "timestmp IS NOT NULL" {
+		t.Fatalf("filter was not trimmed: %q", config.TransformFilter)
+	}
+	if got, want := strings.Join(config.TransformPrimaryKeys, ","), "server,dt"; got != want {
+		t.Fatalf("primary keys = %q, want %q", got, want)
+	}
+	if config.TransformPartitionKeysEnabled {
+		t.Fatalf("invalid partition keys should disable partition output: %#v", config.TransformPartitionKeys)
+	}
+	if got, want := len(config.TransformPartitionExpressions), 1; got != want {
+		t.Fatalf("partition expressions count = %d, want %d: %#v", got, want, config.TransformPartitionExpressions)
+	}
+	if config.TransformPartitionExpressions[0].Field != "dt" {
+		t.Fatalf("partition expression should survive partition key cleanup: %#v", config.TransformPartitionExpressions)
+	}
+}
+
+func TestNormalizeCDCYAMLTransformKeepsSourcePartitionKeyWithoutExpression(t *testing.T) {
+	now := time.Now()
+	job := domain.SyncJob{
+		ID:            "job-cdc-yaml-source-partition",
+		TenantID:      "tenant-platform",
+		ResourceScope: domain.ResourceScopePlatformInternal,
+		SourceTableID: "table-collector",
+	}
+	table := domain.SourceTable{
+		Columns: []domain.SourceColumn{
+			{Name: "server"},
+			{Name: "timestmp"},
+		},
+	}
+
+	config := normalizeCDCYAMLConfigInput(domain.CDCYAMLJobConfig{
+		TransformPartitionKeysEnabled: true,
+		TransformPartitionKeys:        []string{"timestmp"},
+	}, job, table, now)
+
+	if !config.TransformPartitionKeysEnabled {
+		t.Fatalf("source-field partition key should stay enabled")
+	}
+	if got, want := strings.Join(config.TransformPartitionKeys, ","), "timestmp"; got != want {
+		t.Fatalf("partition keys = %q, want %q", got, want)
+	}
+	if len(config.TransformPartitionExpressions) != 0 {
+		t.Fatalf("source-field partition should not require expressions: %#v", config.TransformPartitionExpressions)
 	}
 }
 

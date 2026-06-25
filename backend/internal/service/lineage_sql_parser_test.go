@@ -431,6 +431,101 @@ func TestLineageRelationsForJobFallsBackToConfiguredTables(t *testing.T) {
 	}
 }
 
+func TestLineageRelationsForCDCYAMLUsesConfiguredTables(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml",
+		TenantID:       domain.PlatformTenantID,
+		JobType:        domain.JobTypeCDCYAML,
+		SourceID:       "src-mysql",
+		SourceDatabase: "sample",
+		SourceTable:    "collector",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "collector",
+	}
+	pipelineYAML := `
+route:
+  - source-table: "sample.other"
+    sink-table: "mysql_sync_sample.other"
+`
+
+	relations := lineageRelationsForJob(job, pipelineYAML, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 CDC YAML relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "src-mysql.sample.collector" {
+		t.Fatalf("expected configured CDC YAML source, got %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.FullName != "lakehouse.mysql_sync_sample.collector" {
+		t.Fatalf("expected configured CDC YAML target, got %s", relations[0].Target.FullName)
+	}
+	if got := lineageEdgeType(relations[0].Source, relations[0].Target); got != "ingest" {
+		t.Fatalf("expected ingest edge, got %s", got)
+	}
+}
+
+func TestLineageRelationsForCDCYAMLUsesDatabasePrefixRouteMode(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-prefix",
+		TenantID:       domain.PlatformTenantID,
+		JobType:        domain.JobTypeCDCYAML,
+		SourceID:       "src-mysql",
+		SourceDatabase: "sample",
+		SourceTable:    "collector",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "collector",
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			RouteMode: domain.CDCYAMLRouteDatabasePrefix,
+		},
+	}
+
+	relations := lineageRelationsForJob(job, "", lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 CDC YAML relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Target.FullName != "lakehouse.mysql_sync_sample.sample_collector" {
+		t.Fatalf("expected database-prefixed target, got %s", relations[0].Target.FullName)
+	}
+}
+
+func TestLineageRelationsForCDCYAMLParsesRouteWhenConfiguredTablesAreMissing(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-route",
+		TenantID:       domain.PlatformTenantID,
+		JobType:        domain.JobTypeCDCYAML,
+		SourceID:       "src-mysql",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+	}
+	pipelineYAML := `
+source:
+  type: mysql
+route:
+  - source-table: "sample.collector"
+    sink-table: "mysql_sync_sample.collector"
+  - source-table: "sample.servers"
+    sink-table: "mysql_sync_sample.servers"
+pipeline:
+  name: "ods-cdc"
+`
+
+	relations := lineageRelationsForJob(job, pipelineYAML, lineageTableIndex{})
+	if len(relations) != 2 {
+		t.Fatalf("expected 2 CDC YAML route relations, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "src-mysql.sample.collector" ||
+		relations[0].Target.FullName != "lakehouse.mysql_sync_sample.collector" {
+		t.Fatalf("unexpected first route relation: %#v", relations[0])
+	}
+	if relations[1].Source.FullName != "src-mysql.sample.servers" ||
+		relations[1].Target.FullName != "lakehouse.mysql_sync_sample.servers" {
+		t.Fatalf("unexpected second route relation: %#v", relations[1])
+	}
+}
+
 func TestLineageBuildNeedsRefreshWhenParserVersionChanges(t *testing.T) {
 	job := domain.SyncJob{ID: "job-lineage-version"}
 	build := domain.LineageJobBuildRecord{
@@ -444,6 +539,24 @@ func TestLineageBuildNeedsRefreshWhenParserVersionChanges(t *testing.T) {
 	build.ParserVersion = lineageParserVersion
 	if lineageBuildNeedsRefresh(job, build, true) {
 		t.Fatal("expected current parser version build to stay valid")
+	}
+}
+
+func TestLineageBuildNeedsRefreshOnlyBumpsCDCYAMLParserVersion(t *testing.T) {
+	sqlJob := domain.SyncJob{ID: "job-sql", JobType: domain.JobTypeSQLSync}
+	cdcYAMLJob := domain.SyncJob{ID: "job-cdc-yaml", JobType: domain.JobTypeCDCYAML}
+	build := domain.LineageJobBuildRecord{ParserVersion: lineageParserVersion}
+
+	if lineageBuildNeedsRefresh(sqlJob, build, true) {
+		t.Fatal("expected SQL build with default parser version to stay valid")
+	}
+	if !lineageBuildNeedsRefresh(cdcYAMLJob, build, true) {
+		t.Fatal("expected CDC YAML build with old parser version to refresh")
+	}
+
+	build.ParserVersion = lineageCDCYAMLParserVersion
+	if lineageBuildNeedsRefresh(cdcYAMLJob, build, true) {
+		t.Fatal("expected CDC YAML build with CDC parser version to stay valid")
 	}
 }
 

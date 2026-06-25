@@ -84,7 +84,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	job.Resources = normalizeResourceSpec(input.Resources)
 	job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 	job.CDC = cdc
-	job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, now)
+	job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, table, now)
 	job.CDCYAMLConfig.ServerID = cdc.ServerID
 	job.UpdatedAt = now
 
@@ -97,6 +97,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.SyncJob{}, err
 	}
+	rebuildLineageBestEffort(s.lineage, auth, job, "")
 	return job, nil
 }
 
@@ -126,7 +127,7 @@ func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 	return input
 }
 
-func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJob, now time.Time) *domain.CDCYAMLJobConfig {
+func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJob, table domain.SourceTable, now time.Time) *domain.CDCYAMLJobConfig {
 	config := input
 	if job.CDCYAMLConfig != nil {
 		config.ID = valueOrDefault(config.ID, job.CDCYAMLConfig.ID)
@@ -146,6 +147,7 @@ func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJ
 	config.SchemaEvolution = normalizeCDCYAMLSchemaEvolution(config.SchemaEvolution)
 	config.IcebergFormatVersion = "2"
 	config.CheckpointInterval = normalizeCDCYAMLCheckpointInterval(config.CheckpointInterval)
+	normalizeCDCYAMLTransformConfig(&config, table)
 	config.UpdatedAt = now
 	return &config
 }

@@ -108,6 +108,15 @@ export interface CdcYamlJobConfig {
   checkpointInterval: '30s' | '60s' | '5min'
   serverId?: string
   startupTimestampMillis?: string
+  transformFilterEnabled?: boolean
+  transformFilter?: string
+  transformPrimaryKeysEnabled?: boolean
+  transformPrimaryKeys?: string[]
+  transformPartitionKeysEnabled?: boolean
+  transformPartitionKeys?: string[]
+  transformPartitionExpressions?: Array<{ field: string; expression: string }>
+  transformPartitionField?: string
+  transformPartitionSourceField?: string
 }
 
 export interface SyncJob {
