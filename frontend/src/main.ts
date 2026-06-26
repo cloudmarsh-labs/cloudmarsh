@@ -5,6 +5,7 @@ import {
   Avatar,
   Button,
   Card,
+  Checkbox,
   ConfigProvider,
   DatePicker,
   Drawer,
@@ -35,6 +36,7 @@ createApp(App)
   .use(Avatar)
   .use(Button)
   .use(Card)
+  .use(Checkbox)
   .use(ConfigProvider)
   .use(DatePicker)
   .use(Drawer)

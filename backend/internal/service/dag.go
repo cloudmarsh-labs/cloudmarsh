@@ -38,6 +38,10 @@ type SaveDAGGraphInput struct {
 	Edges []DAGEdgeInput `json:"edges"`
 }
 
+type RunDAGInput struct {
+	StartNodeID string `json:"startNodeId"`
+}
+
 type DAGNodeInput struct {
 	ID    string `json:"id"`
 	JobID string `json:"jobId"`
@@ -311,8 +315,8 @@ func (s *DAGService) SaveGraph(auth AuthContext, id string, input SaveDAGGraphIn
 	return s.Get(auth, id)
 }
 
-func (s *DAGService) RunOnce(auth AuthContext, id string) (domain.DAGRun, error) {
-	run, _, _, err := s.startDAGRun(auth, id, "manual")
+func (s *DAGService) RunOnce(auth AuthContext, id string, input RunDAGInput) (domain.DAGRun, error) {
+	run, _, _, err := s.startDAGRun(auth, id, "manual", strings.TrimSpace(input.StartNodeID))
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
@@ -323,7 +327,7 @@ func (s *DAGService) RunOnce(auth AuthContext, id string) (domain.DAGRun, error)
 }
 
 func (s *DAGService) RunOnceSync(auth AuthContext, id string, trigger string) (domain.DAGRun, error) {
-	run, _, _, err := s.startDAGRun(auth, id, trigger)
+	run, _, _, err := s.startDAGRun(auth, id, trigger, "")
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
@@ -344,7 +348,7 @@ func (s *DAGService) latestDAGRun(tenantID, dagID string, fallback domain.DAGRun
 	return fallback, nil
 }
 
-func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (domain.DAGRun, domain.DAGWorkflow, []domain.DAGNodeRun, error) {
+func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, startNodeID string) (domain.DAGRun, domain.DAGWorkflow, []domain.DAGNodeRun, error) {
 	if s.jobs == nil {
 		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 运行服务未初始化")
 	}
@@ -372,6 +376,10 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 	if _, err := topologicalDAGNodes(workflow.Nodes, workflow.Edges); err != nil {
 		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
 	}
+	participatingNodeIDs, err := dagRunParticipatingNodeIDs(workflow.Nodes, workflow.Edges, startNodeID)
+	if err != nil {
+		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
+	}
 
 	now := time.Now()
 	startedAt := now
@@ -394,6 +402,12 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 
 	nodeRuns := make([]domain.DAGNodeRun, 0, len(workflow.Nodes))
 	for _, node := range workflow.Nodes {
+		status := domain.DAGNodeRunStatusPending
+		var finishedAt *time.Time
+		if _, ok := participatingNodeIDs[node.ID]; !ok {
+			status = domain.DAGNodeRunStatusBypassed
+			finishedAt = &now
+		}
 		nodeRun := domain.DAGNodeRun{
 			ID:            store.NewID("dnrun"),
 			DAGRunID:      run.ID,
@@ -401,7 +415,8 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string) (d
 			ResourceScope: workflow.ResourceScope,
 			DAGNodeID:     node.ID,
 			JobID:         node.JobID,
-			Status:        domain.DAGNodeRunStatusPending,
+			Status:        status,
+			FinishedAt:    finishedAt,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}
@@ -1004,7 +1019,7 @@ func upstreamsSucceeded(nodeID string, edges []domain.DAGEdge, nodeRuns map[stri
 			continue
 		}
 		upstream, ok := nodeRuns[edge.UpstreamNodeID]
-		if !ok || upstream.Status != domain.DAGNodeRunStatusSuccess {
+		if !ok || !dagNodeRunSatisfiesDependency(upstream.Status) {
 			return false
 		}
 	}
@@ -1026,7 +1041,7 @@ func allDAGNodeRunsSucceeded(nodes []domain.DAGNode, nodeRuns map[string]domain.
 	}
 	for _, node := range nodes {
 		nodeRun, ok := nodeRuns[node.ID]
-		if !ok || nodeRun.Status != domain.DAGNodeRunStatusSuccess {
+		if !ok || !dagNodeRunCountsAsCompleted(nodeRun.Status) {
 			return false
 		}
 	}
@@ -1084,6 +1099,70 @@ func isTerminalJobRunStatus(status domain.JobRunStatus) bool {
 		status == domain.JobRunStatusFailed ||
 		status == domain.JobRunStatusCanceled ||
 		status == domain.JobRunStatusOffline
+}
+
+func dagNodeRunSatisfiesDependency(status domain.DAGNodeRunStatus) bool {
+	return status == domain.DAGNodeRunStatusSuccess || status == domain.DAGNodeRunStatusBypassed
+}
+
+func dagNodeRunCountsAsCompleted(status domain.DAGNodeRunStatus) bool {
+	return dagNodeRunSatisfiesDependency(status)
+}
+
+func dagRunParticipatingNodeIDs(nodes []domain.DAGNode, edges []domain.DAGEdge, startNodeID string) (map[string]struct{}, error) {
+	all := make(map[string]struct{}, len(nodes))
+	nodeByID := make(map[string]domain.DAGNode, len(nodes))
+	childrenByNodeID := make(map[string][]string, len(nodes))
+	parentsByNodeID := make(map[string][]string, len(nodes))
+
+	for _, node := range nodes {
+		all[node.ID] = struct{}{}
+		nodeByID[node.ID] = node
+	}
+	if strings.TrimSpace(startNodeID) == "" {
+		return all, nil
+	}
+	if _, ok := nodeByID[startNodeID]; !ok {
+		return nil, errors.New("指定的 DAG 起跑节点不存在")
+	}
+	for _, edge := range edges {
+		childrenByNodeID[edge.UpstreamNodeID] = append(childrenByNodeID[edge.UpstreamNodeID], edge.DownstreamNodeID)
+		parentsByNodeID[edge.DownstreamNodeID] = append(parentsByNodeID[edge.DownstreamNodeID], edge.UpstreamNodeID)
+	}
+
+	participating := make(map[string]struct{}, len(nodes))
+	stack := []string{startNodeID}
+	for len(stack) > 0 {
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if _, seen := participating[current]; seen {
+			continue
+		}
+		participating[current] = struct{}{}
+		stack = append(stack, childrenByNodeID[current]...)
+	}
+
+	queue := make([]string, 0, len(participating))
+	for nodeID := range participating {
+		if nodeID == startNodeID {
+			continue
+		}
+		queue = append(queue, nodeID)
+	}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, parentID := range parentsByNodeID[current] {
+			if _, seen := participating[parentID]; seen {
+				continue
+			}
+			participating[parentID] = struct{}{}
+			if parentID != startNodeID {
+				queue = append(queue, parentID)
+			}
+		}
+	}
+	return participating, nil
 }
 
 func normalizeDAGGraphInput(input SaveDAGGraphInput) (SaveDAGGraphInput, error) {

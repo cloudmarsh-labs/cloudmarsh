@@ -315,6 +315,26 @@ func (h *Handler) createJob(c *gin.Context) {
 	c.JSON(http.StatusCreated, job)
 }
 
+func (h *Handler) cloneJob(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	var input service.CloneJobInput
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	job, err := h.jobs.Clone(authContext, c.Param("id"), input)
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusCreated, job)
+}
+
 func (h *Handler) updateJob(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {
@@ -744,6 +764,9 @@ func statusForError(err error) int {
 		return http.StatusBadRequest
 	}
 	if strings.Contains(message, "cron 表达式") {
+		return http.StatusBadRequest
+	}
+	if strings.Contains(message, "克隆任务名") {
 		return http.StatusBadRequest
 	}
 	if strings.Contains(message, "excel") || strings.Contains(message, ".xlsx") || strings.Contains(message, "上传") {

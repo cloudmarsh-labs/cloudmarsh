@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -112,7 +114,16 @@ func (h *Handler) runDAGOnce(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, err)
 		return
 	}
-	run, err := h.dags.RunOnce(authContext, c.Param("id"))
+	input := service.RunDAGInput{
+		StartNodeID: c.Query("startNodeId"),
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+			writeError(c, http.StatusBadRequest, err)
+			return
+		}
+	}
+	run, err := h.dags.RunOnce(authContext, c.Param("id"), input)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return

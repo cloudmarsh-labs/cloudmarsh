@@ -75,6 +75,7 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.GET("/jobs/monitors", handler.listJobMonitors)
 		secured.POST("/jobs", handler.createJob)
 		secured.GET("/jobs/:id", handler.getJob)
+		secured.POST("/jobs/:id/clone", handler.cloneJob)
 		secured.GET("/jobs/:id/monitor", handler.getJobMonitor)
 		secured.GET("/jobs/:id/runs", handler.getJobRuns)
 		secured.GET("/jobs/:id/runtime-logs", handler.jobRuntimeLogs)

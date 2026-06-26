@@ -62,6 +62,24 @@ func (r *Repository) CreateCDCYAMLJob(job domain.SyncJob) (domain.SyncJob, error
 	return job, nil
 }
 
+func (r *Repository) CreateJobWithAllocatedCDCServerID(job domain.SyncJob) (domain.SyncJob, error) {
+	if job.CDC.ServerID != "" {
+		return r.CreateJob(job)
+	}
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		allocation, err := allocateCDCServerIDRangeTx(tx, job)
+		if err != nil {
+			return err
+		}
+		job.CDC.ServerID = formatCDCServerIDRange(allocation)
+		return tx.Omit("CDCYAMLConfig").Create(&job).Error
+	})
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	return job, nil
+}
+
 func allocateCDCServerIDRangeTx(tx *gorm.DB, job domain.SyncJob) (domain.CDCServerIDAllocation, error) {
 	var allocation domain.CDCServerIDAllocation
 	err := tx.First(&allocation, "job_id = ?", job.ID).Error

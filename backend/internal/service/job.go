@@ -61,6 +61,8 @@ type CreateJobInput struct {
 	CDC            domain.CDCConfig            `json:"cdc"`
 	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
 	SQLOverride    string                      `json:"sqlOverride"`
+
+	allocateCDCServerID bool
 }
 
 type UpdateJobInput struct {
@@ -272,6 +274,9 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	var created domain.SyncJob
 	if jobType == domain.JobTypeCDCYAML {
 		created, err = s.store.CreateCDCYAMLJob(job)
+	} else if input.allocateCDCServerID && job.SyncMode == domain.SyncModeCDC && job.CDC.ServerID != "" {
+		job.CDC.ServerID = ""
+		created, err = s.store.CreateJobWithAllocatedCDCServerID(job)
 	} else {
 		created, err = s.store.CreateJob(job)
 	}

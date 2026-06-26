@@ -8,7 +8,7 @@ export type JobStatus = 'draft' | 'published' | 'paused'
 export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
 export type DAGStatus = 'draft' | 'active' | 'paused'
 export type DAGRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled'
-export type DAGNodeRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped'
+export type DAGNodeRunStatus = 'pending' | 'running' | 'success' | 'bypassed' | 'failed' | 'skipped'
 
 export interface SourceInstance {
   id: string
@@ -143,6 +143,8 @@ export interface SyncJob {
   cdc?: CDCConfig
   cdcYaml?: CdcYamlJobConfig
   sqlOverride?: string
+  flinkDeploymentOverride?: string
+  cronJobOverride?: string
   lastRun?: JobRun
   createdAt: string
   updatedAt: string

@@ -4,7 +4,7 @@
       <div>
         <h3>同步任务管理</h3>
       </div>
-      <a-button type="primary" @click="openCreateDrawer">创建同步任务</a-button>
+      <a-button type="primary" @click="openCreateDrawer">创建任务</a-button>
     </div>
 
     <AntJobsTable
@@ -33,15 +33,20 @@
       @details="openJobRunsModal"
       @logs="openRuntimeLogs"
       @monitor="openJobDashboard"
+      @clone="openCloneModal"
       @delete="deleteJob"
       @page="goJobPage"
     />
 
-    <div v-if="message" class="notice-banner" :class="message.type">
-      {{ message.text }}
-    </div>
-
     <ToastStack :items="toasts" @dismiss="dismissToast" />
+
+    <AntJobCloneModal
+      :open="cloneOpen"
+      :job="cloneSourceJob"
+      :saving="cloneSaving"
+      @submit="submitCloneJob"
+      @cancel="closeCloneModal"
+    />
 
     <a-drawer
       class="job-config-drawer"
@@ -49,7 +54,7 @@
       keyboard
       :mask-closable="false"
       :open="createOpen"
-      title="创建同步任务"
+      title="创建任务"
       :width="760"
       @close="closeCreateDrawer"
     >
@@ -94,7 +99,7 @@
         "
         :saving="createSaving"
         show-task-kind-back
-        task-kind-label="SQL 加工"
+        task-kind-label="SQL 加工任务"
         allow-sql-mode
         @back="resetCreateTaskKind"
         @submit="submitJob"
@@ -119,6 +124,7 @@
         :partition-key-options="cdcYamlPartitionKeyOptions"
         :table-loading="cdcYamlTablesLoading"
         :saving="createSaving"
+        :show-back="true"
         @back="resetCreateTaskKind"
         @cancel="closeCreateDrawer"
         @submit="submitCdcYamlJob"
@@ -255,10 +261,6 @@
             {{ runtimeDeleting ? '下线中...' : '下线并清理资源' }}
           </a-button>
         </a-space>
-
-        <div v-if="drawerMessage" class="notice-banner" :class="drawerMessage.type">
-          {{ drawerMessage.text }}
-        </div>
 
         <ArtifactViewer
           v-if="artifact"
@@ -469,6 +471,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons-vue'
 import { api } from '../api/client'
 import AntCdcYamlCreateForm from '../components/AntCdcYamlCreateForm.vue'
+import AntJobCloneModal from '../components/AntJobCloneModal.vue'
 import AntJobConfigForm from '../components/AntJobConfigForm.vue'
 import AntJobDashboardModal from '../components/AntJobDashboardModal.vue'
 import AntJobRunsModal from '../components/AntJobRunsModal.vue'
@@ -493,7 +496,7 @@ import type {
   SyncJob,
   SyncMode
 } from '../types/domain'
-import type { LakehouseCatalogTable, UsableSource, UsableSourceTable } from '../api/client'
+import type { CloneJobPayload, LakehouseCatalogTable, UsableSource, UsableSourceTable } from '../api/client'
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 import { syncModeLabel } from '../utils/syncMode'
 
@@ -564,17 +567,18 @@ const lakehouseCatalogError = ref('')
 const releases = ref<JobRelease[]>([])
 const artifact = ref<ArtifactPreview | null>(null)
 const activeJob = ref<SyncJob | null>(null)
-const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
-const drawerMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null)
+const cloneSourceJob = ref<SyncJob | null>(null)
 const createOpen = ref(false)
 const createTaskKind = ref<CreateTaskKind>('')
 const detailOpen = ref(false)
+const cloneOpen = ref(false)
 const logOpen = ref(false)
 const jobRunsOpen = ref(false)
 const jobDashboardOpen = ref(false)
 const artifactSaving = ref(false)
 const createSaving = ref(false)
 const jobSaving = ref(false)
+const cloneSaving = ref(false)
 const jobsLoading = ref(false)
 const cdcYamlTables = ref<UsableSourceTable[]>([])
 const detailCdcYamlTables = ref<UsableSourceTable[]>([])
@@ -1209,7 +1213,6 @@ function closeCreateDrawer() {
 
 async function openDetailDrawer(id: string) {
   detailOpen.value = true
-  drawerMessage.value = null
   artifact.value = null
   try {
     const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
@@ -1227,10 +1230,7 @@ async function openDetailDrawer(id: string) {
     releases.value = jobReleases
     await previewArtifacts()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '加载任务失败'
-    }
+    pushToast('error', '加载任务失败', error instanceof Error ? error.message : '加载任务失败')
   }
 }
 
@@ -1433,7 +1433,7 @@ async function loadDetailTables() {
 function buildSourceDatabaseOptions(sourceTables: UsableSourceTable[]) {
   const databases = Array.from(new Set(sourceTables.map((table) => table.databaseName).filter(Boolean)))
   return databases.sort((left, right) => left.localeCompare(right)).map((database) => ({
-    label: `${database}（${sourceTables.filter((table) => table.databaseName === database).length} 张表）`,
+    label: database,
     value: database,
     keywords: [database]
   }))
@@ -1471,11 +1471,7 @@ function selectFirstTableInDatabase(
 }
 
 function formatSourceOption(source: UsableSource) {
-  const databaseCount = source.databases?.length ?? (source.databaseName ? 1 : 0)
-  if (databaseCount > 1) {
-    return `${source.name} · ${databaseCount} 个库`
-  }
-  return source.databaseName ? `${source.name} · 默认库 ${source.databaseName}` : source.name
+  return source.name
 }
 
 function formatTableOption(table: UsableSourceTable) {
@@ -1927,16 +1923,11 @@ async function submitCdcYamlJob() {
       cdc,
       cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table)
     })
-    message.value = { type: 'success', text: 'CDC YAML 入湖任务已创建。' }
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
     closeCreateDrawer()
     await loadJobs()
     await openDetailDrawer(job.id)
   } catch (error) {
-    message.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '创建失败'
-    }
     pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
   } finally {
     createSaving.value = false
@@ -2086,7 +2077,6 @@ async function runBatchJobAction(
       }
     }
     const text = failed > 0 ? `${actionLabel}完成：成功 ${success} 个，失败 ${failed} 个。` : `${actionLabel}已提交：${success} 个任务。`
-    message.value = { type: failed > 0 ? 'error' : 'success', text }
     pushToast(failed > 0 ? 'error' : 'success', actionLabel, text)
     exitBatchMode()
     await loadJobs()
@@ -2134,6 +2124,36 @@ function resolveConfirmation(result: boolean) {
   }
 }
 
+function openCloneModal(job: SyncJob) {
+  cloneSourceJob.value = job
+  cloneOpen.value = true
+}
+
+function closeCloneModal() {
+  if (cloneSaving.value) return
+  cloneOpen.value = false
+  cloneSourceJob.value = null
+}
+
+async function submitCloneJob(payload: CloneJobPayload) {
+  if (!cloneSourceJob.value || cloneSaving.value) return
+  const sourceJob = cloneSourceJob.value
+  cloneSaving.value = true
+  try {
+    const cloned = await api.cloneJob(sourceJob.id, payload)
+    cloneOpen.value = false
+    cloneSourceJob.value = null
+    pushToast('success', '任务副本已创建', `${cloned.name} 已保存为草稿。`)
+    await loadJobs()
+    await openDetailDrawer(cloned.id)
+  } catch (error) {
+    const text = error instanceof Error ? error.message : '克隆任务失败'
+    pushToast('error', '克隆任务失败', text)
+  } finally {
+    cloneSaving.value = false
+  }
+}
+
 async function deleteJob(job: SyncJob) {
   const confirmed = await requestConfirmation({
     title: '删除同步任务',
@@ -2158,14 +2178,9 @@ async function deleteJob(job: SyncJob) {
       jobRunsJob.value = null
       jobRunsOverview.value = null
     }
-    message.value = { type: 'success', text: `任务已删除：${job.name}` }
     pushToast('success', '任务已删除', `已删除 ${job.name}，并自动清理对应运行资源。`)
     await loadJobs()
   } catch (error) {
-    message.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '删除任务失败'
-    }
     pushToast('error', '删除任务失败', error instanceof Error ? error.message : '删除任务失败')
   } finally {
     deletingJobId.value = null
@@ -2200,16 +2215,11 @@ async function submitJob() {
       cdc: normalizeCDCForSubmit(form.cdc, form.syncMode)
     }
     const job = await api.createJob(payload)
-    message.value = { type: 'success', text: '同步任务已创建。' }
     pushToast('success', '任务已创建', `已创建任务 ${job.name}。`)
     closeCreateDrawer()
     await loadJobs()
     await openDetailDrawer(job.id)
   } catch (error) {
-    message.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '创建失败'
-    }
     pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
   } finally {
     createSaving.value = false
@@ -2317,10 +2327,6 @@ async function previewArtifacts() {
     const preview = await api.previewJob(activeJob.value.id)
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '生成预览失败'
-    }
     pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
   }
 }
@@ -2340,14 +2346,9 @@ async function saveArtifacts(nextArtifact: ArtifactPreview) {
       sqlOverride: nextArtifact.sql
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview, nextArtifact.sql)
-    drawerMessage.value = { type: 'success', text: '产物修改已保存。' }
     pushToast('success', '产物已保存', isCdcYamlJob(activeJob.value) ? 'pipeline.yaml 和 YAML 修改已经保存。' : 'SQL 和 YAML 修改已经保存。')
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '保存失败'
-    }
     pushToast('error', '保存产物失败', error instanceof Error ? error.message : '保存失败')
   } finally {
     artifactSaving.value = false
@@ -2365,14 +2366,9 @@ async function resetArtifacts() {
       sqlOverride: ''
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
-    drawerMessage.value = { type: 'success', text: '已恢复生成产物。' }
     pushToast('success', '已恢复产物', '已切回平台生成的默认产物。')
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '恢复失败'
-    }
     pushToast('error', '恢复产物失败', error instanceof Error ? error.message : '恢复失败')
   } finally {
     artifactSaving.value = false
@@ -2388,13 +2384,8 @@ async function releaseJob() {
     await api.releaseJob(jobId)
     await openDetailDrawer(jobId)
     await loadJobs()
-    drawerMessage.value = { type: 'success', text: '任务已提交。' }
     pushToast('success', '任务已提交', '任务已提交。')
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '发布失败'
-    }
     pushToast('error', '发布失败', error instanceof Error ? error.message : '发布失败')
   } finally {
     releaseSubmitting.value = false
@@ -2460,15 +2451,10 @@ async function saveCdcYamlJobConfig() {
     activeJob.value = job
     syncDetailForm(job)
     syncDetailCdcYamlForm(job)
-    drawerMessage.value = { type: 'success', text: '任务基础配置已保存。' }
     pushToast('success', '配置已保存', 'CDC YAML 配置已更新。')
     await previewArtifacts()
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '保存任务失败'
-    }
     pushToast('error', '保存任务失败', error instanceof Error ? error.message : '保存任务失败')
   } finally {
     jobSaving.value = false
@@ -2526,32 +2512,24 @@ async function saveJobConfig() {
         const preview = await api.syncJobSchedule(job.id)
         artifact.value = normalizeArtifactForDisplay(job, preview)
         if (job.schedule.enabled) {
-          drawerMessage.value = { type: 'success', text: '任务配置已保存，CronJob 资源已同步到 Kubernetes。' }
           pushToast('success', '调度已启用', 'CronJob 资源已创建或更新，同时预览已刷新。')
         } else {
-          drawerMessage.value = { type: 'success', text: '任务配置已保存，CronJob 资源已从 Kubernetes 删除。' }
           pushToast('success', '调度已关闭', 'CronJob 资源已删除，同时预览已切换为 disabled。')
         }
       } catch (error) {
         await previewArtifacts()
         const text = error instanceof Error ? error.message : '调度资源同步失败'
-        drawerMessage.value = { type: 'error', text: `任务配置已保存，但调度资源同步失败：${text}` }
         pushToast('error', '调度同步失败', text)
         await loadJobs()
         return
       }
     } else {
-      drawerMessage.value = { type: 'success', text: '任务基础配置已保存。' }
       pushToast('success', '配置已保存', '任务基础信息和调度配置已更新。')
       await previewArtifacts()
     }
 
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '保存任务失败'
-    }
     pushToast('error', '保存配置失败', error instanceof Error ? error.message : '保存任务失败')
   } finally {
     jobSaving.value = false
@@ -2576,13 +2554,8 @@ async function deleteRuntime() {
     await api.deleteJobRuntime(jobId)
     await openDetailDrawer(jobId)
     await loadJobs()
-    drawerMessage.value = { type: 'success', text: '任务已下线，Kubernetes 运行资源已清理。' }
     pushToast('success', '任务已下线', '当前任务对应的 Kubernetes 运行资源已删除。')
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '清理失败'
-    }
     pushToast('error', '清理资源失败', error instanceof Error ? error.message : '清理失败')
   } finally {
     runtimeDeleting.value = false
@@ -2594,15 +2567,10 @@ async function rollbackRelease(releaseId: string) {
   rollingBackReleaseId.value = releaseId
   try {
     await api.rollbackJobRelease(activeJob.value.id, releaseId)
-    drawerMessage.value = { type: 'success', text: '历史版本已回滚并重新发布到 Kubernetes。' }
     pushToast('success', '回滚成功', '历史版本已经重新发布到 Kubernetes。')
     await openDetailDrawer(activeJob.value.id)
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '回滚失败'
-    }
     pushToast('error', '回滚失败', error instanceof Error ? error.message : '回滚失败')
   } finally {
     rollingBackReleaseId.value = null
@@ -2624,15 +2592,10 @@ async function deleteRelease(release: JobRelease) {
   deletingReleaseId.value = release.id
   try {
     await api.deleteJobRelease(activeJob.value.id, release.id)
-    drawerMessage.value = { type: 'success', text: '历史版本已删除。' }
     pushToast('success', '历史版本已删除', '该版本记录已经移除。')
     releases.value = await api.listJobReleases(activeJob.value.id)
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '删除历史版本失败'
-    }
     pushToast('error', '删除历史版本失败', error instanceof Error ? error.message : '删除历史版本失败')
   } finally {
     deletingReleaseId.value = null
@@ -2651,10 +2614,6 @@ async function generateAISQL() {
     aiPreviewOpen.value = true
     pushToast('info', 'AI 草稿已生成', '请先确认差异，再决定是否应用。')
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : 'AI 生成失败'
-    }
     pushToast('error', 'AI 生成失败', error instanceof Error ? error.message : 'AI 生成失败')
   } finally {
     aiGenerating.value = false
@@ -2675,15 +2634,10 @@ async function applyAISQL() {
       sqlOverride: appliedSQL
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview, appliedSQL)
-    drawerMessage.value = { type: 'success', text: 'AI SQL 已写入当前编辑器，你可以继续人工调整后再发布。' }
     pushToast('success', 'AI SQL 已应用', '已经写入编辑器，可继续人工调整。')
     closeAIPreview()
     await loadJobs()
   } catch (error) {
-    drawerMessage.value = {
-      type: 'error',
-      text: error instanceof Error ? error.message : '应用 AI SQL 失败'
-    }
     pushToast('error', '应用 AI SQL 失败', error instanceof Error ? error.message : '应用 AI SQL 失败')
   } finally {
     aiApplying.value = false

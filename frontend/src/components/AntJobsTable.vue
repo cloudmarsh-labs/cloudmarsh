@@ -149,6 +149,9 @@
                   <a-menu-item key="monitor" :disabled="record.status !== 'published'">
                     任务监控
                   </a-menu-item>
+                  <a-menu-item key="clone">
+                    克隆
+                  </a-menu-item>
                   <a-menu-divider />
                   <a-menu-item key="delete" danger :disabled="deletingJobId === record.id">
                     {{ deletingJobId === record.id ? '删除中...' : '删除' }}
@@ -216,6 +219,7 @@ const emit = defineEmits<{
   (event: 'details', id: string): void
   (event: 'logs', job: SyncJob): void
   (event: 'monitor', job: SyncJob): void
+  (event: 'clone', job: SyncJob): void
   (event: 'delete', job: SyncJob): void
   (event: 'page', page: number): void
 }>()
@@ -266,6 +270,10 @@ function handleRunStatusChange(value: JobRunStatus | undefined) {
 function handleMoreAction(event: { key: string | number }, job: SyncJob) {
   if (event.key === 'monitor') {
     emit('monitor', job)
+    return
+  }
+  if (event.key === 'clone') {
+    emit('clone', job)
     return
   }
   if (event.key === 'delete') {

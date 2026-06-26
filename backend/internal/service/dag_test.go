@@ -171,6 +171,28 @@ func TestReadyPendingDAGNodesSupportsFanOutAndFanIn(t *testing.T) {
 	}
 }
 
+func TestReadyPendingDAGNodesAllowsBypassedUpstreams(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "left", JobID: "job-left"},
+		{ID: "right", JobID: "job-right"},
+		{ID: "join", JobID: "job-join"},
+	}
+	edges := []domain.DAGEdge{
+		{UpstreamNodeID: "left", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "right", DownstreamNodeID: "join"},
+	}
+	nodeRuns := map[string]domain.DAGNodeRun{
+		"left":  {DAGNodeID: "left", Status: domain.DAGNodeRunStatusSuccess},
+		"right": {DAGNodeID: "right", Status: domain.DAGNodeRunStatusBypassed},
+		"join":  {DAGNodeID: "join", Status: domain.DAGNodeRunStatusPending},
+	}
+
+	ready := readyPendingDAGNodes(nodes, edges, nodeRuns)
+	if len(ready) != 1 || ready[0].ID != "join" {
+		t.Fatalf("readyPendingDAGNodes() = %v, want join", ready)
+	}
+}
+
 func TestAllDAGNodeRunsSucceededRequiresEveryNode(t *testing.T) {
 	nodes := []domain.DAGNode{
 		{ID: "extract"},
@@ -187,6 +209,131 @@ func TestAllDAGNodeRunsSucceededRequiresEveryNode(t *testing.T) {
 	nodeRuns["load"] = domain.DAGNodeRun{DAGNodeID: "load", Status: domain.DAGNodeRunStatusSuccess}
 	if !allDAGNodeRunsSucceeded(nodes, nodeRuns) {
 		t.Fatal("allDAGNodeRunsSucceeded() should accept all-success node runs")
+	}
+}
+
+func TestAllDAGNodeRunsSucceededTreatsBypassedNodesAsComplete(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "extract"},
+		{ID: "load"},
+	}
+	nodeRuns := map[string]domain.DAGNodeRun{
+		"extract": {DAGNodeID: "extract", Status: domain.DAGNodeRunStatusSuccess},
+		"load":    {DAGNodeID: "load", Status: domain.DAGNodeRunStatusBypassed},
+	}
+	if !allDAGNodeRunsSucceeded(nodes, nodeRuns) {
+		t.Fatal("allDAGNodeRunsSucceeded() should accept bypassed nodes as complete")
+	}
+}
+
+func TestDagRunParticipatingNodeIDsReturnsAllNodesWithoutStartNode(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "a"},
+		{ID: "b"},
+		{ID: "c"},
+	}
+	edges := []domain.DAGEdge{{UpstreamNodeID: "a", DownstreamNodeID: "b"}}
+
+	participating, err := dagRunParticipatingNodeIDs(nodes, edges, "")
+	if err != nil {
+		t.Fatalf("dagRunParticipatingNodeIDs() error = %v", err)
+	}
+	if len(participating) != len(nodes) {
+		t.Fatalf("dagRunParticipatingNodeIDs() count = %d, want %d", len(participating), len(nodes))
+	}
+}
+
+func TestDagRunParticipatingNodeIDsExpandsRequiredSiblingBranchesOnly(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "a"},
+		{ID: "b"},
+		{ID: "join"},
+		{ID: "leaf"},
+		{ID: "other"},
+	}
+	edges := []domain.DAGEdge{
+		{UpstreamNodeID: "a", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "b", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "join", DownstreamNodeID: "leaf"},
+		{UpstreamNodeID: "b", DownstreamNodeID: "other"},
+	}
+
+	participating, err := dagRunParticipatingNodeIDs(nodes, edges, "a")
+	if err != nil {
+		t.Fatalf("dagRunParticipatingNodeIDs() error = %v", err)
+	}
+
+	expected := map[string]struct{}{
+		"a":    {},
+		"b":    {},
+		"join": {},
+		"leaf": {},
+	}
+	if len(participating) != len(expected) {
+		t.Fatalf("dagRunParticipatingNodeIDs() count = %d, want %d", len(participating), len(expected))
+	}
+	for nodeID := range expected {
+		if _, ok := participating[nodeID]; !ok {
+			t.Fatalf("dagRunParticipatingNodeIDs() missing %s", nodeID)
+		}
+	}
+	if _, ok := participating["other"]; ok {
+		t.Fatal("dagRunParticipatingNodeIDs() should not include unrelated sibling descendants")
+	}
+}
+
+func TestDagRunParticipatingNodeIDsTreatsSelectedNodeAsRunRoot(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "left"},
+		{ID: "right"},
+		{ID: "join"},
+	}
+	edges := []domain.DAGEdge{
+		{UpstreamNodeID: "left", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "right", DownstreamNodeID: "join"},
+	}
+
+	participating, err := dagRunParticipatingNodeIDs(nodes, edges, "join")
+	if err != nil {
+		t.Fatalf("dagRunParticipatingNodeIDs() error = %v", err)
+	}
+	if len(participating) != 1 {
+		t.Fatalf("dagRunParticipatingNodeIDs() count = %d, want 1", len(participating))
+	}
+	if _, ok := participating["join"]; !ok {
+		t.Fatal("dagRunParticipatingNodeIDs() should include selected node")
+	}
+}
+
+func TestDagRunParticipatingNodeIDsRecursivelyAddsRequiredAncestors(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "a"},
+		{ID: "b"},
+		{ID: "x"},
+		{ID: "join"},
+	}
+	edges := []domain.DAGEdge{
+		{UpstreamNodeID: "a", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "b", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "x", DownstreamNodeID: "b"},
+	}
+
+	participating, err := dagRunParticipatingNodeIDs(nodes, edges, "a")
+	if err != nil {
+		t.Fatalf("dagRunParticipatingNodeIDs() error = %v", err)
+	}
+	for _, nodeID := range []string{"a", "b", "x", "join"} {
+		if _, ok := participating[nodeID]; !ok {
+			t.Fatalf("dagRunParticipatingNodeIDs() missing %s", nodeID)
+		}
+	}
+}
+
+func TestDagRunParticipatingNodeIDsRejectsUnknownStartNode(t *testing.T) {
+	nodes := []domain.DAGNode{{ID: "a"}}
+	_, err := dagRunParticipatingNodeIDs(nodes, nil, "missing")
+	if err == nil {
+		t.Fatal("dagRunParticipatingNodeIDs() should reject unknown start node")
 	}
 }
 

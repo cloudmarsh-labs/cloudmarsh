@@ -3,7 +3,7 @@
     <div class="cdc-yaml-create-head">
       <a-button v-if="showBack" type="link" class="cdc-yaml-back" @click="$emit('back')">重新选择任务类型</a-button>
       <span v-else />
-      <a-tag color="blue">CDC YAML</a-tag>
+      <a-tag color="blue">CDC YAML 入湖</a-tag>
     </div>
 
     <a-form class="cdc-yaml-form" :model="form" layout="vertical">

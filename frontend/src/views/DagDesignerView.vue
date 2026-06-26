@@ -14,11 +14,11 @@
         <a-button
           :disabled="runningOnce || saving || !nodes.length || dag?.status !== 'active'"
           :loading="runningOnce"
-          :title="dag?.status === 'active' ? '立即触发一次 DAG' : '只有启用状态的 DAG 才能运行'"
+          :title="runButtonTitle"
           @click="runOnce"
         >
           <template #icon><PlayCircleOutlined /></template>
-          运行一次
+          {{ runButtonLabel }}
         </a-button>
         <a-button
           type="primary"
@@ -56,6 +56,7 @@
               {{ nodes.length }} 个节点 · {{ edges.length }} 条依赖
               <template v-if="connectionDraft"> · 正在拖拽连线</template>
             </p>
+            <p v-if="selectedNode" class="muted">当前起点：{{ jobById(selectedNode.jobId)?.name ?? selectedNode.jobId }}</p>
           </div>
           <a-button
             v-if="connectionDraft"
@@ -67,7 +68,7 @@
         </div>
 
         <div class="dag-canvas">
-          <div class="dag-canvas-spacer" :style="{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }"></div>
+          <div class="dag-canvas-spacer" :style="{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }" @pointerdown="clearSelection"></div>
           <svg
             class="dag-lines"
             :style="{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }"
@@ -98,6 +99,7 @@
             v-for="node in nodes"
             :key="node.id"
             class="dag-node-card"
+            :class="{ 'is-selected': selectedNodeId === node.id }"
             :data-node-id="node.id"
             :style="{ left: `${node.x}px`, top: `${node.y}px` }"
             @pointerdown="startDrag($event, node.id)"
@@ -226,6 +228,7 @@ const jobPageSize = ref(20)
 const jobTotal = ref(0)
 const saving = ref(false)
 const runningOnce = ref(false)
+const selectedNodeId = ref('')
 const copiedJobId = ref('')
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const dragging = ref<{
@@ -233,6 +236,9 @@ const dragging = ref<{
   pointerId: number
   offsetX: number
   offsetY: number
+  startClientX: number
+  startClientY: number
+  active: boolean
 } | null>(null)
 const connectionDraft = ref<{
   sourceNodeId: string
@@ -250,11 +256,20 @@ const canvasHeight = ref(defaultCanvasHeight)
 const nodeWidth = 230
 const nodeHeight = 132
 const canvasPadding = 24
+const dragActivationDistance = 6
 const geometryVersion = ref(0)
 let taskSearchTimer: ReturnType<typeof setTimeout> | null = null
 let copiedJobTimer: ReturnType<typeof setTimeout> | null = null
 
 const addedJobIds = computed(() => nodes.value.map((node) => node.jobId))
+const selectedNode = computed(() => nodes.value.find((node) => node.id === selectedNodeId.value))
+const runButtonLabel = computed(() => (selectedNode.value ? '从当前节点运行' : '运行一次'))
+const runButtonTitle = computed(() => {
+  if (dag.value?.status !== 'active') return '只有启用状态的 DAG 才能运行'
+  const node = selectedNode.value
+  if (!node) return '立即触发一次 DAG'
+  return `从当前节点开始运行，并自动补齐后续链路所需的上游分支`
+})
 
 const renderedEdges = computed(() => {
   void geometryVersion.value
@@ -384,6 +399,9 @@ function addNode(jobId: string) {
 }
 
 function removeNode(nodeId: string) {
+  if (selectedNodeId.value === nodeId) {
+    selectedNodeId.value = ''
+  }
   nodes.value = nodes.value.filter((node) => node.id !== nodeId)
   edges.value = edges.value.filter((edge) => edge.upstreamNodeId !== nodeId && edge.downstreamNodeId !== nodeId)
 }
@@ -432,6 +450,10 @@ function wouldCreateCycle(sourceNodeId: string, targetNodeId: string) {
 
 function cancelConnection() {
   connectionDraft.value = null
+}
+
+function clearSelection() {
+  selectedNodeId.value = ''
 }
 
 function refreshGeometry() {
@@ -516,6 +538,7 @@ function nodeRunLabel(node: CanvasNode) {
   if (status === 'pending') return '等待中'
   if (status === 'running') return '运行中'
   if (status === 'success') return '成功'
+  if (status === 'bypassed') return '未参与'
   if (status === 'failed') return '失败'
   if (status === 'canceled') return '已取消'
   if (status === 'offline') return '已下线'
@@ -638,16 +661,20 @@ function startDrag(event: PointerEvent, nodeId: string) {
   if (target?.closest('button') || target?.closest('.dag-node-port')) return
   const node = nodes.value.find((item) => item.id === nodeId)
   if (!node) return
+  selectedNodeId.value = nodeId
   const canvas = (event.currentTarget as HTMLElement).parentElement
   if (!canvas) return
+  event.preventDefault()
   const rect = canvas.getBoundingClientRect()
   dragging.value = {
     nodeId,
     pointerId: event.pointerId,
     offsetX: event.clientX - rect.left + canvas.scrollLeft - node.x,
-    offsetY: event.clientY - rect.top + canvas.scrollTop - node.y
+    offsetY: event.clientY - rect.top + canvas.scrollTop - node.y,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    active: false
   }
-  ensureCanvasContainsPoint(node.x + nodeWidth + canvasPadding, node.y + nodeHeight + canvasPadding)
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   window.addEventListener('pointermove', handleDrag)
   window.addEventListener('pointerup', stopDrag, { once: true })
@@ -657,6 +684,16 @@ function startDrag(event: PointerEvent, nodeId: string) {
 function handleDrag(event: PointerEvent) {
   const current = dragging.value
   if (!current || event.pointerId !== current.pointerId) return
+  const deltaX = event.clientX - current.startClientX
+  const deltaY = event.clientY - current.startClientY
+  const movedEnough = Math.hypot(deltaX, deltaY) >= dragActivationDistance
+  if (!current.active && !movedEnough) return
+  if (!current.active) {
+    dragging.value = {
+      ...current,
+      active: true
+    }
+  }
   const card = document.querySelector<HTMLElement>(`.dag-node-card[data-node-id="${current.nodeId}"]`)
   const canvas = card?.parentElement ?? document.querySelector<HTMLElement>('.dag-canvas')
   if (!canvas) return
@@ -738,6 +775,9 @@ function syncGraph(workflow: DAGWorkflow) {
     upstreamNodeId: edge.upstreamNodeId,
     downstreamNodeId: edge.downstreamNodeId
   }))
+  if (!nodes.value.some((node) => node.id === selectedNodeId.value)) {
+    selectedNodeId.value = ''
+  }
   void nextTick(refreshGeometry)
 }
 
@@ -782,8 +822,8 @@ async function runOnce() {
   try {
     const saved = await saveGraph()
     if (!saved) return
-    const run = await api.runDAGOnce(dagId())
-    pushToast('success', 'DAG 已开始运行', run.runKey)
+    const run = await api.runDAGOnce(dagId(), selectedNode.value ? { startNodeId: selectedNode.value.id } : undefined)
+    pushToast('success', selectedNode.value ? '已从当前节点开始运行' : 'DAG 已开始运行', run.runKey)
     await loadData()
   } catch (error) {
     showError(error)
@@ -947,6 +987,13 @@ onBeforeUnmount(() => {
   box-shadow: 0 16px 34px rgba(15, 23, 42, 0.14);
 }
 
+.dag-node-card.is-selected {
+  border-color: rgba(14, 116, 144, 0.82);
+  box-shadow:
+    0 0 0 3px rgba(14, 116, 144, 0.16),
+    0 18px 36px rgba(15, 23, 42, 0.16);
+}
+
 .dag-node-port {
   position: absolute;
   top: 50%;
@@ -999,9 +1046,9 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   line-height: 1.45;
 }
 
@@ -1123,6 +1170,7 @@ onBeforeUnmount(() => {
 }
 
 .dag-node-run-skipped,
+.dag-node-run-bypassed,
 .dag-node-run-idle,
 .dag-node-run-draft {
   border-color: rgba(100, 116, 139, 0.24);

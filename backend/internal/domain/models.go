@@ -229,11 +229,12 @@ const (
 type DAGNodeRunStatus string
 
 const (
-	DAGNodeRunStatusPending DAGNodeRunStatus = "pending"
-	DAGNodeRunStatusRunning DAGNodeRunStatus = "running"
-	DAGNodeRunStatusSuccess DAGNodeRunStatus = "success"
-	DAGNodeRunStatusFailed  DAGNodeRunStatus = "failed"
-	DAGNodeRunStatusSkipped DAGNodeRunStatus = "skipped"
+	DAGNodeRunStatusPending  DAGNodeRunStatus = "pending"
+	DAGNodeRunStatusRunning  DAGNodeRunStatus = "running"
+	DAGNodeRunStatusSuccess  DAGNodeRunStatus = "success"
+	DAGNodeRunStatusBypassed DAGNodeRunStatus = "bypassed"
+	DAGNodeRunStatusFailed   DAGNodeRunStatus = "failed"
+	DAGNodeRunStatusSkipped  DAGNodeRunStatus = "skipped"
 )
 
 type ResourceSpec struct {

@@ -2,7 +2,7 @@
   <div class="lineage-graph-canvas">
     <div v-if="isEmpty" class="lineage-empty-state">
       <strong>暂无血缘关系</strong>
-      <span>创建同步任务后会自动根据源表和目标表生成依赖地图</span>
+      <span>创建任务后会自动根据源表和目标表生成依赖地图</span>
     </div>
     <div ref="containerRef" class="lineage-graph-container" />
   </div>

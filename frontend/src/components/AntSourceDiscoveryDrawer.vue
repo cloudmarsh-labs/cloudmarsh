@@ -120,9 +120,9 @@ const discoveredDatabases = computed(() => {
 })
 
 const databaseOptions = computed(() => [
-  { label: `全部库（${props.tables.length} 张表）`, value: '__all__' },
+  { label: '全部库', value: '__all__' },
   ...discoveredDatabases.value.map((database) => ({
-    label: `${database}（${props.tables.filter((table) => table.databaseName === database).length} 张表）`,
+    label: database,
     value: database
   }))
 ])

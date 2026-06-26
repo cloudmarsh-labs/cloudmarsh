@@ -136,6 +136,13 @@ export interface UpdateArtifactsPayload {
   cronJobYaml: string
 }
 
+export interface CloneJobPayload {
+  name?: string
+  copySqlOverride: boolean
+  copyFlinkDeploymentOverride: boolean
+  copyCronJobOverride: boolean
+}
+
 export interface CreateTenantPayload {
   code: string
   name: string
@@ -242,6 +249,10 @@ export interface UpdateDAGPayload {
 export interface SaveDAGGraphPayload {
   nodes: Array<Pick<DAGNode, 'id' | 'jobId' | 'x' | 'y'>>
   edges: Array<Pick<DAGEdge, 'id' | 'upstreamNodeId' | 'downstreamNodeId'>>
+}
+
+export interface RunDAGPayload {
+  startNodeId?: string
 }
 
 const API_BASE = '/api/v1'
@@ -570,6 +581,15 @@ export const api = {
       body: JSON.stringify(payload)
     })
   },
+  cloneJob(id: string, payload: CloneJobPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.cloneJob(id, payload)
+    }
+    return request<SyncJob>(`/jobs/${id}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+  },
   getJob(id: string) {
     if (isMockApiEnabled) {
       return mockApi.getJob(id)
@@ -753,9 +773,10 @@ export const api = {
       body: JSON.stringify(payload)
     })
   },
-  runDAGOnce(id: string) {
+  runDAGOnce(id: string, payload?: RunDAGPayload) {
     return request<DAGRun>(`/dags/${id}/run`, {
-      method: 'POST'
+      method: 'POST',
+      body: payload ? JSON.stringify(payload) : undefined
     })
   }
 }

@@ -112,6 +112,7 @@ var auditSpecialActions = map[string]string{
 	"test":      "test",
 	"discover":  "discover",
 	"preview":   "preview",
+	"clone":     "clone",
 	"release":   "release",
 	"sync":      "sync",
 	"runtime":   "runtime",
