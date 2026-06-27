@@ -294,6 +294,7 @@ type CDCYAMLJobConfig struct {
 	TenantID                      string                 `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
 	ResourceScope                 ResourceScope          `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
 	SourceTableIDs                []string               `gorm:"type:jsonb;serializer:json" json:"sourceTableIds"`
+	SourceTablePattern            string                 `gorm:"type:text" json:"sourceTablePattern,omitempty"`
 	RouteMode                     CDCYAMLRouteMode       `gorm:"type:varchar(32);not null;default:same-name" json:"routeMode"`
 	SchemaEvolution               CDCYAMLSchemaEvolution `gorm:"type:varchar(32);not null;default:lenient" json:"schemaEvolution"`
 	IcebergFormatVersion          string                 `gorm:"type:varchar(16);not null;default:2" json:"icebergFormatVersion"`

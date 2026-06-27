@@ -347,6 +347,70 @@ func TestBuildCDCYAMLIncludesTransformProjectionAndOptionalKeys(t *testing.T) {
 	}
 }
 
+func TestBuildCDCYAMLUsesSameNamePatternRouteForMultipleSourceTables(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		AmoroRestURI:      "http://amoro-rest",
+		AmoroWarehouse:    "catalog-amoro",
+		AmoroUsername:     "admin",
+		AmoroPassword:     "amoro-secret",
+		S3Endpoint:        "http://minio:9000",
+		S3PathStyleAccess: "true",
+		S3AccessKey:       "ak",
+		S3SecretKey:       "sk",
+	}}
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-multi",
+		Name:           "multi-cdc-yaml",
+		JobType:        domain.JobTypeCDCYAML,
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "collector",
+		CDC: domain.CDCConfig{
+			StartupMode:    domain.CDCStartupModeLatestOffset,
+			ServerTimeZone: "Asia/Shanghai",
+		},
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			ServerID:           "5400-5499",
+			RouteMode:          domain.CDCYAMLRouteSameName,
+			SourceTableIDs:     []string{"tbl-collector", "tbl-servers"},
+			SourceTablePattern: "collector|servers",
+		},
+		Resources: domain.ResourceSpec{Parallelism: 1},
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "sample",
+		Username:     "readonly",
+		Password:     "mysql-secret",
+	}
+	table := domain.SourceTable{
+		DatabaseName: "sample",
+		TableName:    "collector",
+		PrimaryKey:   "id",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint", IsPrimaryKey: true},
+		},
+	}
+
+	yaml, err := service.buildCDCYAML(job, source, table)
+	if err != nil {
+		t.Fatalf("buildCDCYAML() error = %v", err)
+	}
+
+	for _, want := range []string{
+		`tables: "sample.(collector|servers)"`,
+		`source-table: "sample.(collector|servers)"`,
+		`projection: "*, 'mysql.' || __namespace_name__ || '.' || __table_name__ AS data_source`,
+		`sink-table: "mysql_sync_sample.<>"`,
+		`replace-symbol: "<>"`,
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("generated CDC YAML missing %q:\n%s", want, yaml)
+		}
+	}
+}
+
 func TestNormalizeCDCYAMLTransformDropsInvalidFields(t *testing.T) {
 	now := time.Now()
 	job := domain.SyncJob{
@@ -374,7 +438,7 @@ func TestNormalizeCDCYAMLTransformDropsInvalidFields(t *testing.T) {
 			{Field: "broken name", Expression: "timestmp"},
 			{Field: "month_dt", Expression: "  "},
 		},
-	}, job, table, now)
+	}, job, table, nil, now)
 
 	if config.TransformFilter != "timestmp IS NOT NULL" {
 		t.Fatalf("filter was not trimmed: %q", config.TransformFilter)
@@ -411,7 +475,7 @@ func TestNormalizeCDCYAMLTransformKeepsSourcePartitionKeyWithoutExpression(t *te
 	config := normalizeCDCYAMLConfigInput(domain.CDCYAMLJobConfig{
 		TransformPartitionKeysEnabled: true,
 		TransformPartitionKeys:        []string{"timestmp"},
-	}, job, table, now)
+	}, job, table, nil, now)
 
 	if !config.TransformPartitionKeysEnabled {
 		t.Fatalf("source-field partition key should stay enabled")

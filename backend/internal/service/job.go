@@ -265,11 +265,11 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if jobType == domain.JobTypeCDCYAML {
 		job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 		job.SQLOverride = strings.TrimSpace(input.SQLOverride)
-		_, table, err := s.loadUsableSourceTableForTemplate(auth, input.SourceID, input.SourceTableID)
+		_, tables, err := s.loadCDCYAMLSourceTables(auth, input.SourceID, input.SourceTableID, input.CDCYAML.SourceTableIDs)
 		if err != nil {
 			return domain.SyncJob{}, err
 		}
-		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, table, now)
+		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, tables[0], tables, now)
 	}
 	var created domain.SyncJob
 	if jobType == domain.JobTypeCDCYAML {

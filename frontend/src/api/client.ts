@@ -407,41 +407,65 @@ export const api = {
     return request<LineageMap>(`/lineage/map${suffix ? `?${suffix}` : ''}`)
   },
   listTenants() {
+    if (isMockApiEnabled) {
+      return mockApi.listTenants()
+    }
     return request<TenantSummary[]>('/admin/tenants')
   },
   createTenant(payload: CreateTenantPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.createTenant(payload)
+    }
     return request<TenantSummary>('/admin/tenants', {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   updateTenant(id: string, payload: UpdateTenantPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateTenant(id, payload)
+    }
     return request<TenantSummary>(`/admin/tenants/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   deleteTenant(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteTenant(id)
+    }
     return request<void>(`/admin/tenants/${id}`, {
       method: 'DELETE'
     })
   },
   listUsers() {
+    if (isMockApiEnabled) {
+      return mockApi.listUsers()
+    }
     return request<ManagedUser[]>('/admin/users')
   },
   createUser(payload: CreateUserPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.createUser(payload)
+    }
     return request<ManagedUser>('/admin/users', {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   updateUser(id: string, payload: UpdateUserPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateUser(id, payload)
+    }
     return request<ManagedUser>(`/admin/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   deleteUser(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteUser(id)
+    }
     return request<void>(`/admin/users/${id}`, {
       method: 'DELETE'
     })
@@ -570,6 +594,9 @@ export const api = {
     return request<UsableSourceTable[]>(`/jobs/catalog/sources/${id}/tables`)
   },
   listJobMonitors() {
+    if (isMockApiEnabled) {
+      return mockApi.listJobMonitors()
+    }
     return request<JobMonitor[]>('/jobs/monitors')
   },
   createJob(payload: Partial<SyncJob>) {
@@ -603,6 +630,9 @@ export const api = {
     return request<JobRunOverview>(`/jobs/${id}/runs`)
   },
   getJobMonitor(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getJobMonitor(id)
+    }
     return request<JobMonitor>(`/jobs/${id}/monitor`)
   },
   jobRuntimeLogs(id: string) {
@@ -617,18 +647,27 @@ export const api = {
     )
   },
   analyzeJobRuntimeLogs(id: string, payload: AnalyzeRuntimeLogsPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.analyzeJobRuntimeLogs(id, payload)
+    }
     return request<RuntimeLogAnalysis>(`/jobs/${id}/runtime-logs/ai-analysis`, {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   diagnoseJob(id: string, payload: AnalyzeRuntimeLogsPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.diagnoseJob(id, payload)
+    }
     return request<RuntimeLogAnalysis>(`/jobs/${id}/ai-diagnosis`, {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   streamDiagnoseJob(id: string, payload: AnalyzeRuntimeLogsPayload, options: StreamTextOptions = {}) {
+    if (isMockApiEnabled) {
+      return mockApi.streamDiagnoseJob(id, payload, options)
+    }
     return streamText(`/jobs/${id}/ai-diagnosis/stream`, payload, options)
   },
   async streamJobRuntimeLogAnalysis(
@@ -636,6 +675,9 @@ export const api = {
     payload: AnalyzeRuntimeLogsPayload,
     options: StreamTextOptions = {}
   ) {
+    if (isMockApiEnabled) {
+      return mockApi.streamJobRuntimeLogAnalysis(id, payload, options)
+    }
     return streamText(`/jobs/${id}/runtime-logs/ai-analysis/stream`, payload, options)
   },
   deleteJob(id: string) {
@@ -673,12 +715,18 @@ export const api = {
     })
   },
   generateJobAISQL(id: string, payload: GenerateAISQLPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.generateJobAISQL(id, payload)
+    }
     return request<AISQLSuggestion>(`/jobs/${id}/ai-sql`, {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
   applyJobAISQL(id: string, payload: ApplyAISQLPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.applyJobAISQL(id, payload)
+    }
     return request<ArtifactPreview>(`/jobs/${id}/ai-sql`, {
       method: 'PUT',
       body: JSON.stringify(payload)
@@ -718,16 +766,22 @@ export const api = {
   },
   listJobReleases(id: string) {
     if (isMockApiEnabled) {
-      return mockApi.listJobReleases()
+      return mockApi.listJobReleases(id)
     }
     return request<JobRelease[]>(`/jobs/${id}/releases`)
   },
   rollbackJobRelease(id: string, releaseId: string) {
+    if (isMockApiEnabled) {
+      return mockApi.rollbackJobRelease(id, releaseId)
+    }
     return request<JobRelease>(`/jobs/${id}/releases/${releaseId}/rollback`, {
       method: 'POST'
     })
   },
   deleteJobRelease(id: string, releaseId: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteJobRelease(id, releaseId)
+    }
     return request<void>(`/jobs/${id}/releases/${releaseId}`, {
       method: 'DELETE'
     })
@@ -748,6 +802,9 @@ export const api = {
     })
   },
   getDAG(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getDAG(id)
+    }
     return request<DAGWorkflow>(`/dags/${id}`)
   },
   updateDAG(id: string, payload: UpdateDAGPayload) {
@@ -768,12 +825,18 @@ export const api = {
     })
   },
   saveDAGGraph(id: string, payload: SaveDAGGraphPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.saveDAGGraph(id, payload)
+    }
     return request<DAGWorkflow>(`/dags/${id}/graph`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
   },
   runDAGOnce(id: string, payload?: RunDAGPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.runDAGOnce(id, payload)
+    }
     return request<DAGRun>(`/dags/${id}/run`, {
       method: 'POST',
       body: payload ? JSON.stringify(payload) : undefined

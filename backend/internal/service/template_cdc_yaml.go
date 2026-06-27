@@ -22,8 +22,8 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 	config := normalizeCDCYAMLConfig(job)
 	normalizeCDCYAMLTransformConfig(&config, table)
 	cdc := normalizeCDCConfig(job.CDC)
-	sourceTable := fmt.Sprintf("%s.%s", effectiveSourceDatabase(source, table), table.TableName)
-	targetTable := fmt.Sprintf("%s.%s", job.TargetDatabase, targetTableNameForCDCYAML(job, table, config))
+	sourceTable := cdcYAMLSourceSelector(source, table, config)
+	targetTable := cdcYAMLTargetSelector(job, table, config)
 	lines := []string{
 		"source:",
 		"  type: mysql",
@@ -72,6 +72,11 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 		"route:",
 		"  - source-table: "+yamlString(sourceTable),
 		"    sink-table: "+yamlString(targetTable),
+	)
+	if isCDCYAMLPatternMode(config) {
+		lines = append(lines, "    replace-symbol: "+yamlString(cdcYAMLSameNameReplaceSymbol))
+	}
+	lines = append(lines,
 		"",
 		"pipeline:",
 		fmt.Sprintf("  name: %s", yamlString(valueOrDefault(job.Name, job.ID))),
@@ -86,7 +91,14 @@ func normalizeCDCYAMLConfig(job domain.SyncJob) domain.CDCYAMLJobConfig {
 	if job.CDCYAMLConfig != nil {
 		config = *job.CDCYAMLConfig
 	}
+	config.SourceTableIDs = normalizeCDCYAMLSourceTableIDs(config.SourceTableIDs, job.SourceTableID)
+	if len(config.SourceTableIDs) <= 1 {
+		config.SourceTablePattern = ""
+	}
 	if config.RouteMode == "" {
+		config.RouteMode = domain.CDCYAMLRouteSameName
+	}
+	if len(config.SourceTableIDs) > 1 {
 		config.RouteMode = domain.CDCYAMLRouteSameName
 	}
 	if config.SchemaEvolution == "" {

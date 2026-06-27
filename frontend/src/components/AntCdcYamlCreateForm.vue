@@ -37,12 +37,13 @@
           </a-form-item>
           <a-form-item label="源表">
             <a-select
-              v-model:value="form.sourceTableId"
+              v-model:value="form.sourceTableIds"
               :disabled="!form.sourceDatabase"
               :loading="tableLoading"
               :options="tableOptions"
               :filter-option="filterSelectOption"
-              placeholder="请选择源表"
+              mode="multiple"
+              placeholder="请选择一个或多个源表"
               show-search
             />
           </a-form-item>
@@ -63,11 +64,11 @@
           <a-form-item label="目标库">
             <a-input v-model:value="form.targetDatabase" placeholder="mysql_sync_sample" />
           </a-form-item>
-          <a-form-item label="目标表">
+          <a-form-item v-if="form.sourceTableIds.length <= 1" label="目标表">
             <a-input v-model:value="form.targetTable" placeholder="collector" />
           </a-form-item>
           <a-form-item label="表路由">
-            <a-select v-model:value="form.routeMode" :options="routeOptions" />
+            <a-select v-model:value="form.routeMode" :options="routeOptions" :disabled="form.sourceTableIds.length > 1" />
           </a-form-item>
           <a-form-item label="同步模式">
             <a-input value="CDC YAML 入湖" disabled />
@@ -224,6 +225,7 @@ interface CdcYamlCreateFormModel {
   sourceId: string
   sourceDatabase: string
   sourceTableId: string
+  sourceTableIds: string[]
   targetCatalog: string
   targetDatabase: string
   targetTable: string
@@ -316,6 +318,7 @@ function filterSelectOption(input: string, option?: SelectOption) {
 function handleSourceChange() {
   props.form.sourceDatabase = ''
   props.form.sourceTableId = ''
+  props.form.sourceTableIds = []
   emit('source-change')
 }
 

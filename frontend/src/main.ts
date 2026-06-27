@@ -10,6 +10,7 @@ import {
   DatePicker,
   Drawer,
   Dropdown,
+  Empty,
   Form,
   Input,
   InputNumber,
@@ -41,6 +42,7 @@ createApp(App)
   .use(DatePicker)
   .use(Drawer)
   .use(Dropdown)
+  .use(Empty)
   .use(Form)
   .use(Input)
   .use(InputNumber)

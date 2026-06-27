@@ -14,7 +14,7 @@ const (
 	lineageMapCacheTTL          = 30 * time.Second
 	defaultLineageMapDepth      = 2
 	lineageParserVersion        = 4
-	lineageCDCYAMLParserVersion = 5
+	lineageCDCYAMLParserVersion = 6
 )
 
 func (s *LineageService) RebuildJob(auth AuthContext, job domain.SyncJob, sqlOverride string) error {

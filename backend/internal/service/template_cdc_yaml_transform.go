@@ -8,7 +8,7 @@ import (
 )
 
 func appendCDCYAMLTransform(lines []string, source domain.SourceInstance, table domain.SourceTable, config domain.CDCYAMLJobConfig) []string {
-	sourceTable := fmt.Sprintf("%s.%s", effectiveSourceDatabase(source, table), table.TableName)
+	sourceTable := cdcYAMLSourceSelector(source, table, config)
 	lines = append(lines,
 		"",
 		"transform:",
@@ -28,9 +28,13 @@ func appendCDCYAMLTransform(lines []string, source domain.SourceInstance, table 
 }
 
 func cdcYAMLTransformProjection(source domain.SourceInstance, table domain.SourceTable, config domain.CDCYAMLJobConfig) string {
+	dataSourceExpr := fmt.Sprintf("'%s' AS data_source", escapeSQLString(sourceDataSourceLabel(source, table)))
+	if isCDCYAMLPatternMode(config) {
+		dataSourceExpr = "'mysql.' || __namespace_name__ || '.' || __table_name__ AS data_source"
+	}
 	parts := []string{
 		"*",
-		fmt.Sprintf("'%s' AS data_source", escapeSQLString(sourceDataSourceLabel(source, table))),
+		dataSourceExpr,
 		"localtimestamp AS ingest_ts",
 		"'CDC' AS cdc_op",
 		"CAST(localtimestamp AS TIMESTAMP) AS cdc_op_ts",

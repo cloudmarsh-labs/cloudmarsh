@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -17,14 +16,16 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 	input.SQLMode = domain.SQLModeTemplate
 	input.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
 
-	source, table, err := s.loadUsableSourceTableForTemplate(auth, input.SourceID, input.SourceTableID)
+	source, tables, err := s.loadCDCYAMLSourceTables(auth, input.SourceID, input.SourceTableID, input.CDCYAML.SourceTableIDs)
 	if err != nil {
 		return input, err
 	}
-	if err := validateCDCYAMLSource(source, table); err != nil {
+	if err := validateCDCYAMLSource(source, tables); err != nil {
 		return input, err
 	}
+	table := tables[0]
 
+	input.SourceTableID = table.ID
 	input.SourceCatalog = ""
 	input.SourceDatabase = table.DatabaseName
 	input.SourceTable = table.TableName
@@ -41,6 +42,10 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, input UpdateJobInput) (domain.SyncJob, error) {
 	sourceID := job.SourceID
 	sourceTableID := job.SourceTableID
+	sourceTableIDs := make([]string, 0)
+	if job.CDCYAMLConfig != nil {
+		sourceTableIDs = append(sourceTableIDs, job.CDCYAMLConfig.SourceTableIDs...)
+	}
 	if job.Status == domain.JobStatusDraft {
 		if strings.TrimSpace(input.SourceID) != "" {
 			sourceID = normalizeEndpointID(input.SourceID)
@@ -48,15 +53,17 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 		if strings.TrimSpace(input.SourceTableID) != "" {
 			sourceTableID = strings.TrimSpace(input.SourceTableID)
 		}
+		sourceTableIDs = resolveCDCYAMLSelectedTableIDs(sourceTableIDs, input.SourceTableID, input.CDCYAML.SourceTableIDs)
 	}
 
-	source, table, err := s.loadUsableSourceTableForTemplate(auth, sourceID, sourceTableID)
+	source, tables, err := s.loadCDCYAMLSourceTables(auth, sourceID, sourceTableID, sourceTableIDs)
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	if err := validateCDCYAMLSource(source, table); err != nil {
+	if err := validateCDCYAMLSource(source, tables); err != nil {
 		return domain.SyncJob{}, err
 	}
+	table := tables[0]
 
 	cdc := normalizeCDCYAMLCDCConfig(input.CDC)
 	cdc.ServerID = job.CDC.ServerID
@@ -71,7 +78,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	job.JobType = domain.JobTypeCDCYAML
 	job.Name = strings.TrimSpace(input.Name)
 	job.SourceID = sourceID
-	job.SourceTableID = sourceTableID
+	job.SourceTableID = table.ID
 	job.SourceCatalog = ""
 	job.SourceDatabase = table.DatabaseName
 	job.SourceTable = table.TableName
@@ -84,7 +91,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	job.Resources = normalizeResourceSpec(input.Resources)
 	job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 	job.CDC = cdc
-	job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, table, now)
+	job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, table, tables, now)
 	job.CDCYAMLConfig.ServerID = cdc.ServerID
 	job.UpdatedAt = now
 
@@ -99,16 +106,6 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, "")
 	return job, nil
-}
-
-func validateCDCYAMLSource(source domain.SourceInstance, table domain.SourceTable) error {
-	if source.Type != domain.SourceTypeMySQL {
-		return errors.New("CDC YAML 入湖第一版仅支持 MySQL 数据源")
-	}
-	if len(primaryKeyColumns(table)) == 0 {
-		return fmt.Errorf("CDC YAML 入湖需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
-	}
-	return nil
 }
 
 func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
@@ -127,7 +124,7 @@ func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 	return input
 }
 
-func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJob, table domain.SourceTable, now time.Time) *domain.CDCYAMLJobConfig {
+func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJob, table domain.SourceTable, selectedTables []domain.SourceTable, now time.Time) *domain.CDCYAMLJobConfig {
 	config := input
 	if job.CDCYAMLConfig != nil {
 		config.ID = valueOrDefault(config.ID, job.CDCYAMLConfig.ID)
@@ -142,7 +139,11 @@ func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJ
 	config.JobID = job.ID
 	config.TenantID = job.TenantID
 	config.ResourceScope = job.ResourceScope
-	config.SourceTableIDs = normalizeCDCYAMLSourceTableIDs(config.SourceTableIDs, job.SourceTableID)
+	config.SourceTableIDs = normalizeCDCYAMLSourceTableIDs(config.SourceTableIDs, table.ID)
+	config.SourceTablePattern = buildCDCYAMLSourceTablePattern(selectedTables)
+	if len(config.SourceTableIDs) > 1 {
+		config.RouteMode = domain.CDCYAMLRouteSameName
+	}
 	config.RouteMode = normalizeCDCYAMLRouteMode(config.RouteMode)
 	config.SchemaEvolution = normalizeCDCYAMLSchemaEvolution(config.SchemaEvolution)
 	config.IcebergFormatVersion = "2"
@@ -164,6 +165,33 @@ func normalizeCDCYAMLSourceTableIDs(values []string, primary string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func resolveCDCYAMLSelectedTableIDs(existing []string, primary string, values []string) []string {
+	if len(values) > 0 {
+		return append([]string(nil), values...)
+	}
+
+	primary = strings.TrimSpace(primary)
+	if primary == "" {
+		return append([]string(nil), existing...)
+	}
+
+	if len(existing) == 0 {
+		return []string{primary}
+	}
+
+	if strings.EqualFold(strings.TrimSpace(existing[0]), primary) {
+		return append([]string(nil), existing...)
+	}
+
+	for _, value := range existing {
+		if strings.EqualFold(strings.TrimSpace(value), primary) {
+			return []string{primary}
+		}
+	}
+
+	return []string{primary}
 }
 
 func normalizeCDCYAMLRouteMode(value domain.CDCYAMLRouteMode) domain.CDCYAMLRouteMode {

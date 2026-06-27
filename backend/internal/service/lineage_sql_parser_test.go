@@ -465,6 +465,41 @@ route:
 	}
 }
 
+func TestLineageRelationsForCDCYAMLSingleTableDoesNotRegressWithSourceTableIDs(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-single",
+		TenantID:       domain.PlatformTenantID,
+		JobType:        domain.JobTypeCDCYAML,
+		SourceID:       "src-mysql",
+		SourceDatabase: "sample",
+		SourceTable:    "collector",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "collector",
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			RouteMode:      domain.CDCYAMLRouteSameName,
+			SourceTableIDs: []string{"tbl-collector"},
+		},
+	}
+	pipelineYAML := `
+route:
+  - source-table: "sample.other"
+    sink-table: "mysql_sync_sample.other"
+`
+
+	relations := lineageRelationsForJob(job, pipelineYAML, lineageTableIndex{})
+	if len(relations) != 1 {
+		t.Fatalf("expected 1 CDC YAML relation, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "src-mysql.sample.collector" {
+		t.Fatalf("expected configured CDC YAML source, got %s", relations[0].Source.FullName)
+	}
+	if relations[0].Target.FullName != "lakehouse.mysql_sync_sample.collector" {
+		t.Fatalf("expected configured CDC YAML target, got %s", relations[0].Target.FullName)
+	}
+}
+
 func TestLineageRelationsForCDCYAMLUsesDatabasePrefixRouteMode(t *testing.T) {
 	job := domain.SyncJob{
 		ID:             "job-cdc-yaml-prefix",
@@ -523,6 +558,44 @@ pipeline:
 	if relations[1].Source.FullName != "src-mysql.sample.servers" ||
 		relations[1].Target.FullName != "lakehouse.mysql_sync_sample.servers" {
 		t.Fatalf("unexpected second route relation: %#v", relations[1])
+	}
+}
+
+func TestLineageRelationsForCDCYAMLExpandsSameNamePatternRoute(t *testing.T) {
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-multi",
+		TenantID:       domain.PlatformTenantID,
+		JobType:        domain.JobTypeCDCYAML,
+		SourceID:       "src-mysql",
+		SourceDatabase: "sample",
+		SourceTable:    "collector",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "collector",
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			RouteMode:      domain.CDCYAMLRouteSameName,
+			SourceTableIDs: []string{"tbl-collector", "tbl-servers"},
+		},
+	}
+	pipelineYAML := `
+route:
+  - source-table: "sample.(collector|servers)"
+    sink-table: "mysql_sync_sample.<>"
+    replace-symbol: "<>"
+`
+
+	relations := lineageRelationsForJob(job, pipelineYAML, lineageTableIndex{})
+	if len(relations) != 2 {
+		t.Fatalf("expected 2 CDC YAML relations, got %d: %#v", len(relations), relations)
+	}
+	if relations[0].Source.FullName != "src-mysql.sample.collector" ||
+		relations[0].Target.FullName != "lakehouse.mysql_sync_sample.collector" {
+		t.Fatalf("unexpected first expanded relation: %#v", relations[0])
+	}
+	if relations[1].Source.FullName != "src-mysql.sample.servers" ||
+		relations[1].Target.FullName != "lakehouse.mysql_sync_sample.servers" {
+		t.Fatalf("unexpected second expanded relation: %#v", relations[1])
 	}
 }
 
