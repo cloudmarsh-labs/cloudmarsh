@@ -467,7 +467,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons-vue'
 import { api } from '../api/client'
 import AntCdcYamlCreateForm from '../components/AntCdcYamlCreateForm.vue'
@@ -496,7 +496,13 @@ import type {
   SyncJob,
   SyncMode
 } from '../types/domain'
-import type { CloneJobPayload, LakehouseCatalogTable, UsableSource, UsableSourceTable } from '../api/client'
+import type {
+  CloneJobPayload,
+  LakehouseCatalogTable,
+  UsableSource,
+  UsableSourceTable,
+  UsableSourceTableDetail
+} from '../api/client'
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 import { syncModeLabel } from '../utils/syncMode'
 
@@ -562,6 +568,8 @@ const jobs = ref<SyncJob[]>([])
 const sources = ref<UsableSource[]>([])
 const tables = ref<UsableSourceTable[]>([])
 const detailTables = ref<UsableSourceTable[]>([])
+const selectedCreateTableDetail = ref<UsableSourceTableDetail | null>(null)
+const selectedDetailTableDetail = ref<UsableSourceTableDetail | null>(null)
 const lakehouseCatalogTables = ref<LakehouseCatalogTable[]>([])
 const lakehouseCatalogLoading = ref(false)
 const lakehouseCatalogError = ref('')
@@ -583,6 +591,8 @@ const cloneSaving = ref(false)
 const jobsLoading = ref(false)
 const cdcYamlTables = ref<UsableSourceTable[]>([])
 const detailCdcYamlTables = ref<UsableSourceTable[]>([])
+const selectedCdcYamlTableDetail = ref<UsableSourceTableDetail | null>(null)
+const selectedDetailCdcYamlTableDetail = ref<UsableSourceTableDetail | null>(null)
 const cdcYamlTablesLoading = ref(false)
 const detailCdcYamlTablesLoading = ref(false)
 const releaseSubmitting = ref(false)
@@ -632,6 +642,8 @@ let runtimeLogRefreshTimer: number | null = null
 let runtimeLogsCopiedTimer: number | null = null
 let runtimeLogRefreshing = false
 let jobsRequestId = 0
+const usableSourceTableDetailCache = new Map<string, UsableSourceTableDetail>()
+const usableSourceTableDetailRequests = new Map<string, Promise<UsableSourceTableDetail | null>>()
 const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const JOB_STATUS_REFRESH_INTERVAL_MS = 30000
 const RUNTIME_LOG_REFRESH_INTERVAL_MS = 10000
@@ -869,22 +881,6 @@ const detailSourceLakehouseOptions = computed(() =>
   buildLakehouseFieldOptions(lakehouseCatalogTables.value, detailForm.sourceCatalog, detailForm.sourceDatabase)
 )
 
-const selectedCreateTable = computed(() =>
-  tables.value.find((table) => table.id === form.sourceTableId) ?? null
-)
-
-const selectedDetailTable = computed(() =>
-  detailTables.value.find((table) => table.id === detailForm.sourceTableId) ?? null
-)
-
-const selectedCdcYamlTable = computed(() =>
-  cdcYamlTables.value.find((table) => table.id === getCdcYamlAnchorTableId(cdcYamlForm)) ?? null
-)
-
-const selectedDetailCdcYamlTable = computed(() =>
-  detailCdcYamlTables.value.find((table) => table.id === getCdcYamlAnchorTableId(detailCdcYamlForm)) ?? null
-)
-
 const showCreateIncrementalConfig = computed(
   () =>
     form.syncMode === 'incremental' &&
@@ -911,20 +907,20 @@ const createCDCStartupModeOptions = computed(() => cdcStartupModeOptionsFor(form
 
 const detailCDCStartupModeOptions = computed(() => cdcStartupModeOptionsFor(detailForm.sourceId))
 
-const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTable.value))
+const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTableDetail.value))
 
-const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTable.value))
+const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTableDetail.value))
 
-const cdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedCdcYamlTable.value))
+const cdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedCdcYamlTableDetail.value))
 
-const detailCdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedDetailCdcYamlTable.value))
+const detailCdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedDetailCdcYamlTableDetail.value))
 
 const cdcYamlPartitionKeyOptions = computed(() =>
-  buildCdcYamlPartitionKeyOptions(selectedCdcYamlTable.value, cdcYamlForm.transformPartitionExpressions)
+  buildCdcYamlPartitionKeyOptions(selectedCdcYamlTableDetail.value, cdcYamlForm.transformPartitionExpressions)
 )
 
 const detailCdcYamlPartitionKeyOptions = computed(() =>
-  buildCdcYamlPartitionKeyOptions(selectedDetailCdcYamlTable.value, detailCdcYamlForm.transformPartitionExpressions)
+  buildCdcYamlPartitionKeyOptions(selectedDetailCdcYamlTableDetail.value, detailCdcYamlForm.transformPartitionExpressions)
 )
 
 const baseSyncModeOptions: Array<{ label: string; value: SyncMode }> = [
@@ -1348,9 +1344,69 @@ async function ensureLakehouseCatalogTables() {
   return loadLakehouseCatalogTables({ notify: true })
 }
 
+function usableSourceTableDetailCacheKey(sourceId: string, tableId: string) {
+  return `${sourceId}:${tableId}`
+}
+
+async function loadUsableSourceTableDetail(sourceId: string, tableId: string) {
+  if (!sourceId || !tableId || isLakehouseId(sourceId)) {
+    return null
+  }
+  const cacheKey = usableSourceTableDetailCacheKey(sourceId, tableId)
+  const cached = usableSourceTableDetailCache.get(cacheKey)
+  if (cached) {
+    return cached
+  }
+  const pending = usableSourceTableDetailRequests.get(cacheKey)
+  if (pending) {
+    return pending
+  }
+  const request = api.getUsableSourceTable(sourceId, tableId)
+    .then((detail) => {
+      usableSourceTableDetailCache.set(cacheKey, detail)
+      return detail
+    })
+    .finally(() => {
+      usableSourceTableDetailRequests.delete(cacheKey)
+    })
+  usableSourceTableDetailRequests.set(cacheKey, request)
+  return request
+}
+
+async function syncUsableSourceTableDetail(
+  sourceId: string,
+  tableId: string,
+  target: Ref<UsableSourceTableDetail | null>,
+  isCurrent: () => boolean,
+  options: { notify?: boolean } = {}
+) {
+  if (!sourceId || !tableId || isLakehouseId(sourceId)) {
+    target.value = null
+    return null
+  }
+  try {
+    const detail = await loadUsableSourceTableDetail(sourceId, tableId)
+    if (!detail || !isCurrent()) {
+      return null
+    }
+    target.value = detail
+    return detail
+  } catch (error) {
+    if (isCurrent()) {
+      target.value = null
+      if (options.notify) {
+        const text = error instanceof Error ? error.message : '源表字段加载失败'
+        pushToast('error', '源表字段加载失败', text)
+      }
+    }
+    return null
+  }
+}
+
 async function loadTables() {
   if (!form.sourceId || isLakehouseId(form.sourceId)) {
     tables.value = []
+    selectedCreateTableDetail.value = null
     return
   }
   tables.value = await api.listUsableSourceTables(form.sourceId)
@@ -1358,6 +1414,7 @@ async function loadTables() {
     form.sourceDatabase = tables.value[0]?.databaseName ?? ''
   }
   selectFirstTableInDatabase(form, tables.value)
+  void ensureCreateTableDetail()
 }
 
 async function loadCdcYamlTables() {
@@ -1366,6 +1423,7 @@ async function loadCdcYamlTables() {
     cdcYamlForm.sourceDatabase = ''
     cdcYamlForm.sourceTableId = ''
     cdcYamlForm.sourceTableIds = []
+    selectedCdcYamlTableDetail.value = null
     return
   }
   cdcYamlTablesLoading.value = true
@@ -1384,6 +1442,7 @@ async function loadCdcYamlTables() {
         cdcYamlForm.targetTable = firstTable.tableName
       }
     }
+    void ensureCreateCdcYamlTableDetail()
   } finally {
     cdcYamlTablesLoading.value = false
   }
@@ -1395,6 +1454,7 @@ async function loadDetailCdcYamlTables() {
     detailCdcYamlForm.sourceDatabase = ''
     detailCdcYamlForm.sourceTableId = ''
     detailCdcYamlForm.sourceTableIds = []
+    selectedDetailCdcYamlTableDetail.value = null
     return
   }
   detailCdcYamlTablesLoading.value = true
@@ -1413,6 +1473,7 @@ async function loadDetailCdcYamlTables() {
         detailCdcYamlForm.targetTable = firstTable.tableName
       }
     }
+    void ensureDetailCdcYamlTableDetail()
   } finally {
     detailCdcYamlTablesLoading.value = false
   }
@@ -1421,6 +1482,7 @@ async function loadDetailCdcYamlTables() {
 async function loadDetailTables() {
   if (!detailForm.sourceId || isLakehouseId(detailForm.sourceId)) {
     detailTables.value = []
+    selectedDetailTableDetail.value = null
     return
   }
   detailTables.value = await api.listUsableSourceTables(detailForm.sourceId)
@@ -1428,6 +1490,55 @@ async function loadDetailTables() {
     detailForm.sourceDatabase = detailTables.value[0]?.databaseName ?? ''
   }
   selectFirstTableInDatabase(detailForm, detailTables.value)
+  void ensureDetailTableDetail()
+}
+
+async function ensureCreateTableDetail(options: { notify?: boolean } = {}) {
+  const sourceId = form.sourceId
+  const tableId = form.sourceTableId
+  return syncUsableSourceTableDetail(
+    sourceId,
+    tableId,
+    selectedCreateTableDetail,
+    () => form.sourceId === sourceId && form.sourceTableId === tableId,
+    options
+  )
+}
+
+async function ensureDetailTableDetail(options: { notify?: boolean } = {}) {
+  const sourceId = detailForm.sourceId
+  const tableId = detailForm.sourceTableId
+  return syncUsableSourceTableDetail(
+    sourceId,
+    tableId,
+    selectedDetailTableDetail,
+    () => detailForm.sourceId === sourceId && detailForm.sourceTableId === tableId,
+    options
+  )
+}
+
+async function ensureCreateCdcYamlTableDetail(options: { notify?: boolean } = {}) {
+  const sourceId = cdcYamlForm.sourceId
+  const tableId = getCdcYamlAnchorTableId(cdcYamlForm)
+  return syncUsableSourceTableDetail(
+    sourceId,
+    tableId,
+    selectedCdcYamlTableDetail,
+    () => cdcYamlForm.sourceId === sourceId && getCdcYamlAnchorTableId(cdcYamlForm) === tableId,
+    options
+  )
+}
+
+async function ensureDetailCdcYamlTableDetail(options: { notify?: boolean } = {}) {
+  const sourceId = detailCdcYamlForm.sourceId
+  const tableId = getCdcYamlAnchorTableId(detailCdcYamlForm)
+  return syncUsableSourceTableDetail(
+    sourceId,
+    tableId,
+    selectedDetailCdcYamlTableDetail,
+    () => detailCdcYamlForm.sourceId === sourceId && getCdcYamlAnchorTableId(detailCdcYamlForm) === tableId,
+    options
+  )
 }
 
 function buildSourceDatabaseOptions(sourceTables: UsableSourceTable[]) {
@@ -1539,7 +1650,7 @@ function formatTableOption(table: UsableSourceTable) {
   return table.tableName
 }
 
-function buildIncrementalFieldOptions(table?: UsableSourceTable | null) {
+function buildIncrementalFieldOptions(table?: UsableSourceTableDetail | null) {
   return (table?.columns ?? [])
     .map((column) => ({
       label: column.comment ? `${column.name} · ${column.comment}` : column.name,
@@ -1553,7 +1664,7 @@ function defaultIncrementalField(options: ReturnType<typeof buildIncrementalFiel
   return String(options[0]?.value ?? '')
 }
 
-function buildCdcYamlFieldOptions(table?: UsableSourceTable | null) {
+function buildCdcYamlFieldOptions(table?: UsableSourceTableDetail | null) {
   return buildIncrementalFieldOptions(table)
 }
 
@@ -1578,7 +1689,7 @@ function normalizeCdcYamlPartitionExpressions(values: Array<{ field: string; exp
   return result
 }
 
-function buildCdcYamlPartitionKeyOptions(table: UsableSourceTable | null | undefined, expressions: Array<{ field: string; expression: string }>) {
+function buildCdcYamlPartitionKeyOptions(table: UsableSourceTableDetail | null | undefined, expressions: Array<{ field: string; expression: string }>) {
   const options = buildCdcYamlFieldOptions(table)
   const seen = new Set(options.map((option) => String(option.value).toLowerCase()))
   const expressionOptions = normalizeCdcYamlPartitionExpressions(expressions)
@@ -1619,7 +1730,7 @@ function normalizeCdcYamlFieldList(values: string[], options: ReturnType<typeof 
   return result
 }
 
-function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, table: UsableSourceTable): NonNullable<SyncJob['cdcYaml']> {
+function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, table: UsableSourceTableDetail): NonNullable<SyncJob['cdcYaml']> {
   const partitionExpressions = normalizeCdcYamlPartitionExpressions([
     ...targetForm.transformPartitionExpressions,
     ...legacyCdcYamlPartitionExpressions(targetForm)
@@ -1945,6 +2056,10 @@ async function submitCdcYamlJob() {
     pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
     return
   }
+  const tableDetail = await ensureCreateCdcYamlTableDetail({ notify: true })
+  if (!tableDetail) {
+    return
+  }
 
   createSaving.value = true
   try {
@@ -1985,7 +2100,7 @@ async function submitCdcYamlJob() {
       },
       incremental: { enabled: false, conditions: [] },
       cdc,
-      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table)
+      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, tableDetail)
     })
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
     closeCreateDrawer()
@@ -2263,6 +2378,12 @@ async function submitJob() {
   if (createSaving.value) {
     return
   }
+  const createTableDetail = showCreateIncrementalConfig.value && form.incremental.enabled
+    ? await ensureCreateTableDetail({ notify: true })
+    : selectedCreateTableDetail.value
+  if (showCreateIncrementalConfig.value && form.incremental.enabled && !createTableDetail) {
+    return
+  }
   createSaving.value = true
   try {
     const payload = {
@@ -2272,7 +2393,7 @@ async function submitJob() {
         : { enabled: form.schedule.enabled, cron: form.schedule.enabled ? form.schedule.cron : '' },
       incremental: normalizeIncrementalForSubmit(
         form.incremental,
-        incrementalFieldOptions.value,
+        buildIncrementalFieldOptions(createTableDetail),
         form.syncMode,
         showCreateIncrementalConfig.value
       ),
@@ -2477,6 +2598,10 @@ async function saveCdcYamlJobConfig() {
     pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
     return
   }
+  const tableDetail = await ensureDetailCdcYamlTableDetail({ notify: true })
+  if (!tableDetail) {
+    return
+  }
 
   jobSaving.value = true
   try {
@@ -2514,7 +2639,7 @@ async function saveCdcYamlJobConfig() {
       cdc,
       cdcYaml: {
         ...(activeJob.value.cdcYaml ?? {}),
-        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table),
+        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, tableDetail),
         serverId: activeJob.value.cdcYaml?.serverId
       }
     })
@@ -2535,6 +2660,12 @@ async function saveJobConfig() {
   if (!activeJob.value) return
   if (isCdcYamlJob(activeJob.value)) {
     await saveCdcYamlJobConfig()
+    return
+  }
+  const detailTable = showDetailIncrementalConfig.value && detailForm.incremental.enabled
+    ? await ensureDetailTableDetail({ notify: true })
+    : selectedDetailTableDetail.value
+  if (showDetailIncrementalConfig.value && detailForm.incremental.enabled && !detailTable) {
     return
   }
   jobSaving.value = true
@@ -2564,7 +2695,7 @@ async function saveJobConfig() {
       resources: { ...detailForm.resources },
       incremental: normalizeIncrementalForSubmit(
         detailForm.incremental,
-        detailIncrementalFieldOptions.value,
+        buildIncrementalFieldOptions(detailTable),
         detailForm.syncMode,
         showDetailIncrementalConfig.value
       ),
@@ -2952,9 +3083,13 @@ watch(
   () => form.sourceTableId,
   (tableID) => {
     const table = tables.value.find((item) => item.id === tableID)
-    if (!table) return
+    if (!table) {
+      selectedCreateTableDetail.value = null
+      return
+    }
     form.sourceDatabase = table.databaseName
     form.sourceTable = table.tableName
+    void ensureCreateTableDetail()
   }
 )
 
@@ -2967,9 +3102,13 @@ watch(
   () => detailForm.sourceTableId,
   (tableID) => {
     const table = detailTables.value.find((item) => item.id === tableID)
-    if (!table) return
+    if (!table) {
+      selectedDetailTableDetail.value = null
+      return
+    }
     detailForm.sourceDatabase = table.databaseName
     detailForm.sourceTable = table.tableName
+    void ensureDetailTableDetail()
   }
 )
 
@@ -2985,6 +3124,7 @@ watch(
     }
     const table = cdcYamlTables.value.find((item) => item.id === tableID)
     if (!table) {
+      selectedCdcYamlTableDetail.value = null
       alignCdcYamlTransformFields(cdcYamlForm, cdcYamlFieldOptions.value, cdcYamlPartitionKeyOptions.value)
       return
     }
@@ -2999,6 +3139,7 @@ watch(
     if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database' || (previousTable && cdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
       cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
+    void ensureCreateCdcYamlTableDetail()
     alignCdcYamlTransformFields(cdcYamlForm, cdcYamlFieldOptions.value, cdcYamlPartitionKeyOptions.value)
   }
 )
@@ -3015,6 +3156,7 @@ watch(
     }
     const table = detailCdcYamlTables.value.find((item) => item.id === tableID)
     if (!table) {
+      selectedDetailCdcYamlTableDetail.value = null
       alignCdcYamlTransformFields(detailCdcYamlForm, detailCdcYamlFieldOptions.value, detailCdcYamlPartitionKeyOptions.value)
       return
     }
@@ -3029,6 +3171,7 @@ watch(
     if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database' || (previousTable && detailCdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
       detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
+    void ensureDetailCdcYamlTableDetail()
     alignCdcYamlTransformFields(detailCdcYamlForm, detailCdcYamlFieldOptions.value, detailCdcYamlPartitionKeyOptions.value)
   }
 )

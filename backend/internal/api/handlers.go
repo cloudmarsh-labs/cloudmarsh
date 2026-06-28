@@ -280,6 +280,21 @@ func (h *Handler) listUsableSourceTables(c *gin.Context) {
 	c.JSON(http.StatusOK, tables)
 }
 
+func (h *Handler) getUsableSourceTable(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	table, err := h.sources.GetUsableTable(authContext, c.Param("id"), c.Param("tableId"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, table)
+}
+
 func (h *Handler) listJobMonitors(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

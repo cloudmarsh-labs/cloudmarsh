@@ -27,6 +27,14 @@ type UsableSource struct {
 }
 
 type UsableSourceTable struct {
+	ID           string `json:"id"`
+	DatabaseName string `json:"databaseName"`
+	TableName    string `json:"tableName"`
+	PrimaryKey   string `json:"primaryKey"`
+	UpdateColumn string `json:"updateColumn"`
+}
+
+type UsableSourceTableDetail struct {
 	ID           string                `json:"id"`
 	SourceID     string                `json:"sourceId"`
 	DatabaseName string                `json:"databaseName"`
@@ -304,29 +312,49 @@ func (s *SourceService) ListUsableTables(auth AuthContext, sourceID string) ([]U
 		return nil, err
 	}
 
-	tables, err := s.store.ListUsableTables(auth.CurrentTenantID, sourceID)
+	tables, err := s.store.ListUsableTableSummaries(auth.CurrentTenantID, sourceID)
 	if err != nil {
 		return nil, err
 	}
 
 	result := make([]UsableSourceTable, 0, len(tables))
 	for _, table := range tables {
-		scope := "当前租户"
-		if table.ResourceScope == domain.ResourceScopePlatformInternal {
-			scope = "平台托管"
-		}
 		result = append(result, UsableSourceTable{
 			ID:           table.ID,
-			SourceID:     table.SourceID,
 			DatabaseName: table.DatabaseName,
 			TableName:    table.TableName,
 			PrimaryKey:   table.PrimaryKey,
 			UpdateColumn: table.UpdateColumn,
-			Columns:      table.Columns,
-			Scope:        scope,
 		})
 	}
 	return result, nil
+}
+
+func (s *SourceService) GetUsableTable(auth AuthContext, sourceID, tableID string) (UsableSourceTableDetail, error) {
+	if _, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID); err != nil {
+		return UsableSourceTableDetail{}, err
+	}
+
+	table, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, tableID)
+	if err != nil {
+		return UsableSourceTableDetail{}, err
+	}
+
+	scope := "当前租户"
+	if table.ResourceScope == domain.ResourceScopePlatformInternal {
+		scope = "平台托管"
+	}
+
+	return UsableSourceTableDetail{
+		ID:           table.ID,
+		SourceID:     table.SourceID,
+		DatabaseName: table.DatabaseName,
+		TableName:    table.TableName,
+		PrimaryKey:   table.PrimaryKey,
+		UpdateColumn: table.UpdateColumn,
+		Columns:      table.Columns,
+		Scope:        scope,
+	}, nil
 }
 
 func (s *SourceService) Delete(auth AuthContext, id string) error {

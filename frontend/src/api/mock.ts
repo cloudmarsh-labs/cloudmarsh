@@ -51,7 +51,8 @@ import type {
   UpdateTenantPayload,
   UpdateUserPayload,
   UsableSource,
-  UsableSourceTable
+  UsableSourceTable,
+  UsableSourceTableDetail
 } from './client'
 import { buildMockLineageMap } from './mockLineage'
 
@@ -648,15 +649,30 @@ export const mockApi = {
         .filter((table) => table.sourceId === id)
         .map((table) => ({
           id: table.id,
-          sourceId: table.sourceId,
           databaseName: table.databaseName,
           tableName: table.tableName,
           primaryKey: table.primaryKey,
-          updateColumn: table.updateColumn,
-          columns: table.columns,
-          scope: 'tenant_private'
+          updateColumn: table.updateColumn
         } satisfies UsableSourceTable))
     )
+  },
+
+  async getUsableSourceTable(id: string, tableId: string) {
+    await wait()
+    const table = listScopedTables().find((item) => item.sourceId === id && item.id === tableId)
+    if (!table) {
+      throw new Error('未找到源表')
+    }
+    return clone({
+      id: table.id,
+      sourceId: table.sourceId,
+      databaseName: table.databaseName,
+      tableName: table.tableName,
+      primaryKey: table.primaryKey,
+      updateColumn: table.updateColumn,
+      columns: table.columns,
+      scope: 'tenant_private'
+    } satisfies UsableSourceTableDetail)
   },
 
   async listJobMonitors() {

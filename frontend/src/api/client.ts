@@ -62,6 +62,14 @@ export interface UsableSource {
 
 export interface UsableSourceTable {
   id: string
+  databaseName: string
+  tableName: string
+  primaryKey: string
+  updateColumn: string
+}
+
+export interface UsableSourceTableDetail {
+  id: string
   sourceId: string
   databaseName: string
   tableName: string
@@ -592,6 +600,12 @@ export const api = {
       return mockApi.listUsableSourceTables(id)
     }
     return request<UsableSourceTable[]>(`/jobs/catalog/sources/${id}/tables`)
+  },
+  getUsableSourceTable(id: string, tableId: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getUsableSourceTable(id, tableId)
+    }
+    return request<UsableSourceTableDetail>(`/jobs/catalog/sources/${id}/tables/${tableId}`)
   },
   listJobMonitors() {
     if (isMockApiEnabled) {

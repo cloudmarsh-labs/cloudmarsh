@@ -320,6 +320,18 @@ func (r *Repository) ListUsableTables(tenantID, sourceID string) ([]domain.Sourc
 	return tables, nil
 }
 
+func (r *Repository) ListUsableTableSummaries(tenantID, sourceID string) ([]domain.SourceTable, error) {
+	var tables []domain.SourceTable
+	if err := applyUsableSourceScope(r.db.Model(&domain.SourceTable{}), tenantID).
+		Select("id", "source_id", "database_name", "table_name", "primary_key", "update_column", "resource_scope").
+		Where("source_id = ?", sourceID).
+		Order("database_name asc, table_name asc").
+		Find(&tables).Error; err != nil {
+		return nil, err
+	}
+	return tables, nil
+}
+
 func (r *Repository) GetUsableTable(tenantID, sourceID, tableID string) (domain.SourceTable, error) {
 	var table domain.SourceTable
 	if err := applyUsableSourceScope(r.db.Model(&domain.SourceTable{}), tenantID).
