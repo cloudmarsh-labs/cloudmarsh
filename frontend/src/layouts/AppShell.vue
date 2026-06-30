@@ -43,8 +43,13 @@
           <template #icon>
             <component :is="item.icon" />
           </template>
-          <span class="ant-shell-menu-title">{{ item.title }}</span>
-          <span class="ant-shell-menu-note">{{ item.note }}</span>
+          <span class="ant-shell-menu-title">
+            <span>{{ item.title }}</span>
+            <span v-if="item.badge" class="ant-shell-menu-badge">{{ item.badge }}</span>
+          </span>
+          <span class="ant-shell-menu-note">
+            <span>{{ item.note }}</span>
+          </span>
         </a-menu-item>
       </a-menu>
     </a-layout-sider>
@@ -110,6 +115,7 @@ import {
   BranchesOutlined,
   DatabaseOutlined,
   DownOutlined,
+  FieldTimeOutlined,
   FileSearchOutlined,
   HomeOutlined,
   LogoutOutlined,
@@ -117,11 +123,20 @@ import {
   MenuUnfoldOutlined,
   RobotOutlined,
   SyncOutlined,
+  TableOutlined,
   TeamOutlined
 } from '@ant-design/icons-vue'
 
 import { api } from '../api/client'
 import { authState, canManageAccess, canManageSources, clearSession, isSuperAdmin, setCurrentTenant, updateAuthContext } from '../auth'
+
+interface NavItem {
+  to: string
+  title: string
+  note: string
+  badge?: string
+  icon: unknown
+}
 
 const router = useRouter()
 const route = useRoute()
@@ -129,7 +144,7 @@ const sidebarCollapsed = ref(false)
 const isAiConsoleRoute = computed(() => route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis'))
 
 const navItems = computed(() => {
-  const items = [
+  const items: NavItem[] = [
     { to: '/', title: '概览', note: '平台总览', icon: HomeOutlined },
     { to: '/ai-task-console', title: 'AI任务控制台', note: '诊断与操作', icon: RobotOutlined }
   ]
@@ -140,8 +155,10 @@ const navItems = computed(() => {
 
   items.push(
     { to: '/lineage', title: '血缘地图', note: '依赖影响面', icon: BranchesOutlined },
+    { to: '/lakehouse-assets', title: '湖仓资产', note: '表资产状态', icon: TableOutlined },
     { to: '/jobs', title: '同步任务', note: '发布与回滚', icon: SyncOutlined },
-    { to: '/dags', title: 'DAG 编排', note: '上下游调度', icon: ApartmentOutlined }
+    { to: '/dags', title: 'DAG编排', note: '上下游调度', icon: ApartmentOutlined },
+    { to: '/backfill-sensors', title: '回溯感知', note: '分区提交触发', badge: 'Beta', icon: FieldTimeOutlined }
   )
 
   if (canManageAccess()) {
@@ -161,6 +178,8 @@ const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 
 const activeMenuKey = computed(() => {
   if (route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis')) return '/ai-task-console'
   if (route.path.startsWith('/lineage')) return '/lineage'
+  if (route.path.startsWith('/lakehouse-assets')) return '/lakehouse-assets'
+  if (route.path.startsWith('/backfill-sensors')) return '/backfill-sensors'
   if (route.path.startsWith('/sources')) return '/sources'
   if (route.path.startsWith('/jobs')) return '/jobs'
   if (route.path.startsWith('/dags')) return '/dags'

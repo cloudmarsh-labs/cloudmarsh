@@ -24,6 +24,50 @@ import type {
   SyncJob
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
+import type { LakehouseAssetListQuery } from '../types/lakehouse-assets'
+import { BACKFILL_SENSOR_MAX_WINDOWS } from '../types/backfill-sensors'
+import type {
+  BackfillSensor,
+  BackfillSensorCanonicalRangeType,
+  BackfillSensorEvent,
+  BackfillSensorEventPage,
+  BackfillSensorEventTimeWindow,
+  BackfillSensorEventTriggerTargetDetail,
+  BackfillSensorGranularity,
+  BackfillSensorIncomingRangeType,
+  BackfillSensorOptionPageQuery,
+  BackfillSensorPage,
+  BackfillSensorPageQuery,
+  BackfillSensorRangeType,
+  BackfillSensorStatus,
+  BackfillSensorTableDetail,
+  BackfillSensorTableFieldOption,
+  BackfillSensorTablePage,
+  BackfillSensorTableSummary,
+  BackfillSensorSummary,
+  BackfillSensorTriggerTargetPage,
+  BackfillSensorTriggerTarget,
+  BackfillSensorTriggerType,
+  BackfillSensorUpsertPayload
+} from '../types/backfill-sensors'
+import {
+  backfillSensorIntervalLabel,
+  backfillSensorIntervalSeconds,
+  backfillSensorScanIntervalLabel,
+  deriveBackfillSensorInterval,
+  buildBackfillSensorRangeSummary
+} from '../components/backfill-sensors/backfillSensorPresentation'
+import {
+  getMockLakehouseAsset,
+  listMockLakehouseAssets
+} from '../mocks/lakehouseAssets'
+import {
+  mockBackfillSensorEventRecords,
+  mockBackfillSensors,
+  mockBackfillSensorTableDetails,
+  mockBackfillSensorTables,
+  mockBackfillSensorTriggerTargets
+} from '../mocks/backfillSensors'
 import type {
   AnalyzeRuntimeLogsPayload,
   ApplyAISQLPayload,
@@ -118,8 +162,151 @@ const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform:mock-state'
 const MOCK_SESSION_STORAGE_KEY = 'lakehouse-platform:mock-session-user-id'
 const MOCK_STATE_VERSION = 2
 const DEFAULT_LATENCY_MS = 120
+const BACKFILL_SENSOR_PAGE_SIZE_DEFAULT = 20
+const BACKFILL_SENSOR_PAGE_SIZE_MAX = 100
+const BACKFILL_SENSOR_OPTION_PAGE_SIZE_DEFAULT = 20
+const BACKFILL_SENSOR_OPTION_PAGE_SIZE_MAX = 50
+const BACKFILL_SENSOR_EVENT_PAGE_SIZE_DEFAULT = 20
+const BACKFILL_SENSOR_EVENT_PAGE_SIZE_MAX = 100
 
 let memoryState: MockState | null = null
+let backfillSensorsState = clone(mockBackfillSensors).map((sensor) => normalizeMockBackfillSensor(sensor))
+let backfillSensorEventsState = clone(mockBackfillSensorEventRecords).map((event) =>
+  toStoredMockBackfillSensorEvent({
+    sensorId: event.summary.sensorId,
+    ruleVersion: 1,
+    snapshotId: event.detail.snapshotId,
+    operation: event.detail.operation,
+    status: event.summary.status,
+    summary: event.summary.message,
+    happenedAt: event.summary.happenedAt,
+    timeWindow: buildMockBackfillSensorTimeWindowFromParts(
+      event.summary.timeField,
+      event.summary.granularity,
+      event.summary.timeBucketValue
+    ),
+    triggerTarget: {
+      type: event.triggerTarget.type,
+      id: event.triggerTarget.id,
+      name: event.triggerTarget.name
+    }
+  })
+)
+
+interface MockStoredBackfillSensorEvent extends BackfillSensorEvent {
+  sensorId: string
+  ruleVersion: number
+}
+
+type MockStoredBackfillSensor = BackfillSensor & {
+  ruleVersion: number
+}
+
+type RawMockBackfillSensorEventTimeWindow = Partial<BackfillSensorEventTimeWindow> & {
+  bucketValue?: string
+  startTime?: string
+  endTime?: string
+  windowStart?: string
+  windowEnd?: string
+}
+
+type RawMockBackfillSensorEventTriggerTarget = Partial<BackfillSensorEventTriggerTargetDetail> & {
+  label?: string
+  displayName?: string
+}
+
+type RawMockBackfillSensorEvent = Partial<BackfillSensorEvent> & {
+  sensorId?: string
+  ruleVersion?: number
+  catalog?: string
+  databaseName?: string
+  database?: string
+  tableName?: string
+  table?: string
+  timeField?: string
+  granularity?: BackfillSensorGranularity
+  timeBucketValue?: string
+  partitionField?: string
+  partitionValue?: string
+  triggerType?: BackfillSensorTriggerType
+  triggerTargetId?: string
+  triggerTargetName?: string
+  runId?: string
+  createdAt?: string
+  updatedAt?: string
+  windowStart?: string
+  windowEnd?: string
+  timeWindowStart?: string
+  timeWindowEnd?: string
+  window?: RawMockBackfillSensorEventTimeWindow
+  businessTimeWindow?: RawMockBackfillSensorEventTimeWindow
+  triggerTarget?: RawMockBackfillSensorEventTriggerTarget
+  triggerTargetInfo?: RawMockBackfillSensorEventTriggerTarget
+  trigger?: RawMockBackfillSensorEventTriggerTarget
+  timeWindow?: RawMockBackfillSensorEventTimeWindow
+}
+
+type RawMockBackfillSensor = Partial<BackfillSensor> & {
+  ruleVersion?: number
+  rangeType?: BackfillSensorIncomingRangeType
+  partitionField?: string
+  recentPartitionCount?: number
+  partitionValues?: string
+  partitionStart?: string
+  partitionEnd?: string
+}
+
+function listMockBackfillSensorTables(): Promise<BackfillSensorTableSummary[]>
+function listMockBackfillSensorTables(
+  page: number,
+  pageSize: number,
+  query?: BackfillSensorOptionPageQuery
+): Promise<BackfillSensorTablePage>
+async function listMockBackfillSensorTables(page?: number, pageSize?: number, query: BackfillSensorOptionPageQuery = {}) {
+  await wait()
+  if (typeof page !== 'number' || typeof pageSize !== 'number') {
+    return clone(collectAllMockBackfillItems((nextPage, nextPageSize) =>
+      buildMockBackfillSensorTablePage(nextPage, nextPageSize, query)
+    ))
+  }
+  return clone(buildMockBackfillSensorTablePage(page, pageSize, query))
+}
+
+function listMockBackfillSensorTriggerTargets(type: BackfillSensorTriggerType): Promise<BackfillSensorTriggerTarget[]>
+function listMockBackfillSensorTriggerTargets(
+  type: BackfillSensorTriggerType,
+  page: number,
+  pageSize: number,
+  query?: BackfillSensorOptionPageQuery
+): Promise<BackfillSensorTriggerTargetPage>
+async function listMockBackfillSensorTriggerTargets(
+  type: BackfillSensorTriggerType,
+  page?: number,
+  pageSize?: number,
+  query: BackfillSensorOptionPageQuery = {}
+) {
+  await wait()
+  if (type !== 'job' && type !== 'dag') {
+    throw new Error('触发对象类型不合法')
+  }
+  if (typeof page !== 'number' || typeof pageSize !== 'number') {
+    return clone(collectAllMockBackfillItems((nextPage, nextPageSize) =>
+      buildMockBackfillSensorTriggerTargetPage(type, nextPage, nextPageSize, query)
+    ))
+  }
+  return clone(buildMockBackfillSensorTriggerTargetPage(type, page, pageSize, query))
+}
+
+function listMockBackfillSensorEvents(id: string): Promise<BackfillSensorEvent[]>
+function listMockBackfillSensorEvents(id: string, page: number, pageSize: number): Promise<BackfillSensorEventPage>
+async function listMockBackfillSensorEvents(id: string, page?: number, pageSize?: number) {
+  await wait()
+  requireMockBackfillSensor(id)
+  if (typeof page !== 'number' || typeof pageSize !== 'number') {
+    return clone(buildMockBackfillSensorEventPage(id, 1, BACKFILL_SENSOR_EVENT_PAGE_SIZE_MAX).items)
+  }
+  return clone(buildMockBackfillSensorEventPage(id, page, pageSize))
+}
 
 export const isMockApiEnabled = resolveMockMode()
 
@@ -641,6 +828,208 @@ export const mockApi = {
     await wait()
     return clone(buildLakehouseCatalogTables())
   },
+
+  async listLakehouseAssets(query: LakehouseAssetListQuery = {}) {
+    await wait()
+    return clone(listMockLakehouseAssets(query, buildLakehouseCatalogTables(), listScopedJobs()))
+  },
+
+  async getLakehouseAsset(id: string) {
+    await wait()
+    return clone(getMockLakehouseAsset(id, buildLakehouseCatalogTables(), listScopedJobs()))
+  },
+
+  async listBackfillSensors(page = 1, pageSize = 20, query: BackfillSensorPageQuery = {}) {
+    await wait()
+    const [safePage, safePageSize] = normalizeMockBackfillSensorPage(page, pageSize)
+    let items = backfillSensorsState
+    const keyword = query.query?.trim().toLowerCase()
+    if (keyword) {
+      items = items.filter((sensor) =>
+        [
+          sensor.name,
+          sensor.catalog,
+          sensor.database,
+          sensor.table,
+          sensor.timeField,
+          sensor.triggerTargetId,
+          sensor.triggerTargetName,
+          sensor.lastResult
+        ].some((value) => value.toLowerCase().includes(keyword))
+      )
+    }
+    if (query.status) {
+      items = items.filter((sensor) => sensor.status === query.status)
+    }
+    const slice = pageSlice(items, safePage, safePageSize)
+    return clone({
+      ...slice,
+      items: slice.items.map(toMockBackfillSensorSummary)
+    } satisfies BackfillSensorPage)
+  },
+
+  async getBackfillSensor(id: string) {
+    await wait()
+    return clone(requireMockBackfillSensor(id))
+  },
+
+  async createBackfillSensor(payload: BackfillSensorUpsertPayload) {
+    const normalized = normalizeMockBackfillSensorPayload(payload)
+    assertMockBackfillSensorRangeInput(normalized)
+    const table = requireMockBackfillSensorTableDetail(normalized.tableId)
+    const timeField = requireMockBackfillSensorTimeField(table, normalized.timeField, normalized.granularity)
+    assertMockBackfillSensorExactGranularity(table, timeField, normalized.granularity)
+    const strategy = resolveMockBackfillSensorStrategy(table, timeField, normalized.granularity)
+    const triggerTarget = resolveMockBackfillSensorTriggerTarget(normalized.triggerType, normalized.triggerTargetId)
+    const now = isoNow()
+    const sensor = normalizeMockBackfillSensor({
+      id: localId('bfs'),
+      ruleVersion: 1,
+      name: normalized.name.trim(),
+      tableId: table.id,
+      catalog: table.catalog,
+      database: table.database,
+      table: table.table,
+      timeField: timeField.name,
+      granularity: normalized.granularity,
+      strategy,
+      isTimePartitionKey: timeField.isPartitionKey,
+      partitionTransform: timeField.partitionTransform,
+      rangeType: normalized.rangeType,
+      recentWindowCount: normalized.recentWindowCount ?? 3,
+      specificTimeValues: [...(normalized.specificTimeValues ?? [])],
+      timeRangeStart: normalized.timeRangeStart,
+      timeRangeEnd: normalized.timeRangeEnd,
+      triggerType: normalized.triggerType,
+      triggerTargetId: triggerTarget.id,
+      triggerTargetName: triggerTarget.name,
+      status: 'paused',
+      lastScanAt: '无',
+      lastEventAt: '无',
+      lastResult: '草稿已保存',
+      eventCount: 0,
+      scanIntervalValue: normalized.scanIntervalValue,
+      scanIntervalUnit: normalized.scanIntervalUnit,
+      scanIntervalSeconds: normalized.scanIntervalSeconds,
+      createdAt: now,
+      updatedAt: now
+    })
+    backfillSensorsState = [sensor, ...backfillSensorsState]
+    await wait()
+    return clone(sensor)
+  },
+
+  async updateBackfillSensor(id: string, payload: BackfillSensorUpsertPayload) {
+    const existing = requireMockBackfillSensor(id)
+    const normalized = normalizeMockBackfillSensorPayload(payload)
+    assertMockBackfillSensorRangeInput(normalized)
+    const table = requireMockBackfillSensorTableDetail(normalized.tableId)
+    const timeField = requireMockBackfillSensorTimeField(table, normalized.timeField, normalized.granularity)
+    assertMockBackfillSensorExactGranularity(table, timeField, normalized.granularity)
+    const strategy = resolveMockBackfillSensorStrategy(table, timeField, normalized.granularity)
+    const triggerTarget = resolveMockBackfillSensorTriggerTarget(normalized.triggerType, normalized.triggerTargetId)
+    const candidate = normalizeMockBackfillSensor({
+      ...existing,
+      id,
+      ruleVersion: existing.ruleVersion,
+      name: normalized.name.trim(),
+      tableId: table.id,
+      catalog: table.catalog,
+      database: table.database,
+      table: table.table,
+      timeField: timeField.name,
+      granularity: normalized.granularity,
+      strategy,
+      isTimePartitionKey: timeField.isPartitionKey,
+      partitionTransform: timeField.partitionTransform,
+      rangeType: normalized.rangeType,
+      recentWindowCount: normalized.recentWindowCount ?? 3,
+      specificTimeValues: [...(normalized.specificTimeValues ?? [])],
+      timeRangeStart: normalized.timeRangeStart,
+      timeRangeEnd: normalized.timeRangeEnd,
+      triggerType: normalized.triggerType,
+      triggerTargetId: triggerTarget.id,
+      triggerTargetName: triggerTarget.name,
+      scanIntervalValue: normalized.scanIntervalValue,
+      scanIntervalUnit: normalized.scanIntervalUnit,
+      scanIntervalSeconds: normalized.scanIntervalSeconds,
+      updatedAt: isoNow()
+    })
+    const updated = mockBackfillSensorSemanticsChanged(existing, candidate)
+      ? normalizeMockBackfillSensor({
+          ...candidate,
+          ruleVersion: existing.ruleVersion + 1,
+          lastScanAt: '无',
+          lastEventAt: '无',
+          lastResult: '规则语义已更新，等待重新扫描',
+          eventCount: 0
+        })
+      : candidate
+    backfillSensorsState = backfillSensorsState.map((sensor) => (sensor.id === id ? updated : sensor))
+    await wait()
+    return clone(updated)
+  },
+
+  async setBackfillSensorStatus(id: string, status: BackfillSensorStatus) {
+    if (status !== 'active' && status !== 'paused') {
+      throw new Error('感知任务状态不合法')
+    }
+    const updated = normalizeMockBackfillSensor({
+      ...requireMockBackfillSensor(id),
+      status,
+      lastResult: status === 'active' ? '等待下次扫描' : '已暂停',
+      updatedAt: isoNow()
+    })
+    backfillSensorsState = backfillSensorsState.map((sensor) => (sensor.id === id ? updated : sensor))
+    await wait()
+    return clone(updated)
+  },
+
+  async runBackfillSensor(id: string) {
+    const current = requireMockBackfillSensor(id)
+    const now = new Date()
+    const nowIso = now.toISOString()
+    const bucketValue = nextMockBackfillSensorBucket(current, now)
+    const updated = normalizeMockBackfillSensor({
+      ...current,
+      lastScanAt: formatMockBackfillSensorDisplayTime(now),
+      lastEventAt: formatMockBackfillSensorDisplayTime(now),
+      lastResult: `手动感知完成，已检查时间窗口 ${bucketValue}`,
+      eventCount: current.eventCount + 1,
+      updatedAt: nowIso
+    })
+    const nextEvent = toStoredMockBackfillSensorEvent({
+      id: localId('bsevt'),
+      sensorId: current.id,
+      ruleVersion: current.ruleVersion,
+      snapshotId: '',
+      operation: 'manual_run',
+      status: 'triggered',
+      summary: `手动感知完成，已检查时间窗口 ${bucketValue}`,
+      happenedAt: nowIso,
+      triggerTarget: {
+        type: current.triggerType,
+        id: current.triggerTargetId,
+        name: current.triggerTargetName
+      },
+      timeWindow: buildMockBackfillSensorTimeWindow(current, bucketValue)
+    })
+    backfillSensorsState = backfillSensorsState.map((sensor) => (sensor.id === id ? updated : sensor))
+    backfillSensorEventsState = [nextEvent, ...backfillSensorEventsState]
+    await wait()
+    return clone(updated)
+  },
+
+  listBackfillSensorTables: listMockBackfillSensorTables,
+
+  async getBackfillSensorTable(id: string) {
+    await wait()
+    return clone(normalizeMockBackfillSensorTableDetail(requireMockBackfillSensorTableDetail(id)))
+  },
+
+  listBackfillSensorTriggerTargets: listMockBackfillSensorTriggerTargets,
+
+  listBackfillSensorEvents: listMockBackfillSensorEvents,
 
   async listUsableSourceTables(id: string) {
     await wait()
@@ -1368,6 +1757,791 @@ export const mockApi = {
     await wait(200)
     return clone(run)
   }
+}
+
+function toCanonicalMockBackfillSensorRangeType(rangeType: BackfillSensorIncomingRangeType = 'recent_windows'): BackfillSensorCanonicalRangeType {
+  switch (rangeType) {
+    case 'recent_partitions':
+      return 'recent_windows'
+    case 'partition_values':
+      return 'specific_times'
+    case 'partition_range':
+      return 'time_range'
+    default:
+      return rangeType
+  }
+}
+
+function normalizeMockBackfillSpecificTimes(values?: string[], legacyValue?: string) {
+  if (Array.isArray(values) && values.length > 0) {
+    return values
+      .map((value) => value.trim())
+      .filter(Boolean)
+  }
+  return String(legacyValue ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+}
+
+function normalizeMockBackfillSensor(sensor: RawMockBackfillSensor): MockStoredBackfillSensor {
+  const canonicalRangeType = toCanonicalMockBackfillSensorRangeType(sensor.rangeType)
+  const specificTimeValues = normalizeMockBackfillSpecificTimes(sensor.specificTimeValues, sensor.partitionValues)
+  const timeField = sensor.timeField?.trim() || sensor.partitionField?.trim() || ''
+  const recentWindowCount = Number(sensor.recentWindowCount ?? sensor.recentPartitionCount ?? 3) || 3
+  const timeRangeStart = sensor.timeRangeStart ?? sensor.partitionStart ?? ''
+  const timeRangeEnd = sensor.timeRangeEnd ?? sensor.partitionEnd ?? ''
+  const granularity = sensor.granularity ?? ('day' as BackfillSensorGranularity)
+  const derivedInterval = deriveBackfillSensorInterval(sensor.scanIntervalSeconds || 3600)
+  const scanIntervalValue = Number(sensor.scanIntervalValue ?? derivedInterval.value) || derivedInterval.value
+  const scanIntervalUnit = sensor.scanIntervalUnit ?? derivedInterval.unit
+  const scanIntervalSeconds = sensor.scanIntervalSeconds || backfillSensorIntervalSeconds(scanIntervalValue, scanIntervalUnit)
+
+  return {
+    ...sensor,
+    ruleVersion: Number(sensor.ruleVersion ?? 1) || 1,
+    id: String(sensor.id ?? '').trim(),
+    name: String(sensor.name ?? '').trim(),
+    cronJobName: String(sensor.cronJobName ?? '').trim() || buildMockBackfillSensorCronJobName(String(sensor.id ?? '').trim()),
+    tableId: String(sensor.tableId ?? '').trim(),
+    catalog: String(sensor.catalog ?? '').trim(),
+    database: String(sensor.database ?? '').trim(),
+    table: String(sensor.table ?? '').trim(),
+    timeField,
+    granularity,
+    strategy: sensor.strategy ?? (sensor.isTimePartitionKey ? 'partition' : 'data_files'),
+    isTimePartitionKey: Boolean(sensor.isTimePartitionKey),
+    partitionTransform: sensor.partitionTransform?.trim() || undefined,
+    rangeType: canonicalRangeType,
+    rangeSummary: buildBackfillSensorRangeSummary({
+      rangeType: canonicalRangeType,
+      granularity,
+      recentWindowCount,
+      specificTimeValues,
+      timeRangeStart,
+      timeRangeEnd
+    }),
+    recentWindowCount,
+    specificTimeValues,
+    timeRangeStart,
+    timeRangeEnd,
+    triggerType: sensor.triggerType ?? ('job' as BackfillSensorTriggerType),
+    triggerTargetId: String(sensor.triggerTargetId ?? '').trim(),
+    triggerTargetName: String(sensor.triggerTargetName ?? '').trim(),
+    status: sensor.status ?? 'paused',
+    lastScanAt: sensor.lastScanAt || '无',
+    lastEventAt: sensor.lastEventAt || '无',
+    lastResult: sensor.lastResult || '尚未扫描',
+    eventCount: sensor.eventCount ?? 0,
+    scanIntervalValue,
+    scanIntervalUnit,
+    scanIntervalSeconds,
+    scanIntervalLabel: sensor.scanIntervalLabel || backfillSensorIntervalLabel(scanIntervalValue, scanIntervalUnit),
+    createdAt: sensor.createdAt ?? '',
+    updatedAt: sensor.updatedAt ?? ''
+  }
+}
+
+function buildMockBackfillSensorCronJobName(sensorId: string) {
+  return trimMockBackfillK8sToken(normalizeMockBackfillK8sName(`backfill-sensor-${shortMockBackfillK8sSuffix(sensorId)}`), 52)
+}
+
+function normalizeMockBackfillK8sName(value: string) {
+  const normalized = value
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  if (!normalized) {
+    return 'lakehouse-job'
+  }
+  if (normalized.length > 53) {
+    return normalized.slice(0, 53)
+  }
+  return normalized
+}
+
+function shortMockBackfillK8sSuffix(value: string) {
+  const cleaned = value.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  if (!cleaned) {
+    return 'runtime'
+  }
+  if (cleaned.length > 8) {
+    return cleaned.slice(-8)
+  }
+  return cleaned
+}
+
+function trimMockBackfillK8sToken(value: string, maxLen: number) {
+  const trimmed = value.replace(/^-+|-+$/g, '')
+  if (maxLen <= 0 || trimmed.length <= maxLen) {
+    return trimmed
+  }
+  return trimmed.slice(0, maxLen).replace(/-+$/g, '')
+}
+
+function toMockBackfillSensorSummary(sensor: MockStoredBackfillSensor): BackfillSensorSummary {
+  return {
+    id: sensor.id,
+    name: sensor.name,
+    cronJobName: sensor.cronJobName,
+    tableId: sensor.tableId,
+    catalog: sensor.catalog,
+    database: sensor.database,
+    table: sensor.table,
+    timeField: sensor.timeField,
+    granularity: sensor.granularity,
+    rangeSummary: sensor.rangeSummary,
+    triggerType: sensor.triggerType,
+    triggerTargetId: sensor.triggerTargetId,
+    triggerTargetName: sensor.triggerTargetName,
+    status: sensor.status,
+    lastScanAt: sensor.lastScanAt,
+    lastEventAt: sensor.lastEventAt,
+    lastResult: sensor.lastResult,
+    eventCount: sensor.eventCount,
+    scanIntervalValue: sensor.scanIntervalValue,
+    scanIntervalUnit: sensor.scanIntervalUnit,
+    scanIntervalSeconds: sensor.scanIntervalSeconds,
+    scanIntervalLabel: sensor.scanIntervalLabel
+  }
+}
+
+function mockBackfillSensorSemanticsChanged(existing: MockStoredBackfillSensor, next: MockStoredBackfillSensor) {
+	return existing.tableId !== next.tableId
+		|| existing.timeField !== next.timeField
+		|| existing.granularity !== next.granularity
+    || existing.strategy !== next.strategy
+    || existing.isTimePartitionKey !== next.isTimePartitionKey
+    || existing.partitionTransform !== next.partitionTransform
+    || existing.rangeType !== next.rangeType
+    || existing.recentWindowCount !== next.recentWindowCount
+    || JSON.stringify(existing.specificTimeValues) !== JSON.stringify(next.specificTimeValues)
+		|| (existing.timeRangeStart ?? '') !== (next.timeRangeStart ?? '')
+		|| (existing.timeRangeEnd ?? '') !== (next.timeRangeEnd ?? '')
+		|| existing.triggerType !== next.triggerType
+		|| existing.triggerTargetId !== next.triggerTargetId
+		|| existing.scanIntervalValue !== next.scanIntervalValue
+		|| existing.scanIntervalUnit !== next.scanIntervalUnit
+		|| existing.scanIntervalSeconds !== next.scanIntervalSeconds
+}
+
+function normalizeMockBackfillSensorEvent(event: RawMockBackfillSensorEvent): BackfillSensorEvent {
+  const timeField = event.timeField?.trim() || event.partitionField?.trim() || ''
+  const timeBucketValue = event.timeBucketValue?.trim() || event.partitionValue?.trim() || ''
+  const rawWindow = event.timeWindow ?? event.window ?? event.businessTimeWindow
+  const normalizedWindow = normalizeMockBackfillSensorTimeWindow(rawWindow)
+  const rawTriggerTarget = event.triggerTarget ?? event.triggerTargetInfo ?? event.trigger
+  const granularity = normalizedWindow?.granularity ?? event.granularity ?? ('day' as BackfillSensorGranularity)
+  const triggerType = rawTriggerTarget?.type ?? event.triggerType ?? ('job' as BackfillSensorTriggerType)
+
+  return {
+    id: String(event.id ?? '').trim(),
+    snapshotId: String(event.snapshotId ?? '').trim(),
+    operation: String(event.operation ?? '').trim(),
+    status: event.status ?? 'pending',
+    summary: String(event.summary ?? '').trim(),
+    happenedAt: normalizeBackfillDisplayTime(event.happenedAt, ''),
+    timeWindow: {
+      field: normalizedWindow?.field || timeField,
+      granularity,
+      value: normalizedWindow?.value || timeBucketValue,
+      start: normalizedWindow?.start || '',
+      end: normalizedWindow?.end || ''
+    },
+    triggerTarget: {
+      type: triggerType,
+      id: String(rawTriggerTarget?.id ?? event.triggerTargetId ?? '').trim(),
+      name: String(
+        rawTriggerTarget?.name
+        ?? rawTriggerTarget?.displayName
+        ?? rawTriggerTarget?.label
+        ?? event.triggerTargetName
+        ?? ''
+      ).trim()
+    }
+  }
+}
+
+function toStoredMockBackfillSensorEvent(event: RawMockBackfillSensorEvent): MockStoredBackfillSensorEvent {
+  return {
+    sensorId: String(event.sensorId ?? '').trim(),
+    ruleVersion: Number(event.ruleVersion ?? 1) || 1,
+    ...normalizeMockBackfillSensorEvent(event)
+  }
+}
+
+function stripStoredMockBackfillSensorEvent(event: MockStoredBackfillSensorEvent): BackfillSensorEvent {
+  const { sensorId: _sensorId, ruleVersion: _ruleVersion, ...rest } = event
+  return rest
+}
+
+function normalizeMockBackfillSensorTimeWindow(window?: RawMockBackfillSensorEventTimeWindow) {
+  if (!window) {
+    return undefined
+  }
+  return {
+    field: window.field?.trim() || '',
+    granularity: window.granularity,
+    value: window.value?.trim() || window.bucketValue?.trim() || '',
+    start: typeof window.start === 'string' ? window.start.trim() : '',
+    end: typeof window.end === 'string' ? window.end.trim() : ''
+  }
+}
+
+function normalizeMockBackfillSensorTableFieldOption(option: BackfillSensorTableFieldOption): BackfillSensorTableFieldOption {
+  return {
+    ...option,
+    partitionTransform: option.partitionTransform?.trim() || undefined,
+    supportedGranularities: [...(option.supportedGranularities ?? [])],
+    partitionStrategyGranularities: [...(option.partitionStrategyGranularities ?? [])],
+    dataFileStrategyGranularities: [...(option.dataFileStrategyGranularities ?? [])]
+  }
+}
+
+function normalizeMockBackfillSensorTableSummary(table: BackfillSensorTableSummary): BackfillSensorTableSummary {
+  return {
+    ...table
+  }
+}
+
+function normalizeMockBackfillSensorPage(page: number, pageSize: number) {
+  if (page < 1) {
+    page = 1
+  }
+  if (pageSize < 1) {
+    pageSize = BACKFILL_SENSOR_PAGE_SIZE_DEFAULT
+  }
+  if (pageSize > BACKFILL_SENSOR_PAGE_SIZE_MAX) {
+    pageSize = BACKFILL_SENSOR_PAGE_SIZE_MAX
+  }
+  return [page, pageSize] as const
+}
+
+function normalizeMockBackfillSensorOptionPage(page: number, pageSize: number) {
+  if (page < 1) {
+    page = 1
+  }
+  if (pageSize < 1) {
+    pageSize = BACKFILL_SENSOR_OPTION_PAGE_SIZE_DEFAULT
+  }
+  if (pageSize > BACKFILL_SENSOR_OPTION_PAGE_SIZE_MAX) {
+    pageSize = BACKFILL_SENSOR_OPTION_PAGE_SIZE_MAX
+  }
+  return [page, pageSize] as const
+}
+
+function normalizeMockBackfillSensorEventPage(page: number, pageSize: number) {
+  if (page < 1) {
+    page = 1
+  }
+  if (pageSize < 1) {
+    pageSize = BACKFILL_SENSOR_EVENT_PAGE_SIZE_DEFAULT
+  }
+  if (pageSize > BACKFILL_SENSOR_EVENT_PAGE_SIZE_MAX) {
+    pageSize = BACKFILL_SENSOR_EVENT_PAGE_SIZE_MAX
+  }
+  return [page, pageSize] as const
+}
+
+function buildMockBackfillSensorTablePage(
+  page: number,
+  pageSize: number,
+  query: BackfillSensorOptionPageQuery = {}
+): BackfillSensorTablePage {
+  const [safePage, safePageSize] = normalizeMockBackfillSensorOptionPage(page, pageSize)
+  const filtered = filterMockBackfillSensorTables(query)
+  const slice = pageSlice(filtered, safePage, safePageSize)
+  return {
+    ...slice,
+    page: safePage,
+    pageSize: safePageSize,
+    items: slice.items.map(normalizeMockBackfillSensorTableSummary)
+  }
+}
+
+function filterMockBackfillSensorTables(query: BackfillSensorOptionPageQuery) {
+  const keyword = query.query?.trim().toLowerCase()
+  if (!keyword) {
+    return mockBackfillSensorTables
+  }
+  return mockBackfillSensorTables.filter((table) =>
+    [table.catalog, table.database, table.table].some((value) => value.toLowerCase().includes(keyword))
+  )
+}
+
+function buildMockBackfillSensorTriggerTargetPage(
+  type: BackfillSensorTriggerType,
+  page: number,
+  pageSize: number,
+  query: BackfillSensorOptionPageQuery = {}
+): BackfillSensorTriggerTargetPage {
+  const [safePage, safePageSize] = normalizeMockBackfillSensorOptionPage(page, pageSize)
+  const filtered = filterMockBackfillSensorTriggerTargets(type, query)
+  const slice = pageSlice(filtered, safePage, safePageSize)
+  return {
+    ...slice,
+    page: safePage,
+    pageSize: safePageSize,
+    items: slice.items.map((target) => ({ ...target }))
+  }
+}
+
+function filterMockBackfillSensorTriggerTargets(type: BackfillSensorTriggerType, query: BackfillSensorOptionPageQuery) {
+  const items = listLiveMockBackfillSensorTriggerTargets(type)
+  const keyword = query.query?.trim().toLowerCase()
+  if (!keyword) {
+    return items
+  }
+  return items.filter((target) => [target.id, target.name].some((value) => value.toLowerCase().includes(keyword)))
+}
+
+function buildMockBackfillSensorEventPage(id: string, page: number, pageSize: number): BackfillSensorEventPage {
+  const [safePage, safePageSize] = normalizeMockBackfillSensorEventPage(page, pageSize)
+  const sensor = requireMockBackfillSensor(id)
+  const items = backfillSensorEventsState
+    .filter((event) => event.sensorId === id && event.ruleVersion === sensor.ruleVersion)
+    .sort((left, right) => {
+      const happenedAtOrder = right.happenedAt.localeCompare(left.happenedAt)
+      if (happenedAtOrder !== 0) {
+        return happenedAtOrder
+      }
+      return right.id.localeCompare(left.id)
+    })
+  const slice = pageSlice(items, safePage, safePageSize)
+  return {
+    ...slice,
+    page: safePage,
+    pageSize: safePageSize,
+    items: slice.items.map(stripStoredMockBackfillSensorEvent)
+  }
+}
+
+function collectAllMockBackfillItems<T>(
+  buildPage: (page: number, pageSize: number) => { items: T[]; total: number }
+): T[] {
+  const items: T[] = []
+  let page = 1
+  while (true) {
+    const result = buildPage(page, BACKFILL_SENSOR_OPTION_PAGE_SIZE_MAX)
+    items.push(...result.items)
+    if (result.items.length === 0 || items.length >= result.total) {
+      return items
+    }
+    page += 1
+  }
+}
+
+function nextMockBackfillSensorBucket(sensor: BackfillSensor, now: Date) {
+  if (sensor.rangeType === 'specific_times' && sensor.specificTimeValues.length) {
+    return sensor.specificTimeValues[sensor.specificTimeValues.length - 1]
+  }
+  if (sensor.rangeType === 'time_range') {
+    return sensor.timeRangeEnd?.trim() || sensor.timeRangeStart?.trim() || formatMockBackfillBucket(sensor.granularity, now)
+  }
+  return formatMockBackfillBucket(sensor.granularity, now)
+}
+
+function buildMockBackfillSensorTimeWindow(sensor: BackfillSensor, value: string) {
+  return buildMockBackfillSensorTimeWindowFromParts(sensor.timeField, sensor.granularity, value)
+}
+
+function buildMockBackfillSensorTimeWindowFromParts(
+  field: string,
+  granularity: BackfillSensorGranularity,
+  value: string
+) {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return undefined
+  }
+  const range = deriveMockBackfillWindowRange(trimmed, granularity)
+  return {
+    field,
+    granularity,
+    value: trimmed,
+    start: range?.start ?? '',
+    end: range?.end ?? ''
+  }
+}
+
+function deriveMockBackfillWindowRange(value: string, granularity: BackfillSensorGranularity) {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+
+  if (granularity === 'month') {
+    const match = /^(\d{4})-(\d{2})$/.exec(trimmed)
+    if (!match) return null
+    const start = new Date(Number(match[1]), Number(match[2]) - 1, 1, 0, 0, 0)
+    const end = new Date(Number(match[1]), Number(match[2]), 1, 0, 0, 0)
+    return { start: formatMockBackfillSensorDisplayTime(start), end: formatMockBackfillSensorDisplayTime(end) }
+  }
+
+  if (granularity === 'day') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+    if (!match) return null
+    const start = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0)
+    const end = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1, 0, 0, 0)
+    return { start: formatMockBackfillSensorDisplayTime(start), end: formatMockBackfillSensorDisplayTime(end) }
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2})(?::(\d{2}))?(?::(\d{2}))?/.exec(trimmed)
+  if (!match) return null
+  const start = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5] ?? '0'),
+    Number(match[6] ?? '0')
+  )
+  const end = new Date(start)
+  end.setHours(end.getHours() + 1)
+  return { start: formatMockBackfillSensorDisplayTime(start), end: formatMockBackfillSensorDisplayTime(end) }
+}
+
+function formatMockBackfillBucket(granularity: BackfillSensorGranularity, value: Date) {
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  if (granularity === 'month') {
+    return `${year}-${month}`
+  }
+  const day = String(value.getDate()).padStart(2, '0')
+  if (granularity === 'day') {
+    return `${year}-${month}-${day}`
+  }
+  const hour = String(value.getHours()).padStart(2, '0')
+  return `${year}-${month}-${day} ${hour}:00:00`
+}
+
+function normalizeMockBackfillSensorTableDetail(table: BackfillSensorTableDetail): BackfillSensorTableDetail {
+  return {
+    ...table,
+    partitionFields: [...(table.partitionFields ?? [])],
+    timeFields: (table.timeFields ?? []).map(normalizeMockBackfillSensorTableFieldOption)
+  }
+}
+
+function normalizeMockBackfillSensorPayload(payload: BackfillSensorUpsertPayload): BackfillSensorUpsertPayload {
+  const specificTimeValues = normalizeMockBackfillSpecificTimes(payload.specificTimeValues)
+  const timeField = payload.timeField.trim()
+  const recentWindowCount = Number(payload.recentWindowCount ?? 3) || 3
+  const timeRangeStart = (payload.timeRangeStart ?? '').trim()
+  const timeRangeEnd = (payload.timeRangeEnd ?? '').trim()
+
+  return {
+    ...payload,
+    name: payload.name.trim(),
+    tableId: payload.tableId.trim(),
+    timeField,
+    rangeType: toCanonicalMockBackfillSensorRangeType(payload.rangeType),
+    recentWindowCount,
+    specificTimeValues,
+    timeRangeStart,
+    timeRangeEnd,
+    triggerTargetId: payload.triggerTargetId.trim(),
+    scanIntervalValue: Math.max(1, Math.trunc(Number(payload.scanIntervalValue) || 1)),
+    scanIntervalUnit: payload.scanIntervalUnit || 'hour',
+    scanIntervalSeconds: backfillSensorIntervalSeconds(
+      Math.max(1, Math.trunc(Number(payload.scanIntervalValue) || 1)),
+      payload.scanIntervalUnit || 'hour'
+    )
+  }
+}
+
+function requireMockBackfillSensor(id: string) {
+  const sensor = backfillSensorsState.find((item) => item.id === id)
+  if (!sensor) {
+    throw new Error('感知任务不存在')
+  }
+  return sensor
+}
+
+function requireMockBackfillSensorTableDetail(id: string) {
+  const table = mockBackfillSensorTableDetails.find((item) => item.id === id)
+  if (!table) {
+    throw new Error('未找到湖仓表')
+  }
+  return normalizeMockBackfillSensorTableDetail(table)
+}
+
+function requireMockBackfillSensorTimeField(
+  table: BackfillSensorTableDetail,
+  fieldName: string,
+  granularity: BackfillSensorGranularity
+) {
+  const timeField = table.timeFields.find((field) => field.name === fieldName.trim())
+  if (!timeField) {
+    throw new Error('业务时间字段不存在或不可用于回溯感知')
+  }
+  if (!timeField.supportedGranularities.includes(granularity)) {
+    throw new Error(`字段“${timeField.name}”不支持该粒度`)
+  }
+  return timeField
+}
+
+function assertMockBackfillSensorExactGranularity(
+  table: BackfillSensorTableDetail,
+  field: BackfillSensorTableFieldOption,
+  granularity: BackfillSensorGranularity
+) {
+  const exactGranularities = new Set<BackfillSensorGranularity>([
+    ...(field.partitionStrategyGranularities ?? []),
+    ...(field.dataFileStrategyGranularities ?? [])
+  ])
+  if (exactGranularities.has(granularity)) {
+    return
+  }
+  if (table.dataFileStrategyReason?.trim()) {
+    throw new Error(table.dataFileStrategyReason.trim())
+  }
+  throw new Error(`字段“${field.name}”当前无法稳定感知 ${mockBackfillGranularityLabel(granularity)} 粒度`)
+}
+
+function resolveMockBackfillSensorStrategy(
+  table: BackfillSensorTableDetail,
+  field: BackfillSensorTableFieldOption,
+  granularity: BackfillSensorGranularity
+) {
+  if (field.dataFileStrategyGranularities?.includes(granularity)) {
+    return 'data_files' as const
+  }
+  if (field.partitionStrategyGranularities.includes(granularity)) {
+    return 'partition' as const
+  }
+  if (table.dataFileStrategyReason?.trim()) {
+    throw new Error(table.dataFileStrategyReason.trim())
+  }
+  throw new Error(`字段“${field.name}”当前无法稳定感知 ${mockBackfillGranularityLabel(granularity)} 粒度`)
+}
+
+function mockBackfillGranularityLabel(granularity: BackfillSensorGranularity) {
+  switch (granularity) {
+    case 'month':
+      return '月'
+    case 'hour':
+      return '小时'
+    default:
+      return '天'
+  }
+}
+
+function assertMockBackfillSensorRangeInput(payload: BackfillSensorUpsertPayload) {
+  switch (payload.rangeType) {
+    case 'recent_windows':
+      if (Number(payload.recentWindowCount ?? 0) > BACKFILL_SENSOR_MAX_WINDOWS) {
+        throw new Error(`最近时间窗口数量不能超过 ${BACKFILL_SENSOR_MAX_WINDOWS}`)
+      }
+      return
+    case 'specific_times':
+      if (!payload.specificTimeValues?.length) {
+        throw new Error('请至少填写一个业务时间值')
+      }
+      if (payload.specificTimeValues.length > BACKFILL_SENSOR_MAX_WINDOWS) {
+        throw new Error(`业务时间值数量不能超过 ${BACKFILL_SENSOR_MAX_WINDOWS}`)
+      }
+      return
+    case 'time_range': {
+      if (!payload.timeRangeStart || !payload.timeRangeEnd) {
+        throw new Error('请完整填写业务时间范围')
+      }
+      const start = parseMockBackfillRangeBucket(payload.timeRangeStart, payload.granularity)
+      const end = parseMockBackfillRangeBucket(payload.timeRangeEnd, payload.granularity)
+      if (!start || !end) {
+        throw new Error(mockBackfillRangeInvalidMessage(payload.granularity))
+      }
+      if (start.getTime() > end.getTime()) {
+        throw new Error('业务时间范围结束值不能早于开始值')
+      }
+      if (countMockBackfillRangeWindows(start, end, payload.granularity) > BACKFILL_SENSOR_MAX_WINDOWS) {
+        throw new Error(`时间窗口数量不能超过 ${BACKFILL_SENSOR_MAX_WINDOWS}`)
+      }
+      return
+    }
+    default:
+      throw new Error('感知范围类型不合法')
+  }
+}
+
+function mockBackfillRangeInvalidMessage(granularity: BackfillSensorGranularity) {
+  if (granularity === 'month') {
+    return '请按 YYYY-MM 这样的月份格式填写业务时间'
+  }
+  if (granularity === 'hour') {
+    return '请按 YYYY-MM-DD HH:00:00 这样的整点格式填写业务时间'
+  }
+  return '请按 YYYY-MM-DD 这样的日期格式填写业务时间'
+}
+
+function parseMockBackfillRangeBucket(value: string, granularity: BackfillSensorGranularity) {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    return null
+  }
+
+  if (granularity === 'month') {
+    const matched = /^(\d{4})-(\d{2})$/.exec(trimmed)
+    if (!matched) {
+      return null
+    }
+    const year = Number(matched[1])
+    const month = Number(matched[2])
+    if (!Number.isInteger(year) || month < 1 || month > 12) {
+      return null
+    }
+    return new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0))
+  }
+
+  if (granularity === 'hour') {
+    const matched = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(trimmed)
+    if (!matched) {
+      return null
+    }
+    const year = Number(matched[1])
+    const month = Number(matched[2])
+    const day = Number(matched[3])
+    const hour = Number(matched[4])
+    const minute = Number(matched[5])
+    const second = Number(matched[6])
+    if (minute !== 0 || second !== 0 || hour < 0 || hour > 23) {
+      return null
+    }
+    return parseMockBackfillRangeCalendarValue(year, month, day, hour)
+  }
+
+  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (!matched) {
+    return null
+  }
+  const year = Number(matched[1])
+  const month = Number(matched[2])
+  const day = Number(matched[3])
+  return parseMockBackfillRangeCalendarValue(year, month, day)
+}
+
+function parseMockBackfillRangeCalendarValue(year: number, month: number, day: number, hour = 0) {
+  if (
+    !Number.isInteger(year)
+    || !Number.isInteger(month)
+    || !Number.isInteger(day)
+    || month < 1
+    || month > 12
+    || day < 1
+    || day > 31
+  ) {
+    return null
+  }
+
+  const date = new Date(Date.UTC(year, month - 1, day, hour, 0, 0, 0))
+  if (
+    date.getUTCFullYear() !== year
+    || date.getUTCMonth() !== month - 1
+    || date.getUTCDate() !== day
+    || date.getUTCHours() !== hour
+  ) {
+    return null
+  }
+  return date
+}
+
+function countMockBackfillRangeWindows(start: Date, end: Date, granularity: BackfillSensorGranularity) {
+  const cursor = new Date(start.getTime())
+  let count = 0
+  while (cursor.getTime() <= end.getTime()) {
+    count += 1
+    if (count > BACKFILL_SENSOR_MAX_WINDOWS) {
+      return count
+    }
+    if (granularity === 'month') {
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1)
+      continue
+    }
+    if (granularity === 'hour') {
+      cursor.setUTCHours(cursor.getUTCHours() + 1)
+      continue
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+  }
+  return count
+}
+
+function listLiveMockBackfillSensorTriggerTargets(type: BackfillSensorTriggerType): BackfillSensorTriggerTarget[] {
+  const fallbackItems = mockBackfillSensorTriggerTargets[type] ?? []
+  switch (type) {
+    case 'dag':
+      return mergeMockBackfillTriggerTargets(
+        listScopedDags()
+          .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+          .map((dag) => ({
+            id: dag.id,
+            name: dag.name.trim() || dag.id
+          })),
+        fallbackItems
+      )
+    case 'job':
+      return mergeMockBackfillTriggerTargets(
+        listScopedJobs()
+          .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+          .map((job) => ({
+            id: job.id,
+            name: job.name.trim() || job.id
+          })),
+        fallbackItems
+      )
+    default:
+      return mergeMockBackfillTriggerTargets([], fallbackItems)
+  }
+}
+
+function mergeMockBackfillTriggerTargets(
+  primaryItems: BackfillSensorTriggerTarget[],
+  fallbackItems: BackfillSensorTriggerTarget[]
+) {
+  const merged = new Map<string, BackfillSensorTriggerTarget>()
+  for (const item of [...primaryItems, ...fallbackItems]) {
+    const id = String(item.id ?? '').trim()
+    if (!id || merged.has(id)) {
+      continue
+    }
+    const name = String(item.name ?? item.id ?? '').trim() || id
+    merged.set(id, { id, name })
+  }
+  return [...merged.values()]
+}
+
+function resolveMockBackfillSensorTriggerTarget(type: BackfillSensorTriggerType, id: string): BackfillSensorTriggerTarget {
+  const target = listLiveMockBackfillSensorTriggerTargets(type).find((item) => item.id === id.trim())
+  if (!target) {
+    throw new Error('触发对象不存在或当前租户不可用')
+  }
+  return target
+}
+
+function formatMockBackfillSensorDisplayTime(value: Date) {
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  const day = String(value.getDate()).padStart(2, '0')
+  const hours = String(value.getHours()).padStart(2, '0')
+  const minutes = String(value.getMinutes()).padStart(2, '0')
+  const seconds = String(value.getSeconds()).padStart(2, '0')
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
+}
+
+function normalizeBackfillDisplayTime(value: string | undefined, fallback: string) {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed) {
+    return fallback
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    return trimmed
+  }
+  if (trimmed === '无') {
+    return trimmed
+  }
+  const parsed = new Date(trimmed)
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed
+  }
+  return formatMockBackfillSensorDisplayTime(parsed)
 }
 
 function resolveMockMode() {

@@ -50,6 +50,10 @@ func Migrate(db *gorm.DB) error {
 		&domain.DAGEdge{},
 		&domain.DAGRun{},
 		&domain.DAGNodeRun{},
+		&domain.BackfillSensorRule{},
+		&domain.BackfillSensorOffset{},
+		&domain.BackfillSensorEvent{},
+		&domain.BackfillSensorTriggerRun{},
 		&domain.RuntimeTemplate{},
 		&domain.AIConversation{},
 		&domain.AIMessage{},
@@ -69,6 +73,9 @@ func Migrate(db *gorm.DB) error {
 	if err := backfillMultiTenantDefaults(db); err != nil {
 		return err
 	}
+	if err := migrateBackfillSensorIndexes(db); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -78,7 +85,7 @@ func ping(db *sql.DB) error {
 
 func migrateLegacySourceCredentials(db *gorm.DB) error {
 	statements := []string{
-		`ALTER TABLE source_instances DROP COLUMN IF EXISTS secret_ref;`,
+		`ALTER TABLE IF EXISTS source_instances DROP COLUMN IF EXISTS secret_ref;`,
 	}
 
 	for _, statement := range statements {
@@ -92,8 +99,8 @@ func migrateLegacySourceCredentials(db *gorm.DB) error {
 
 func migrateSourceConnectionMetadata(db *gorm.DB) error {
 	statements := []string{
-		`ALTER TABLE source_instances ALTER COLUMN host TYPE text;`,
-		`ALTER TABLE source_instances ADD COLUMN IF NOT EXISTS connection_options text;`,
+		`ALTER TABLE IF EXISTS source_instances ALTER COLUMN host TYPE text;`,
+		`ALTER TABLE IF EXISTS source_instances ADD COLUMN IF NOT EXISTS connection_options text;`,
 	}
 
 	for _, statement := range statements {
@@ -120,11 +127,66 @@ func backfillMultiTenantDefaults(db *gorm.DB) error {
 		fmt.Sprintf(`UPDATE sync_jobs SET target_source_id = COALESCE(NULLIF(target_source_id, ''), '%s'), source_catalog = COALESCE(source_catalog, ''), source_database = COALESCE(source_database, ''), source_table = COALESCE(source_table, '');`, domain.LakehouseSourceID),
 		fmt.Sprintf(`UPDATE job_runs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal');`, domain.PlatformTenantID),
 		fmt.Sprintf(`UPDATE job_releases SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE sensor_rules SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, '');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE sensor_offsets SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE sensor_events SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE sensor_trigger_runs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal');`, domain.PlatformTenantID),
 	}
 
 	for _, statement := range statements {
 		if err := db.Exec(statement).Error; err != nil {
 			return fmt.Errorf("run multi-tenant migration %q: %w", statement, err)
+		}
+	}
+
+	return nil
+}
+
+func migrateBackfillSensorIndexes(db *gorm.DB) error {
+	statements := []string{
+		`ALTER TABLE sensor_rules ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 1;`,
+		`ALTER TABLE sensor_rules ADD COLUMN IF NOT EXISTS scan_interval_value integer NOT NULL DEFAULT 1;`,
+		`ALTER TABLE sensor_rules ADD COLUMN IF NOT EXISTS scan_interval_unit varchar(16) NOT NULL DEFAULT 'hour';`,
+		`ALTER TABLE sensor_rules ALTER COLUMN scan_interval_seconds SET DEFAULT 3600;`,
+		`ALTER TABLE sensor_offsets ADD COLUMN IF NOT EXISTS rule_version integer NOT NULL DEFAULT 1;`,
+		`ALTER TABLE sensor_events ADD COLUMN IF NOT EXISTS rule_version integer NOT NULL DEFAULT 1;`,
+		`ALTER TABLE sensor_trigger_runs ADD COLUMN IF NOT EXISTS rule_version integer NOT NULL DEFAULT 1;`,
+		`UPDATE sensor_rules SET scan_interval_seconds = 3600 WHERE scan_interval_seconds IS NULL OR scan_interval_seconds < 3600;`,
+		`UPDATE sensor_rules
+		 SET scan_interval_unit = CASE
+		   WHEN scan_interval_unit IS NULL OR scan_interval_unit = '' THEN
+		     CASE
+		       WHEN scan_interval_seconds % 2592000 = 0 THEN 'month'
+		       WHEN scan_interval_seconds % 86400 = 0 THEN 'day'
+		       ELSE 'hour'
+		     END
+		   ELSE scan_interval_unit
+		 END;`,
+		`UPDATE sensor_rules
+		 SET scan_interval_value = CASE
+		   WHEN scan_interval_value IS NULL OR scan_interval_value < 1 THEN
+		     CASE
+		       WHEN scan_interval_unit = 'month' THEN GREATEST(scan_interval_seconds / 2592000, 1)
+		       WHEN scan_interval_unit = 'day' THEN GREATEST(scan_interval_seconds / 86400, 1)
+		       ELSE GREATEST(scan_interval_seconds / 3600, 1)
+		     END
+		   ELSE scan_interval_value
+		 END;`,
+		`UPDATE sensor_rules SET version = CASE WHEN version IS NULL OR version < 1 THEN 1 ELSE version END;`,
+		`UPDATE sensor_offsets SET rule_version = CASE WHEN rule_version IS NULL OR rule_version < 1 THEN 1 ELSE rule_version END;`,
+		`UPDATE sensor_events SET rule_version = CASE WHEN rule_version IS NULL OR rule_version < 1 THEN 1 ELSE rule_version END;`,
+		`UPDATE sensor_trigger_runs SET rule_version = CASE WHEN rule_version IS NULL OR rule_version < 1 THEN 1 ELSE rule_version END;`,
+		`DROP INDEX IF EXISTS idx_sensor_event_dedupe;`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sensor_event_dedupe ON sensor_events (sensor_id, rule_version, snapshot_id, time_bucket_value);`,
+		`CREATE INDEX IF NOT EXISTS idx_sensor_rules_due_scan ON sensor_rules (status, resource_scope, scan_claim_until, last_scan_at, updated_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_sensor_rules_scan_runner_due ON sensor_rules (status, scan_claim_until, last_scan_at, updated_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_sensor_events_scope_sensor_happened_created ON sensor_events (resource_scope, sensor_id, rule_version, happened_at DESC, created_at DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_sensor_trigger_runs_scope_event_created ON sensor_trigger_runs (resource_scope, event_id, created_at ASC);`,
+	}
+
+	for _, statement := range statements {
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("run backfill sensor index migration %q: %w", statement, err)
 		}
 	}
 

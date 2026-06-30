@@ -10,28 +10,44 @@ import (
 )
 
 type Handler struct {
-	auth          *service.AuthService
-	admin         *service.AdminService
-	sources       *service.SourceService
-	jobs          *service.JobService
-	dags          *service.DAGService
-	lineage       *service.LineageService
-	aiTaskConsole *service.AITaskConsoleService
-	audit         *service.AuditService
-	repo          *store.Repository
+	auth            *service.AuthService
+	admin           *service.AdminService
+	sources         *service.SourceService
+	lakehouseAssets *service.LakehouseAssetService
+	jobs            *service.JobService
+	dags            *service.DAGService
+	lineage         *service.LineageService
+	backfillSensors *service.BackfillSensorService
+	aiTaskConsole   *service.AITaskConsoleService
+	audit           *service.AuditService
+	repo            *store.Repository
 }
 
-func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *service.SourceService, jobs *service.JobService, dags *service.DAGService, lineage *service.LineageService, aiTaskConsole *service.AITaskConsoleService, audit *service.AuditService, repo *store.Repository) *gin.Engine {
+func NewRouter(
+	auth *service.AuthService,
+	admin *service.AdminService,
+	sources *service.SourceService,
+	lakehouseAssets *service.LakehouseAssetService,
+	jobs *service.JobService,
+	dags *service.DAGService,
+	lineage *service.LineageService,
+	backfillSensors *service.BackfillSensorService,
+	aiTaskConsole *service.AITaskConsoleService,
+	audit *service.AuditService,
+	repo *store.Repository,
+) *gin.Engine {
 	handler := &Handler{
-		auth:          auth,
-		admin:         admin,
-		sources:       sources,
-		jobs:          jobs,
-		dags:          dags,
-		lineage:       lineage,
-		aiTaskConsole: aiTaskConsole,
-		audit:         audit,
-		repo:          repo,
+		auth:            auth,
+		admin:           admin,
+		sources:         sources,
+		lakehouseAssets: lakehouseAssets,
+		jobs:            jobs,
+		dags:            dags,
+		lineage:         lineage,
+		backfillSensors: backfillSensors,
+		aiTaskConsole:   aiTaskConsole,
+		audit:           audit,
+		repo:            repo,
 	}
 
 	router := gin.New()
@@ -48,6 +64,16 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.GET("/auth/me", handler.me)
 		secured.GET("/dashboard", handler.dashboard)
 		secured.GET("/lineage/map", handler.lineageMap)
+		secured.GET("/backfill-sensors", handler.listBackfillSensors)
+		secured.POST("/backfill-sensors", handler.createBackfillSensor)
+		secured.GET("/backfill-sensors/tables", handler.listBackfillSensorTables)
+		secured.GET("/backfill-sensors/tables/:id", handler.getBackfillSensorTable)
+		secured.GET("/backfill-sensors/trigger-targets", handler.listBackfillSensorTriggerTargets)
+		secured.GET("/backfill-sensors/:id", handler.getBackfillSensor)
+		secured.PUT("/backfill-sensors/:id", handler.updateBackfillSensor)
+		secured.PUT("/backfill-sensors/:id/status", handler.setBackfillSensorStatus)
+		secured.POST("/backfill-sensors/:id/run", handler.runBackfillSensor)
+		secured.GET("/backfill-sensors/:id/events", handler.listBackfillSensorEvents)
 		secured.GET("/admin/audits", handler.listOperationAudits)
 		secured.GET("/admin/tenants", handler.listTenants)
 		secured.POST("/admin/tenants", handler.createTenant)
@@ -66,6 +92,8 @@ func NewRouter(auth *service.AuthService, admin *service.AdminService, sources *
 		secured.POST("/sources/:id/test", handler.testSource)
 		secured.POST("/sources/:id/discover", handler.discoverSource)
 		secured.GET("/sources/:id/tables", handler.listSourceTables)
+		secured.GET("/lakehouse/assets", handler.listLakehouseAssets)
+		secured.GET("/lakehouse/assets/:id", handler.getLakehouseAsset)
 
 		secured.GET("/jobs", handler.listJobs)
 		secured.GET("/jobs/page", handler.listJobsPage)

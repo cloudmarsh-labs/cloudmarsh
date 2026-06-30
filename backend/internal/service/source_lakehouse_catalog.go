@@ -5,12 +5,6 @@ import (
 	"strings"
 )
 
-type LakehouseCatalogTable struct {
-	Catalog  string `json:"catalog"`
-	Database string `json:"database"`
-	Table    string `json:"table"`
-}
-
 func (s *SourceService) ListLakehouseCatalogTables(auth AuthContext) ([]LakehouseCatalogTable, error) {
 	client, err := newIcebergRESTCatalogClient(s.cfg)
 	if err != nil {

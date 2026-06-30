@@ -43,16 +43,22 @@ var serveCmd = &cobra.Command{
 		ai := service.NewAISQLService(cfg)
 		alerts := alert.NewService(cfg)
 		sources := service.NewSourceService(repo, cfg)
+		lakehouseAssets := service.NewLakehouseAssetService(repo, cfg)
 		lineage := service.NewLineageService(repo, templates)
+		backfillSensors := service.NewBackfillSensorService(repo, cfg)
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
 		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
+		backfillSensors.SetRuntimeServices(jobs, dags)
 		jobs.SetDAGRunFailer(dags)
+		if err := backfillSensors.ReconcileSchedules(context.Background()); err != nil {
+			return err
+		}
 		aiTaskConsole := service.NewAITaskConsoleService(repo, jobs, sources, ai)
 		audit := service.NewAuditService(repo)
 		jobs.StartRunTracker(context.Background())
 		dags.StartBackgroundRecovery(context.Background())
-		router := api.NewRouter(auth, admin, sources, jobs, dags, lineage, aiTaskConsole, audit, repo)
+		router := api.NewRouter(auth, admin, sources, lakehouseAssets, jobs, dags, lineage, backfillSensors, aiTaskConsole, audit, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		log.Printf("lakehouse-platform backend listening on %s", address)

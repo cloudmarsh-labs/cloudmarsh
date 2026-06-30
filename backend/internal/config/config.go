@@ -61,6 +61,7 @@ type Config struct {
 	AIEnableSearch                bool
 	WeComAlertWebhookURL          string
 	LakehousePublicURL            string
+	AppTimeZone                   string
 }
 
 func Load() Config {
@@ -116,6 +117,7 @@ func Load() Config {
 	aiEnableSearch := strings.EqualFold(firstNonEmpty(os.Getenv("AI_ENABLE_SEARCH"), "true"), "true")
 	weComAlertWebhookURL := firstNonEmpty(os.Getenv("WECOM_ALERT_WEBHOOK_URL"), os.Getenv("WECHAT_WORK_WEBHOOK_URL"))
 	lakehousePublicURL := firstNonEmpty(os.Getenv("LAKEHOUSE_PUBLIC_URL"), os.Getenv("APP_PUBLIC_URL"))
+	appTimeZone := firstNonEmpty(os.Getenv("APP_TIMEZONE"), os.Getenv("DB_TIMEZONE"), "Asia/Shanghai")
 
 	if dsn := firstNonEmpty(
 		os.Getenv("DATABASE_URL"),
@@ -175,6 +177,7 @@ func Load() Config {
 			AIEnableSearch:                aiEnableSearch,
 			WeComAlertWebhookURL:          weComAlertWebhookURL,
 			LakehousePublicURL:            lakehousePublicURL,
+			AppTimeZone:                   appTimeZone,
 		}
 	}
 
@@ -239,6 +242,7 @@ func Load() Config {
 		AIEnableSearch:                aiEnableSearch,
 		WeComAlertWebhookURL:          weComAlertWebhookURL,
 		LakehousePublicURL:            lakehousePublicURL,
+		AppTimeZone:                   appTimeZone,
 		DatabaseDSN: fmt.Sprintf(
 			"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
 			host,

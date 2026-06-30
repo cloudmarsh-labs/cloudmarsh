@@ -81,6 +81,24 @@ const router = createRouter({
       }
     },
     {
+      path: '/lakehouse-assets',
+      name: 'lakehouse-assets',
+      component: () => import('../views/LakehouseAssetsView.vue'),
+      meta: {
+        title: '湖仓资产',
+        subtitle: '以表为中心查看湖仓资产状态、质量和来源任务'
+      }
+    },
+    {
+      path: '/backfill-sensors',
+      name: 'backfill-sensors',
+      component: () => import('../views/BackfillSensorsView.vue'),
+      meta: {
+        title: '回溯感知',
+        subtitle: '感知湖仓分区历史提交并触发同步任务或 DAG'
+      }
+    },
+    {
       path: '/jobs',
       name: 'jobs',
       component: () => import('../views/JobsView.vue'),

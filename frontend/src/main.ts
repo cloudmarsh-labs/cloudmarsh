@@ -19,6 +19,8 @@ import {
   Modal,
   Pagination,
   Select,
+  Skeleton,
+  Spin,
   Space,
   Switch,
   Table,
@@ -51,6 +53,8 @@ createApp(App)
   .use(Modal)
   .use(Pagination)
   .use(Select)
+  .use(Skeleton)
+  .use(Spin)
   .use(Space)
   .use(Switch)
   .use(Table)
