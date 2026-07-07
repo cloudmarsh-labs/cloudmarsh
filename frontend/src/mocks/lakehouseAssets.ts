@@ -1,5 +1,6 @@
 import type { JobRunStatus, JobStatus, JobType, SyncJob, SyncMode } from '../types/domain'
 import type {
+  LakehouseAssetAcceleration,
   LakehouseAssetDetail,
   LakehouseAssetListQuery,
   LakehouseAssetQuality,
@@ -47,7 +48,8 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
       { name: 'collector_id', type: 'bigint', isPrimaryKey: true },
       { name: 'isp', type: 'string' },
       { name: 'dt', type: 'date', isPartitionKey: true }
-    ]
+    ],
+    acceleration: buildMockAcceleration('lakehouse.mysql_sync_sample.collector')
   },
   {
     id: 'lakehouse.mysql_sync_sample.business_group',
@@ -87,7 +89,8 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
       { name: 'id', type: 'bigint', isPrimaryKey: true },
       { name: 'group_name', type: 'string' },
       { name: 'updated_at', type: 'timestamp' }
-    ]
+    ],
+    acceleration: buildMockAcceleration('lakehouse.mysql_sync_sample.business_group')
   },
   {
     id: 'lakehouse.mysql_sync_sample.aggcollector_real_isp',
@@ -251,7 +254,8 @@ function buildDerivedLakehouseAssets(tables: LakehouseAssetTableRef[], jobs: Syn
             updatedAt: latestWriteAt
           }
         ],
-        fields: []
+        fields: [],
+        acceleration: buildMockAcceleration(`${table.catalog}.${table.database}.${table.table}`)
       } satisfies LakehouseAssetDetail
     })
     .sort((left, right) => left.path.localeCompare(right.path))
@@ -369,6 +373,132 @@ function cloneDetail(item: LakehouseAssetDetail): LakehouseAssetDetail {
     ...item,
     relatedTasks: item.relatedTasks.map((task) => ({ ...task })),
     checks: item.checks.map((check) => ({ ...check })),
-    fields: item.fields.map((field) => ({ ...field }))
+    fields: item.fields.map((field) => ({ ...field })),
+    acceleration: cloneAcceleration(item.acceleration)
+  }
+}
+
+function buildMockAcceleration(id: string): LakehouseAssetAcceleration | undefined {
+  if (id === 'lakehouse.mysql_sync_sample.collector') {
+    return {
+      jobId: 'job-collector-cdc',
+      enabled: true,
+      status: 'healthy',
+      statusLabel: '已开启',
+      mode: 'latest',
+      modeLabel: '最新状态表',
+      targetSourceId: 'source-growth-clickhouse',
+      targetCluster: 'ck-main',
+      targetDatabase: 'mysql_sync_sample',
+      targetTable: 'collector',
+      businessTimeField: 'dt',
+      engineStrategy: 'latest',
+      engineStrategyLabel: '主键合并',
+      enginePreview: 'ENGINE = ReplacingMergeTree(updated_at)',
+      syncMethod: 'Iceberg snapshot 增量',
+      syncIntervalValue: 5,
+      syncIntervalUnit: 'minute',
+      initialLoadValue: 7,
+      initialLoadUnit: 'day',
+      hotRetentionValue: 30,
+      hotRetentionUnit: 'day',
+      partitionBy: 'toYYYYMM(dt)',
+      orderBy: '(collector_id, dt)',
+      ttlExpression: 'dt + INTERVAL 30 DAY',
+      lastSyncAt: shiftNow(2 * 60 * 1000),
+      lastSyncDisplay: '2分钟前',
+      lagDisplay: '约 2 分钟',
+      lastSnapshotId: '20260630085742',
+      ddlPreview: [
+        'CREATE TABLE mysql_sync_sample.collector (',
+        '  collector_id Int64,',
+        '  isp String,',
+        '  dt Date,',
+        '  updated_at DateTime',
+        ')',
+        'ENGINE = ReplacingMergeTree(updated_at)',
+        'PARTITION BY toYYYYMM(dt)',
+        'ORDER BY (collector_id, dt)',
+        'TTL dt + INTERVAL 30 DAY'
+      ].join('\n'),
+      recentRuns: [
+        {
+          id: 'collector-sync-20260630-0845',
+          label: '08:45 增量同步',
+          statusLabel: '同步中',
+          statusTone: 'observing',
+          rowsDisplay: '38.2万',
+          lagDisplay: '约 2 分钟',
+          snapshotId: '20260630085742'
+        },
+        {
+          id: 'collector-sync-20260630-0830',
+          label: '08:30 增量同步',
+          statusLabel: '成功',
+          statusTone: 'healthy',
+          finishedAt: shiftNow(16 * 60 * 1000),
+          rowsDisplay: '124.6万',
+          lagDisplay: '约 3 分钟',
+          snapshotId: '20260630084217'
+        }
+      ]
+    }
+  }
+
+  if (id === 'lakehouse.mysql_sync_sample.business_group') {
+    return {
+      jobId: 'job-business-group',
+      enabled: false,
+      status: 'unknown',
+      statusLabel: '未开启',
+      mode: 'latest',
+      modeLabel: '最新状态表',
+      targetSourceId: 'source-growth-clickhouse',
+      targetCluster: 'ck-main',
+      targetDatabase: 'mysql_sync_sample',
+      targetTable: 'business_group',
+      businessTimeField: 'updated_at',
+      engineStrategy: 'auto',
+      engineStrategyLabel: '明细追加',
+      enginePreview: 'ENGINE = MergeTree ORDER BY id',
+      syncMethod: 'Iceberg snapshot 增量',
+      syncIntervalValue: 30,
+      syncIntervalUnit: 'minute',
+      initialLoadValue: 30,
+      initialLoadUnit: 'day',
+      hotRetentionValue: 90,
+      hotRetentionUnit: 'day',
+      partitionBy: 'toYYYYMM(updated_at)',
+      orderBy: 'id',
+      ttlExpression: 'updated_at + INTERVAL 90 DAY',
+      lastSyncDisplay: '未同步',
+      lagDisplay: '未启用',
+      lastSnapshotId: '-',
+      ddlPreview: [
+        'CREATE TABLE mysql_sync_sample.business_group (',
+        '  id Int64,',
+        '  group_name String,',
+        '  updated_at DateTime',
+        ')',
+        'ENGINE = MergeTree',
+        'ORDER BY id'
+      ].join('\n'),
+      recentRuns: []
+    }
+  }
+
+  return undefined
+}
+
+function cloneAcceleration(
+  acceleration?: LakehouseAssetAcceleration | null
+): LakehouseAssetAcceleration | null | undefined {
+  if (!acceleration) {
+    return acceleration
+  }
+
+  return {
+    ...acceleration,
+    recentRuns: acceleration.recentRuns.map((record) => ({ ...record }))
   }
 }

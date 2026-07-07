@@ -178,12 +178,11 @@ const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 
 const activeMenuKey = computed(() => {
   if (route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis')) return '/ai-task-console'
   if (route.path.startsWith('/lineage')) return '/lineage'
-  if (route.path.startsWith('/lakehouse-assets')) return '/lakehouse-assets'
+  if (route.path.startsWith('/lakehouse-assets') || route.path.startsWith('/assets')) return '/lakehouse-assets'
   if (route.path.startsWith('/backfill-sensors')) return '/backfill-sensors'
   if (route.path.startsWith('/sources')) return '/sources'
   if (route.path.startsWith('/jobs')) return '/jobs'
   if (route.path.startsWith('/dags')) return '/dags'
-  if (route.path.startsWith('/monitoring')) return '/jobs'
   if (route.path.startsWith('/access')) return '/access'
   if (route.path.startsWith('/audits')) return '/audits'
   return '/'

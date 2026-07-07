@@ -1,0 +1,225 @@
+package service
+
+import (
+	"testing"
+	"time"
+
+	"lakehouse-platform/backend/internal/domain"
+	"lakehouse-platform/backend/internal/store"
+)
+
+func TestLakehouseAssetServiceListUsesDatabasePagingAndFiltering(t *testing.T) {
+	fixture := newJobAccelerationTestFixture(t)
+	fixture.lakehouseAssets.cfg.AmoroRestURI = ""
+	fixture.lakehouseAssets.cfg.AmoroWarehouse = ""
+
+	seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-asset-orders", "analytics", "orders", time.Date(2026, 7, 4, 8, 0, 0, 0, time.UTC))
+	seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-asset-payments", "analytics", "payments", time.Date(2026, 7, 4, 8, 5, 0, 0, time.UTC))
+	seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-asset-servers", "ops", "servers", time.Date(2026, 7, 4, 8, 10, 0, 0, time.UTC))
+
+	pageOne, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Page:     1,
+		PageSize: 1,
+	})
+	if err != nil {
+		t.Fatalf("List(page one) error = %v", err)
+	}
+	if pageOne.Total != 3 {
+		t.Fatalf("pageOne.Total = %d, want 3", pageOne.Total)
+	}
+	if len(pageOne.Items) != 1 {
+		t.Fatalf("len(pageOne.Items) = %d, want 1", len(pageOne.Items))
+	}
+	if got := pageOne.Items[0].Path; got != "analytics.orders" {
+		t.Fatalf("pageOne.Items[0].Path = %q, want analytics.orders", got)
+	}
+
+	pageTwo, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Page:     2,
+		PageSize: 1,
+	})
+	if err != nil {
+		t.Fatalf("List(page two) error = %v", err)
+	}
+	if pageTwo.Total != 3 {
+		t.Fatalf("pageTwo.Total = %d, want 3", pageTwo.Total)
+	}
+	if len(pageTwo.Items) != 1 {
+		t.Fatalf("len(pageTwo.Items) = %d, want 1", len(pageTwo.Items))
+	}
+	if got := pageTwo.Items[0].Path; got != "analytics.payments" {
+		t.Fatalf("pageTwo.Items[0].Path = %q, want analytics.payments", got)
+	}
+
+	filtered, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Query:    "payment",
+		Page:     1,
+		PageSize: 10,
+	})
+	if err != nil {
+		t.Fatalf("List(filtered) error = %v", err)
+	}
+	if filtered.Total != 1 {
+		t.Fatalf("filtered.Total = %d, want 1", filtered.Total)
+	}
+	if len(filtered.Items) != 1 {
+		t.Fatalf("len(filtered.Items) = %d, want 1", len(filtered.Items))
+	}
+	if got := filtered.Items[0].Path; got != "analytics.payments" {
+		t.Fatalf("filtered.Items[0].Path = %q, want analytics.payments", got)
+	}
+}
+
+func TestLakehouseAssetServiceTreatsRunningCDCAssetAsHealthy(t *testing.T) {
+	fixture := newJobAccelerationTestFixture(t)
+	fixture.lakehouseAssets.cfg.AmoroRestURI = ""
+	fixture.lakehouseAssets.cfg.AmoroWarehouse = ""
+
+	triggeredAt := time.Date(2026, 7, 4, 9, 0, 0, 0, time.UTC)
+	startedAt := triggeredAt.Add(15 * time.Second)
+	job := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-cdc-running-asset", "analytics", "cdc_orders", triggeredAt)
+	job.SyncMode = domain.SyncModeCDC
+	job.JobType = domain.JobTypeCDCYAML
+	if err := fixture.repo.UpdateJob(job); err != nil {
+		t.Fatalf("UpdateJob(cdc) error = %v", err)
+	}
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, job.ID, "run-cdc-running-asset", domain.JobRunStatusRunning, triggeredAt, &startedAt, nil)
+
+	list, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Query:    "cdc_orders",
+		Page:     1,
+		PageSize: 10,
+	})
+	if err != nil {
+		t.Fatalf("List(cdc running) error = %v", err)
+	}
+	if len(list.Items) != 1 {
+		t.Fatalf("len(list.Items) = %d, want 1", len(list.Items))
+	}
+	if list.Items[0].Quality != LakehouseAssetQualityHealthy || list.Items[0].QualityLabel != "正常" {
+		t.Fatalf("CDC running quality = %q/%q, want healthy/正常", list.Items[0].Quality, list.Items[0].QualityLabel)
+	}
+
+	detail, err := fixture.lakehouseAssets.GetByTable(fixture.auth, "lakehouse", "analytics", "cdc_orders")
+	if err != nil {
+		t.Fatalf("GetByTable(cdc running) error = %v", err)
+	}
+	if detail.Quality != LakehouseAssetQualityHealthy || detail.QualityLabel != "正常" {
+		t.Fatalf("CDC running detail quality = %q/%q, want healthy/正常", detail.Quality, detail.QualityLabel)
+	}
+}
+
+func TestLakehouseAssetServiceKeepsDeployingCDCAssetObserving(t *testing.T) {
+	fixture := newJobAccelerationTestFixture(t)
+	fixture.lakehouseAssets.cfg.AmoroRestURI = ""
+	fixture.lakehouseAssets.cfg.AmoroWarehouse = ""
+
+	triggeredAt := time.Date(2026, 7, 4, 9, 30, 0, 0, time.UTC)
+	job := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-cdc-deploying-asset", "analytics", "cdc_deploying_orders", triggeredAt)
+	job.SyncMode = domain.SyncModeCDC
+	job.JobType = domain.JobTypeCDCYAML
+	if err := fixture.repo.UpdateJob(job); err != nil {
+		t.Fatalf("UpdateJob(cdc deploying) error = %v", err)
+	}
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, job.ID, "run-cdc-deploying-asset", domain.JobRunStatusDeploying, triggeredAt, nil, nil)
+
+	list, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Query:    "cdc_deploying_orders",
+		Page:     1,
+		PageSize: 10,
+	})
+	if err != nil {
+		t.Fatalf("List(cdc deploying) error = %v", err)
+	}
+	if len(list.Items) != 1 {
+		t.Fatalf("len(list.Items) = %d, want 1", len(list.Items))
+	}
+	if list.Items[0].Quality != LakehouseAssetQualityObserving || list.Items[0].QualityLabel != "观察中" {
+		t.Fatalf("CDC deploying quality = %q/%q, want observing/观察中", list.Items[0].Quality, list.Items[0].QualityLabel)
+	}
+}
+
+func TestLakehouseAssetLatestWriteTimePrefersNewerMetadataTime(t *testing.T) {
+	startedAt := time.Date(2026, 7, 4, 9, 0, 0, 0, time.UTC)
+	metadataTime := startedAt.Add(3 * time.Hour)
+	row := store.LakehouseAssetLatestWriteRow{
+		JobID:       "job-cdc-running-asset",
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt.Add(-time.Minute),
+		StartedAt:   &startedAt,
+	}
+
+	got := lakehouseAssetLatestWriteTime(row, &metadataTime)
+	if got == nil || !got.Equal(metadataTime) {
+		t.Fatalf("lakehouseAssetLatestWriteTime() = %v, want metadata time %v", got, metadataTime)
+	}
+}
+
+func seedLakehouseAssetListJob(
+	t *testing.T,
+	repo *store.Repository,
+	auth AuthContext,
+	jobID string,
+	database string,
+	table string,
+	updatedAt time.Time,
+) domain.SyncJob {
+	t.Helper()
+
+	tenantID, scope := auth.TenantScope()
+	job, err := repo.CreateJob(domain.SyncJob{
+		ID:             jobID,
+		TenantID:       tenantID,
+		ResourceScope:  scope,
+		CreatedBy:      auth.User.ID,
+		JobType:        domain.JobTypeSQLSync,
+		Name:           database + "." + table + " sync",
+		RuntimeName:    "rt-" + table,
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: database,
+		TargetTable:    table,
+		SyncMode:       domain.SyncModeIncremental,
+		SQLMode:        domain.SQLModeTemplate,
+		Status:         domain.JobStatusPublished,
+		CreatedAt:      updatedAt.Add(-time.Minute),
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("CreateJob(%s) error = %v", jobID, err)
+	}
+	return job
+}
+
+func seedLakehouseAssetRun(
+	t *testing.T,
+	repo *store.Repository,
+	auth AuthContext,
+	jobID string,
+	runID string,
+	status domain.JobRunStatus,
+	triggeredAt time.Time,
+	startedAt *time.Time,
+	finishedAt *time.Time,
+) domain.JobRun {
+	t.Helper()
+
+	tenantID, scope := auth.TenantScope()
+	run, err := repo.SaveJobRun(domain.JobRun{
+		ID:            runID,
+		JobID:         jobID,
+		TenantID:      tenantID,
+		ResourceScope: scope,
+		RunKey:        runID + "-key",
+		Status:        status,
+		TriggeredAt:   triggeredAt,
+		StartedAt:     startedAt,
+		FinishedAt:    finishedAt,
+		CreatedAt:     triggeredAt,
+		UpdatedAt:     triggeredAt,
+	})
+	if err != nil {
+		t.Fatalf("SaveJobRun(%s) error = %v", runID, err)
+	}
+	return run
+}

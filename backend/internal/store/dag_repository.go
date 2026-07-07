@@ -169,6 +169,60 @@ func (r *Repository) HasRunningDAGRunForDAG(tenantID, dagID string) (bool, error
 	return count > 0, nil
 }
 
+func (r *Repository) GetRunningDAGRunForDAG(tenantID, dagID string) (*domain.DAGRun, error) {
+	var run domain.DAGRun
+	if err := applyResourceScope(r.db.Model(&domain.DAGRun{}), tenantID).
+		Where("dag_id = ? AND status = ?", dagID, domain.DAGRunStatusRunning).
+		Order("updated_at desc").
+		Order("created_at desc").
+		First(&run).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (r *Repository) RestartDAGNodeRuns(tenantID, dagRunID string, nodeIDs []string, now time.Time) (domain.DAGRun, error) {
+	if len(nodeIDs) == 0 {
+		return domain.DAGRun{}, nil
+	}
+	var run domain.DAGRun
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := applyResourceScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&domain.DAGRun{}), tenantID).
+			Where("id = ? AND status = ?", dagRunID, domain.DAGRunStatusRunning).
+			First(&run).Error; err != nil {
+			return err
+		}
+
+		result := applyResourceScope(tx.Model(&domain.DAGNodeRun{}), tenantID).
+			Where("dag_run_id = ? AND dag_node_id IN ?", run.ID, nodeIDs).
+			Updates(map[string]any{
+				"status":        domain.DAGNodeRunStatusPending,
+				"job_run_id":    "",
+				"started_at":    nil,
+				"finished_at":   nil,
+				"error_summary": "",
+				"updated_at":    now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != int64(len(nodeIDs)) {
+			return errors.New("DAG 运行记录缺少需要重跑的节点，请刷新后重试")
+		}
+
+		run.UpdatedAt = now
+		return tx.Model(&domain.DAGRun{}).
+			Where("id = ? AND status = ?", run.ID, domain.DAGRunStatusRunning).
+			Update("updated_at", now).Error
+	}); err != nil {
+		return domain.DAGRun{}, err
+	}
+	return run, nil
+}
+
 func (r *Repository) FinishRunningDAGRun(run domain.DAGRun) (domain.DAGRun, bool, error) {
 	tx := applyResourceScope(r.db.Model(&domain.DAGRun{}), run.TenantID).
 		Where("id = ? AND status = ?", run.ID, domain.DAGRunStatusRunning).

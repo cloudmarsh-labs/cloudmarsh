@@ -1007,6 +1007,71 @@ func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) 
 	}
 }
 
+func TestDefaultFlinkDeploymentDoesNotUseAccelerationRunner(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:           "lakehouse",
+		KubernetesFlinkImage:          "flink:1.20",
+		KubernetesFlinkSA:             "flink-sa",
+		FetchDepsImage:                "busybox:latest",
+		FlinkJarsPVC:                  "flink-jars",
+		FlinkStateRoot:                "s3://flink-state/flink",
+		S3Endpoint:                    "http://minio:9000",
+		S3PathStyleAccess:             "true",
+		S3AccessKey:                   "ak",
+		S3SecretKey:                   "sk",
+		FlinkRunnerJarURL:             "flink-sql-runner-example-1.2.0.jar",
+		FlinkAccelerationRunnerJarURL: "lakehouse-acceleration-runner-ci.jar",
+		IcebergRuntimeJarURL:          "iceberg-runtime.jar",
+		IcebergAWSBundleJarURL:        "iceberg-aws.jar",
+		MySQLDriverJarURL:             "mysql.jar",
+		ClickHouseDriverJarURL:        "clickhouse.jar",
+		ClickHouseFlinkJarURL:         "clickhouse-flink.jar",
+		HadoopClientAPIJarURL:         "hadoop-api.jar",
+		HadoopClientRuntimeJarURL:     "hadoop-runtime.jar",
+		S3PrestoPluginJarURL:          "s3-presto.jar",
+		FlinkParquetJarURL:            "flink-parquet.jar",
+		FlinkJDBCConnectorJarURL:      "flink-jdbc.jar",
+		HTTPCore5JarURL:               "httpcore5.jar",
+		HTTPClient5JarURL:             "httpclient5.jar",
+		HTTPCore5H2JarURL:             "httpcore5-h2.jar",
+	}}
+	job := domain.SyncJob{
+		ID:       "job-default-runner-isolation",
+		Name:     "mysql-to-lakehouse",
+		SourceID: "src-mysql",
+		Resources: domain.ResourceSpec{
+			TaskManagerReplicas: 1,
+			Parallelism:         1,
+		},
+	}
+
+	got := service.buildGeneratedFlinkDeployment(job)
+	required := []string{
+		"download_if_missing \"${USRLIB_DIR}/flink-sql-runner-example.jar\"",
+		"entryClass: org.apache.flink.examples.SqlRunner",
+		"args:\n      - /rendered-sql/statements.sql",
+		"USRLIB_DIR=${SHARED_ROOT}/usrlib",
+		"subPath: usrlib",
+	}
+	for _, part := range required {
+		if !strings.Contains(got, part) {
+			t.Fatalf("default FlinkDeployment missing %q:\n%s", part, got)
+		}
+	}
+	forbidden := []string{
+		"lakehouse-acceleration-runner",
+		"com.lakehouse.flink.acceleration.AccelerationSqlRunner",
+		"args:\n      - /rendered-sql/config.yaml",
+		"USRLIB_DIR=${SHARED_ROOT}/acceleration-usrlib",
+		"subPath: acceleration-usrlib",
+	}
+	for _, part := range forbidden {
+		if strings.Contains(got, part) {
+			t.Fatalf("default FlinkDeployment should not contain %q:\n%s", part, got)
+		}
+	}
+}
+
 func TestDeprecatedLakehouseFlinkDeploymentTemplateDetection(t *testing.T) {
 	if isDeprecatedLakehouseFlinkDeploymentTemplate(defaultFlinkDeploymentTemplate()) {
 		t.Fatal("default FlinkDeployment template should not be treated as deprecated")

@@ -263,10 +263,16 @@ let copiedJobTimer: ReturnType<typeof setTimeout> | null = null
 
 const addedJobIds = computed(() => nodes.value.map((node) => node.jobId))
 const selectedNode = computed(() => nodes.value.find((node) => node.id === selectedNodeId.value))
-const runButtonLabel = computed(() => (selectedNode.value ? '从当前节点运行' : '运行一次'))
+const isDAGRunning = computed(() => dag.value?.lastRun?.status === 'running')
+const runButtonLabel = computed(() => {
+  if (isDAGRunning.value) return selectedNode.value ? '重跑当前节点' : '重新运行'
+  return selectedNode.value ? '从当前节点运行' : '运行一次'
+})
 const runButtonTitle = computed(() => {
   if (dag.value?.status !== 'active') return '只有启用状态的 DAG 才能运行'
   const node = selectedNode.value
+  if (isDAGRunning.value && node) return '当前 DAG 正在运行，将从选中节点重新推进后续链路'
+  if (isDAGRunning.value) return '当前 DAG 正在运行，将重新推进整条链路'
   if (!node) return '立即触发一次 DAG'
   return `从当前节点开始运行，并自动补齐后续链路所需的上游分支`
 })
@@ -818,12 +824,16 @@ async function runOnce() {
     pushToast('error', '无法运行 DAG', 'DAG 只有启用状态才允许运行；草稿和暂停状态不会被调度，也不能手动运行。')
     return
   }
+  const node = selectedNode.value
+  const restartRunningDAG = isDAGRunning.value
   runningOnce.value = true
   try {
-    const saved = await saveGraph()
-    if (!saved) return
-    const run = await api.runDAGOnce(dagId(), selectedNode.value ? { startNodeId: selectedNode.value.id } : undefined)
-    pushToast('success', selectedNode.value ? '已从当前节点开始运行' : 'DAG 已开始运行', run.runKey)
+    if (!restartRunningDAG) {
+      const saved = await saveGraph()
+      if (!saved) return
+    }
+    const run = await api.runDAGOnce(dagId(), node ? { startNodeId: node.id } : undefined)
+    pushToast('success', restartRunningDAG ? (node ? '已重跑当前节点' : '已重新运行 DAG') : node ? '已从当前节点开始运行' : 'DAG 已开始运行', run.runKey)
     await loadData()
   } catch (error) {
     showError(error)

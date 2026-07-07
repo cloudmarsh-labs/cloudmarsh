@@ -62,6 +62,75 @@ func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {
 	return jobs, nil
 }
 
+func (r *Repository) ListPublishedJobsWithAcceleration() ([]domain.SyncJob, error) {
+	var jobs []domain.SyncJob
+	if err := r.db.Model(&domain.SyncJob{}).
+		Preload("CDCYAMLConfig").
+		Joins("JOIN job_acceleration_configs ON job_acceleration_configs.job_id = sync_jobs.id").
+		Where("sync_jobs.status = ?", domain.JobStatusPublished).
+		Where("job_acceleration_configs.enabled = ?", true).
+		Order("sync_jobs.updated_at desc").
+		Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+
+func (r *Repository) FindAccelerationJobBySourceTable(tenantID string, catalog string, database string, table string) (domain.SyncJob, error) {
+	var job domain.SyncJob
+	err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
+		Where("job_type = ?", domain.JobTypeAcceleration).
+		Where("source_id = ?", domain.LakehouseSourceID).
+		Where("source_catalog = ? AND source_database = ? AND source_table = ?", catalog, database, table).
+		Order("updated_at DESC").
+		Order("created_at DESC").
+		First(&job).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return domain.SyncJob{}, normalizeNotFound(err, "job")
+		}
+		return domain.SyncJob{}, err
+	}
+	return job, nil
+}
+
+func (r *Repository) ListAccelerationJobsBySourceTableOrEmptyCatalog(tenantID string, catalog string, database string, table string) ([]domain.SyncJob, error) {
+	var jobs []domain.SyncJob
+	query := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
+		Where("job_type = ?", domain.JobTypeAcceleration).
+		Where("source_id = ?", domain.LakehouseSourceID).
+		Where("source_database = ? AND source_table = ?", database, table)
+	if strings.TrimSpace(catalog) != "" {
+		query = query.Where("(source_catalog = ? OR COALESCE(source_catalog, '') = '')", catalog)
+	}
+	if err := query.
+		Order("updated_at DESC").
+		Order("created_at DESC").
+		Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+
+func (r *Repository) FindPrimaryJobByLakehouseTarget(tenantID string, catalog string, database string, table string) (domain.SyncJob, error) {
+	var job domain.SyncJob
+	err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
+		Where("job_type <> ?", domain.JobTypeAcceleration).
+		Where("target_source_id = ?", domain.LakehouseSourceID).
+		Where("target_catalog = ? AND target_database = ? AND target_table = ?", catalog, database, table).
+		Order("CASE WHEN status = 'published' THEN 0 WHEN status = 'deploying' THEN 1 ELSE 2 END").
+		Order("updated_at DESC").
+		Order("created_at DESC").
+		First(&job).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return domain.SyncJob{}, normalizeNotFound(err, "job")
+		}
+		return domain.SyncJob{}, err
+	}
+	return job, nil
+}
+
 func applyJobListFilter(db *gorm.DB, filter JobListFilter) *gorm.DB {
 	keyword := strings.TrimSpace(filter.Query)
 	if keyword != "" {
@@ -83,7 +152,7 @@ func applyJobListFilter(db *gorm.DB, filter JobListFilter) *gorm.DB {
 					SELECT candidate.id
 					FROM job_runs candidate
 					WHERE candidate.job_id = sync_jobs.id
-					ORDER BY candidate.triggered_at DESC, candidate.created_at DESC
+					ORDER BY candidate.triggered_at DESC, candidate.updated_at DESC, candidate.created_at DESC, candidate.id DESC
 					LIMIT 1
 				  )
 			)`,

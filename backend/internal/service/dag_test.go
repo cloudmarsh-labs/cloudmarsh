@@ -86,6 +86,58 @@ func TestTopologicalDAGNodesOrdersUpstreamsFirst(t *testing.T) {
 	}
 }
 
+func TestDAGRunParticipatingNodeIDsIncludesAllNodesWithoutStartNode(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "extract", JobID: "job-a"},
+		{ID: "transform", JobID: "job-b"},
+		{ID: "load", JobID: "job-c"},
+	}
+
+	selected, err := dagRunParticipatingNodeIDs(nodes, nil, "")
+	if err != nil {
+		t.Fatalf("dagRunParticipatingNodeIDs() error = %v", err)
+	}
+	ordered := orderedDAGNodeIDs(nodes, selected)
+	want := []string{"extract", "transform", "load"}
+	if len(ordered) != len(want) {
+		t.Fatalf("orderedDAGNodeIDs() = %v, want %v", ordered, want)
+	}
+	for i := range want {
+		if ordered[i] != want[i] {
+			t.Fatalf("orderedDAGNodeIDs() = %v, want %v", ordered, want)
+		}
+	}
+}
+
+func TestDAGRunParticipatingNodeIDsCompletesDownstreamFanIn(t *testing.T) {
+	nodes := []domain.DAGNode{
+		{ID: "source-a", JobID: "job-a"},
+		{ID: "source-b", JobID: "job-b"},
+		{ID: "branch-a", JobID: "job-c"},
+		{ID: "join", JobID: "job-d"},
+		{ID: "publish", JobID: "job-e"},
+	}
+	edges := []domain.DAGEdge{
+		{UpstreamNodeID: "source-a", DownstreamNodeID: "branch-a"},
+		{UpstreamNodeID: "branch-a", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "source-b", DownstreamNodeID: "join"},
+		{UpstreamNodeID: "join", DownstreamNodeID: "publish"},
+	}
+
+	selected, err := dagRunParticipatingNodeIDs(nodes, edges, "branch-a")
+	if err != nil {
+		t.Fatalf("dagRunParticipatingNodeIDs() error = %v", err)
+	}
+	for _, id := range []string{"source-b", "branch-a", "join", "publish"} {
+		if _, ok := selected[id]; !ok {
+			t.Fatalf("dagRunParticipatingNodeIDs() missing %q in %v", id, selected)
+		}
+	}
+	if _, ok := selected["source-a"]; ok {
+		t.Fatalf("dagRunParticipatingNodeIDs() should not rerun selected node upstream source-a: %v", selected)
+	}
+}
+
 func TestShouldHaveDAGCronJobRequiresActiveStatus(t *testing.T) {
 	base := domain.DAGWorkflow{
 		Schedule: domain.ScheduleSpec{Enabled: true, Cron: "0 * * * *"},
@@ -350,12 +402,18 @@ func TestTerminalJobRunFinishedAtPrefersFinishedAt(t *testing.T) {
 	}
 }
 
-func TestShouldFailDAGNodeFromLatestJobRunAcceptsNewerFailure(t *testing.T) {
+func TestShouldApplyLatestJobRunToDAGNodeAcceptsNewerFailure(t *testing.T) {
 	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
 	nodeRun := domain.DAGNodeRun{
 		JobRunID:  "run-dag",
 		StartedAt: &startedAt,
 		CreatedAt: startedAt.Add(-time.Minute),
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-dag",
+		RunKey:      manualRunKey("rel-old"),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt,
 	}
 	latest := domain.JobRun{
 		ID:          "run-latest",
@@ -363,17 +421,23 @@ func TestShouldFailDAGNodeFromLatestJobRunAcceptsNewerFailure(t *testing.T) {
 		TriggeredAt: startedAt.Add(2 * time.Minute),
 	}
 
-	if !shouldFailDAGNodeFromLatestJobRun(nodeRun, latest) {
-		t.Fatal("shouldFailDAGNodeFromLatestJobRun() should accept newer failed job run")
+	if !shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should accept newer failed job run")
 	}
 }
 
-func TestShouldFailDAGNodeFromLatestJobRunRejectsOlderFailure(t *testing.T) {
+func TestShouldApplyLatestJobRunToDAGNodeRejectsOlderFailure(t *testing.T) {
 	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
 	nodeRun := domain.DAGNodeRun{
 		JobRunID:  "run-dag",
 		StartedAt: &startedAt,
 		CreatedAt: startedAt,
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-dag",
+		RunKey:      manualRunKey("rel-old"),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt,
 	}
 	latest := domain.JobRun{
 		ID:          "run-old",
@@ -381,17 +445,23 @@ func TestShouldFailDAGNodeFromLatestJobRunRejectsOlderFailure(t *testing.T) {
 		TriggeredAt: startedAt.Add(-10 * time.Minute),
 	}
 
-	if shouldFailDAGNodeFromLatestJobRun(nodeRun, latest) {
-		t.Fatal("shouldFailDAGNodeFromLatestJobRun() should reject failure older than this DAG node run")
+	if shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should reject failure older than this DAG node run")
 	}
 }
 
-func TestShouldFailDAGNodeFromLatestJobRunRejectsMismatchedSuccess(t *testing.T) {
+func TestShouldApplyLatestJobRunToDAGNodeRejectsUnrelatedSuccess(t *testing.T) {
 	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
 	nodeRun := domain.DAGNodeRun{
 		JobRunID:  "run-dag",
 		StartedAt: &startedAt,
 		CreatedAt: startedAt,
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-dag",
+		RunKey:      scheduledRunKey("cron-job", startedAt),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt,
 	}
 	latest := domain.JobRun{
 		ID:          "run-success",
@@ -399,7 +469,57 @@ func TestShouldFailDAGNodeFromLatestJobRunRejectsMismatchedSuccess(t *testing.T)
 		TriggeredAt: startedAt.Add(time.Minute),
 	}
 
-	if shouldFailDAGNodeFromLatestJobRun(nodeRun, latest) {
-		t.Fatal("shouldFailDAGNodeFromLatestJobRun() should not complete DAG nodes from unrelated successful runs")
+	if shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should not complete DAG nodes from unrelated successful runs")
+	}
+}
+
+func TestShouldApplyLatestJobRunToDAGNodeAcceptsNewerManualSuccessForStaleBinding(t *testing.T) {
+	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-stale",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt.Add(-time.Minute),
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-stale",
+		RunKey:      manualRunKey("rel-old"),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt,
+	}
+	latest := domain.JobRun{
+		ID:          "run-success",
+		RunKey:      manualRunKey("rel-new"),
+		Status:      domain.JobRunStatusSuccess,
+		TriggeredAt: startedAt.Add(2 * time.Minute),
+	}
+
+	if !shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should accept newer manual success for stale manual binding")
+	}
+}
+
+func TestShouldApplyLatestJobRunToDAGNodeRejectsOlderManualSuccessForStaleBinding(t *testing.T) {
+	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-stale",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt,
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-stale",
+		RunKey:      manualRunKey("rel-old"),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt,
+	}
+	latest := domain.JobRun{
+		ID:          "run-success",
+		RunKey:      manualRunKey("rel-even-older"),
+		Status:      domain.JobRunStatusSuccess,
+		TriggeredAt: startedAt.Add(-time.Minute),
+	}
+
+	if shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should reject older manual success for stale manual binding")
 	}
 }

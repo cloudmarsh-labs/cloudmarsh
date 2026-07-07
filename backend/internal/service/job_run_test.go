@@ -104,6 +104,80 @@ func TestShouldApplyObservedToRunRejectsTerminalFinishedBeforeTrigger(t *testing
 	}
 }
 
+func TestShouldContinueObservingManualRunKeepsRecentFailedRun(t *testing.T) {
+	run := &domain.JobRun{
+		RunKey:      manualRunKey("rel-recent-failed"),
+		Status:      domain.JobRunStatusFailed,
+		TriggeredAt: time.Now().Add(-5 * time.Minute),
+	}
+
+	if !shouldContinueObservingManualRun(run) {
+		t.Fatal("shouldContinueObservingManualRun() = false, want true for recent failed manual run")
+	}
+}
+
+func TestShouldContinueObservingManualRunStopsOldFailedRun(t *testing.T) {
+	run := &domain.JobRun{
+		RunKey:      manualRunKey("rel-old-failed"),
+		Status:      domain.JobRunStatusFailed,
+		TriggeredAt: time.Now().Add(-manualDeployingTimeout - time.Minute),
+	}
+
+	if shouldContinueObservingManualRun(run) {
+		t.Fatal("shouldContinueObservingManualRun() = true, want false for expired failed manual run")
+	}
+}
+
+func TestShouldMergeObservedIntoCronRunAllowsFlinkSuccessToCorrectFailedTrigger(t *testing.T) {
+	triggeredAt := time.Now()
+	observedStartedAt := triggeredAt.Add(30 * time.Second)
+	trigger := CronTriggeredJob{
+		Name:        scheduledRunKey("job-sync", triggeredAt),
+		TriggeredAt: triggeredAt,
+		Failed:      true,
+	}
+	observed := &FlinkObservedJob{
+		JobID:     "job-success",
+		State:     "FINISHED",
+		StartedAt: &observedStartedAt,
+	}
+
+	if !shouldMergeObservedIntoCronRun(trigger, observed, nil) {
+		t.Fatal("shouldMergeObservedIntoCronRun() = false, want true when Flink success matches failed trigger")
+	}
+}
+
+func TestPreferObservedFlinkJobKeepsNewerRESTObservation(t *testing.T) {
+	restStartedAt := time.Date(2026, 7, 4, 10, 0, 0, 0, time.UTC)
+	restFinishedAt := restStartedAt.Add(2 * time.Minute)
+	deploymentStartedAt := restStartedAt.Add(-20 * time.Minute)
+	deploymentFinishedAt := deploymentStartedAt.Add(time.Minute)
+
+	restObserved := &FlinkObservedJob{
+		JobID:      "job-success",
+		JobName:    "sync-success",
+		State:      "FINISHED",
+		StartedAt:  &restStartedAt,
+		FinishedAt: &restFinishedAt,
+	}
+	deploymentObserved := &FlinkObservedJob{
+		JobID:        "job-old-failed",
+		JobName:      "sync-old",
+		State:        "FAILED",
+		StartedAt:    &deploymentStartedAt,
+		FinishedAt:   &deploymentFinishedAt,
+		ErrorSummary: "old failure",
+	}
+
+	selected := preferObservedFlinkJob(restObserved, deploymentObserved)
+	if selected == nil {
+		t.Fatal("preferObservedFlinkJob() = nil, want REST observation")
+	}
+	if selected.JobID != restObserved.JobID || selected.State != restObserved.State {
+		t.Fatalf("preferObservedFlinkJob() = %+v, want latest REST observation %+v", selected, restObserved)
+	}
+}
+
 func TestIsActiveRunStatusIncludesDeployingAndRunning(t *testing.T) {
 	activeStatuses := []domain.JobRunStatus{
 		domain.JobRunStatusDeploying,

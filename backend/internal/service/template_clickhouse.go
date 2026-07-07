@@ -197,9 +197,19 @@ func clickHouseProjectedDateTimeColumnName(name string) string {
 }
 
 func buildClickHouseJDBCURL(source domain.SourceInstance, database string) string {
-	return fmt.Sprintf("jdbc:clickhouse://%s:%d/%s", source.Host, source.Port, database)
+	jdbcURL := fmt.Sprintf("jdbc:clickhouse://%s:%d/%s", source.Host, source.Port, database)
+	options, err := parseClickHouseConnectionOptions(source.ConnectionOptions)
+	if err != nil {
+		return jdbcURL
+	}
+	return appendClickHouseJDBCParams(jdbcURL, options.jdbcParams)
 }
 
 func buildClickHouseSinkJDBCURL(source domain.SourceInstance, database string) string {
-	return fmt.Sprintf("jdbc:clickhouse://%s:%d/%s?compress=0&decompress=0", source.Host, source.Port, database)
+	jdbcURL := fmt.Sprintf("jdbc:clickhouse://%s:%d/%s?compress=0&decompress=0", source.Host, source.Port, database)
+	options, err := parseClickHouseConnectionOptions(source.ConnectionOptions)
+	if err != nil {
+		return jdbcURL
+	}
+	return appendClickHouseJDBCParams(jdbcURL, options.jdbcParams)
 }

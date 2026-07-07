@@ -122,7 +122,7 @@ func (s *JobService) renderDiagnosisPreview(auth AuthContext, job domain.SyncJob
 }
 
 func (s *JobService) renderDiagnosisPodEvents(ctx context.Context, job domain.SyncJob) string {
-	events, err := s.releaser.RuntimePodEvents(ctx, s.templates.ResourceRefs(job))
+	events, err := s.releaser.RuntimePodEvents(ctx, s.runtimeResourcesForJob(job))
 	if err != nil {
 		return "Pod 事件查询失败: " + err.Error()
 	}

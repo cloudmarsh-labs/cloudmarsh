@@ -1,4 +1,7 @@
 export type LakehouseAssetQuality = 'healthy' | 'observing' | 'error' | 'unknown'
+export type LakehouseAssetAccelerationMode = 'detail' | 'latest'
+export type LakehouseAssetAccelerationEngineStrategy = 'auto' | 'append' | 'latest'
+export type LakehouseAssetAccelerationWindowUnit = 'minute' | 'hour' | 'day' | 'month'
 
 export interface LakehouseAssetField {
   name: string
@@ -24,6 +27,83 @@ export interface LakehouseAssetTask {
   updatedAt?: string
 }
 
+export interface LakehouseAssetAccelerationRun {
+  id: string
+  label: string
+  statusLabel: string
+  statusTone: LakehouseAssetQuality
+  finishedAt?: string
+  rowsDisplay: string
+  lagDisplay: string
+  snapshotId: string
+}
+
+export interface LakehouseAssetAccelerationVersion {
+  id: string
+  label: string
+  statusLabel: string
+  statusTone: LakehouseAssetQuality
+  snapshotId: string
+  switchedAt?: string
+  distributedTable: string
+  localTable: string
+  deploymentName?: string
+}
+
+export interface LakehouseAssetAccelerationBuild {
+  id: string
+  label: string
+  statusLabel: string
+  statusTone: LakehouseAssetQuality
+  snapshotId: string
+  rowsDisplay: string
+  startedAt?: string
+  finishedAt?: string
+  versionId?: string
+  message?: string
+}
+
+export interface LakehouseAssetAcceleration {
+  jobId?: string
+  enabled: boolean
+  status: LakehouseAssetQuality
+  statusLabel: string
+  mode: LakehouseAssetAccelerationMode
+  modeLabel: string
+  targetSourceId: string
+  targetCluster: string
+  targetDatabase: string
+  targetTable: string
+  businessTimeField: string
+  engineStrategy: LakehouseAssetAccelerationEngineStrategy
+  engineStrategyLabel: string
+  enginePreview: string
+  syncMethod: string
+  syncIntervalValue: number
+  syncIntervalUnit: LakehouseAssetAccelerationWindowUnit
+  initialLoadValue: number
+  initialLoadUnit: LakehouseAssetAccelerationWindowUnit
+  hotRetentionValue: number
+  hotRetentionUnit: LakehouseAssetAccelerationWindowUnit
+  partitionBy: string
+  orderBy: string
+  ttlExpression: string
+  lastSyncAt?: string
+  lastSyncDisplay: string
+  lagDisplay: string
+  lastSnapshotId: string
+  ddlPreview: string
+  recentRuns: LakehouseAssetAccelerationRun[]
+  onlineVersion?: string
+  onlineDistributedTable?: string
+  onlineLocalTable?: string
+  onlineSwitchedAt?: string
+  deploymentName?: string
+  previousVersion?: string
+  versions?: LakehouseAssetAccelerationVersion[]
+  buildHistory?: LakehouseAssetAccelerationBuild[]
+}
+
 export interface LakehouseAssetSummary {
   id: string
   catalog: string
@@ -41,6 +121,7 @@ export interface LakehouseAssetSummary {
   quality: LakehouseAssetQuality
   qualityLabel: string
   relatedTasks: LakehouseAssetTask[]
+  acceleration?: LakehouseAssetAcceleration | null
 }
 
 export interface LakehouseAssetDetail extends LakehouseAssetSummary {
@@ -49,6 +130,7 @@ export interface LakehouseAssetDetail extends LakehouseAssetSummary {
   description: string
   checks: LakehouseAssetCheck[]
   fields: LakehouseAssetField[]
+  acceleration?: LakehouseAssetAcceleration | null
 }
 
 export interface LakehouseAssetListQuery {

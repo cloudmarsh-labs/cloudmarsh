@@ -199,6 +199,8 @@
         </div>
       </section>
 
+      <slot name="after-sections" />
+
       <div class="cdc-yaml-footer">
         <a-space>
           <a-button type="primary" :loading="saving" @click="$emit('submit')">{{ submitLabel }}</a-button>

@@ -10,6 +10,10 @@ func quoteColumn(name string) string {
 	return fmt.Sprintf("`%s`", strings.ReplaceAll(name, "`", "``"))
 }
 
+func quoteClickHouseIdentifier(name string) string {
+	return quoteColumn(strings.TrimSpace(name))
+}
+
 func escapeSQLString(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }

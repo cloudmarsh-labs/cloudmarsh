@@ -103,7 +103,6 @@ func (r *Repository) ListLakehouseAssets(tenantID string, filter LakehouseAssetL
 			"MAX(updated_at) AS last_job_updated_at",
 		}).
 		Group("target_catalog, target_database, target_table").
-		Order("MAX(updated_at) DESC").
 		Order("target_catalog ASC").
 		Order("target_database ASC").
 		Order("target_table ASC").

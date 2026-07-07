@@ -59,8 +59,9 @@ const (
 type JobType string
 
 const (
-	JobTypeSQLSync JobType = "sql_sync"
-	JobTypeCDCYAML JobType = "cdc_yaml"
+	JobTypeSQLSync      JobType = "sql_sync"
+	JobTypeCDCYAML      JobType = "cdc_yaml"
+	JobTypeAcceleration JobType = "acceleration"
 )
 
 const LakehouseSourceID = "__lakehouse__"
@@ -494,6 +495,7 @@ type ArtifactPreview struct {
 	FlinkDeploymentYAML string            `json:"flinkDeploymentYaml"`
 	CronJobYAML         string            `json:"cronJobYaml"`
 	Resources           ArtifactResources `json:"resources"`
+	AdditionalFiles     map[string]string `json:"-"`
 }
 
 type AISQLSuggestion struct {
@@ -587,9 +589,10 @@ type LineageJobBuildRecord struct {
 type RuntimeTemplateType string
 
 const (
-	RuntimeTemplateTypeFlinkDeployment          RuntimeTemplateType = "flink_deployment"
-	RuntimeTemplateTypeLakehouseFlinkDeployment RuntimeTemplateType = "lakehouse_flink_deployment"
-	RuntimeTemplateTypeCDCYAMLFlinkDeployment   RuntimeTemplateType = "cdc_yaml_flink_deployment"
+	RuntimeTemplateTypeFlinkDeployment             RuntimeTemplateType = "flink_deployment"
+	RuntimeTemplateTypeAccelerationFlinkDeployment RuntimeTemplateType = "acceleration_flink_deployment"
+	RuntimeTemplateTypeLakehouseFlinkDeployment    RuntimeTemplateType = "lakehouse_flink_deployment"
+	RuntimeTemplateTypeCDCYAMLFlinkDeployment      RuntimeTemplateType = "cdc_yaml_flink_deployment"
 )
 
 type RuntimeTemplate struct {

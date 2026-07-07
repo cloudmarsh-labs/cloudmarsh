@@ -72,6 +72,7 @@ docker buildx build \
 docker buildx build \
   --platform linux/amd64 \
   -f ./frontend/Dockerfile.k8s \
+  --build-arg BUILD_VERSION=$(date +%Y%m%d%H%M%S) \
   -t registry.example.invalid/lakehouse/lakehouse-platform-frontend:latest \
   ./frontend \
   --push

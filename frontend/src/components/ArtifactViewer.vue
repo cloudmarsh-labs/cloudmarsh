@@ -8,12 +8,13 @@
       v-if="editable"
       v-model:value="currentContent"
       class="artifact-code-editor"
-      :auto-size="{ minRows: 16, maxRows: 24 }"
+      :rows="18"
       spellcheck="false"
+      @blur="flushChange"
     />
     <pre v-else class="artifact-code-preview">{{ currentContent }}</pre>
 
-    <a-space v-if="editable" class="artifact-actions" wrap>
+    <a-space v-if="editable && showActions !== false" class="artifact-actions" wrap>
       <a-button type="primary" :loading="saving" @click="emitSave">保存产物</a-button>
       <a-button :disabled="saving" @click="emit('reset')">恢复生成产物</a-button>
     </a-space>
@@ -21,20 +22,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ArtifactPreview } from '../types/domain'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   artifact: ArtifactPreview
   editable?: boolean
   saving?: boolean
   primaryLabel?: string
   showCron?: boolean
-}>()
+  showActions?: boolean
+}>(), {
+  showActions: true
+})
 
 const emit = defineEmits<{
   (e: 'save', artifact: ArtifactPreview): void
   (e: 'reset'): void
+  (e: 'change', artifact: ArtifactPreview): void
 }>()
 
 const tabs = computed(() => {
@@ -49,14 +54,22 @@ const tabs = computed(() => {
 })
 
 const current = ref<'sql' | 'flink' | 'cron'>('sql')
-const draft = ref<ArtifactPreview>({ ...props.artifact })
+const sqlDraft = ref('')
+const flinkDraft = ref('')
+const cronDraft = ref('')
+const lastEmittedSignature = ref('')
+let changeTimer: number | undefined
 
 watch(
   () => props.artifact,
   (value) => {
-    draft.value = { ...value }
+    clearPendingChange()
+    sqlDraft.value = value.sql ?? ''
+    flinkDraft.value = value.flinkDeploymentYaml ?? ''
+    cronDraft.value = value.cronJobYaml ?? ''
+    lastEmittedSignature.value = artifactSignature(buildDraft())
   },
-  { deep: true, immediate: true }
+  { immediate: true }
 )
 
 watch(
@@ -72,29 +85,84 @@ watch(
 const currentContent = computed({
   get() {
     if (current.value === 'flink') {
-      return draft.value.flinkDeploymentYaml
+      return flinkDraft.value
     }
     if (current.value === 'cron') {
-      return draft.value.cronJobYaml
+      return cronDraft.value
     }
-    return draft.value.sql
+    return sqlDraft.value
   },
   set(value: string) {
     if (current.value === 'flink') {
-      draft.value.flinkDeploymentYaml = value
-      return
+      flinkDraft.value = value
+    } else if (current.value === 'cron') {
+      cronDraft.value = value
+    } else {
+      sqlDraft.value = value
     }
-    if (current.value === 'cron') {
-      draft.value.cronJobYaml = value
-      return
-    }
-    draft.value.sql = value
+    scheduleChange()
   }
 })
 
-function emitSave() {
-  emit('save', { ...draft.value })
+onBeforeUnmount(() => {
+  clearPendingChange()
+})
+
+function buildDraft(): ArtifactPreview {
+  return {
+    ...props.artifact,
+    sql: sqlDraft.value,
+    flinkDeploymentYaml: flinkDraft.value,
+    cronJobYaml: cronDraft.value
+  }
 }
+
+function artifactSignature(value: ArtifactPreview) {
+  return [
+    value.sql,
+    value.flinkDeploymentYaml,
+    value.cronJobYaml
+  ].join('\u0000')
+}
+
+function clearPendingChange() {
+  if (changeTimer !== undefined) {
+    window.clearTimeout(changeTimer)
+    changeTimer = undefined
+  }
+}
+
+function scheduleChange() {
+  clearPendingChange()
+  changeTimer = window.setTimeout(() => {
+    changeTimer = undefined
+    emitChange()
+  }, 350)
+}
+
+function emitChange() {
+  const next = buildDraft()
+  const signature = artifactSignature(next)
+  if (signature === lastEmittedSignature.value) {
+    return
+  }
+  lastEmittedSignature.value = signature
+  emit('change', next)
+}
+
+function flushChange() {
+  clearPendingChange()
+  emitChange()
+}
+
+function emitSave() {
+  flushChange()
+  emit('save', buildDraft())
+}
+
+defineExpose({
+  flush: flushChange
+})
 </script>
 
 <style scoped>
@@ -128,6 +196,10 @@ function emitSave() {
   font-size: inherit;
   line-height: inherit;
   white-space: pre;
+  min-height: 320px;
+  max-height: 62vh;
+  overflow: auto;
+  resize: vertical;
 }
 
 .artifact-code-editor :deep(textarea::placeholder) {

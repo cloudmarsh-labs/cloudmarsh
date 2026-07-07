@@ -270,6 +270,8 @@
         </a-form-item>
       </section>
 
+      <slot name="after-sections" />
+
     <div class="ant-job-config-footer">
       <a-space>
         <a-button type="primary" html-type="button" :loading="saving" @click="submitForm">{{ submitLabel }}</a-button>

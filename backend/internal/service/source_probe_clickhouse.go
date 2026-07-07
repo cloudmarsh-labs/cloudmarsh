@@ -24,12 +24,13 @@ func (p clickHouseSourceProbe) DiscoverDatabases(ctx context.Context) ([]string,
 	var databases []string
 	queryCtx := clickHouseProbeContext(ctx)
 	err := p.withDB(ctx, func(db *sql.DB) error {
-		rows, err := db.QueryContext(queryCtx, `
-			SELECT name
-			FROM system.databases
-			WHERE name NOT IN ('INFORMATION_SCHEMA', 'information_schema', 'system')
-			ORDER BY name ASC
-		`)
+		rows, err := db.QueryContext(queryCtx, fmt.Sprintf(`
+				SELECT name
+				FROM %s
+				WHERE name NOT IN ('INFORMATION_SCHEMA', 'information_schema', 'system')
+				GROUP BY name
+				ORDER BY name ASC
+			`, clickHouseSourceProbeSystemTable(p.source, "databases")))
 		if err != nil {
 			return fmt.Errorf("query clickhouse databases: %w", err)
 		}
@@ -71,12 +72,13 @@ func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.Sourc
 	var tables []domain.SourceTable
 	queryCtx := clickHouseProbeContext(ctx)
 	err := p.withDB(ctx, func(db *sql.DB) error {
-		tableRows, err := db.QueryContext(queryCtx, `
-			SELECT name, primary_key, sorting_key
-			FROM system.tables
-			WHERE database = ? AND is_temporary = 0
-			ORDER BY name ASC
-		`, p.source.DatabaseName)
+		tableRows, err := db.QueryContext(queryCtx, fmt.Sprintf(`
+				SELECT name, primary_key, sorting_key
+				FROM %s
+				WHERE database = ? AND is_temporary = 0
+				GROUP BY name, primary_key, sorting_key
+				ORDER BY name ASC
+			`, clickHouseSourceProbeSystemTable(p.source, "tables")), p.source.DatabaseName)
 		if err != nil {
 			return fmt.Errorf("query clickhouse tables: %w", err)
 		}
@@ -112,7 +114,7 @@ func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.Sourc
 			return fmt.Errorf("iterate clickhouse tables: %w", err)
 		}
 
-		columnRows, hasColumnComment, err := queryClickHouseColumns(queryCtx, db, p.source.DatabaseName)
+		columnRows, hasColumnComment, err := queryClickHouseColumns(queryCtx, db, p.source, p.source.DatabaseName)
 		if err != nil {
 			return fmt.Errorf("query clickhouse columns: %w", err)
 		}
@@ -166,12 +168,13 @@ func (p clickHouseSourceProbe) discoverOnce(ctx context.Context) ([]domain.Sourc
 			return fmt.Errorf("iterate clickhouse columns: %w", err)
 		}
 
-		skippingIndexRows, err := db.QueryContext(queryCtx, `
-			SELECT table, name, type, expr
-			FROM system.data_skipping_indices
-			WHERE database = ?
-			ORDER BY table ASC, name ASC
-		`, p.source.DatabaseName)
+		skippingIndexRows, err := db.QueryContext(queryCtx, fmt.Sprintf(`
+				SELECT table, name, type, expr
+				FROM %s
+				WHERE database = ?
+				GROUP BY table, name, type, expr
+				ORDER BY table ASC, name ASC
+			`, clickHouseSourceProbeSystemTable(p.source, "data_skipping_indices")), p.source.DatabaseName)
 		if err != nil {
 			if !isIgnorableClickHouseSkippingIndexError(err) {
 				return fmt.Errorf("query clickhouse indexes: %w", err)
@@ -273,13 +276,15 @@ func mergeDiscoveredTableSamples(samples [][]domain.SourceTable) []domain.Source
 	return tables
 }
 
-func queryClickHouseColumns(ctx context.Context, db *sql.DB, database string) (*sql.Rows, bool, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT table, name, type, is_in_primary_key, comment
-		FROM system.columns
+func queryClickHouseColumns(ctx context.Context, db *sql.DB, source domain.SourceInstance, database string) (*sql.Rows, bool, error) {
+	columnsTable := clickHouseSourceProbeSystemTable(source, "columns")
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT table, name, type, is_in_primary_key, any(comment) AS comment
+		FROM %s
 		WHERE database = ?
-		ORDER BY table ASC, position ASC
-	`, database)
+		GROUP BY table, name, type, is_in_primary_key
+		ORDER BY table ASC, min(position) ASC
+	`, columnsTable), database)
 	if err == nil {
 		return rows, true, nil
 	}
@@ -287,13 +292,27 @@ func queryClickHouseColumns(ctx context.Context, db *sql.DB, database string) (*
 		return nil, false, err
 	}
 
-	rows, fallbackErr := db.QueryContext(ctx, `
+	rows, fallbackErr := db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT table, name, type, is_in_primary_key
-		FROM system.columns
+		FROM %s
 		WHERE database = ?
-		ORDER BY table ASC, position ASC
-	`, database)
+		GROUP BY table, name, type, is_in_primary_key
+		ORDER BY table ASC, min(position) ASC
+	`, columnsTable), database)
 	return rows, false, fallbackErr
+}
+
+func clickHouseSourceProbeSystemTable(source domain.SourceInstance, table string) string {
+	table = strings.TrimSpace(table)
+	switch table {
+	case "databases", "tables", "columns", "data_skipping_indices":
+	default:
+		panic(fmt.Sprintf("unsupported ClickHouse system table: %s", table))
+	}
+	if source.ResourceScope == domain.ResourceScopePlatformInternal {
+		return fmt.Sprintf("clusterAllReplicas('{cluster}', system.%s)", table)
+	}
+	return "system." + table
 }
 
 func (p clickHouseSourceProbe) withDB(ctx context.Context, fn func(*sql.DB) error) error {
@@ -330,6 +349,10 @@ func (p clickHouseSourceProbe) withDB(ctx context.Context, fn func(*sql.DB) erro
 }
 
 func (p clickHouseSourceProbe) open(protocol clickhouse.Protocol) (*sql.DB, error) {
+	dialTimeout, readTimeout, err := clickHouseTimeoutsForSource(p.source, 5*time.Second, 20*time.Second)
+	if err != nil {
+		return nil, err
+	}
 	options := &clickhouse.Options{
 		Addr: []string{fmt.Sprintf("%s:%d", p.source.Host, p.source.Port)},
 		Auth: clickhouse.Auth{
@@ -338,8 +361,8 @@ func (p clickHouseSourceProbe) open(protocol clickhouse.Protocol) (*sql.DB, erro
 			Password: p.source.Password,
 		},
 		Protocol:    protocol,
-		DialTimeout: 5 * time.Second,
-		ReadTimeout: 20 * time.Second,
+		DialTimeout: dialTimeout,
+		ReadTimeout: readTimeout,
 	}
 	if tlsConfig := p.tlsConfig(protocol); tlsConfig != nil {
 		options.TLS = tlsConfig

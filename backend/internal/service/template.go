@@ -10,11 +10,12 @@ import (
 )
 
 type ArtifactTemplateService struct {
-	cfg                              config.Config
-	runtimeTemplateRepo              *store.Repository
-	flinkDeploymentTemplate          string
-	lakehouseFlinkDeploymentTemplate string
-	cdcYAMLFlinkDeploymentTemplate   string
+	cfg                                 config.Config
+	runtimeTemplateRepo                 *store.Repository
+	flinkDeploymentTemplate             string
+	lakehouseFlinkDeploymentTemplate    string
+	accelerationFlinkDeploymentTemplate string
+	cdcYAMLFlinkDeploymentTemplate      string
 }
 
 func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {

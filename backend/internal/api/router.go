@@ -14,6 +14,7 @@ type Handler struct {
 	admin           *service.AdminService
 	sources         *service.SourceService
 	lakehouseAssets *service.LakehouseAssetService
+	jobAcceleration *service.JobAccelerationService
 	jobs            *service.JobService
 	dags            *service.DAGService
 	lineage         *service.LineageService
@@ -28,6 +29,7 @@ func NewRouter(
 	admin *service.AdminService,
 	sources *service.SourceService,
 	lakehouseAssets *service.LakehouseAssetService,
+	jobAcceleration *service.JobAccelerationService,
 	jobs *service.JobService,
 	dags *service.DAGService,
 	lineage *service.LineageService,
@@ -41,6 +43,7 @@ func NewRouter(
 		admin:           admin,
 		sources:         sources,
 		lakehouseAssets: lakehouseAssets,
+		jobAcceleration: jobAcceleration,
 		jobs:            jobs,
 		dags:            dags,
 		lineage:         lineage,
@@ -94,6 +97,7 @@ func NewRouter(
 		secured.GET("/sources/:id/tables", handler.listSourceTables)
 		secured.GET("/lakehouse/assets", handler.listLakehouseAssets)
 		secured.GET("/lakehouse/assets/:id", handler.getLakehouseAsset)
+		secured.PUT("/lakehouse/assets/:id/acceleration", handler.updateLakehouseAssetAcceleration)
 
 		secured.GET("/jobs", handler.listJobs)
 		secured.GET("/jobs/page", handler.listJobsPage)
@@ -104,6 +108,10 @@ func NewRouter(
 		secured.GET("/jobs/monitors", handler.listJobMonitors)
 		secured.POST("/jobs", handler.createJob)
 		secured.GET("/jobs/:id", handler.getJob)
+		secured.GET("/jobs/:id/acceleration", handler.getJobAcceleration)
+		secured.POST("/jobs/:id/acceleration/preview", handler.previewJobAcceleration)
+		secured.PUT("/jobs/:id/acceleration/artifacts", handler.updateJobAccelerationArtifacts)
+		secured.POST("/jobs/:id/acceleration/apply", handler.applyJobAcceleration)
 		secured.POST("/jobs/:id/clone", handler.cloneJob)
 		secured.GET("/jobs/:id/monitor", handler.getJobMonitor)
 		secured.GET("/jobs/:id/runs", handler.getJobRuns)
@@ -116,6 +124,7 @@ func NewRouter(
 		secured.GET("/jobs/:id/dashboard/*proxyPath", handler.proxyJobDashboard)
 		secured.DELETE("/jobs/:id", handler.deleteJob)
 		secured.PUT("/jobs/:id", handler.updateJob)
+		secured.PUT("/jobs/:id/acceleration", handler.updateJobAcceleration)
 		secured.PUT("/jobs/:id/artifacts", handler.updateJobArtifacts)
 		secured.DELETE("/jobs/:id/artifacts", handler.resetJobArtifacts)
 		secured.POST("/jobs/:id/ai-sql", handler.generateJobAISQL)

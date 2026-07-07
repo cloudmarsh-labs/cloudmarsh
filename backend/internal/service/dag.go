@@ -316,7 +316,19 @@ func (s *DAGService) SaveGraph(auth AuthContext, id string, input SaveDAGGraphIn
 }
 
 func (s *DAGService) RunOnce(auth AuthContext, id string, input RunDAGInput) (domain.DAGRun, error) {
-	run, _, _, err := s.startDAGRun(auth, id, "manual", strings.TrimSpace(input.StartNodeID))
+	startNodeID := strings.TrimSpace(input.StartNodeID)
+	run, restarted, err := s.restartRunningDAGRun(auth, id, startNodeID)
+	if err != nil {
+		return domain.DAGRun{}, err
+	}
+	if restarted {
+		if err := s.reconcileDAGRunWithAuth(context.Background(), auth, run); err != nil {
+			return domain.DAGRun{}, err
+		}
+		return s.latestDAGRun(auth.CurrentTenantID, id, run)
+	}
+
+	run, _, _, err = s.startDAGRun(auth, id, "manual", startNodeID)
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
@@ -356,24 +368,7 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, st
 	if err != nil {
 		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
 	}
-	if len(workflow.Nodes) == 0 {
-		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 至少需要一个同步任务节点才能运行")
-	}
-	if workflow.Status != domain.DAGStatusActive {
-		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 只有启用状态才允许运行，请先将状态改为启用")
-	}
-	for _, node := range workflow.Nodes {
-		if node.Job == nil {
-			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 节点引用的同步任务不存在")
-		}
-		if node.Job.JobType == domain.JobTypeCDCYAML {
-			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, fmt.Errorf("任务“%s”为 CDC YAML 常驻任务，暂不支持通过 DAG 运行", node.Job.Name)
-		}
-		if node.Job.Schedule.Enabled {
-			return domain.DAGRun{}, domain.DAGWorkflow{}, nil, fmt.Errorf("任务“%s”已启用独立调度，运行 DAG 前请先关闭该任务调度", node.Job.Name)
-		}
-	}
-	if _, err := topologicalDAGNodes(workflow.Nodes, workflow.Edges); err != nil {
+	if err := validateRunnableDAGWorkflow(workflow); err != nil {
 		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, err
 	}
 	participatingNodeIDs, err := dagRunParticipatingNodeIDs(workflow.Nodes, workflow.Edges, startNodeID)
@@ -430,6 +425,64 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, st
 	}
 
 	return run, workflow, nodeRuns, nil
+}
+
+func (s *DAGService) restartRunningDAGRun(auth AuthContext, id string, startNodeID string) (domain.DAGRun, bool, error) {
+	if s.jobs == nil {
+		return domain.DAGRun{}, false, errors.New("DAG 运行服务未初始化")
+	}
+	workflow, err := s.Get(auth, id)
+	if err != nil {
+		return domain.DAGRun{}, false, err
+	}
+	if err := validateRunnableDAGWorkflow(workflow); err != nil {
+		return domain.DAGRun{}, false, err
+	}
+
+	runningRun, err := s.store.GetRunningDAGRunForDAG(auth.CurrentTenantID, workflow.ID)
+	if err != nil {
+		return domain.DAGRun{}, false, err
+	}
+	if runningRun == nil {
+		return domain.DAGRun{}, false, nil
+	}
+
+	participatingNodeIDs, err := dagRunParticipatingNodeIDs(workflow.Nodes, workflow.Edges, startNodeID)
+	if err != nil {
+		return domain.DAGRun{}, false, err
+	}
+	nodeIDs := orderedDAGNodeIDs(workflow.Nodes, participatingNodeIDs)
+	if len(nodeIDs) == 0 {
+		return domain.DAGRun{}, false, errors.New("DAG 没有可重跑的节点")
+	}
+
+	run, err := s.store.RestartDAGNodeRuns(auth.CurrentTenantID, runningRun.ID, nodeIDs, time.Now())
+	if err != nil {
+		return domain.DAGRun{}, false, err
+	}
+	return run, true, nil
+}
+
+func validateRunnableDAGWorkflow(workflow domain.DAGWorkflow) error {
+	if len(workflow.Nodes) == 0 {
+		return errors.New("DAG 至少需要一个同步任务节点才能运行")
+	}
+	if workflow.Status != domain.DAGStatusActive {
+		return errors.New("DAG 只有启用状态才允许运行，请先将状态改为启用")
+	}
+	for _, node := range workflow.Nodes {
+		if node.Job == nil {
+			return errors.New("DAG 节点引用的同步任务不存在")
+		}
+		if node.Job.JobType == domain.JobTypeCDCYAML {
+			return fmt.Errorf("任务“%s”为 CDC YAML 常驻任务，暂不支持通过 DAG 运行", node.Job.Name)
+		}
+		if node.Job.Schedule.Enabled {
+			return fmt.Errorf("任务“%s”已启用独立调度，运行 DAG 前请先关闭该任务调度", node.Job.Name)
+		}
+	}
+	_, err := topologicalDAGNodes(workflow.Nodes, workflow.Edges)
+	return err
 }
 
 func (s *DAGService) attachGraph(auth AuthContext, workflow domain.DAGWorkflow) (domain.DAGWorkflow, error) {
@@ -798,7 +851,7 @@ func (s *DAGService) refreshRunningDAGNodes(ctx context.Context, workflow domain
 			continue
 		}
 		if !isTerminalJobRunStatus(jobRun.Status) {
-			latestRun, err := s.latestFailedJobRunForDAGNode(run.TenantID, nodeRun)
+			latestRun, err := s.latestTerminalJobRunForDAGNode(run.TenantID, nodeRun, *jobRun)
 			if err != nil {
 				return err
 			}
@@ -820,29 +873,46 @@ func (s *DAGService) refreshRunningDAGNodes(ctx context.Context, workflow domain
 	return nil
 }
 
-func (s *DAGService) latestFailedJobRunForDAGNode(tenantID string, nodeRun domain.DAGNodeRun) (*domain.JobRun, error) {
+func (s *DAGService) latestTerminalJobRunForDAGNode(tenantID string, nodeRun domain.DAGNodeRun, boundRun domain.JobRun) (*domain.JobRun, error) {
 	if s == nil || s.store == nil {
 		return nil, nil
 	}
-	runs, err := s.store.ListJobRuns(tenantID, nodeRun.JobID, 1)
+	runs, err := s.store.ListJobRuns(tenantID, nodeRun.JobID, 20)
 	if err != nil {
 		return nil, err
 	}
-	if len(runs) == 0 || !shouldFailDAGNodeFromLatestJobRun(nodeRun, runs[0]) {
-		return nil, nil
+	for i := range runs {
+		if shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, runs[i]) {
+			return &runs[i], nil
+		}
 	}
-	return &runs[0], nil
+	return nil, nil
 }
 
-func shouldFailDAGNodeFromLatestJobRun(nodeRun domain.DAGNodeRun, latest domain.JobRun) bool {
-	switch latest.Status {
-	case domain.JobRunStatusFailed, domain.JobRunStatusCanceled, domain.JobRunStatusOffline:
-	default:
+func shouldApplyLatestJobRunToDAGNode(nodeRun domain.DAGNodeRun, boundRun domain.JobRun, latest domain.JobRun) bool {
+	if !isTerminalJobRunStatus(latest.Status) {
 		return false
 	}
 	if strings.TrimSpace(nodeRun.JobRunID) != "" && strings.TrimSpace(nodeRun.JobRunID) == strings.TrimSpace(latest.ID) {
 		return true
 	}
+	if latest.Status == domain.JobRunStatusSuccess && !shouldReplaceBoundManualJobRun(boundRun, latest) {
+		return false
+	}
+	return jobRunTriggeredAfterDAGNodeStart(nodeRun, latest)
+}
+
+func shouldReplaceBoundManualJobRun(boundRun domain.JobRun, latest domain.JobRun) bool {
+	if !isManualRun(boundRun) || !isActiveRunStatus(boundRun.Status) || !isManualRun(latest) {
+		return false
+	}
+	if boundRun.TriggeredAt.IsZero() {
+		return true
+	}
+	return !latest.TriggeredAt.Before(boundRun.TriggeredAt)
+}
+
+func jobRunTriggeredAfterDAGNodeStart(nodeRun domain.DAGNodeRun, latest domain.JobRun) bool {
 	baseline := nodeRun.CreatedAt
 	if nodeRun.StartedAt != nil && !nodeRun.StartedAt.IsZero() {
 		baseline = *nodeRun.StartedAt
@@ -1075,6 +1145,16 @@ func dagNodeByID(nodes []domain.DAGNode, id string) domain.DAGNode {
 		}
 	}
 	return domain.DAGNode{}
+}
+
+func orderedDAGNodeIDs(nodes []domain.DAGNode, selected map[string]struct{}) []string {
+	ids := make([]string, 0, len(selected))
+	for _, node := range nodes {
+		if _, ok := selected[node.ID]; ok {
+			ids = append(ids, node.ID)
+		}
+	}
+	return ids
 }
 
 func systemDAGAuth(run domain.DAGRun) AuthContext {

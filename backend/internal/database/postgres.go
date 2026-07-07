@@ -39,6 +39,8 @@ func Migrate(db *gorm.DB) error {
 		&domain.SyncJob{},
 		&domain.CDCYAMLJobConfig{},
 		&domain.CDCServerIDAllocation{},
+		&domain.JobAccelerationConfig{},
+		&domain.JobAccelerationStatus{},
 		&domain.JobRun{},
 		&domain.JobRunEvent{},
 		&domain.JobRelease{},
@@ -74,6 +76,9 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 	if err := migrateBackfillSensorIndexes(db); err != nil {
+		return err
+	}
+	if err := migrateJobAccelerationIndexes(db); err != nil {
 		return err
 	}
 	return nil
@@ -190,5 +195,22 @@ func migrateBackfillSensorIndexes(db *gorm.DB) error {
 		}
 	}
 
+	return nil
+}
+
+func migrateJobAccelerationIndexes(db *gorm.DB) error {
+	statements := []string{
+		fmt.Sprintf(`UPDATE job_acceleration_configs SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), created_by = COALESCE(created_by, ''), catalog = COALESCE(NULLIF(catalog, ''), 'lakehouse');`, domain.PlatformTenantID),
+		fmt.Sprintf(`UPDATE job_acceleration_statuses SET tenant_id = COALESCE(NULLIF(tenant_id, ''), '%s'), resource_scope = COALESCE(NULLIF(resource_scope, ''), 'platform_internal'), catalog = COALESCE(NULLIF(catalog, ''), 'lakehouse');`, domain.PlatformTenantID),
+		`CREATE INDEX IF NOT EXISTS idx_job_acceleration_configs_scope_catalog_table ON job_acceleration_configs (resource_scope, tenant_id, catalog, database_name, table_name);`,
+		`CREATE INDEX IF NOT EXISTS idx_job_acceleration_configs_scope_enabled_updated ON job_acceleration_configs (resource_scope, tenant_id, enabled, updated_at DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_job_acceleration_statuses_scope_catalog_table ON job_acceleration_statuses (resource_scope, tenant_id, catalog, database_name, table_name);`,
+		`CREATE INDEX IF NOT EXISTS idx_job_acceleration_statuses_scope_state_sync ON job_acceleration_statuses (resource_scope, tenant_id, state, last_sync_at DESC, updated_at DESC);`,
+	}
+	for _, statement := range statements {
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("run job acceleration migration %q: %w", statement, err)
+		}
+	}
 	return nil
 }

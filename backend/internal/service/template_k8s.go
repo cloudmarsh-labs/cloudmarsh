@@ -13,6 +13,9 @@ func (s *ArtifactTemplateService) BuildConfigMapYAML(job domain.SyncJob, preview
 	if isCDCYAMLJob(job) {
 		artifactName = "pipeline.yaml"
 	}
+	if isAccelerationJob(job) {
+		return s.buildAccelerationConfigMapYAML(job, preview)
+	}
 	return fmt.Sprintf(`apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,6 +32,54 @@ data:
 		s.resourceLabelsYAML(job, 4),
 		artifactName,
 		indentYAML(preview.SQL, 4),
+	)
+}
+
+func (s *ArtifactTemplateService) buildAccelerationConfigMapYAML(job domain.SyncJob, preview domain.ArtifactPreview) string {
+	statementsSQL := strings.TrimSpace(preview.SQL)
+	if statementsSQL == "" {
+		statementsSQL = preview.AdditionalFiles["statements.sql"]
+	}
+	if strings.TrimSpace(statementsSQL) == "" {
+		statementsSQL = "-- acceleration sql is empty"
+	}
+	configYAML := strings.TrimSpace(preview.AdditionalFiles["config.yaml"])
+	if configYAML == "" {
+		return fmt.Sprintf(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+%s
+data:
+  statements.sql: |
+%s
+`,
+			preview.Resources.ConfigMapName,
+			s.cfg.KubernetesNamespace,
+			s.resourceLabelsYAML(job, 4),
+			indentYAML(statementsSQL, 4),
+		)
+	}
+	return fmt.Sprintf(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+%s
+data:
+  config.yaml: |
+%s
+  statements.sql: |
+%s
+`,
+		preview.Resources.ConfigMapName,
+		s.cfg.KubernetesNamespace,
+		s.resourceLabelsYAML(job, 4),
+		indentYAML(configYAML, 4),
+		indentYAML(statementsSQL, 4),
 	)
 }
 
@@ -53,7 +104,46 @@ func (s *ArtifactTemplateService) buildGeneratedLakehouseFlinkDeployment(job dom
 	return s.buildGeneratedFlinkDeploymentWithTemplate(job, s.lakehouseFlinkDeploymentTemplateFormat())
 }
 
+func (s *ArtifactTemplateService) buildGeneratedAccelerationFlinkDeployment(job domain.SyncJob) string {
+	runnerJarURL := strings.TrimSpace(s.cfg.FlinkAccelerationRunnerJarURL)
+	template := s.accelerationFlinkDeploymentTemplateFormat()
+	template = upsertFlinkConfigurationEntry(template, "execution.runtime-mode", `"streaming"`)
+	template = upsertFlinkConfigurationEntry(template, "table.dynamic-table-options.enabled", `"true"`)
+	template = upsertFlinkConfigurationEntry(template, "restart-strategy.fixed-delay.attempts", `"1"`)
+	template = upsertFlinkConfigurationEntry(template, "restart-strategy.fixed-delay.delay", `"10s"`)
+	template = replaceFlinkSQLRunnerJarNames(template, "lakehouse-acceleration-runner.jar")
+	template = strings.ReplaceAll(template, "org.apache.flink.examples.SqlRunner", "com.lakehouse.flink.acceleration.AccelerationSqlRunner")
+	template = strings.ReplaceAll(template, "      - /rendered-sql/statements.sql", "      - /rendered-sql/config.yaml")
+	flinkDeployment := s.buildGeneratedFlinkDeploymentWithTemplateAndRunner(job, template, runnerJarURL)
+	return strings.ReplaceAll(flinkDeployment, "lakehouse-acceleration-runner.jar", accelerationRunnerJarFileName(runnerJarURL))
+}
+
+func accelerationRunnerJarFileName(rawURL string) string {
+	const fallback = "lakehouse-acceleration-runner.jar"
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return fallback
+	}
+	if queryIndex := strings.Index(trimmed, "?"); queryIndex >= 0 {
+		trimmed = trimmed[:queryIndex]
+	}
+	if fragmentIndex := strings.Index(trimmed, "#"); fragmentIndex >= 0 {
+		trimmed = trimmed[:fragmentIndex]
+	}
+	if slashIndex := strings.LastIndex(trimmed, "/"); slashIndex >= 0 {
+		trimmed = trimmed[slashIndex+1:]
+	}
+	if trimmed == "" || !strings.HasSuffix(strings.ToLower(trimmed), ".jar") {
+		return fallback
+	}
+	return trimmed
+}
+
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job domain.SyncJob, template string) string {
+	return s.buildGeneratedFlinkDeploymentWithTemplateAndRunner(job, template, s.cfg.FlinkRunnerJarURL)
+}
+
+func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRunner(job domain.SyncJob, template string, runnerJarURL string) string {
 	resources := s.ResourceRefs(job)
 	return fmt.Sprintf(template,
 		resources.FlinkDeploymentName,
@@ -75,7 +165,7 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job 
 		s.cfg.FlinkJarsPVC,
 		s.cfg.FetchDepsImage,
 		s.cfg.FetchDepsImage,
-		s.cfg.FlinkRunnerJarURL,
+		runnerJarURL,
 		s.cfg.IcebergRuntimeJarURL,
 		s.cfg.IcebergAWSBundleJarURL,
 		s.cfg.MySQLDriverJarURL,

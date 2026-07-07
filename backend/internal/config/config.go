@@ -37,6 +37,7 @@ type Config struct {
 	FlinkJarsPVC                  string
 	FetchDepsImage                string
 	FlinkRunnerJarURL             string
+	FlinkAccelerationRunnerJarURL string
 	IcebergRuntimeJarURL          string
 	IcebergAWSBundleJarURL        string
 	MySQLDriverJarURL             string
@@ -93,6 +94,7 @@ func Load() Config {
 	flinkJarsPVC := firstNonEmpty(os.Getenv("FLINK_JARS_PVC"), "flink-jars-pvc")
 	fetchDepsImage := firstNonEmpty(os.Getenv("FETCH_DEPS_IMAGE"), "registry.example.invalid/library/busybox:latest")
 	flinkRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_RUNNER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-sql-runner-example-1.2.0.jar")
+	flinkAccelerationRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_ACCELERATION_RUNNER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/lakehouse-acceleration-runner.jar")
 	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-flink-runtime-1.20-1.10.1.jar")
 	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-aws-bundle-1.10.1.jar")
 	mySQLDriverJarURL := firstNonEmpty(os.Getenv("MYSQL_DRIVER_JAR_URL"), "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/mysql-connector-j-8.4.0.jar")
@@ -153,6 +155,7 @@ func Load() Config {
 			FlinkJarsPVC:                  flinkJarsPVC,
 			FetchDepsImage:                fetchDepsImage,
 			FlinkRunnerJarURL:             flinkRunnerJarURL,
+			FlinkAccelerationRunnerJarURL: flinkAccelerationRunnerJarURL,
 			IcebergRuntimeJarURL:          icebergRuntimeJarURL,
 			IcebergAWSBundleJarURL:        icebergAWSBundleJarURL,
 			MySQLDriverJarURL:             mySQLDriverJarURL,
@@ -218,6 +221,7 @@ func Load() Config {
 		FlinkJarsPVC:                  flinkJarsPVC,
 		FetchDepsImage:                fetchDepsImage,
 		FlinkRunnerJarURL:             flinkRunnerJarURL,
+		FlinkAccelerationRunnerJarURL: flinkAccelerationRunnerJarURL,
 		IcebergRuntimeJarURL:          icebergRuntimeJarURL,
 		IcebergAWSBundleJarURL:        icebergAWSBundleJarURL,
 		MySQLDriverJarURL:             mySQLDriverJarURL,

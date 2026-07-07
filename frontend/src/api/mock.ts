@@ -9,7 +9,6 @@ import type {
   DAGRun,
   DAGWorkflow,
   DashboardSummary,
-  JobMonitor,
   JobRelease,
   JobRun,
   JobRunEvent,
@@ -24,7 +23,16 @@ import type {
   SyncJob
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
-import type { LakehouseAssetListQuery } from '../types/lakehouse-assets'
+import type { LakehouseAssetDetail, LakehouseAssetField, LakehouseAssetListQuery, LakehouseAssetSummary } from '../types/lakehouse-assets'
+import type {
+  JobAccelerationConfig,
+  JobAccelerationDetail,
+  JobAccelerationEngineMode,
+  JobAccelerationPreview,
+  JobAccelerationPreviewPayload,
+  JobAccelerationStatus,
+  UpdateJobAccelerationPayload
+} from '../types/job-acceleration'
 import { BACKFILL_SENSOR_MAX_WINDOWS } from '../types/backfill-sensors'
 import type {
   BackfillSensor,
@@ -168,6 +176,10 @@ const BACKFILL_SENSOR_OPTION_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_OPTION_PAGE_SIZE_MAX = 50
 const BACKFILL_SENSOR_EVENT_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_EVENT_PAGE_SIZE_MAX = 100
+const JOB_ACCELERATION_STORAGE_KEY = 'lakehouse-platform:mock-lakehouse-acceleration:v2'
+const JOB_ACCELERATION_SYNC_MODE_LABEL = '常驻监听湖仓 snapshot，发现变化后刷新 ClickHouse 影子表并切换'
+const JOB_ACCELERATION_CLUSTER_MACRO = '{cluster}'
+const JOB_ACCELERATION_CLUSTER_OPTIONS = [JOB_ACCELERATION_CLUSTER_MACRO] as const
 
 let memoryState: MockState | null = null
 let backfillSensorsState = clone(mockBackfillSensors).map((sensor) => normalizeMockBackfillSensor(sensor))
@@ -839,6 +851,89 @@ export const mockApi = {
     return clone(getMockLakehouseAsset(id, buildLakehouseCatalogTables(), listScopedJobs()))
   },
 
+  async getJobAcceleration(id: string) {
+    await wait()
+    const job = findScopedJob(id)
+    const asset = resolveMockJobAccelerationAsset(job)
+    const recommendedConfig = buildMockJobAccelerationRecommendedConfig(asset)
+    const config = readMockJobAccelerationConfig(asset.id) ?? buildMockJobAccelerationCurrentConfig(asset)
+    return clone(buildMockJobAccelerationDetail(job, asset, config, recommendedConfig))
+  },
+
+  async previewJobAcceleration(id: string, payload: JobAccelerationPreviewPayload) {
+    await wait()
+    const job = findScopedJob(id)
+    const asset = resolveMockJobAccelerationAsset(job)
+    const config = normalizeMockJobAccelerationConfig(payload, asset)
+    return clone(buildMockJobAccelerationPreview(asset, config))
+  },
+
+  async updateJobAcceleration(id: string, payload: UpdateJobAccelerationPayload) {
+    const job = findScopedJob(id)
+    const asset = resolveMockJobAccelerationAsset(job)
+    const config = normalizeMockJobAccelerationConfig(payload, asset)
+    persistMockJobAccelerationConfig(asset.id, config)
+    const recommendedConfig = buildMockJobAccelerationRecommendedConfig(asset)
+    await wait()
+    return clone(buildMockJobAccelerationDetail(job, asset, config, recommendedConfig))
+  },
+
+  async updateJobAccelerationArtifacts(id: string, payload: UpdateArtifactsPayload) {
+    await wait()
+    const job = findScopedJob(id)
+    job.sqlMode = 'custom'
+    job.sqlOverride = payload.sql
+    job.flinkDeploymentOverride = payload.flinkDeploymentYaml
+    job.cronJobOverride = payload.cronJobYaml
+    job.updatedAt = isoNow()
+    const artifact = buildMockAccelerationArtifactPreview(job)
+    getState().artifacts[id] = {
+      sql: artifact.sql,
+      flinkDeploymentYaml: artifact.flinkDeploymentYaml,
+      cronJobYaml: artifact.cronJobYaml,
+      resources: artifact.resources,
+      updatedAt: job.updatedAt
+    }
+    return clone(artifact)
+  },
+
+  async applyJobAcceleration(id: string) {
+    await wait()
+    const job = findScopedJob(id)
+    job.status = 'published'
+    job.updatedAt = isoNow()
+    return this.getJobAcceleration(id)
+  },
+
+  async updateLakehouseAssetAcceleration(id: string, payload: UpdateJobAccelerationPayload) {
+    const asset = getMockLakehouseAsset(id, buildLakehouseCatalogTables(), listScopedJobs())
+    const config = normalizeMockJobAccelerationConfig(payload, asset)
+    let job = findMockAccelerationJobForAsset(asset)
+    if (!job) {
+      job = await this.createJob({
+        jobType: 'acceleration',
+        name: `${asset.path} 加速`,
+        sourceId: LAKEHOUSE_SOURCE_ID,
+        sourceCatalog: asset.catalog,
+        sourceDatabase: asset.database,
+        sourceTable: asset.table,
+        targetSourceId: config.targetSourceId,
+        targetCatalog: '',
+        targetDatabase: asset.database,
+        targetTable: asset.table,
+        syncMode: 'incremental',
+        sqlMode: 'custom',
+        schedule: { enabled: false, cron: '' }
+      })
+    }
+    const detail = await this.updateJobAcceleration(job.id, config)
+    if (config.enabled) {
+      await this.releaseJob(job.id)
+      return this.getJobAcceleration(job.id)
+    }
+    return detail
+  },
+
   async listBackfillSensors(page = 1, pageSize = 20, query: BackfillSensorPageQuery = {}) {
     await wait()
     const [safePage, safePageSize] = normalizeMockBackfillSensorPage(page, pageSize)
@@ -1062,21 +1157,6 @@ export const mockApi = {
       columns: table.columns,
       scope: 'tenant_private'
     } satisfies UsableSourceTableDetail)
-  },
-
-  async listJobMonitors() {
-    await wait()
-    return clone(
-      listScopedJobs()
-        .filter((job) => job.status === 'published')
-        .map((job) => toJobMonitor(job))
-    )
-  },
-
-  async getJobMonitor(id: string) {
-    await wait()
-    const job = findScopedJob(id)
-    return clone(toJobMonitor(job))
   },
 
   async createJob(payload: Partial<SyncJob>) {
@@ -1704,6 +1784,52 @@ export const mockApi = {
       }
       if (dag.status !== 'active') {
         throw new Error('只有启用状态的 DAG 才能运行')
+      }
+      if (dag.lastRun?.status === 'running') {
+        const selectedNodeIds = new Set(resolveDagRunNodeIds(dag, payload?.startNodeId))
+        const existingNodeRuns = new Map((dag.lastNodeRuns ?? []).map((item) => [item.dagNodeId, item]))
+        const now = isoNow()
+        dag.lastNodeRuns = (dag.nodes ?? []).map((node) => {
+          const existing = existingNodeRuns.get(node.id)
+          if (!selectedNodeIds.has(node.id)) {
+            return existing ?? {
+              id: localId('dag-node-run'),
+              dagRunId: dag.lastRun?.id ?? 'pending',
+              resourceScope: currentTenantId(),
+              dagNodeId: node.id,
+              jobId: node.jobId,
+              status: 'bypassed',
+              finishedAt: now,
+              createdAt: now,
+              updatedAt: now
+            } satisfies DAGNodeRun
+          }
+          return {
+            id: existing?.id ?? localId('dag-node-run'),
+            dagRunId: dag.lastRun?.id ?? 'pending',
+            resourceScope: currentTenantId(),
+            dagNodeId: node.id,
+            jobId: node.jobId,
+            jobRunId: undefined,
+            status: 'pending',
+            startedAt: undefined,
+            finishedAt: undefined,
+            errorSummary: '',
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now
+          } satisfies DAGNodeRun
+        })
+        dag.lastRun.updatedAt = now
+        dag.updatedAt = now
+        recordAudit(state, {
+          method: 'POST',
+          path: `/dags/${id}/run`,
+          action: 'restart_running_dag',
+          resourceType: 'dag',
+          resourceId: id,
+          request: payload
+        })
+        return dag.lastRun
       }
       const selectedNodeIds = resolveDagRunNodeIds(dag, payload?.startNodeId)
       const nodeRuns = selectedNodeIds.map((nodeId, index) => {
@@ -3540,6 +3666,719 @@ function buildLakehouseCatalogTables() {
   )
 }
 
+function buildMockJobAccelerationDetail(
+  job: SyncJob,
+  asset: LakehouseAssetDetail,
+  config: JobAccelerationConfig,
+  recommendedConfig: JobAccelerationConfig
+): JobAccelerationDetail {
+  const preview = buildMockJobAccelerationPreview(asset, config)
+  return {
+    jobId: job.id,
+    jobName: job.name,
+    assetId: asset.id,
+    catalog: asset.catalog,
+    database: asset.database,
+    table: asset.table,
+    sourceName: asset.sourceName || job.name,
+    fields: (asset.fields ?? []).map((field) => ({ ...field })),
+    config: cloneMockJobAccelerationConfig(config),
+    recommendedConfig: cloneMockJobAccelerationConfig(recommendedConfig),
+    preview,
+    status: buildMockJobAccelerationStatus(asset, config, preview),
+    updatedAt: asset.latestWriteAt ?? job.updatedAt
+  }
+}
+
+function buildMockJobAccelerationStatus(
+  asset: LakehouseAssetDetail,
+  config: JobAccelerationConfig,
+  preview: JobAccelerationPreview
+): JobAccelerationStatus {
+  const acceleration = asset.acceleration
+  const enabled = config.enabled
+  const mode = config.engineMode === 'replacing_merge_tree' ? 'latest' : 'detail'
+  return {
+    enabled,
+    status: enabled ? acceleration?.status || 'healthy' : 'unknown',
+    statusTone: enabled ? acceleration?.status || 'healthy' : 'unknown',
+    statusLabel: enabled ? acceleration?.statusLabel || '已开启' : '未开启',
+    mode,
+    modeLabel: mode === 'latest' ? '最新状态表' : '明细加速',
+    targetCluster: preview.targetCluster,
+    targetDatabase: preview.targetDatabase,
+    targetTable: preview.targetTable,
+    businessTimeField: config.versionField || '',
+    engineStrategy: mode === 'latest' ? 'latest' : 'append',
+    engineStrategyLabel: mode === 'latest' ? '主键合并' : '明细追加',
+    enginePreview: preview.engineExpression,
+    syncMethod: preview.syncModeLabel,
+    syncIntervalValue: acceleration?.syncIntervalValue || 5,
+    syncIntervalUnit: acceleration?.syncIntervalUnit || 'minute',
+    initialLoadValue: acceleration?.initialLoadValue || 0,
+    initialLoadUnit: acceleration?.initialLoadUnit || 'day',
+    hotRetentionValue: config.ttlDays,
+    hotRetentionUnit: 'day',
+    partitionBy: preview.partitionBySql,
+    orderBy: preview.orderByLabel,
+    ttlExpression: preview.ttlSql,
+    lastSyncAt: acceleration?.lastSyncAt,
+    lastSyncDisplay: acceleration?.lastSyncDisplay || (enabled ? '尚未同步' : '未启用'),
+    lagDisplay: acceleration?.lagDisplay || (enabled ? '等待首次同步' : '未启用'),
+    lastSnapshotId: acceleration?.lastSnapshotId || (enabled ? '待启动' : '未启用'),
+    ddlPreview: preview.ddl,
+    recentRuns: acceleration?.recentRuns?.map((run) => ({
+      ...run,
+      status: run.statusTone
+    })) || []
+  }
+}
+
+function resolveMockJobAccelerationAsset(job: SyncJob): LakehouseAssetDetail {
+  const summaries = listMockLakehouseAssets({}, buildLakehouseCatalogTables(), listScopedJobs())
+  const summary = findMockJobAccelerationAssetSummary(summaries, job)
+  if (summary) {
+    return getMockLakehouseAsset(summary.id, buildLakehouseCatalogTables(), listScopedJobs())
+  }
+  return buildFallbackMockJobAccelerationAsset(job)
+}
+
+function findMockAccelerationJobForAsset(asset: LakehouseAssetDetail): SyncJob | null {
+  const catalog = normalizeMockJobAccelerationName(asset.catalog || 'lakehouse')
+  const database = normalizeMockJobAccelerationName(asset.database)
+  const table = normalizeMockJobAccelerationName(asset.table)
+  return listScopedJobs().find((job) =>
+    job.jobType === 'acceleration' &&
+    (job.sourceId || LAKEHOUSE_SOURCE_ID) === LAKEHOUSE_SOURCE_ID &&
+    normalizeMockJobAccelerationName(job.sourceCatalog || 'lakehouse') === catalog &&
+    normalizeMockJobAccelerationName(job.sourceDatabase) === database &&
+    normalizeMockJobAccelerationName(job.sourceTable) === table
+  ) ?? null
+}
+
+function findMockJobAccelerationAssetSummary(
+  assets: LakehouseAssetSummary[],
+  job: Pick<SyncJob, 'id' | 'targetDatabase' | 'targetTable'>
+): LakehouseAssetSummary | null {
+  const byPath = assets.find((asset) => matchesMockJobAccelerationAssetTarget(asset, job))
+  if (byPath) {
+    return byPath
+  }
+  return assets.find((asset) => asset.relatedTasks.some((task) => task.id === job.id)) ?? null
+}
+
+function matchesMockJobAccelerationAssetTarget(
+  asset: Pick<LakehouseAssetSummary, 'database' | 'table'>,
+  job: Pick<SyncJob, 'targetDatabase' | 'targetTable'>
+) {
+  return normalizeMockJobAccelerationName(asset.database) === normalizeMockJobAccelerationName(job.targetDatabase) &&
+    normalizeMockJobAccelerationName(asset.table) === normalizeMockJobAccelerationName(job.targetTable)
+}
+
+function normalizeMockJobAccelerationName(value?: string | null) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+}
+
+function buildFallbackMockJobAccelerationAsset(job: SyncJob): LakehouseAssetDetail {
+  const catalog = job.targetCatalog || 'lakehouse'
+  const database = job.targetDatabase
+  const table = job.targetTable
+  const now = job.updatedAt || isoNow()
+  return {
+    id: `${catalog}.${database}.${table}`,
+    catalog,
+    database,
+    table,
+    path: `${database}.${table}`,
+    sourceName: job.name,
+    sourceModeLabel: job.jobType === 'cdc_yaml' ? 'CDC YAML 入湖' : job.syncMode === 'incremental' ? '增量同步' : job.syncMode === 'cdc' ? 'CDC 同步' : '批量入湖',
+    latestWriteAt: now,
+    latestWriteDisplay: '刚刚',
+    rowCountDisplay: '未知',
+    sizeDisplay: '未知',
+    partitionKeys: [],
+    partitionDisplay: '未配置',
+    quality: 'unknown',
+    qualityLabel: '未知',
+    relatedTasks: [
+      {
+        id: job.id,
+        name: job.name,
+        modeLabel: job.jobType === 'cdc_yaml' ? 'CDC YAML 入湖' : job.syncMode === 'incremental' ? '增量同步' : job.syncMode === 'cdc' ? 'CDC 同步' : '批量入湖',
+        statusLabel: job.status,
+        statusTone: 'unknown',
+        updatedAt: now
+      }
+    ],
+    owner: '数据平台',
+    domain: database,
+    description: '用于任务加速配置的兜底资产视图。',
+    checks: [],
+    fields: [
+      { name: 'id', type: 'bigint', isPrimaryKey: true },
+      { name: 'updated_at', type: 'timestamp' }
+    ],
+    acceleration: null
+  }
+}
+
+function buildMockJobAccelerationRecommendedConfig(asset: LakehouseAssetDetail): JobAccelerationConfig {
+  const fields = asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset)
+  const primaryKeys = fields.filter((field) => field.isPrimaryKey).map((field) => field.name)
+  const engineMode: JobAccelerationEngineMode =
+    primaryKeys.length > 0 ? 'replacing_merge_tree' : 'merge_tree'
+
+  return {
+    enabled: asset.acceleration?.enabled ?? false,
+    targetSourceId: asset.acceleration?.targetSourceId || 'source-growth-clickhouse',
+    targetCluster: JOB_ACCELERATION_CLUSTER_MACRO,
+    engineMode,
+    partitionEnabled: false,
+    partitionExpression: '',
+    ttlDays: 0
+  }
+}
+
+function buildMockJobAccelerationCurrentConfig(asset: LakehouseAssetDetail): JobAccelerationConfig {
+  const recommended = buildMockJobAccelerationRecommendedConfig(asset)
+  if (!asset.acceleration) {
+    return recommended
+  }
+
+  const partitionExpression = String(asset.acceleration.partitionBy ?? '').trim()
+  return normalizeMockJobAccelerationConfig({
+    enabled: asset.acceleration.enabled,
+    targetSourceId: asset.acceleration.targetSourceId,
+    targetCluster: asset.acceleration.targetCluster,
+    engineMode: inferMockJobAccelerationEngineMode(asset),
+    versionField: pickMockJobAccelerationVersionField(asset),
+    partitionEnabled: Boolean(partitionExpression && partitionExpression !== 'tuple()'),
+    partitionExpression: partitionExpression === 'tuple()' ? '' : partitionExpression,
+    ttlDays: readMockJobAccelerationTTLDays(asset)
+  }, asset)
+}
+
+function normalizeMockJobAccelerationConfig(
+  input: Partial<JobAccelerationConfig>,
+  asset: LakehouseAssetDetail
+): JobAccelerationConfig {
+  const recommended = buildMockJobAccelerationRecommendedConfig(asset)
+  return {
+    enabled: Boolean(input.enabled ?? recommended.enabled),
+    targetSourceId: normalizeMockJobAccelerationOptionalString(input.targetSourceId) ?? recommended.targetSourceId,
+    targetCluster: normalizeMockJobAccelerationCluster(input.targetCluster ?? recommended.targetCluster),
+    engineMode: normalizeMockJobAccelerationEngineMode(input.engineMode ?? recommended.engineMode),
+    versionField: normalizeMockJobAccelerationOptionalString(input.versionField),
+    partitionEnabled: typeof input.partitionEnabled === 'boolean' ? input.partitionEnabled : recommended.partitionEnabled,
+    partitionExpression: normalizeMockJobAccelerationOptionalString(input.partitionExpression) ?? '',
+    ttlDays: normalizeMockJobAccelerationTTLDays(input.ttlDays ?? recommended.ttlDays)
+  }
+}
+
+function cloneMockJobAccelerationConfig(config: JobAccelerationConfig): JobAccelerationConfig {
+  return {
+    ...config,
+    targetSourceId: normalizeMockJobAccelerationOptionalString(config.targetSourceId) ?? '',
+    partitionExpression: config.partitionExpression || '',
+    versionField: normalizeMockJobAccelerationOptionalString(config.versionField)
+  }
+}
+
+function readMockJobAccelerationConfig(assetId: string): JobAccelerationConfig | null {
+  const state = readMockJobAccelerationConfigState()
+  const value = state[assetId]
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  return normalizeMockJobAccelerationConfig(value as Partial<JobAccelerationConfig>, {
+    id: assetId,
+    catalog: 'lakehouse',
+    database: '',
+    table: '',
+    path: '',
+    sourceName: '',
+    sourceModeLabel: '',
+    latestWriteDisplay: '',
+    rowCountDisplay: '',
+    sizeDisplay: '',
+    partitionKeys: [],
+    partitionDisplay: '',
+    quality: 'unknown',
+    qualityLabel: '',
+    relatedTasks: [],
+    owner: '',
+    domain: '',
+    description: '',
+    checks: [],
+    fields: [],
+    acceleration: null
+  })
+}
+
+function persistMockJobAccelerationConfig(assetId: string, config: JobAccelerationConfig) {
+  if (typeof window === 'undefined') {
+    return
+  }
+  const nextState = readMockJobAccelerationConfigState()
+  nextState[assetId] = cloneMockJobAccelerationConfig(config) as unknown as Record<string, unknown>
+  window.localStorage.setItem(JOB_ACCELERATION_STORAGE_KEY, JSON.stringify(nextState))
+}
+
+function readMockJobAccelerationConfigState(): Record<string, Record<string, unknown>> {
+  if (typeof window === 'undefined') {
+    return {}
+  }
+  const raw = window.localStorage.getItem(JOB_ACCELERATION_STORAGE_KEY)
+  if (!raw) {
+    return {}
+  }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, Record<string, unknown>>
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {}
+    }
+    return parsed
+  } catch {
+    return {}
+  }
+}
+
+function buildMockJobAccelerationPreview(
+  asset: LakehouseAssetDetail,
+  config: JobAccelerationConfig
+): JobAccelerationPreview {
+  const fields = asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset)
+  const timeField = fields.find((field) => field.name === config.versionField)
+    ?? fields.find((field) => field.name === pickMockJobAccelerationTimeField(fields))
+  const orderKeys = resolveMockJobAccelerationOrderKeys(fields)
+  const orderByLabel = orderKeys.join(', ')
+  const engine = buildMockJobAccelerationEngine(config.engineMode, config.versionField, orderKeys)
+  const partitionBySql = config.partitionEnabled
+    ? normalizeMockJobAccelerationPartitionExpression(config.partitionExpression, timeField?.name)
+    : 'tuple()'
+  const partitionByLabel = config.partitionEnabled ? partitionBySql : '不分区'
+  const ttlSql = config.ttlDays > 0 && timeField?.name ? `${timeField.name} + INTERVAL ${config.ttlDays} DAY` : ''
+  const ttlLabel = config.ttlDays > 0 && ttlSql ? ttlSql : '不淘汰'
+  const targetDatabase = sanitizeMockJobAccelerationIdentifier(asset.database) || 'lakehouse'
+  const targetTable = sanitizeMockJobAccelerationIdentifier(asset.table) || 'accelerated_table'
+  const resources = buildMockJobAccelerationResources(asset)
+  const ddl = buildMockJobAccelerationDDL({
+    targetCluster: config.targetCluster,
+    targetDatabase,
+    targetTable,
+    fields,
+    engineExpression: engine.expression,
+    partitionBySql,
+    orderByLabel,
+    ttlSql
+  })
+  const flinkSql = buildMockJobAccelerationFlinkSQL(asset, targetDatabase, targetTable)
+  const runnerConfigYaml = buildMockJobAccelerationRunnerConfig(
+    asset,
+    config,
+    targetDatabase,
+    targetTable
+  )
+  const flinkDeploymentYaml = buildMockJobAccelerationFlinkDeployment(resources)
+
+  return {
+    enabled: config.enabled,
+    targetCluster: config.targetCluster,
+    targetDatabase,
+    targetTable,
+    syncModeLabel: JOB_ACCELERATION_SYNC_MODE_LABEL,
+    engineName: engine.name,
+    engineLabel: config.engineMode === 'replacing_merge_tree' ? '主键合并' : '明细追加',
+    engineExpression: engine.expression,
+    engineDescription: engine.description,
+    orderByLabel,
+    partitionByLabel,
+    partitionBySql,
+    ttlLabel,
+    ttlSql,
+    ddl,
+    flinkSql,
+    runnerConfigYaml,
+    flinkDeploymentYaml,
+    resources,
+    syncPolicies: [
+      {
+        label: '同步方式',
+        value: JOB_ACCELERATION_SYNC_MODE_LABEL
+      },
+      {
+        label: '写入链路',
+        value: `${asset.sourceName} -> Flink 加速任务 -> ${targetDatabase}.${targetTable}`
+      },
+      {
+        label: '保留策略',
+        value: ttlLabel === '不淘汰' ? '默认长期保留，不自动淘汰数据' : `按 ${ttlLabel} 执行淘汰`
+      }
+    ]
+  }
+}
+
+function buildMockJobAccelerationFlinkSQL(
+  asset: LakehouseAssetDetail,
+  targetDatabase: string,
+  targetTable: string
+) {
+  const fields = asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset)
+  const databaseName = sanitizeMockJobAccelerationIdentifier(asset.database) || 'default_database'
+  const tableName = sanitizeMockJobAccelerationIdentifier(asset.table) || 'lakehouse_asset'
+  const sinkName = `ck_${targetTable}_sink`
+  return [
+    "CREATE CATALOG lakehouse WITH ('type' = 'iceberg', 'catalog-type' = 'rest');",
+    '',
+    'USE CATALOG lakehouse;',
+    `USE ${quoteMockFlinkIdentifier(databaseName)};`,
+    '',
+    `DROP TABLE IF EXISTS default_catalog.default_database.${quoteMockFlinkIdentifier(sinkName)};`,
+    `CREATE TABLE default_catalog.default_database.${quoteMockFlinkIdentifier(sinkName)} (`,
+    fields.map((field) => `  ${quoteMockFlinkIdentifier(field.name)} ${mockFlinkType(field.type)}`).join(',\n'),
+    ') WITH (',
+    "  'connector' = 'jdbc',",
+    "  'url' = 'jdbc:clickhouse://lakehouse-ck-ha:8123/" + targetDatabase + "',",
+    `  'table-name' = '${targetTable}',`,
+    "  'driver' = 'com.clickhouse.jdbc.ClickHouseDriver',",
+    "  'sink.buffer-flush.max-rows' = '10000',",
+    "  'sink.buffer-flush.interval' = '5s'",
+    ');',
+    '',
+    `INSERT INTO default_catalog.default_database.${quoteMockFlinkIdentifier(sinkName)}`,
+    'SELECT',
+    fields.map((field) => `  ${quoteMockFlinkIdentifier(field.name)}`).join(',\n'),
+    `FROM ${quoteMockFlinkIdentifier('lakehouse')}.${quoteMockFlinkIdentifier(databaseName)}.${quoteMockFlinkIdentifier(tableName)};`
+  ].join('\n')
+}
+
+function buildMockJobAccelerationRunnerConfig(
+  asset: LakehouseAssetDetail,
+  config: JobAccelerationConfig,
+  targetDatabase: string,
+  targetTable: string
+) {
+  return [
+    'version: 1',
+    'mode: "upsert_latest"',
+    'sqlFile: "/rendered-sql/statements.sql"',
+    'iceberg:',
+    '  catalogName: "lakehouse"',
+    '  catalogImpl: "org.apache.iceberg.rest.RESTCatalog"',
+    `  database: "${escapeMockYamlString(asset.database)}"`,
+    `  table: "${escapeMockYamlString(asset.table)}"`,
+    '  properties:',
+    '    uri: "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest"',
+    '    warehouse: "catalog-amoro"',
+    'clickhouse:',
+    `  jdbcUrl: "jdbc:clickhouse://lakehouse-ck-ha:8123/${escapeMockYamlString(targetDatabase)}?compress=0&decompress=0"`,
+    `  database: "${escapeMockYamlString(targetDatabase)}"`,
+    `  table: "${escapeMockYamlString(targetTable)}"`,
+    `  localTable: "${escapeMockYamlString(`${targetTable}_local`)}"`,
+    `  cluster: "${escapeMockYamlString(config.targetCluster)}"`,
+    'sync:',
+    `  id: "lakehouse.${escapeMockYamlString(asset.database)}.${escapeMockYamlString(asset.table)}.${escapeMockYamlString(targetDatabase)}.${escapeMockYamlString(targetTable)}"`,
+    '  pollInterval: "30s"',
+    '  startMode: "table_scan_then_incremental"',
+    config.versionField ? `  versionField: "${escapeMockYamlString(config.versionField)}"` : '  versionField: ""',
+    '  primaryKeys:',
+    ...resolveMockJobAccelerationOrderKeys(asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset))
+      .map((key) => `    - "${escapeMockYamlString(key)}"`),
+    '  columns:',
+    ...(asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset))
+      .map((field) => `    - "${escapeMockYamlString(field.name)}"`),
+  ].join('\n')
+}
+
+function buildMockJobAccelerationFlinkDeployment(resources: NonNullable<JobAccelerationPreview['resources']>) {
+  return [
+    'apiVersion: flink.apache.org/v1beta1',
+    'kind: FlinkDeployment',
+    'metadata:',
+    `  name: ${resources.flinkDeploymentName || 'accel-mock-flink'}`,
+    `  namespace: ${resources.namespace || 'lakehouse'}`,
+    'spec:',
+    '  job:',
+    '    jarURI: local:///opt/flink/usrlib/lakehouse-acceleration-runner.jar',
+    '    entryClass: com.lakehouse.flink.acceleration.AccelerationSqlRunner',
+    '    args:',
+    '      - /rendered-sql/config.yaml'
+  ].join('\n')
+}
+
+function buildMockAccelerationArtifactPreview(job: SyncJob): ArtifactPreview {
+  const asset = resolveMockJobAccelerationAsset(job)
+  const detail = buildMockJobAccelerationDetail(
+    job,
+    asset,
+    buildMockJobAccelerationCurrentConfig(asset),
+    buildMockJobAccelerationRecommendedConfig(asset)
+  )
+  const expectedDeploymentName = detail.preview.resources?.flinkDeploymentName || ''
+  const sqlOverride = looksLikeMockAccelerationRunnerConfig(job.sqlOverride?.trim() || '') ? job.sqlOverride?.trim() || '' : ''
+  const deploymentOverride = matchesMockAccelerationDeploymentName(
+    job.flinkDeploymentOverride?.trim() || '',
+    expectedDeploymentName
+  )
+    ? job.flinkDeploymentOverride?.trim() || ''
+    : ''
+  return {
+    sql: sqlOverride || detail.preview.runnerConfigYaml || '',
+    flinkDeploymentYaml: deploymentOverride || detail.preview.flinkDeploymentYaml || '',
+    cronJobYaml: '# acceleration runtime runs as a long-lived FlinkDeployment; CronJob disabled.',
+    resources: {
+      namespace: detail.preview.resources?.namespace || 'lakehouse',
+      baseName: detail.preview.resources?.baseName || '',
+      configMapName: detail.preview.resources?.configMapName || '',
+      flinkDeploymentName: detail.preview.resources?.flinkDeploymentName || '',
+      cronJobName: detail.preview.resources?.cronJobName || '',
+      jobManagerPodPrefix: detail.preview.resources?.jobManagerPodPrefix || '',
+      taskManagerPodPrefix: detail.preview.resources?.taskManagerPodPrefix || '',
+      labelSelector: detail.preview.resources?.labelSelector || ''
+    }
+  }
+}
+
+function looksLikeMockAccelerationRunnerConfig(value: string) {
+  return value.includes('version:') && value.includes('sqlFile:') && value.includes('iceberg:') && value.includes('clickhouse:') && value.includes('sync:')
+}
+
+function matchesMockAccelerationDeploymentName(value: string, expectedName: string) {
+  if (!value || !expectedName) {
+    return false
+  }
+  return value.includes('kind: FlinkDeployment') && value.includes(`name: ${expectedName}`)
+}
+
+function buildMockJobAccelerationFallbackFields(asset: LakehouseAssetDetail): LakehouseAssetField[] {
+  if (asset.fields.length > 0) {
+    return asset.fields.map((field) => ({ ...field }))
+  }
+  return [
+    { name: 'id', type: 'bigint', isPrimaryKey: true },
+    { name: 'updated_at', type: 'timestamp' }
+  ]
+}
+
+function pickMockJobAccelerationTimeField(fields: LakehouseAssetField[]) {
+  return fields.find((field) => /time|date|updated|created|version|ts/i.test(field.name))?.name
+}
+
+function pickMockJobAccelerationVersionField(asset: LakehouseAssetDetail) {
+  const fields = asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset)
+  const preferred = normalizeMockJobAccelerationOptionalString(asset.acceleration?.businessTimeField)
+  if (preferred && fields.some((field) => field.name === preferred)) {
+    return preferred
+  }
+  return pickMockJobAccelerationTimeField(fields)
+}
+
+function inferMockJobAccelerationEngineMode(asset: LakehouseAssetDetail): JobAccelerationEngineMode {
+  const preview = String(asset.acceleration?.enginePreview ?? '').toLowerCase()
+  if (preview.includes('replacingmergetree') || asset.acceleration?.engineStrategy === 'latest' || asset.acceleration?.mode === 'latest') {
+    return 'replacing_merge_tree'
+  }
+  return 'merge_tree'
+}
+
+function readMockJobAccelerationTTLDays(asset: LakehouseAssetDetail) {
+  const explicit = asset.acceleration?.hotRetentionUnit === 'day' ? asset.acceleration.hotRetentionValue : undefined
+  if (typeof explicit === 'number' && Number.isFinite(explicit)) {
+    return normalizeMockJobAccelerationTTLDays(explicit)
+  }
+  const ttl = String(asset.acceleration?.ttlExpression ?? '').match(/INTERVAL\s+(\d+)\s+DAY/i)
+  if (!ttl) {
+    return 0
+  }
+  return normalizeMockJobAccelerationTTLDays(Number(ttl[1]))
+}
+
+function normalizeMockJobAccelerationCluster(value: unknown) {
+  return JOB_ACCELERATION_CLUSTER_MACRO
+}
+
+function normalizeMockJobAccelerationEngineMode(value: unknown): JobAccelerationEngineMode {
+  return value === 'replacing_merge_tree' ? 'replacing_merge_tree' : 'merge_tree'
+}
+
+function normalizeMockJobAccelerationOptionalString(value: unknown) {
+  const text = typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim()
+  return text || undefined
+}
+
+function normalizeMockJobAccelerationTTLDays(value: unknown) {
+  return Math.max(0, Number.isFinite(Number(value)) ? Math.floor(Number(value)) : 0)
+}
+
+function resolveMockJobAccelerationOrderKeys(fields: LakehouseAssetField[]) {
+  const primaryKeys = fields.filter((field) => field.isPrimaryKey).map((field) => field.name)
+  if (primaryKeys.length > 0) {
+    return primaryKeys
+  }
+  const preferred = fields
+    .filter((field) => /id|key|code|time|date|updated|created|version|ts/i.test(field.name))
+    .map((field) => field.name)
+  if (preferred.length > 0) {
+    return preferred.slice(0, 3)
+  }
+  return fields.slice(0, 3).map((field) => field.name).filter(Boolean)
+}
+
+function buildMockJobAccelerationEngine(
+  engineMode: JobAccelerationEngineMode,
+  versionField: string | undefined,
+  orderKeys: string[]
+) {
+  if (engineMode === 'replacing_merge_tree') {
+    return {
+      name: 'ReplacingMergeTree',
+      expression: versionField ? `ReplacingMergeTree(${versionField})` : 'ReplacingMergeTree()',
+      description: `按 ${versionField || orderKeys[0] || '主键'} 保留最新版本，适合最新态查询和维度覆盖。`
+    }
+  }
+  return {
+    name: 'MergeTree',
+    expression: 'MergeTree()',
+    description: `原样写入 ClickHouse，围绕 ${orderKeys.join(', ')} 组织排序键，适合直接加速查询。`
+  }
+}
+
+function normalizeMockJobAccelerationPartitionExpression(value: string, timeField?: string) {
+  const text = value.trim()
+  if (text) {
+    return text
+  }
+  if (timeField) {
+    return `toYYYYMMDD(${timeField})`
+  }
+  return 'tuple()'
+}
+
+function buildMockJobAccelerationDDL(input: {
+  targetCluster: string
+  targetDatabase: string
+  targetTable: string
+  fields: LakehouseAssetField[]
+  engineExpression: string
+  partitionBySql: string
+  orderByLabel: string
+  ttlSql: string
+}) {
+  const columnLines = input.fields.map((field) => `  \`${sanitizeMockJobAccelerationIdentifier(field.name)}\` ${mapMockJobAccelerationFieldType(field.type)}`)
+  const ttlLine = input.ttlSql ? `\nTTL ${input.ttlSql}` : ''
+  const localTable = `${input.targetTable}_local`
+  const orderBySql = input.orderByLabel || 'tuple()'
+  const shardingSql = buildMockJobAccelerationShardingSQL(input.orderByLabel)
+  return [
+    `CREATE TABLE IF NOT EXISTS \`${input.targetDatabase}\`.\`${localTable}\``,
+    `ON CLUSTER '${JOB_ACCELERATION_CLUSTER_MACRO}'`,
+    '(',
+    columnLines.join(',\n'),
+    ')',
+    `ENGINE = ${toMockReplicatedClickHouseEngine(input.engineExpression)}`,
+    `PARTITION BY ${input.partitionBySql}`,
+    `ORDER BY (${orderBySql})${ttlLine}`,
+    'SETTINGS index_granularity = 8192;',
+    '',
+    `CREATE TABLE IF NOT EXISTS \`${input.targetDatabase}\`.\`${input.targetTable}\``,
+    `ON CLUSTER '${JOB_ACCELERATION_CLUSTER_MACRO}'`,
+    `AS \`${input.targetDatabase}\`.\`${localTable}\``,
+    'ENGINE = Distributed(',
+    `  '${escapeMockClickHouseString(JOB_ACCELERATION_CLUSTER_MACRO)}',`,
+    `  '${escapeMockClickHouseString(input.targetDatabase)}',`,
+    `  '${escapeMockClickHouseString(localTable)}',`,
+    `  ${shardingSql}`,
+    ');'
+  ].join('\n')
+}
+
+function buildMockJobAccelerationResources(asset: LakehouseAssetDetail) {
+  const database = sanitizeMockKubernetesName(asset.database || 'lakehouse')
+  const table = sanitizeMockKubernetesName(asset.table || 'asset')
+  const baseName = `accel-${database}-${table}`.slice(0, 52).replace(/-+$/g, '') || 'accel-lakehouse'
+  return {
+    namespace: 'lakehouse',
+    baseName,
+    configMapName: `${baseName}-artifacts`,
+    flinkDeploymentName: `${baseName}-flink`,
+    cronJobName: '',
+    jobManagerPodPrefix: `${baseName}-jm`,
+    taskManagerPodPrefix: `${baseName}-tm`,
+    labelSelector: `app.kubernetes.io/part-of=lakehouse-platform,lakehouse-platform/acceleration-id=${database}-${table}`
+  }
+}
+
+function toMockReplicatedClickHouseEngine(expression: string) {
+  const path = "'/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}'"
+  const replica = "'{replica}'"
+  const replacing = expression.match(/ReplacingMergeTree\s*\(([^)]*)\)/i)
+  if (replacing) {
+    const versionField = replacing[1]?.trim()
+    return versionField
+      ? `ReplicatedReplacingMergeTree(${path}, ${replica}, \`${sanitizeMockJobAccelerationIdentifier(versionField)}\`)`
+      : `ReplicatedReplacingMergeTree(${path}, ${replica})`
+  }
+  return `ReplicatedMergeTree(${path}, ${replica})`
+}
+
+function buildMockJobAccelerationShardingSQL(orderByLabel: string) {
+  const keys = orderByLabel.split(',').map((item) => item.trim()).filter(Boolean)
+  if (!keys.length || keys[0] === 'tuple()') {
+    return 'rand()'
+  }
+  return `cityHash64(${keys.map((key) => `\`${sanitizeMockJobAccelerationIdentifier(key)}\``).join(', ')})`
+}
+
+function escapeMockClickHouseString(value: string) {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+}
+
+function mapMockJobAccelerationFieldType(type: string) {
+  const normalized = type.trim().toLowerCase()
+  if (/bigint|int64|long/.test(normalized)) return 'Int64'
+  if (/int|integer|smallint/.test(normalized)) return 'Int32'
+  if (/double|float|decimal|number/.test(normalized)) return 'Float64'
+  if (/bool/.test(normalized)) return 'UInt8'
+  if (/timestamp|datetime/.test(normalized)) return 'DateTime64(3)'
+  if (/date/.test(normalized)) return 'Date'
+  return 'String'
+}
+
+function mockFlinkType(type: string) {
+  const normalized = type.trim().toLowerCase()
+  if (/bigint|int64|long/.test(normalized)) return 'BIGINT'
+  if (/int|integer|smallint/.test(normalized)) return 'INT'
+  if (/double|float|decimal|number/.test(normalized)) return 'DOUBLE'
+  if (/bool/.test(normalized)) return 'BOOLEAN'
+  if (/timestamp|datetime/.test(normalized)) return 'TIMESTAMP(3)'
+  if (/date/.test(normalized)) return 'DATE'
+  return 'STRING'
+}
+
+function quoteMockFlinkIdentifier(value: string) {
+  return `\`${value.replace(/`/g, '``')}\``
+}
+
+function escapeMockYamlString(value: string) {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+function sanitizeMockJobAccelerationIdentifier(value: string) {
+  return value
+    .trim()
+    .replace(/[^a-zA-Z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+}
+
+function sanitizeMockKubernetesName(value: string) {
+  return sanitizeMockJobAccelerationIdentifier(value)
+    .toLowerCase()
+    .replace(/_/g, '-')
+    .replace(/^-+|-+$/g, '') || 'lakehouse'
+}
+
 function releasesForJob(state: MockState, jobId: string) {
   const stored = state.jobReleases
     .filter((release) => release.jobId === jobId)
@@ -3814,21 +4653,6 @@ function buildCronJobYaml(job: SyncJob, resources: ArtifactPreview['resources'])
     '        spec:',
     '          restartPolicy: Never'
   ].join('\n')
-}
-
-function toJobMonitor(job: SyncJob): JobMonitor {
-  const resources = artifactResources(job)
-  return {
-    jobId: job.id,
-    jobName: job.name,
-    status: job.status,
-    namespace: resources.namespace,
-    serviceName: `${resources.flinkDeploymentName}-rest`,
-    serviceUrl: `https://mock.local/jobs/${job.id}/dashboard`,
-    available: job.status === 'published' && job.lastRun?.status !== 'offline',
-    schedule: clone(job.schedule),
-    updatedAt: job.updatedAt
-  }
 }
 
 function buildRuntimeLogContent(job: SyncJob, run?: JobRun) {

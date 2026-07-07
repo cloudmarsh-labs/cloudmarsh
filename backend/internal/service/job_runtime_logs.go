@@ -24,5 +24,14 @@ func (s *JobService) runtimeLogsWithTimeout(job domain.SyncJob) (domain.RuntimeL
 }
 
 func (s *JobService) runtimeLogsForJob(ctx context.Context, job domain.SyncJob) (domain.RuntimeLogSnapshot, error) {
-	return s.releaser.RuntimeLogs(ctx, s.templates.ResourceRefs(job))
+	return s.releaser.RuntimeLogs(ctx, s.runtimeResourcesForJob(job))
+}
+
+func (s *JobService) runtimeResourcesForJob(job domain.SyncJob) domain.ArtifactResources {
+	if isAccelerationJob(job) && s.accel != nil {
+		if resources, err := s.accel.RuntimeResources(job); err == nil && resources.FlinkDeploymentName != "" {
+			return resources
+		}
+	}
+	return s.templates.ResourceRefs(job)
 }

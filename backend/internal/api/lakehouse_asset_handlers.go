@@ -58,6 +58,32 @@ func (h *Handler) getLakehouseAsset(c *gin.Context) {
 	c.JSON(http.StatusOK, detail)
 }
 
+func (h *Handler) updateLakehouseAssetAcceleration(c *gin.Context) {
+	if h.jobAcceleration == nil {
+		writeError(c, http.StatusServiceUnavailable, errors.New("任务加速服务未初始化"))
+		return
+	}
+
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	var input service.JobAccelerationConfig
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+
+	detail, err := h.jobAcceleration.UpsertForAsset(authContext, c.Param("id"), input)
+	if err != nil {
+		writeError(c, statusForJobAccelerationError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
 func firstLakehouseAssetQueryValue(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {

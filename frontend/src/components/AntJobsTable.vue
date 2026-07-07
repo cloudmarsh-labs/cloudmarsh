@@ -91,7 +91,10 @@
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'name'">
           <div class="ant-job-name">
-            <strong>{{ record.name }}</strong>
+            <div class="ant-job-name-head">
+              <strong>{{ record.name }}</strong>
+              <a-tag v-if="record.jobType === 'acceleration'" color="gold">加速</a-tag>
+            </div>
             <span class="ant-job-id" :title="record.id">{{ record.id }}</span>
           </div>
         </template>
@@ -105,7 +108,7 @@
         </template>
 
         <template v-else-if="column.key === 'syncMode'">
-          <a-tag :color="syncModeTagColor(record.syncMode)">{{ syncModeLabel(record.syncMode) }}</a-tag>
+          <a-tag :color="jobModeTagColor(record)">{{ jobModeLabel(record) }}</a-tag>
         </template>
 
         <template v-else-if="column.key === 'schedule'">
@@ -289,6 +292,18 @@ function jobTargetPath(job: SyncJob) {
   return `${job.targetDatabase}.${job.targetTable}`
 }
 
+function jobModeLabel(job: SyncJob) {
+  if (job.jobType === 'acceleration') return '数据加速'
+  if (job.jobType === 'cdc_yaml') return 'CDC YAML'
+  return syncModeLabel(job.syncMode)
+}
+
+function jobModeTagColor(job: SyncJob) {
+  if (job.jobType === 'acceleration') return 'gold'
+  if (job.jobType === 'cdc_yaml') return 'purple'
+  return syncModeTagColor(job.syncMode)
+}
+
 function targetEndpointLabel(job: SyncJob) {
   if (!job.targetSourceId || job.targetSourceId === '__lakehouse__') return '湖仓'
   if (job.targetSourceId.includes('clickhouse') || job.targetSourceId.includes('ck')) return 'ClickHouse'
@@ -403,6 +418,13 @@ function runStatusColor(status: JobRun['status']) {
 .ant-job-name {
   display: grid;
   gap: 2px;
+  min-width: 0;
+}
+
+.ant-job-name-head {
+  align-items: center;
+  display: flex;
+  gap: 8px;
   min-width: 0;
 }
 

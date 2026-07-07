@@ -8,7 +8,6 @@ import type {
   DAGRun,
   DashboardSummary,
   DAGWorkflow,
-  JobMonitor,
   JobRun,
   JobRunOverview,
   JobRelease,
@@ -22,6 +21,16 @@ import type {
 import type { LineageMap } from '../types/lineage'
 import type { OperationAuditPage, OperationAuditQuery } from '../types/audit'
 import type { LakehouseAssetDetail, LakehouseAssetListQuery, LakehouseAssetSummary } from '../types/lakehouse-assets'
+import type {
+  JobAccelerationArtifact,
+  JobAccelerationConfig,
+  JobAccelerationDetail,
+  JobAccelerationPreview,
+  JobAccelerationPreviewPayload,
+  JobAccelerationRun,
+  JobAccelerationStatus,
+  UpdateJobAccelerationPayload
+} from '../types/job-acceleration'
 import type {
   BackfillSensor,
   BackfillSensorEvent,
@@ -54,6 +63,15 @@ import {
   deriveBackfillSensorInterval
 } from '../components/backfill-sensors/backfillSensorPresentation'
 import { isMockApiEnabled, mockApi } from './mock'
+
+export type {
+  JobAccelerationConfig,
+  JobAccelerationDetail,
+  JobAccelerationEngineMode,
+  JobAccelerationPreview,
+  JobAccelerationPreviewPayload,
+  UpdateJobAccelerationPayload
+} from '../types/job-acceleration'
 
 export interface TenantSummary {
   id: string
@@ -839,6 +857,167 @@ async function fetchBackfillSensorEventsPage(
   )
 }
 
+function pickJobAccelerationText(...values: unknown[]) {
+  for (const value of values) {
+    const text = String(value ?? '').trim()
+    if (text) {
+      return text
+    }
+  }
+  return ''
+}
+
+function normalizeJobAccelerationConfigResponse(raw?: Partial<JobAccelerationConfig> | null): JobAccelerationConfig {
+  return {
+    enabled: Boolean(raw?.enabled),
+    targetSourceId: pickJobAccelerationText((raw as any)?.targetSourceId, (raw as any)?.targetSourceID),
+    targetCluster: pickJobAccelerationText((raw as any)?.targetCluster),
+    engineMode: raw?.engineMode === 'replacing_merge_tree' ? 'replacing_merge_tree' : 'merge_tree',
+    versionField: pickJobAccelerationText((raw as any)?.versionField) || undefined,
+    partitionEnabled: Boolean((raw as any)?.partitionEnabled),
+    partitionExpression: pickJobAccelerationText((raw as any)?.partitionExpression),
+    ttlDays: Math.max(0, Math.trunc(Number((raw as any)?.ttlDays ?? 0) || 0))
+  }
+}
+
+function normalizeJobAccelerationArtifactResponse(raw: any, index: number): JobAccelerationArtifact {
+  const fallbackKey = index === 0 ? 'ck-ddl' : index === 1 ? 'flink-sql' : 'flink-deployment'
+  const key = raw?.key === 'ck-ddl' || raw?.key === 'flink-sql' || raw?.key === 'flink-deployment'
+    ? raw.key
+    : fallbackKey
+  return {
+    key,
+    label: pickJobAccelerationText(raw?.label) || key,
+    language: raw?.language === 'yaml' ? 'yaml' : 'sql',
+    content: pickJobAccelerationText(raw?.content),
+    description: pickJobAccelerationText(raw?.description) || undefined
+  }
+}
+
+function normalizeJobAccelerationRunResponse(raw: any, index: number): JobAccelerationRun {
+  const status = pickJobAccelerationText(raw?.status, raw?.state) || 'unknown'
+  return {
+    id: pickJobAccelerationText(raw?.id) || `run-${index + 1}`,
+    label: pickJobAccelerationText(raw?.label) || `最近同步 ${index + 1}`,
+    status,
+    statusLabel: pickJobAccelerationText(raw?.statusLabel, raw?.stateLabel, status) || 'unknown',
+    statusTone: pickJobAccelerationText(raw?.statusTone, status) || 'unknown',
+    finishedAt: pickJobAccelerationText(raw?.finishedAt) || undefined,
+    snapshotId: pickJobAccelerationText(raw?.snapshotId) || '未知',
+    rowsDisplay: pickJobAccelerationText(raw?.rowsDisplay) || '未知',
+    lagDisplay: pickJobAccelerationText(raw?.lagDisplay) || '未知'
+  }
+}
+
+function normalizeJobAccelerationStatusResponse(raw?: Partial<JobAccelerationStatus> | null): JobAccelerationStatus | undefined {
+  if (!raw) {
+    return undefined
+  }
+  const recentRunsSource = (raw as any)?.recentRuns ?? (raw as any)?.recentSyncs ?? (raw as any)?.syncRecords
+  const recentRuns = Array.isArray(recentRunsSource)
+    ? recentRunsSource.map((item, index) => normalizeJobAccelerationRunResponse(item, index))
+    : []
+  return {
+    enabled: Boolean(raw.enabled),
+    status: pickJobAccelerationText((raw as any)?.status, (raw as any)?.state) || 'unknown',
+    statusTone: pickJobAccelerationText((raw as any)?.statusTone, (raw as any)?.status, (raw as any)?.state) || undefined,
+    statusLabel: pickJobAccelerationText((raw as any)?.statusLabel, (raw as any)?.stateLabel) || '状态未知',
+    mode: pickJobAccelerationText((raw as any)?.mode) || 'detail',
+    modeLabel: pickJobAccelerationText((raw as any)?.modeLabel) || '明细加速',
+    targetCluster: pickJobAccelerationText((raw as any)?.targetCluster),
+    targetDatabase: pickJobAccelerationText((raw as any)?.targetDatabase, (raw as any)?.targetDb, (raw as any)?.ckDatabase),
+    targetTable: pickJobAccelerationText((raw as any)?.targetTable, (raw as any)?.targetTbl, (raw as any)?.ckTable),
+    businessTimeField: pickJobAccelerationText((raw as any)?.businessTimeField) || undefined,
+    engineStrategy: pickJobAccelerationText((raw as any)?.engineStrategy) || 'auto',
+    engineStrategyLabel: pickJobAccelerationText((raw as any)?.engineStrategyLabel) || '自动推荐',
+    enginePreview: pickJobAccelerationText((raw as any)?.enginePreview),
+    syncMethod: pickJobAccelerationText((raw as any)?.syncMethod),
+    syncIntervalValue: Math.max(0, Math.trunc(Number((raw as any)?.syncIntervalValue ?? 0) || 0)),
+    syncIntervalUnit: ((raw as any)?.syncIntervalUnit || 'minute') as JobAccelerationStatus['syncIntervalUnit'],
+    initialLoadValue: Math.max(0, Math.trunc(Number((raw as any)?.initialLoadValue ?? 0) || 0)),
+    initialLoadUnit: ((raw as any)?.initialLoadUnit || 'day') as JobAccelerationStatus['initialLoadUnit'],
+    hotRetentionValue: Math.max(0, Math.trunc(Number((raw as any)?.hotRetentionValue ?? 0) || 0)),
+    hotRetentionUnit: ((raw as any)?.hotRetentionUnit || 'day') as JobAccelerationStatus['hotRetentionUnit'],
+    partitionBy: pickJobAccelerationText((raw as any)?.partitionBy),
+    orderBy: pickJobAccelerationText((raw as any)?.orderBy),
+    ttlExpression: pickJobAccelerationText((raw as any)?.ttlExpression),
+    lastSyncAt: pickJobAccelerationText((raw as any)?.lastSyncAt) || undefined,
+    lastSyncDisplay: pickJobAccelerationText((raw as any)?.lastSyncDisplay) || '待回传',
+    lagDisplay: pickJobAccelerationText((raw as any)?.lagDisplay) || '待回传',
+    lastSnapshotId: pickJobAccelerationText((raw as any)?.lastSnapshotId, (raw as any)?.snapshotId) || '待回传',
+    ddlPreview: pickJobAccelerationText((raw as any)?.ddlPreview, (raw as any)?.ddl),
+    recentRuns
+  }
+}
+
+function normalizeJobAccelerationPreviewResponse(raw?: Partial<JobAccelerationPreview> | null): JobAccelerationPreview {
+  const artifacts = Array.isArray((raw as any)?.artifacts)
+    ? (raw as any).artifacts.map((item: any, index: number) => normalizeJobAccelerationArtifactResponse(item, index))
+    : []
+  const syncPolicies = Array.isArray((raw as any)?.syncPolicies)
+    ? (raw as any).syncPolicies.map((item: any) => ({
+        label: pickJobAccelerationText(item?.label),
+        value: pickJobAccelerationText(item?.value)
+      }))
+    : []
+  return {
+    enabled: Boolean(raw?.enabled),
+    targetCluster: pickJobAccelerationText((raw as any)?.targetCluster),
+    targetDatabase: pickJobAccelerationText((raw as any)?.targetDatabase, (raw as any)?.targetDb, (raw as any)?.ckDatabase),
+    targetTable: pickJobAccelerationText((raw as any)?.targetTable, (raw as any)?.targetTbl, (raw as any)?.ckTable),
+    syncModeLabel: pickJobAccelerationText((raw as any)?.syncModeLabel) || '待生成',
+    engineName: pickJobAccelerationText((raw as any)?.engineName),
+    engineLabel: pickJobAccelerationText((raw as any)?.engineLabel) || '待生成',
+    engineExpression: pickJobAccelerationText((raw as any)?.engineExpression),
+    engineDescription: pickJobAccelerationText((raw as any)?.engineDescription),
+    orderByLabel: pickJobAccelerationText((raw as any)?.orderByLabel),
+    partitionByLabel: pickJobAccelerationText((raw as any)?.partitionByLabel),
+    partitionBySql: pickJobAccelerationText((raw as any)?.partitionBySql, (raw as any)?.partitionBySQL),
+    ttlLabel: pickJobAccelerationText((raw as any)?.ttlLabel),
+    ttlSql: pickJobAccelerationText((raw as any)?.ttlSql, (raw as any)?.ttlSQL),
+    ddl: pickJobAccelerationText((raw as any)?.ddl),
+    flinkSql: pickJobAccelerationText((raw as any)?.flinkSql) || undefined,
+    runnerConfigYaml: pickJobAccelerationText((raw as any)?.runnerConfigYaml) || undefined,
+    flinkDeploymentYaml: pickJobAccelerationText((raw as any)?.flinkDeploymentYaml) || undefined,
+    resources: (raw as any)?.resources ? { ...(raw as any).resources } : undefined,
+    artifacts,
+    syncPolicies
+  }
+}
+
+function normalizeJobAccelerationDetailResponse(raw: JobAccelerationDetail): JobAccelerationDetail {
+  const targetSourceId = pickJobAccelerationText((raw as any)?.targetSource?.id)
+  const config = normalizeJobAccelerationConfigResponse((raw as any)?.config)
+  const recommendedConfig = normalizeJobAccelerationConfigResponse((raw as any)?.recommendedConfig ?? (raw as any)?.config)
+  if (!config.targetSourceId && targetSourceId) {
+    config.targetSourceId = targetSourceId
+  }
+  if (!recommendedConfig.targetSourceId && targetSourceId) {
+    recommendedConfig.targetSourceId = targetSourceId
+  }
+  return {
+    ...raw,
+    jobId: pickJobAccelerationText((raw as any)?.jobId),
+    jobName: pickJobAccelerationText((raw as any)?.jobName),
+    assetId: pickJobAccelerationText((raw as any)?.assetId),
+    catalog: pickJobAccelerationText((raw as any)?.catalog),
+    database: pickJobAccelerationText((raw as any)?.database),
+    table: pickJobAccelerationText((raw as any)?.table),
+    sourceName: pickJobAccelerationText((raw as any)?.sourceName),
+    fields: Array.isArray((raw as any)?.fields) ? [...(raw as any).fields] : [],
+    config,
+    recommendedConfig,
+    preview: normalizeJobAccelerationPreviewResponse((raw as any)?.preview),
+    status: normalizeJobAccelerationStatusResponse((raw as any)?.status),
+    runtime: normalizeJobAccelerationStatusResponse((raw as any)?.runtime),
+    targetSource: (raw as any)?.targetSource,
+    warnings: Array.isArray((raw as any)?.warnings)
+      ? (raw as any).warnings.map((item: unknown) => String(item ?? '').trim()).filter(Boolean)
+      : [],
+    updatedAt: pickJobAccelerationText((raw as any)?.updatedAt) || undefined
+  }
+}
+
 export const api = {
   login(payload: LoginPayload) {
     if (isMockApiEnabled) {
@@ -1061,6 +1240,8 @@ export const api = {
       return mockApi.listLakehouseAssets(query)
     }
     const params = new URLSearchParams()
+    params.set('page', '1')
+    params.set('pageSize', '1000')
     if (query.keyword?.trim()) {
       params.set('keyword', query.keyword.trim())
     }
@@ -1185,11 +1366,55 @@ export const api = {
     }
     return request<UsableSourceTableDetail>(`/jobs/catalog/sources/${id}/tables/${tableId}`)
   },
-  listJobMonitors() {
+  getJobAcceleration(id: string) {
     if (isMockApiEnabled) {
-      return mockApi.listJobMonitors()
+      return mockApi.getJobAcceleration(id).then(normalizeJobAccelerationDetailResponse)
     }
-    return request<JobMonitor[]>('/jobs/monitors')
+    return request<JobAccelerationDetail>(`/jobs/${encodeURIComponent(id)}/acceleration`).then(normalizeJobAccelerationDetailResponse)
+  },
+  previewJobAcceleration(id: string, payload: JobAccelerationPreviewPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.previewJobAcceleration(id, payload).then(normalizeJobAccelerationPreviewResponse)
+    }
+    return request<JobAccelerationPreview>(`/jobs/${encodeURIComponent(id)}/acceleration/preview`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }).then(normalizeJobAccelerationPreviewResponse)
+  },
+  updateJobAcceleration(id: string, payload: UpdateJobAccelerationPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateJobAcceleration(id, payload).then(normalizeJobAccelerationDetailResponse)
+    }
+    return request<JobAccelerationDetail>(`/jobs/${encodeURIComponent(id)}/acceleration`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }).then(normalizeJobAccelerationDetailResponse)
+  },
+  updateJobAccelerationArtifacts(id: string, payload: UpdateArtifactsPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateJobAccelerationArtifacts(id, payload)
+    }
+    return request<ArtifactPreview>(`/jobs/${encodeURIComponent(id)}/acceleration/artifacts`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+  },
+  applyJobAcceleration(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.applyJobAcceleration(id).then(normalizeJobAccelerationDetailResponse)
+    }
+    return request<JobAccelerationDetail>(`/jobs/${encodeURIComponent(id)}/acceleration/apply`, {
+      method: 'POST'
+    }).then(normalizeJobAccelerationDetailResponse)
+  },
+  updateLakehouseAssetAcceleration(id: string, payload: UpdateJobAccelerationPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.updateLakehouseAssetAcceleration(id, payload).then(normalizeJobAccelerationDetailResponse)
+    }
+    return request<JobAccelerationDetail>(`/lakehouse/assets/${encodeURIComponent(id)}/acceleration`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }).then(normalizeJobAccelerationDetailResponse)
   },
   createJob(payload: Partial<SyncJob>) {
     if (isMockApiEnabled) {
@@ -1220,12 +1445,6 @@ export const api = {
       return mockApi.getJobRuns(id)
     }
     return request<JobRunOverview>(`/jobs/${id}/runs`)
-  },
-  getJobMonitor(id: string) {
-    if (isMockApiEnabled) {
-      return mockApi.getJobMonitor(id)
-    }
-    return request<JobMonitor>(`/jobs/${id}/monitor`)
   },
   jobRuntimeLogs(id: string) {
     if (isMockApiEnabled) {

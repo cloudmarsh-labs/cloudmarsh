@@ -33,6 +33,21 @@ const (
 	LakehouseAssetQualityUnknown   LakehouseAssetQuality = "unknown"
 )
 
+type LakehouseAssetAccelerationMode string
+
+const (
+	LakehouseAssetAccelerationModeDetail LakehouseAssetAccelerationMode = "detail"
+	LakehouseAssetAccelerationModeLatest LakehouseAssetAccelerationMode = "latest"
+)
+
+type LakehouseAssetAccelerationEngineStrategy string
+
+const (
+	LakehouseAssetAccelerationEngineStrategyAuto   LakehouseAssetAccelerationEngineStrategy = "auto"
+	LakehouseAssetAccelerationEngineStrategyAppend LakehouseAssetAccelerationEngineStrategy = "append"
+	LakehouseAssetAccelerationEngineStrategyLatest LakehouseAssetAccelerationEngineStrategy = "latest"
+)
+
 type LakehouseAssetService struct {
 	store *store.Repository
 	cfg   config.Config
@@ -68,33 +83,34 @@ type LakehouseAssetListResult struct {
 }
 
 type LakehouseAssetListItem struct {
-	ID                 string                  `json:"id"`
-	Catalog            string                  `json:"catalog"`
-	Database           string                  `json:"database"`
-	Table              string                  `json:"table"`
-	Path               string                  `json:"path"`
-	FullName           string                  `json:"fullName"`
-	Status             string                  `json:"status"`
-	JobCount           int64                   `json:"jobCount"`
-	PublishedJobCount  int64                   `json:"publishedJobCount"`
-	SourceTaskCount    int                     `json:"sourceTaskCount"`
-	SourceTaskNames    []string                `json:"sourceTaskNames"`
-	SourceName         string                  `json:"sourceName"`
-	SourceModeLabel    string                  `json:"sourceModeLabel"`
-	LatestWrite        *LakehouseAssetRunBrief `json:"latestWrite,omitempty"`
-	LatestWriteAt      *time.Time              `json:"latestWriteAt,omitempty"`
-	LatestWriteDisplay string                  `json:"latestWriteDisplay"`
-	RowCount           *int64                  `json:"rowCount,omitempty"`
-	RowCountDisplay    string                  `json:"rowCountDisplay"`
-	SizeBytes          *int64                  `json:"sizeBytes,omitempty"`
-	SizeDisplay        string                  `json:"sizeDisplay"`
-	PartitionKeys      []string                `json:"partitionKeys,omitempty"`
-	PartitionDisplay   string                  `json:"partitionDisplay"`
-	Quality            LakehouseAssetQuality   `json:"quality"`
-	QualityLabel       string                  `json:"qualityLabel"`
-	RelatedTasks       []LakehouseAssetTask    `json:"relatedTasks"`
-	CreatedAt          time.Time               `json:"createdAt"`
-	UpdatedAt          time.Time               `json:"updatedAt"`
+	ID                 string                      `json:"id"`
+	Catalog            string                      `json:"catalog"`
+	Database           string                      `json:"database"`
+	Table              string                      `json:"table"`
+	Path               string                      `json:"path"`
+	FullName           string                      `json:"fullName"`
+	Status             string                      `json:"status"`
+	JobCount           int64                       `json:"jobCount"`
+	PublishedJobCount  int64                       `json:"publishedJobCount"`
+	SourceTaskCount    int                         `json:"sourceTaskCount"`
+	SourceTaskNames    []string                    `json:"sourceTaskNames"`
+	SourceName         string                      `json:"sourceName"`
+	SourceModeLabel    string                      `json:"sourceModeLabel"`
+	LatestWrite        *LakehouseAssetRunBrief     `json:"latestWrite,omitempty"`
+	LatestWriteAt      *time.Time                  `json:"latestWriteAt,omitempty"`
+	LatestWriteDisplay string                      `json:"latestWriteDisplay"`
+	RowCount           *int64                      `json:"rowCount,omitempty"`
+	RowCountDisplay    string                      `json:"rowCountDisplay"`
+	SizeBytes          *int64                      `json:"sizeBytes,omitempty"`
+	SizeDisplay        string                      `json:"sizeDisplay"`
+	PartitionKeys      []string                    `json:"partitionKeys,omitempty"`
+	PartitionDisplay   string                      `json:"partitionDisplay"`
+	Quality            LakehouseAssetQuality       `json:"quality"`
+	QualityLabel       string                      `json:"qualityLabel"`
+	RelatedTasks       []LakehouseAssetTask        `json:"relatedTasks"`
+	Acceleration       *LakehouseAssetAcceleration `json:"acceleration,omitempty"`
+	CreatedAt          time.Time                   `json:"createdAt"`
+	UpdatedAt          time.Time                   `json:"updatedAt"`
 }
 
 type LakehouseAssetDetail struct {
@@ -108,6 +124,50 @@ type LakehouseAssetDetail struct {
 	RecentRuns  []LakehouseAssetRunBrief   `json:"recentRuns,omitempty"`
 }
 
+type LakehouseAssetAcceleration struct {
+	JobID               string                                   `json:"jobId,omitempty"`
+	Enabled             bool                                     `json:"enabled"`
+	Status              LakehouseAssetQuality                    `json:"status,omitempty"`
+	StatusLabel         string                                   `json:"statusLabel,omitempty"`
+	Mode                LakehouseAssetAccelerationMode           `json:"mode,omitempty"`
+	ModeLabel           string                                   `json:"modeLabel,omitempty"`
+	TargetSourceID      string                                   `json:"targetSourceId,omitempty"`
+	TargetCluster       string                                   `json:"targetCluster,omitempty"`
+	TargetDatabase      string                                   `json:"targetDatabase,omitempty"`
+	TargetTable         string                                   `json:"targetTable,omitempty"`
+	BusinessTimeField   string                                   `json:"businessTimeField,omitempty"`
+	EngineStrategy      LakehouseAssetAccelerationEngineStrategy `json:"engineStrategy,omitempty"`
+	EngineStrategyLabel string                                   `json:"engineStrategyLabel,omitempty"`
+	EnginePreview       string                                   `json:"enginePreview,omitempty"`
+	SyncMethod          string                                   `json:"syncMethod,omitempty"`
+	SyncIntervalValue   int                                      `json:"syncIntervalValue,omitempty"`
+	SyncIntervalUnit    string                                   `json:"syncIntervalUnit,omitempty"`
+	InitialLoadValue    int                                      `json:"initialLoadValue,omitempty"`
+	InitialLoadUnit     string                                   `json:"initialLoadUnit,omitempty"`
+	HotRetentionValue   int                                      `json:"hotRetentionValue,omitempty"`
+	HotRetentionUnit    string                                   `json:"hotRetentionUnit,omitempty"`
+	PartitionBy         string                                   `json:"partitionBy,omitempty"`
+	OrderBy             string                                   `json:"orderBy,omitempty"`
+	TTLExpression       string                                   `json:"ttlExpression,omitempty"`
+	LastSyncAt          *time.Time                               `json:"lastSyncAt,omitempty"`
+	LastSyncDisplay     string                                   `json:"lastSyncDisplay,omitempty"`
+	LagDisplay          string                                   `json:"lagDisplay,omitempty"`
+	LastSnapshotID      string                                   `json:"lastSnapshotId,omitempty"`
+	DDLPreview          string                                   `json:"ddlPreview,omitempty"`
+	RecentRuns          []LakehouseAssetAccelerationRun          `json:"recentRuns,omitempty"`
+}
+
+type LakehouseAssetAccelerationRun struct {
+	ID          string                `json:"id"`
+	Label       string                `json:"label,omitempty"`
+	StatusLabel string                `json:"statusLabel,omitempty"`
+	StatusTone  LakehouseAssetQuality `json:"statusTone,omitempty"`
+	FinishedAt  *time.Time            `json:"finishedAt,omitempty"`
+	RowsDisplay string                `json:"rowsDisplay,omitempty"`
+	LagDisplay  string                `json:"lagDisplay,omitempty"`
+	SnapshotID  string                `json:"snapshotId,omitempty"`
+}
+
 type LakehouseAssetTask struct {
 	ID          string                `json:"id"`
 	Name        string                `json:"name"`
@@ -115,6 +175,7 @@ type LakehouseAssetTask struct {
 	StatusLabel string                `json:"statusLabel"`
 	StatusTone  LakehouseAssetQuality `json:"statusTone"`
 	UpdatedAt   *time.Time            `json:"updatedAt,omitempty"`
+	SyncMode    domain.SyncMode       `json:"-"`
 }
 
 type LakehouseAssetCheck struct {
@@ -185,24 +246,30 @@ func NewLakehouseAssetService(repo *store.Repository, cfg config.Config) *Lakeho
 func (s *LakehouseAssetService) List(auth AuthContext, filter LakehouseAssetListFilter) (LakehouseAssetListResult, error) {
 	filter = normalizeLakehouseAssetFilter(filter)
 
-	items, err := s.listAllAssets(auth, filter.Refresh)
+	rows, total, err := s.store.ListLakehouseAssets(auth.CurrentTenantID, store.LakehouseAssetListFilter{
+		Query:    filter.Query,
+		Page:     filter.Page,
+		PageSize: filter.PageSize,
+	})
 	if err != nil {
 		return LakehouseAssetListResult{}, err
 	}
-	items = filterLakehouseAssetItems(items, filter.Query)
-
-	total := int64(len(items))
-	start := (filter.Page - 1) * filter.PageSize
-	if start > len(items) {
-		start = len(items)
+	if len(rows) == 0 {
+		return LakehouseAssetListResult{
+			Items:    []LakehouseAssetListItem{},
+			Total:    total,
+			Page:     filter.Page,
+			PageSize: filter.PageSize,
+		}, nil
 	}
-	end := start + filter.PageSize
-	if end > len(items) {
-		end = len(items)
+
+	items, err := s.buildLakehouseAssetListItems(auth, rows)
+	if err != nil {
+		return LakehouseAssetListResult{}, err
 	}
 
 	return LakehouseAssetListResult{
-		Items:    cloneLakehouseAssetListItems(items[start:end]),
+		Items:    cloneLakehouseAssetListItems(items),
 		Total:    total,
 		Page:     filter.Page,
 		PageSize: filter.PageSize,
@@ -273,6 +340,7 @@ func (s *LakehouseAssetService) GetByTable(auth AuthContext, catalog, database, 
 	if err != nil {
 		return LakehouseAssetDetail{}, err
 	}
+	accelerationConfigsByJobID, accelerationStatusesByJobID := s.loadLakehouseAssetAccelerationRecords(auth.CurrentTenantID, jobIDs)
 
 	liveMetadata, _ := s.loadLakehouseAssetLiveMetadata(key.Catalog, key.Database, key.Table)
 
@@ -322,7 +390,6 @@ func (s *LakehouseAssetService) GetByTable(auth AuthContext, catalog, database, 
 	if len(fields) == 0 {
 		fields = mergeLakehouseAssetFields(sourceTables)
 	}
-
 	relatedJobs := make([]LakehouseAssetRelatedJob, 0, len(jobRows))
 	for _, row := range jobRows {
 		relatedJobs = append(relatedJobs, LakehouseAssetRelatedJob{
@@ -367,25 +434,24 @@ func (s *LakehouseAssetService) GetByTable(auth AuthContext, catalog, database, 
 		RelatedJobs:            relatedJobs,
 		RecentRuns:             recentWriteItems,
 	}
+	detail.Acceleration = s.loadLakehouseAssetAcceleration(
+		auth.CurrentTenantID,
+		detail,
+		jobRows,
+		accelerationConfigsByJobID,
+		accelerationStatusesByJobID,
+		nil,
+		nil,
+		true,
+	)
 	s.storeAssetDetail(cacheKey, detail)
 	return detail, nil
 }
 
-func (s *LakehouseAssetService) listAllAssets(auth AuthContext, refresh bool) ([]LakehouseAssetListItem, error) {
-	if !refresh {
-		if cached, ok := s.getCachedAssetList(auth.CurrentTenantID); ok {
-			return cached, nil
-		}
+func (s *LakehouseAssetService) buildLakehouseAssetListItems(auth AuthContext, rows []store.LakehouseAssetListRow) ([]LakehouseAssetListItem, error) {
+	if len(rows) == 0 {
+		return []LakehouseAssetListItem{}, nil
 	}
-
-	rows, _, err := s.store.ListLakehouseAssets(auth.CurrentTenantID, store.LakehouseAssetListFilter{
-		Page:     1,
-		PageSize: lakehouseAssetPrefetchPageSize,
-	})
-	if err != nil {
-		return nil, err
-	}
-
 	keys := make([]store.LakehouseAssetKey, 0, len(rows))
 	for _, row := range rows {
 		keys = append(keys, store.LakehouseAssetKey{
@@ -403,8 +469,15 @@ func (s *LakehouseAssetService) listAllAssets(auth AuthContext, refresh bool) ([
 	if err != nil {
 		return nil, err
 	}
+	jobIDs := make([]string, 0, len(jobRows))
+	for _, row := range jobRows {
+		jobIDs = append(jobIDs, row.JobID)
+	}
+	accelerationConfigsByJobID, accelerationStatusesByJobID := s.loadLakehouseAssetAccelerationRecords(auth.CurrentTenantID, jobIDs)
+	accelerationConfigsByAsset, accelerationStatusesByAsset := s.loadLakehouseAssetAccelerationTableRecords(auth.CurrentTenantID, keys)
 
 	jobsByAsset := make(map[string][]store.LakehouseAssetJobRow, len(rows))
+	writesByJob := make(map[string]store.LakehouseAssetLatestWriteRow, len(writeRows))
 	for _, row := range jobRows {
 		jobsByAsset[composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)] = append(
 			jobsByAsset[composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)],
@@ -414,6 +487,9 @@ func (s *LakehouseAssetService) listAllAssets(auth AuthContext, refresh bool) ([
 	writesByAsset := make(map[string]store.LakehouseAssetLatestWriteRow, len(writeRows))
 	for _, row := range writeRows {
 		writesByAsset[composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)] = row
+		if strings.TrimSpace(row.JobID) != "" {
+			writesByJob[row.JobID] = row
+		}
 	}
 
 	metadataByAsset := s.loadLakehouseAssetLiveMetadataBatch(keys)
@@ -423,9 +499,9 @@ func (s *LakehouseAssetService) listAllAssets(auth AuthContext, refresh bool) ([
 		tasks := buildLakehouseAssetTasks(jobsByAsset[mapKey], map[string]store.LakehouseAssetLatestWriteRow{})
 		write := writesByAsset[mapKey]
 		for index := range tasks {
-			if latest, ok := writesByAssetForJob(writeRows, tasks[index].ID); ok {
+			if latest, ok := writesByJob[tasks[index].ID]; ok {
 				tasks[index].StatusLabel = lakehouseAssetTaskStatusLabel(latest.Status, latest.Status != "")
-				tasks[index].StatusTone = lakehouseAssetTaskTone(latest.Status, domain.JobStatus(""))
+				tasks[index].StatusTone = lakehouseAssetTaskTone(latest.Status, domain.JobStatus(""), tasks[index].SyncMode)
 				tasks[index].UpdatedAt = latest.FinishedAt
 				if tasks[index].UpdatedAt == nil {
 					tasks[index].UpdatedAt = latest.StartedAt
@@ -469,18 +545,22 @@ func (s *LakehouseAssetService) listAllAssets(auth AuthContext, refresh bool) ([
 			CreatedAt:          row.FirstJobCreatedAt,
 			UpdatedAt:          row.LastJobUpdatedAt,
 		}
+		item.Acceleration = s.loadLakehouseAssetAcceleration(
+			auth.CurrentTenantID,
+			LakehouseAssetDetail{
+				LakehouseAssetListItem: item,
+				Fields:                 cloneLakehouseAssetFields(metadata.Fields),
+			},
+			jobsByAsset[mapKey],
+			accelerationConfigsByJobID,
+			accelerationStatusesByJobID,
+			accelerationConfigsByAsset,
+			accelerationStatusesByAsset,
+			false,
+		)
 		items = append(items, item)
 	}
 
-	sort.Slice(items, func(i, j int) bool {
-		left := strings.ToLower(items[i].Path)
-		right := strings.ToLower(items[j].Path)
-		if left == right {
-			return items[i].UpdatedAt.After(items[j].UpdatedAt)
-		}
-		return left < right
-	})
-	s.storeAssetList(auth.CurrentTenantID, items)
 	return cloneLakehouseAssetListItems(items), nil
 }
 
@@ -518,6 +598,24 @@ func (s *LakehouseAssetService) storeAssetDetail(cacheKey string, detail Lakehou
 	s.detailCache[cacheKey] = lakehouseAssetDetailCacheEntry{
 		LoadedAt: time.Now(),
 		Item:     cloneLakehouseAssetDetail(detail),
+	}
+	s.detailMu.Unlock()
+}
+
+func (s *LakehouseAssetService) invalidateTenantCache(tenantID string) {
+	if s == nil {
+		return
+	}
+	s.listMu.Lock()
+	delete(s.listCache, tenantID)
+	s.listMu.Unlock()
+
+	prefix := tenantID + ":"
+	s.detailMu.Lock()
+	for key := range s.detailCache {
+		if strings.HasPrefix(key, prefix) {
+			delete(s.detailCache, key)
+		}
 	}
 	s.detailMu.Unlock()
 }
@@ -618,11 +716,11 @@ func buildLakehouseAssetTasks(jobRows []store.LakehouseAssetJobRow, latestRuns m
 	result := make([]LakehouseAssetTask, 0, len(jobRows))
 	for _, row := range jobRows {
 		latest, ok := latestRuns[row.JobID]
-		tone := lakehouseAssetTaskTone(domain.JobRunStatus(""), row.JobStatus)
+		tone := lakehouseAssetTaskTone(domain.JobRunStatus(""), row.JobStatus, row.SyncMode)
 		statusLabel := lakehouseAssetTaskStatusLabel(domain.JobRunStatus(""), false)
 		var updatedAt *time.Time
 		if ok {
-			tone = lakehouseAssetTaskTone(latest.Status, row.JobStatus)
+			tone = lakehouseAssetTaskTone(latest.Status, row.JobStatus, row.SyncMode)
 			statusLabel = lakehouseAssetTaskStatusLabel(latest.Status, latest.Status != "")
 			switch {
 			case latest.FinishedAt != nil:
@@ -643,6 +741,7 @@ func buildLakehouseAssetTasks(jobRows []store.LakehouseAssetJobRow, latestRuns m
 			StatusLabel: statusLabel,
 			StatusTone:  tone,
 			UpdatedAt:   updatedAt,
+			SyncMode:    row.SyncMode,
 		})
 	}
 	return result
@@ -721,11 +820,16 @@ func lakehouseAssetModeLabel(mode domain.SyncMode) string {
 	return "批量入湖"
 }
 
-func lakehouseAssetTaskTone(runStatus domain.JobRunStatus, jobStatus domain.JobStatus) LakehouseAssetQuality {
+func lakehouseAssetTaskTone(runStatus domain.JobRunStatus, jobStatus domain.JobStatus, syncMode domain.SyncMode) LakehouseAssetQuality {
 	switch runStatus {
 	case domain.JobRunStatusFailed, domain.JobRunStatusOffline, domain.JobRunStatusCanceled:
 		return LakehouseAssetQualityError
-	case domain.JobRunStatusRunning, domain.JobRunStatusDeploying:
+	case domain.JobRunStatusRunning:
+		if syncMode == domain.SyncModeCDC {
+			return LakehouseAssetQualityHealthy
+		}
+		return LakehouseAssetQualityObserving
+	case domain.JobRunStatusDeploying:
 		return LakehouseAssetQualityObserving
 	case domain.JobRunStatusSuccess:
 		return LakehouseAssetQualityHealthy
@@ -802,16 +906,19 @@ func lakehouseAssetRunFromRow(row store.LakehouseAssetLatestWriteRow) *Lakehouse
 }
 
 func lakehouseAssetLatestWriteTime(row store.LakehouseAssetLatestWriteRow, fallback *time.Time) *time.Time {
+	var candidate *time.Time
 	switch {
 	case row.FinishedAt != nil:
-		return row.FinishedAt
+		candidate = row.FinishedAt
 	case row.StartedAt != nil:
-		return row.StartedAt
+		candidate = row.StartedAt
 	case !row.TriggeredAt.IsZero():
-		return &row.TriggeredAt
-	default:
+		candidate = &row.TriggeredAt
+	}
+	if fallback != nil && !fallback.IsZero() && (candidate == nil || fallback.After(*candidate)) {
 		return fallback
 	}
+	return candidate
 }
 
 func lakehouseAssetSummaryStatus(row store.LakehouseAssetLatestWriteRow, publishedJobCount int64) string {
@@ -858,6 +965,510 @@ func buildLakehouseAssetChecks(summary LakehouseAssetListItem) []LakehouseAssetC
 			UpdatedAt: updatedAt,
 		},
 	}
+}
+
+type lakehouseAssetAccelerationCandidate struct {
+	JobID      string
+	Config     domain.JobAccelerationConfig
+	Status     *domain.JobAccelerationStatus
+	UpdatedAt  time.Time
+	LastSyncAt *time.Time
+}
+
+func (s *LakehouseAssetService) loadLakehouseAssetAccelerationRecords(
+	tenantID string,
+	jobIDs []string,
+) (map[string]domain.JobAccelerationConfig, map[string]domain.JobAccelerationStatus) {
+	configsByJobID := make(map[string]domain.JobAccelerationConfig)
+	statusesByJobID := make(map[string]domain.JobAccelerationStatus)
+	jobIDs = lakehouseAssetUniqueStrings(jobIDs)
+	if len(jobIDs) == 0 {
+		return configsByJobID, statusesByJobID
+	}
+
+	if configs, err := s.store.ListJobAccelerationConfigs(tenantID, jobIDs); err == nil {
+		for _, config := range configs {
+			if strings.TrimSpace(config.JobID) == "" {
+				continue
+			}
+			configsByJobID[config.JobID] = config
+		}
+	}
+	if statuses, err := s.store.ListJobAccelerationStatuses(tenantID, jobIDs); err == nil {
+		for _, status := range statuses {
+			if strings.TrimSpace(status.JobID) == "" {
+				continue
+			}
+			statusesByJobID[status.JobID] = status
+		}
+	}
+
+	return configsByJobID, statusesByJobID
+}
+
+func (s *LakehouseAssetService) loadLakehouseAssetAccelerationTableRecords(
+	tenantID string,
+	keys []store.LakehouseAssetKey,
+) (map[string][]domain.JobAccelerationConfig, map[string][]domain.JobAccelerationStatus) {
+	configsByAsset := make(map[string][]domain.JobAccelerationConfig)
+	statusesByAsset := make(map[string][]domain.JobAccelerationStatus)
+	if s == nil || s.store == nil {
+		return configsByAsset, statusesByAsset
+	}
+
+	tableKeys := make([]store.JobAccelerationTableKey, 0, len(keys))
+	for _, key := range keys {
+		tableKeys = append(tableKeys, store.JobAccelerationTableKey{
+			Catalog:      key.Catalog,
+			DatabaseName: key.Database,
+			TableName:    key.Table,
+		})
+	}
+
+	if configs, err := s.store.ListJobAccelerationConfigsByTables(tenantID, tableKeys); err == nil {
+		for _, config := range configs {
+			mapKey := composeLakehouseAssetMapKey(config.Catalog, config.DatabaseName, config.Table)
+			configsByAsset[mapKey] = append(configsByAsset[mapKey], config)
+		}
+	}
+	if statuses, err := s.store.ListJobAccelerationStatusesByTables(tenantID, tableKeys); err == nil {
+		for _, status := range statuses {
+			mapKey := composeLakehouseAssetMapKey(status.Catalog, status.DatabaseName, status.Table)
+			statusesByAsset[mapKey] = append(statusesByAsset[mapKey], status)
+		}
+	}
+
+	return configsByAsset, statusesByAsset
+}
+
+func (s *LakehouseAssetService) loadLakehouseAssetAcceleration(
+	tenantID string,
+	asset LakehouseAssetDetail,
+	jobRows []store.LakehouseAssetJobRow,
+	configsByJobID map[string]domain.JobAccelerationConfig,
+	statusesByJobID map[string]domain.JobAccelerationStatus,
+	fallbackConfigsByAsset map[string][]domain.JobAccelerationConfig,
+	fallbackStatusesByAsset map[string][]domain.JobAccelerationStatus,
+	allowTableFallback bool,
+) *LakehouseAssetAcceleration {
+	candidates := make([]lakehouseAssetAccelerationCandidate, 0, len(jobRows))
+	seenJobIDs := make(map[string]struct{}, len(jobRows))
+	for _, row := range jobRows {
+		config, ok := configsByJobID[row.JobID]
+		if !ok || !matchesLakehouseAssetAccelerationConfig(asset, config) {
+			continue
+		}
+		candidate := lakehouseAssetAccelerationCandidate{
+			JobID:     row.JobID,
+			Config:    config,
+			UpdatedAt: config.UpdatedAt,
+		}
+		if status, ok := statusesByJobID[row.JobID]; ok && matchesLakehouseAssetAccelerationStatus(asset, status) {
+			statusCopy := status
+			candidate.Status = &statusCopy
+			candidate.LastSyncAt = lakehouseAssetAccelerationLastSyncAt(&statusCopy)
+			if statusCopy.UpdatedAt.After(candidate.UpdatedAt) {
+				candidate.UpdatedAt = statusCopy.UpdatedAt
+			}
+		}
+		candidates = append(candidates, candidate)
+		seenJobIDs[row.JobID] = struct{}{}
+	}
+
+	if len(candidates) == 0 {
+		mapKey := composeLakehouseAssetMapKey(asset.Catalog, asset.Database, asset.Table)
+		candidates = append(candidates, buildLakehouseAssetAccelerationFallbackCandidates(
+			asset,
+			seenJobIDs,
+			fallbackConfigsByAsset[mapKey],
+			fallbackStatusesByAsset[mapKey],
+		)...)
+	}
+
+	if len(candidates) == 0 && allowTableFallback {
+		key := lakehouseAssetAccelerationTableKey(asset)
+		statuses, _ := s.store.ListJobAccelerationStatusesByTable(tenantID, key)
+		configs, _ := s.store.ListJobAccelerationConfigsByTable(tenantID, key)
+		candidates = append(candidates, buildLakehouseAssetAccelerationFallbackCandidates(
+			asset,
+			seenJobIDs,
+			configs,
+			statuses,
+		)...)
+	}
+
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].Config.Enabled != candidates[j].Config.Enabled {
+			return candidates[i].Config.Enabled
+		}
+		if !candidates[i].UpdatedAt.Equal(candidates[j].UpdatedAt) {
+			return candidates[i].UpdatedAt.After(candidates[j].UpdatedAt)
+		}
+		switch {
+		case candidates[i].LastSyncAt == nil && candidates[j].LastSyncAt != nil:
+			return false
+		case candidates[i].LastSyncAt != nil && candidates[j].LastSyncAt == nil:
+			return true
+		case candidates[i].LastSyncAt != nil && candidates[j].LastSyncAt != nil && !candidates[i].LastSyncAt.Equal(*candidates[j].LastSyncAt):
+			return candidates[i].LastSyncAt.After(*candidates[j].LastSyncAt)
+		default:
+			return strings.ToLower(candidates[i].JobID) < strings.ToLower(candidates[j].JobID)
+		}
+	})
+
+	return s.buildLakehouseAssetAcceleration(asset, candidates[0].JobID, candidates[0].Config, candidates[0].Status)
+}
+
+func buildLakehouseAssetAccelerationFallbackCandidates(
+	asset LakehouseAssetDetail,
+	seenJobIDs map[string]struct{},
+	configs []domain.JobAccelerationConfig,
+	statuses []domain.JobAccelerationStatus,
+) []lakehouseAssetAccelerationCandidate {
+	if len(configs) == 0 {
+		return nil
+	}
+
+	statusesByJobID := make(map[string]domain.JobAccelerationStatus, len(statuses))
+	for _, status := range statuses {
+		if strings.TrimSpace(status.JobID) == "" {
+			continue
+		}
+		statusesByJobID[status.JobID] = status
+	}
+
+	candidates := make([]lakehouseAssetAccelerationCandidate, 0, len(configs))
+	for _, config := range configs {
+		if strings.TrimSpace(config.JobID) == "" {
+			continue
+		}
+		if _, ok := seenJobIDs[config.JobID]; ok {
+			continue
+		}
+		candidate := lakehouseAssetAccelerationCandidate{
+			JobID:     config.JobID,
+			Config:    config,
+			UpdatedAt: config.UpdatedAt,
+		}
+		if status, ok := statusesByJobID[config.JobID]; ok && matchesLakehouseAssetAccelerationStatus(asset, status) {
+			statusCopy := status
+			candidate.Status = &statusCopy
+			candidate.LastSyncAt = lakehouseAssetAccelerationLastSyncAt(&statusCopy)
+			if statusCopy.UpdatedAt.After(candidate.UpdatedAt) {
+				candidate.UpdatedAt = statusCopy.UpdatedAt
+			}
+		}
+		candidates = append(candidates, candidate)
+		seenJobIDs[config.JobID] = struct{}{}
+	}
+	return candidates
+}
+
+func (s *LakehouseAssetService) buildLakehouseAssetAcceleration(
+	asset LakehouseAssetDetail,
+	jobID string,
+	config domain.JobAccelerationConfig,
+	status *domain.JobAccelerationStatus,
+) *LakehouseAssetAcceleration {
+	serviceConfig := normalizeJobAccelerationConfig(asset, JobAccelerationConfig{
+		Enabled:             config.Enabled,
+		TargetSourceID:      config.TargetSourceID,
+		TargetCluster:       config.TargetCluster,
+		EngineMode:          JobAccelerationEngineMode(config.EngineMode),
+		VersionField:        config.VersionField,
+		PartitionEnabled:    config.PartitionEnabled,
+		PartitionExpression: config.PartitionExpression,
+		TTLDays:             config.TTLDays,
+	})
+	preview, _ := (&ArtifactTemplateService{cfg: s.cfg}).buildJobAccelerationPreview(asset, serviceConfig, nil)
+
+	mode := LakehouseAssetAccelerationModeDetail
+	engineStrategy := LakehouseAssetAccelerationEngineStrategyAppend
+	if serviceConfig.EngineMode == JobAccelerationEngineReplacingMergeTree {
+		mode = LakehouseAssetAccelerationModeLatest
+		engineStrategy = LakehouseAssetAccelerationEngineStrategyLatest
+	}
+	lastSyncAt := lakehouseAssetAccelerationLastSyncAt(status)
+
+	return &LakehouseAssetAcceleration{
+		JobID:               strings.TrimSpace(jobID),
+		Enabled:             serviceConfig.Enabled,
+		Status:              lakehouseAssetAccelerationStatus(serviceConfig.Enabled, status),
+		StatusLabel:         lakehouseAssetAccelerationStatusLabel(serviceConfig.Enabled, status),
+		Mode:                mode,
+		ModeLabel:           lakehouseAssetAccelerationModeLabel(mode),
+		TargetSourceID:      serviceConfig.TargetSourceID,
+		TargetCluster:       firstNonEmpty(preview.TargetCluster, serviceConfig.TargetCluster),
+		TargetDatabase:      preview.TargetDatabase,
+		TargetTable:         preview.TargetTable,
+		BusinessTimeField:   serviceConfig.VersionField,
+		EngineStrategy:      engineStrategy,
+		EngineStrategyLabel: firstNonEmpty(preview.EngineLabel, lakehouseAssetAccelerationEngineStrategyLabel(engineStrategy)),
+		EnginePreview:       preview.EngineExpression,
+		SyncMethod:          firstNonEmpty(preview.SyncModeLabel, jobAccelerationSyncModeLabel),
+		SyncIntervalValue:   0,
+		SyncIntervalUnit:    "minute",
+		InitialLoadValue:    0,
+		InitialLoadUnit:     "day",
+		HotRetentionValue:   serviceConfig.TTLDays,
+		HotRetentionUnit:    "day",
+		PartitionBy:         firstNonEmpty(preview.PartitionByLabel, preview.PartitionBySQL),
+		OrderBy:             preview.OrderByLabel,
+		TTLExpression:       preview.TTLSQL,
+		LastSyncAt:          lastSyncAt,
+		LastSyncDisplay:     lakehouseAssetAccelerationLastSyncDisplay(serviceConfig.Enabled, lastSyncAt),
+		LagDisplay:          lakehouseAssetAccelerationLagDisplay(serviceConfig.Enabled, status),
+		LastSnapshotID:      lakehouseAssetAccelerationLastSnapshotID(serviceConfig.Enabled, status),
+		DDLPreview:          preview.DDL,
+		RecentRuns:          buildLakehouseAssetAccelerationRuns(status),
+	}
+}
+
+func lakehouseAssetAccelerationModeLabel(mode LakehouseAssetAccelerationMode) string {
+	if mode == LakehouseAssetAccelerationModeLatest {
+		return "最新态加速"
+	}
+	return "明细加速"
+}
+
+func lakehouseAssetAccelerationEngineStrategyLabel(value LakehouseAssetAccelerationEngineStrategy) string {
+	switch value {
+	case LakehouseAssetAccelerationEngineStrategyLatest:
+		return "ReplacingMergeTree"
+	case LakehouseAssetAccelerationEngineStrategyAppend:
+		return "MergeTree"
+	default:
+		return "自动推荐"
+	}
+}
+
+func lakehouseAssetAccelerationStatus(enabled bool, status *domain.JobAccelerationStatus) LakehouseAssetQuality {
+	if enabled {
+		return LakehouseAssetQualityHealthy
+	}
+	if status == nil {
+		return LakehouseAssetQualityUnknown
+	}
+	switch status.State {
+	case domain.JobAccelerationStateHealthy:
+		return LakehouseAssetQualityHealthy
+	case domain.JobAccelerationStatePending, domain.JobAccelerationStateRunning:
+		return LakehouseAssetQualityObserving
+	case domain.JobAccelerationStateFailed:
+		return LakehouseAssetQualityError
+	default:
+		return LakehouseAssetQualityUnknown
+	}
+}
+
+func lakehouseAssetAccelerationStatusLabel(enabled bool, status *domain.JobAccelerationStatus) string {
+	if !enabled {
+		return "未开启"
+	}
+	return "已开启"
+}
+
+func lakehouseAssetAccelerationLastSyncAt(status *domain.JobAccelerationStatus) *time.Time {
+	if status == nil {
+		return nil
+	}
+	if status.LastSyncAt != nil && !status.LastSyncAt.IsZero() {
+		return status.LastSyncAt
+	}
+	for _, run := range status.RecentRuns {
+		if run.FinishedAt != nil && !run.FinishedAt.IsZero() {
+			return run.FinishedAt
+		}
+	}
+	return nil
+}
+
+func lakehouseAssetAccelerationLastSyncDisplay(enabled bool, lastSyncAt *time.Time) string {
+	if !enabled {
+		return "未启用"
+	}
+	if lastSyncAt == nil || lastSyncAt.IsZero() {
+		return "待回传"
+	}
+	return formatLakehouseAssetRelativeTime(lastSyncAt)
+}
+
+func lakehouseAssetAccelerationLagDisplay(enabled bool, status *domain.JobAccelerationStatus) string {
+	if !enabled {
+		return "未启用"
+	}
+	if status == nil {
+		return "待回传"
+	}
+	if status.LagSeconds > 0 {
+		return formatLakehouseAssetLagSeconds(status.LagSeconds)
+	}
+	switch status.State {
+	case domain.JobAccelerationStateHealthy:
+		return "已追平"
+	case domain.JobAccelerationStateRunning:
+		return "同步中"
+	case domain.JobAccelerationStatePending:
+		return "等待首轮同步"
+	case domain.JobAccelerationStateFailed:
+		return "存在失败"
+	case domain.JobAccelerationStateDisabled:
+		return "已禁用"
+	default:
+		return "待回传"
+	}
+}
+
+func lakehouseAssetAccelerationLastSnapshotID(enabled bool, status *domain.JobAccelerationStatus) string {
+	if !enabled {
+		return "未启用"
+	}
+	if status == nil {
+		return "待回传"
+	}
+	if value := strings.TrimSpace(status.LastSnapshotID); value != "" {
+		return value
+	}
+	for _, run := range status.RecentRuns {
+		if value := strings.TrimSpace(run.SnapshotID); value != "" {
+			return value
+		}
+	}
+	return "待回传"
+}
+
+func buildLakehouseAssetAccelerationRuns(status *domain.JobAccelerationStatus) []LakehouseAssetAccelerationRun {
+	if status == nil || len(status.RecentRuns) == 0 {
+		return nil
+	}
+	result := make([]LakehouseAssetAccelerationRun, 0, len(status.RecentRuns))
+	for index, run := range status.RecentRuns {
+		result = append(result, LakehouseAssetAccelerationRun{
+			ID:          firstNonEmpty(strings.TrimSpace(run.ID), fmt.Sprintf("accel-run-%d", index+1)),
+			Label:       lakehouseAssetAccelerationRunLabel(run, index),
+			StatusLabel: lakehouseAssetAccelerationRunStatusLabel(run.State),
+			StatusTone:  lakehouseAssetAccelerationRunTone(run.State),
+			FinishedAt:  run.FinishedAt,
+			RowsDisplay: lakehouseAssetAccelerationRowsDisplay(run.RowsSynced),
+			LagDisplay:  lakehouseAssetAccelerationRunLagDisplay(run.LagSeconds),
+			SnapshotID:  firstNonEmpty(strings.TrimSpace(run.SnapshotID), "未知"),
+		})
+	}
+	return result
+}
+
+func lakehouseAssetAccelerationRunLabel(run domain.JobAccelerationRun, index int) string {
+	if label := strings.TrimSpace(run.Label); label != "" {
+		return label
+	}
+	if run.FinishedAt != nil && !run.FinishedAt.IsZero() {
+		return run.FinishedAt.Format("01-02 15:04 同步")
+	}
+	return fmt.Sprintf("最近同步 %d", index+1)
+}
+
+func lakehouseAssetAccelerationRunStatusLabel(state domain.JobAccelerationState) string {
+	switch state {
+	case domain.JobAccelerationStatePending:
+		return "pending"
+	case domain.JobAccelerationStateRunning:
+		return "running"
+	case domain.JobAccelerationStateHealthy:
+		return "healthy"
+	case domain.JobAccelerationStateFailed:
+		return "failed"
+	case domain.JobAccelerationStateDisabled:
+		return "disabled"
+	default:
+		return "unknown"
+	}
+}
+
+func lakehouseAssetAccelerationRunTone(state domain.JobAccelerationState) LakehouseAssetQuality {
+	switch state {
+	case domain.JobAccelerationStateHealthy:
+		return LakehouseAssetQualityHealthy
+	case domain.JobAccelerationStatePending, domain.JobAccelerationStateRunning:
+		return LakehouseAssetQualityObserving
+	case domain.JobAccelerationStateFailed:
+		return LakehouseAssetQualityError
+	default:
+		return LakehouseAssetQualityUnknown
+	}
+}
+
+func lakehouseAssetAccelerationRowsDisplay(rowsSynced int64) string {
+	if rowsSynced < 0 {
+		return "未知"
+	}
+	return formatLakehouseAssetRowCount(&rowsSynced)
+}
+
+func lakehouseAssetAccelerationRunLagDisplay(lagSeconds int64) string {
+	if lagSeconds <= 0 {
+		return "未知"
+	}
+	return formatLakehouseAssetLagSeconds(lagSeconds)
+}
+
+func formatLakehouseAssetLagSeconds(lagSeconds int64) string {
+	switch {
+	case lagSeconds < 60:
+		return fmt.Sprintf("%d 秒", lakehouseAssetMaxInt64(1, lagSeconds))
+	case lagSeconds < 3600:
+		return fmt.Sprintf("%d 分钟", lakehouseAssetMaxInt64(1, lagSeconds/60))
+	case lagSeconds < 86400:
+		return fmt.Sprintf("%d 小时", lakehouseAssetMaxInt64(1, lagSeconds/3600))
+	default:
+		return fmt.Sprintf("%d 天", lakehouseAssetMaxInt64(1, lagSeconds/86400))
+	}
+}
+
+func matchesLakehouseAssetAccelerationConfig(asset LakehouseAssetDetail, config domain.JobAccelerationConfig) bool {
+	key := lakehouseAssetAccelerationTableKey(asset)
+	return lakehouseAssetNameEquals(firstNonEmpty(config.Catalog, jobAccelerationDefaultCatalog), key.Catalog) &&
+		lakehouseAssetNameEquals(config.DatabaseName, key.DatabaseName) &&
+		lakehouseAssetNameEquals(config.Table, key.TableName)
+}
+
+func matchesLakehouseAssetAccelerationStatus(asset LakehouseAssetDetail, status domain.JobAccelerationStatus) bool {
+	key := lakehouseAssetAccelerationTableKey(asset)
+	return lakehouseAssetNameEquals(firstNonEmpty(status.Catalog, jobAccelerationDefaultCatalog), key.Catalog) &&
+		lakehouseAssetNameEquals(status.DatabaseName, key.DatabaseName) &&
+		lakehouseAssetNameEquals(status.Table, key.TableName)
+}
+
+func lakehouseAssetAccelerationTableKey(asset LakehouseAssetDetail) store.JobAccelerationTableKey {
+	return store.JobAccelerationTableKey{
+		Catalog:      firstNonEmpty(asset.Catalog, jobAccelerationDefaultCatalog),
+		DatabaseName: strings.TrimSpace(asset.Database),
+		TableName:    strings.TrimSpace(asset.Table),
+	}
+}
+
+func lakehouseAssetUniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		result = append(result, trimmed)
+	}
+	return result
+}
+
+func lakehouseAssetNameEquals(left, right string) bool {
+	return strings.EqualFold(strings.TrimSpace(left), strings.TrimSpace(right))
 }
 
 func mergeLakehouseAssetFields(tables []domain.SourceTable) []LakehouseAssetField {
@@ -908,15 +1519,6 @@ func pickLatestLakehouseAssetWrite(rows map[string]store.LakehouseAssetLatestWri
 		latest.TriggeredAt = *metadataTime
 	}
 	return latest
-}
-
-func writesByAssetForJob(rows []store.LakehouseAssetLatestWriteRow, jobID string) (store.LakehouseAssetLatestWriteRow, bool) {
-	for _, row := range rows {
-		if row.JobID == jobID {
-			return row, true
-		}
-	}
-	return store.LakehouseAssetLatestWriteRow{}, false
 }
 
 func formatLakehouseAssetRelativeTime(value *time.Time) string {
@@ -1007,6 +1609,10 @@ func cloneLakehouseAssetListItem(item LakehouseAssetListItem) LakehouseAssetList
 		copyValue := *item.LatestWrite
 		item.LatestWrite = &copyValue
 	}
+	if item.Acceleration != nil {
+		copyValue := cloneLakehouseAssetAcceleration(*item.Acceleration)
+		item.Acceleration = &copyValue
+	}
 	return item
 }
 
@@ -1017,6 +1623,11 @@ func cloneLakehouseAssetDetail(detail LakehouseAssetDetail) LakehouseAssetDetail
 	detail.RelatedJobs = append([]LakehouseAssetRelatedJob(nil), detail.RelatedJobs...)
 	detail.RecentRuns = append([]LakehouseAssetRunBrief(nil), detail.RecentRuns...)
 	return detail
+}
+
+func cloneLakehouseAssetAcceleration(item LakehouseAssetAcceleration) LakehouseAssetAcceleration {
+	item.RecentRuns = append([]LakehouseAssetAccelerationRun(nil), item.RecentRuns...)
+	return item
 }
 
 func cloneLakehouseAssetTasks(items []LakehouseAssetTask) []LakehouseAssetTask {

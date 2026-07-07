@@ -1,58 +1,36 @@
 import type { LakehouseCatalogTable } from '../../api/client'
 import type { JobRunStatus, JobStatus, JobType, SyncJob, SyncMode } from '../../types/domain'
+import type {
+  LakehouseAssetAcceleration,
+  LakehouseAssetAccelerationBuild,
+  LakehouseAssetAccelerationEngineStrategy,
+  LakehouseAssetAccelerationMode,
+  LakehouseAssetAccelerationRun,
+  LakehouseAssetAccelerationVersion,
+  LakehouseAssetAccelerationWindowUnit,
+  LakehouseAssetCheck,
+  LakehouseAssetDetail,
+  LakehouseAssetField,
+  LakehouseAssetQuality,
+  LakehouseAssetSummary,
+  LakehouseAssetTask
+} from '../../types/lakehouse-assets'
 
-export type LakehouseAssetQuality = 'healthy' | 'observing' | 'error' | 'unknown'
-
-export interface LakehouseAssetField {
-  name: string
-  type: string
-  isPrimaryKey?: boolean
-  isPartitionKey?: boolean
-}
-
-export interface LakehouseAssetCheck {
-  key: string
-  label: string
-  value: string
-  level: LakehouseAssetQuality
-  updatedAt?: string
-}
-
-export interface LakehouseAssetTask {
-  id: string
-  name: string
-  modeLabel: string
-  statusLabel: string
-  statusTone: LakehouseAssetQuality
-  updatedAt?: string
-}
-
-export interface LakehouseAssetSummary {
-  id: string
-  catalog: string
-  database: string
-  table: string
-  path: string
-  sourceName: string
-  sourceModeLabel: string
-  latestWriteAt?: string
-  latestWriteDisplay: string
-  rowCountDisplay: string
-  sizeDisplay: string
-  partitionKeys?: string[]
-  partitionDisplay: string
-  quality: LakehouseAssetQuality
-  qualityLabel: string
-  relatedTasks: LakehouseAssetTask[]
-}
-
-export interface LakehouseAssetDetail extends LakehouseAssetSummary {
-  owner: string
-  domain: string
-  description: string
-  checks: LakehouseAssetCheck[]
-  fields: LakehouseAssetField[]
-}
+export type {
+  LakehouseAssetAcceleration,
+  LakehouseAssetAccelerationBuild,
+  LakehouseAssetAccelerationEngineStrategy,
+  LakehouseAssetAccelerationMode,
+  LakehouseAssetAccelerationRun,
+  LakehouseAssetAccelerationVersion,
+  LakehouseAssetAccelerationWindowUnit,
+  LakehouseAssetCheck,
+  LakehouseAssetDetail,
+  LakehouseAssetField,
+  LakehouseAssetQuality,
+  LakehouseAssetSummary,
+  LakehouseAssetTask
+} from '../../types/lakehouse-assets'
 
 type MaybeRecord = Record<string, unknown>
 
@@ -152,7 +130,8 @@ export function normalizeLakehouseAssetDetail(
     domain: readString(record.domain, summary.database),
     description: readString(record.description, '围绕湖仓表的生产状态、来源任务和基础质量信息。'),
     checks: checks.length ? checks : buildFallbackLakehouseAssetDetail(summary).checks,
-    fields
+    fields,
+    acceleration: readAcceleration(readAccelerationSource(record, summary.acceleration))
   }
 }
 
@@ -183,7 +162,8 @@ export function buildLocalMockLakehouseAssets(): LakehouseAssetSummary[] {
           statusTone: 'healthy',
           updatedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString()
         }
-      ]
+      ],
+      acceleration: buildLocalMockAcceleration('lakehouse.mysql_sync_sample.collector')
     },
     {
       id: 'lakehouse.mysql_sync_sample.business_group',
@@ -210,7 +190,8 @@ export function buildLocalMockLakehouseAssets(): LakehouseAssetSummary[] {
           statusTone: 'healthy',
           updatedAt: new Date(Date.now() - 8 * 60 * 1000).toISOString()
         }
-      ]
+      ],
+      acceleration: buildLocalMockAcceleration('lakehouse.mysql_sync_sample.business_group')
     },
     {
       id: 'lakehouse.mysql_sync_sample.aggcollector_real_isp',
@@ -237,7 +218,8 @@ export function buildLocalMockLakehouseAssets(): LakehouseAssetSummary[] {
           statusTone: 'observing',
           updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString()
         }
-      ]
+      ],
+      acceleration: buildLocalMockAcceleration('lakehouse.mysql_sync_sample.aggcollector_real_isp')
     },
     {
       id: 'lakehouse.default_database.collector',
@@ -274,21 +256,13 @@ export function buildLocalMockLakehouseAssetDetail(id: string): LakehouseAssetDe
   if (!summary) {
     return null
   }
-  return normalizeLakehouseAssetDetail(
-    {
-      ...summary,
-      owner: '数据平台',
-      domain: summary.database,
-      description: '围绕湖仓表的生产与质量状态',
-      fields: [
-        { name: 'id', type: 'bigint', isPrimaryKey: true },
-        { name: 'name', type: 'varchar(50)' },
-        { name: 'updated_at', type: 'timestamp' },
-        { name: 'dt', type: 'string', isPartitionKey: true }
-      ]
-    },
-    summary
-  )
+  const fallback = buildFallbackLakehouseAssetDetail(summary)
+  return {
+    ...fallback,
+    description: '围绕湖仓表的生产与质量状态',
+    acceleration: buildLocalMockAcceleration(summary.id),
+    fields: buildLocalMockFields(summary.id)
+  }
 }
 
 export function qualityLabel(value: LakehouseAssetQuality) {
@@ -363,7 +337,8 @@ function normalizeLakehouseAssetSummary(input: unknown, fallback?: LakehouseAsse
     ),
     quality,
     qualityLabel: readString(record.qualityLabel ?? record.statusLabel, fallback?.qualityLabel ?? qualityLabel(quality)),
-    relatedTasks
+    relatedTasks,
+    acceleration: readAcceleration(readAccelerationSource(record, fallback?.acceleration))
   }
 }
 
@@ -480,6 +455,103 @@ function readCheckArray(value: unknown): LakehouseAssetCheck[] {
     }))
 }
 
+function readAcceleration(value: unknown): LakehouseAssetAcceleration | null | undefined {
+  if (value === null) {
+    return null
+  }
+  if (!isRecord(value)) {
+    return undefined
+  }
+
+  const status = readQuality(value.status ?? value.state, 'unknown')
+  const enabled = readBoolean(value.enabled ?? value.isEnabled, inferAccelerationEnabled(String(value.status ?? value.state ?? '')))
+  const enginePreview = readString(
+    value.enginePreview ?? value.engine ?? value.engineExpression ?? value.modePreview ?? value.writeModePreview,
+    ''
+  )
+  const targetDatabase = readString(value.targetDatabase ?? value.targetDb ?? value.ckDatabase ?? value.database, '')
+  const targetTable = readString(value.targetTable ?? value.targetTbl ?? value.ckTable ?? value.table, '')
+  const businessTimeField = readString(
+    value.businessTimeField ?? value.businessTimeColumn ?? value.timeField ?? value.partitionField,
+    ''
+  )
+  const hotRetentionValue = readNumber(
+    value.hotRetentionValue ?? value.hotDataRetentionValue ?? value.ttlValue ?? value.retentionValue,
+    0
+  )
+  const hotRetentionUnit = readWindowUnit(
+    value.hotRetentionUnit ?? value.hotDataRetentionUnit ?? value.ttlUnit ?? value.retentionUnit,
+    'day'
+  )
+  const syncIntervalValue = readNumber(value.syncIntervalValue ?? value.intervalValue ?? value.syncInterval, 0)
+  const syncIntervalUnit = readWindowUnit(value.syncIntervalUnit ?? value.intervalUnit, 'minute')
+  const initialLoadValue = readNumber(value.initialLoadValue ?? value.backfillValue ?? value.initLoadValue, 0)
+  const initialLoadUnit = readWindowUnit(value.initialLoadUnit ?? value.backfillUnit, 'day')
+
+  return {
+    jobId: readOptionalString(value.jobId ?? value.jobID ?? value.job),
+    enabled,
+    status,
+    statusLabel: readString(value.statusLabel ?? value.stateLabel, enabled ? '已开启' : '未开启'),
+    mode: readAccelerationMode(value.mode ?? value.writeMode, 'detail'),
+    modeLabel: readString(value.modeLabel ?? value.modePreview ?? value.writeModePreview, enabled ? '已配置' : '未启用'),
+    targetSourceId: readString(value.targetSourceId ?? value.targetSourceID ?? value.targetSource, ''),
+    targetCluster: readString(value.targetCluster ?? value.cluster ?? value.clusterName, ''),
+    targetDatabase,
+    targetTable,
+    businessTimeField,
+    engineStrategy: readEngineStrategy(value.engineStrategy ?? value.engineMode, 'auto'),
+    engineStrategyLabel: readString(value.engineStrategyLabel ?? value.engineModeLabel ?? value.engineLabel, ''),
+    enginePreview,
+    syncMethod: readString(value.syncMethod ?? value.syncStrategy ?? value.strategy ?? value.syncMode, ''),
+    syncIntervalValue,
+    syncIntervalUnit,
+    initialLoadValue,
+    initialLoadUnit,
+    hotRetentionValue,
+    hotRetentionUnit,
+    partitionBy: readString(value.partitionBy ?? value.partition, ''),
+    orderBy: readString(value.orderBy ?? value.order, ''),
+    ttlExpression: readString(value.ttlExpression ?? value.ttl ?? value.hotRetention ?? value.retentionExpression, ''),
+    lastSyncAt: readOptionalString(value.lastSyncAt ?? value.latestSyncAt),
+    lastSyncDisplay: readString(
+      value.lastSyncDisplay ?? value.latestSyncDisplay ?? value.lastSyncLabel ?? value.frequency,
+      enabled ? '未知' : '未启动'
+    ),
+    lagDisplay: readString(value.lagDisplay ?? value.lag, enabled ? '未知' : '未启用'),
+    lastSnapshotId: readString(value.lastSnapshotId ?? value.snapshotId, enabled ? '未知' : '未启动'),
+    ddlPreview: readString(value.ddlPreview ?? value.ddl ?? value.createTableSql, ''),
+    recentRuns: readAccelerationSyncArray(value.recentRuns ?? value.recentSyncs ?? value.syncRecords ?? value.latestSyncRecords),
+    onlineVersion: readOptionalString(value.onlineVersion ?? value.currentVersion),
+    onlineDistributedTable: readOptionalString(value.onlineDistributedTable ?? value.distributedTable ?? value.onlineTable),
+    onlineLocalTable: readOptionalString(value.onlineLocalTable ?? value.localTable),
+    onlineSwitchedAt: readOptionalString(value.onlineSwitchedAt ?? value.lastSwitchAt),
+    deploymentName: readOptionalString(value.deploymentName ?? value.flinkDeploymentName),
+    previousVersion: readOptionalString(value.previousVersion),
+    versions: readAccelerationVersionArray(value.versions ?? value.versionHistory),
+    buildHistory: readAccelerationBuildArray(value.buildHistory ?? value.builds ?? value.buildRecords)
+  }
+}
+
+function readAccelerationSource(
+  record: MaybeRecord,
+  fallback?: LakehouseAssetAcceleration | null
+): unknown {
+  if ('acceleration' in record) {
+    return record.acceleration
+  }
+  if ('accelerationInfo' in record) {
+    return record.accelerationInfo
+  }
+  if ('accelerationDetail' in record) {
+    return record.accelerationDetail
+  }
+  if ('accelerationConfig' in record) {
+    return record.accelerationConfig
+  }
+  return fallback
+}
+
 function readQuality(value: unknown, fallback: LakehouseAssetQuality = 'unknown'): LakehouseAssetQuality {
   const text = String(value ?? '').trim().toLowerCase()
   if (['healthy', 'success', 'normal', 'published', 'green'].includes(text)) return 'healthy'
@@ -502,6 +574,68 @@ function readOptionalString(value: unknown, fallback?: string) {
   return text || fallback
 }
 
+function readBoolean(value: unknown, fallback = false) {
+  if (typeof value === 'boolean') {
+    return value
+  }
+  if (typeof value === 'number') {
+    return value !== 0
+  }
+  const text = String(value ?? '').trim().toLowerCase()
+  if (!text) {
+    return fallback
+  }
+  if (['true', '1', 'yes', 'y', 'enabled', 'on'].includes(text)) return true
+  if (['false', '0', 'no', 'n', 'disabled', 'off'].includes(text)) return false
+  return fallback
+}
+
+function readNumber(value: unknown, fallback: number) {
+  const next = Number(value)
+  if (!Number.isFinite(next)) {
+    return fallback
+  }
+  return Math.max(0, Math.floor(next))
+}
+
+function readWindowUnit(
+  value: unknown,
+  fallback: LakehouseAssetAccelerationWindowUnit
+): LakehouseAssetAccelerationWindowUnit {
+  const text = String(value ?? '').trim().toLowerCase()
+  if (['minute', 'minutes', 'min', 'm'].includes(text)) return 'minute'
+  if (['hour', 'hours', 'h'].includes(text)) return 'hour'
+  if (['month', 'months'].includes(text)) return 'month'
+  if (['day', 'days', 'd'].includes(text)) return 'day'
+  return fallback
+}
+
+function readAccelerationMode(value: unknown, fallback: LakehouseAssetAccelerationMode): LakehouseAssetAccelerationMode {
+  const text = String(value ?? '').trim().toLowerCase()
+  if (text === 'latest') return 'latest'
+  if (text === 'detail') return 'detail'
+  return fallback
+}
+
+function readEngineStrategy(
+  value: unknown,
+  fallback: LakehouseAssetAccelerationEngineStrategy
+): LakehouseAssetAccelerationEngineStrategy {
+  const text = String(value ?? '').trim().toLowerCase()
+  if (text === 'append') return 'append'
+  if (text === 'latest') return 'latest'
+  if (text === 'auto') return 'auto'
+  return fallback
+}
+
+function readQualityMaybe(value: unknown): LakehouseAssetQuality | undefined {
+  const text = String(value ?? '').trim()
+  if (!text) {
+    return undefined
+  }
+  return readQuality(text)
+}
+
 function readStringArray(value: unknown, fallback: string[] = []) {
   if (!Array.isArray(value)) {
     return [...fallback]
@@ -520,6 +654,390 @@ function inferPartitionKeysFromDisplay(value: string) {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
+}
+
+function inferAccelerationEnabled(status?: string) {
+  const text = String(status ?? '').trim().toLowerCase()
+  if (!text) {
+    return false
+  }
+  return !['disabled', 'off', 'closed', 'stopped'].includes(text)
+}
+
+function readAccelerationSyncArray(value: unknown): LakehouseAssetAccelerationRun[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value
+    .filter(isRecord)
+    .map((item, index) => ({
+      id: readString(item.id, `acc-sync-${index}`),
+      label: readString(item.label, `同步记录 ${index + 1}`),
+      statusLabel: readString(item.statusLabel ?? item.statusText ?? item.status, '未知'),
+      statusTone: readQualityMaybe(item.statusTone ?? item.level ?? item.status) ?? 'unknown',
+      finishedAt: readOptionalString(item.finishedAt ?? item.endTime),
+      snapshotId: readString(item.snapshotId ?? item.snapshot, 'unknown'),
+      rowsDisplay: readString(item.rowsDisplay ?? item.rowsSyncedDisplay ?? item.rowsWritten ?? item.rows, '未知'),
+      lagDisplay: readString(item.lagDisplay ?? item.duration ?? item.delay, '未知')
+    }))
+}
+
+function readAccelerationVersionArray(value: unknown): LakehouseAssetAccelerationVersion[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value
+    .filter(isRecord)
+    .map((item, index) => ({
+      id: readString(item.id, `acc-version-${index}`),
+      label: readString(item.label, `版本 ${index + 1}`),
+      statusLabel: readString(item.statusLabel ?? item.status, '未知'),
+      statusTone: readQualityMaybe(item.statusTone ?? item.level ?? item.status) ?? 'unknown',
+      snapshotId: readString(item.snapshotId ?? item.snapshot, 'unknown'),
+      switchedAt: readOptionalString(item.switchedAt ?? item.finishedAt ?? item.updatedAt),
+      distributedTable: readString(item.distributedTable ?? item.onlineTable ?? item.table, '-'),
+      localTable: readString(item.localTable ?? item.tableLocal ?? item.local, '-'),
+      deploymentName: readOptionalString(item.deploymentName ?? item.flinkDeploymentName)
+    }))
+}
+
+function readAccelerationBuildArray(value: unknown): LakehouseAssetAccelerationBuild[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value
+    .filter(isRecord)
+    .map((item, index) => ({
+      id: readString(item.id, `acc-build-${index}`),
+      label: readString(item.label, `构建 ${index + 1}`),
+      statusLabel: readString(item.statusLabel ?? item.status, '未知'),
+      statusTone: readQualityMaybe(item.statusTone ?? item.level ?? item.status) ?? 'unknown',
+      snapshotId: readString(item.snapshotId ?? item.snapshot, 'unknown'),
+      rowsDisplay: readString(item.rowsDisplay ?? item.rows ?? item.rowsSyncedDisplay, '未知'),
+      startedAt: readOptionalString(item.startedAt),
+      finishedAt: readOptionalString(item.finishedAt ?? item.endedAt),
+      versionId: readOptionalString(item.versionId ?? item.version),
+      message: readOptionalString(item.message ?? item.summary)
+    }))
+}
+
+function buildLocalMockAcceleration(id: string): LakehouseAssetAcceleration | undefined {
+  if (id === 'lakehouse.mysql_sync_sample.collector') {
+    return {
+      jobId: 'job-collector-cdc',
+      enabled: true,
+      status: 'healthy',
+      statusLabel: '已开启',
+      mode: 'latest',
+      modeLabel: '最新态加速',
+      targetSourceId: 'source-growth-clickhouse',
+      targetCluster: 'ck-hot-cluster',
+      targetDatabase: 'mysql_sync_sample',
+      targetTable: 'collector',
+      businessTimeField: 'timestmp',
+      engineStrategy: 'auto',
+      engineStrategyLabel: '主键合并',
+      enginePreview: 'ReplicatedReplacingMergeTree(_version, _is_deleted)',
+      syncMethod: 'Iceberg snapshot 增量感知',
+      syncIntervalValue: 5,
+      syncIntervalUnit: 'minute',
+      initialLoadValue: 30,
+      initialLoadUnit: 'day',
+      hotRetentionValue: 30,
+      hotRetentionUnit: 'day',
+      partitionBy: 'toYYYYMM(dt)',
+      orderBy: '(server, timestmp)',
+      ttlExpression: 'dt + INTERVAL 30 DAY',
+      lastSyncAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+      lastSyncDisplay: '2 分钟前',
+      lagDisplay: '2 分钟',
+      lastSnapshotId: '9003991755415082745',
+      onlineVersion: 'v20260703_014500',
+      onlineDistributedTable: 'mysql_sync_sample.collector',
+      onlineLocalTable: 'mysql_sync_sample.collector_local',
+      onlineSwitchedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+      deploymentName: 'accel-mysql-sync-sample-collector',
+      previousVersion: 'v20260703_010000',
+      ddlPreview: [
+        'CREATE TABLE mysql_sync_sample.collector',
+        '(',
+        '  server String,',
+        '  timestmp DateTime64(3),',
+        '  netsentspeed Float64,',
+        '  netrecvspeed Float64,',
+        '  dt Date,',
+        '  _version UInt64,',
+        '  _is_deleted UInt8 DEFAULT 0,',
+        '  _snapshot_id UInt64,',
+        '  _synced_at DateTime DEFAULT now()',
+        ')',
+        'ENGINE = ReplicatedReplacingMergeTree(_version, _is_deleted)',
+        'PARTITION BY toYYYYMM(dt)',
+        'ORDER BY (server, timestmp)',
+        'TTL dt + INTERVAL 30 DAY;'
+      ].join('\n'),
+      recentRuns: [
+        {
+          id: 'collector-sync-20260630-0845',
+          label: '最近一次同步',
+          statusLabel: '同步中',
+          statusTone: 'observing',
+          finishedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+          snapshotId: '9003991755415082745',
+          rowsDisplay: '38.2万',
+          lagDisplay: '2 分钟'
+        },
+        {
+          id: 'collector-sync-20260630-0830',
+          label: '历史回填',
+          statusLabel: '成功',
+          statusTone: 'healthy',
+          finishedAt: new Date(Date.now() - 16 * 60 * 1000).toISOString(),
+          snapshotId: '9003991755415082712',
+          rowsDisplay: '124.6万',
+          lagDisplay: '15 分钟'
+        }
+      ],
+      versions: [
+        {
+          id: 'collector-version-online',
+          label: 'v20260703_014500',
+          statusLabel: '在线',
+          statusTone: 'healthy',
+          snapshotId: '9003991755415082745',
+          switchedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+          distributedTable: 'mysql_sync_sample.collector',
+          localTable: 'mysql_sync_sample.collector_local',
+          deploymentName: 'accel-mysql-sync-sample-collector'
+        },
+        {
+          id: 'collector-version-prev',
+          label: 'v20260703_010000',
+          statusLabel: '可回滚',
+          statusTone: 'observing',
+          snapshotId: '9003991755415082712',
+          switchedAt: new Date(Date.now() - 36 * 60 * 1000).toISOString(),
+          distributedTable: 'mysql_sync_sample.collector_prev',
+          localTable: 'mysql_sync_sample.collector_prev_local'
+        }
+      ],
+      buildHistory: [
+        {
+          id: 'collector-build-online',
+          label: '构建 v20260703_014500',
+          statusLabel: '已切换',
+          statusTone: 'healthy',
+          snapshotId: '9003991755415082745',
+          rowsDisplay: '38.2万',
+          startedAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
+          finishedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+          versionId: 'v20260703_014500',
+          message: '校验通过，已切换在线分布式表'
+        },
+        {
+          id: 'collector-build-prev',
+          label: '构建 v20260703_010000',
+          statusLabel: '已保留',
+          statusTone: 'observing',
+          snapshotId: '9003991755415082712',
+          rowsDisplay: '124.6万',
+          startedAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
+          finishedAt: new Date(Date.now() - 36 * 60 * 1000).toISOString(),
+          versionId: 'v20260703_010000',
+          message: '保留上一版本用于快速回滚'
+        }
+      ]
+    }
+  }
+
+  if (id === 'lakehouse.mysql_sync_sample.aggcollector_real_isp') {
+    return {
+      jobId: 'job-aggcollector-real-isp',
+      enabled: true,
+      status: 'healthy',
+      statusLabel: '已开启',
+      mode: 'detail',
+      modeLabel: '明细加速',
+      targetSourceId: 'source-growth-clickhouse',
+      targetCluster: 'ck-hot-cluster',
+      targetDatabase: 'mysql_sync_sample',
+      targetTable: 'aggcollector_real_isp',
+      businessTimeField: 'timestmp',
+      engineStrategy: 'append',
+      engineStrategyLabel: '明细追加',
+      enginePreview: 'ReplicatedMergeTree',
+      syncMethod: 'Iceberg snapshot 增量感知',
+      syncIntervalValue: 15,
+      syncIntervalUnit: 'minute',
+      initialLoadValue: 7,
+      initialLoadUnit: 'day',
+      hotRetentionValue: 30,
+      hotRetentionUnit: 'day',
+      partitionBy: 'toYYYYMM(timestmp)',
+      orderBy: '(business, carrier, timestmp)',
+      ttlExpression: 'timestmp + INTERVAL 30 DAY',
+      lastSyncAt: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
+      lastSyncDisplay: '9 分钟前',
+      lagDisplay: '9 分钟',
+      lastSnapshotId: '9003991755415082621',
+      onlineVersion: 'v20260703_013000',
+      onlineDistributedTable: 'mysql_sync_sample.aggcollector_real_isp',
+      onlineLocalTable: 'mysql_sync_sample.aggcollector_real_isp_local',
+      onlineSwitchedAt: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
+      deploymentName: 'accel-mysql-sync-sample-aggcollector-real-isp',
+      previousVersion: 'v20260703_000500',
+      ddlPreview: [
+        'CREATE TABLE mysql_sync_sample.aggcollector_real_isp',
+        '(',
+        '  business Int64,',
+        '  carrier String,',
+        '  timestmp DateTime64(3),',
+        '  netsentspeed Float64,',
+        '  netrecvspeed Float64,',
+        '  _snapshot_id UInt64,',
+        '  _synced_at DateTime DEFAULT now()',
+        ')',
+        'ENGINE = ReplicatedMergeTree',
+        'PARTITION BY toYYYYMM(timestmp)',
+        'ORDER BY (business, carrier, timestmp)',
+        'TTL timestmp + INTERVAL 30 DAY;'
+      ].join('\n'),
+      recentRuns: [
+        {
+          id: 'aggcollector-real-isp-sync-1',
+          label: '最近一次同步',
+          statusLabel: '成功',
+          statusTone: 'healthy',
+          finishedAt: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
+          snapshotId: '9003991755415082621',
+          rowsDisplay: '76.3万',
+          lagDisplay: '9 分钟'
+        }
+      ],
+      versions: [
+        {
+          id: 'aggcollector-version-online',
+          label: 'v20260703_013000',
+          statusLabel: '在线',
+          statusTone: 'healthy',
+          snapshotId: '9003991755415082621',
+          switchedAt: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
+          distributedTable: 'mysql_sync_sample.aggcollector_real_isp',
+          localTable: 'mysql_sync_sample.aggcollector_real_isp_local',
+          deploymentName: 'accel-mysql-sync-sample-aggcollector-real-isp'
+        },
+        {
+          id: 'aggcollector-version-prev',
+          label: 'v20260703_000500',
+          statusLabel: '可回滚',
+          statusTone: 'observing',
+          snapshotId: '9003991755415082508',
+          switchedAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+          distributedTable: 'mysql_sync_sample.aggcollector_real_isp_prev',
+          localTable: 'mysql_sync_sample.aggcollector_real_isp_prev_local'
+        }
+      ],
+      buildHistory: [
+        {
+          id: 'aggcollector-build-online',
+          label: '构建 v20260703_013000',
+          statusLabel: '已切换',
+          statusTone: 'healthy',
+          snapshotId: '9003991755415082621',
+          rowsDisplay: '76.3万',
+          startedAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+          finishedAt: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
+          versionId: 'v20260703_013000',
+          message: '构建完成后切换到在线版本'
+        }
+      ]
+    }
+  }
+
+  if (id === 'lakehouse.mysql_sync_sample.business_group') {
+    return {
+      enabled: false,
+      status: 'unknown',
+      statusLabel: '未开启',
+      mode: 'detail',
+      modeLabel: '明细加速',
+      targetSourceId: 'source-growth-clickhouse',
+      targetCluster: 'ck-hot-cluster',
+      targetDatabase: 'mysql_sync_sample',
+      targetTable: 'business_group',
+      businessTimeField: 'updated_at',
+      engineStrategy: 'auto',
+      engineStrategyLabel: '明细追加',
+      enginePreview: 'ReplicatedMergeTree',
+      syncMethod: 'Iceberg snapshot 增量感知',
+      syncIntervalValue: 30,
+      syncIntervalUnit: 'minute',
+      initialLoadValue: 90,
+      initialLoadUnit: 'day',
+      hotRetentionValue: 90,
+      hotRetentionUnit: 'day',
+      partitionBy: 'toYYYYMM(updated_at)',
+      orderBy: '(id, updated_at)',
+      ttlExpression: 'updated_at + INTERVAL 90 DAY',
+      lastSyncDisplay: '未启动',
+      lagDisplay: '未启用',
+      lastSnapshotId: '未启动',
+      ddlPreview: [
+        'CREATE TABLE mysql_sync_sample.business_group',
+        '(',
+        '  id Int64,',
+        '  group_name String,',
+        '  updated_at DateTime64(3),',
+        '  _snapshot_id UInt64,',
+        '  _synced_at DateTime DEFAULT now()',
+        ')',
+        'ENGINE = ReplicatedMergeTree',
+        'PARTITION BY toYYYYMM(updated_at)',
+        'ORDER BY (id, updated_at)',
+        'TTL updated_at + INTERVAL 90 DAY;'
+      ].join('\n'),
+      recentRuns: []
+    }
+  }
+
+  return undefined
+}
+
+function buildLocalMockFields(id: string): LakehouseAssetField[] {
+  if (id === 'lakehouse.mysql_sync_sample.collector') {
+    return [
+      { name: 'server', type: 'string', isPrimaryKey: true },
+      { name: 'timestmp', type: 'timestamp' },
+      { name: 'netsentspeed', type: 'double' },
+      { name: 'netrecvspeed', type: 'double' },
+      { name: 'dt', type: 'date', isPartitionKey: true }
+    ]
+  }
+
+  if (id === 'lakehouse.mysql_sync_sample.aggcollector_real_isp') {
+    return [
+      { name: 'business', type: 'bigint', isPrimaryKey: true },
+      { name: 'carrier', type: 'string', isPrimaryKey: true },
+      { name: 'timestmp', type: 'timestamp' },
+      { name: 'netsentspeed', type: 'double' },
+      { name: 'netrecvspeed', type: 'double' }
+    ]
+  }
+
+  if (id === 'lakehouse.mysql_sync_sample.business_group') {
+    return [
+      { name: 'id', type: 'bigint', isPrimaryKey: true },
+      { name: 'group_name', type: 'string' },
+      { name: 'updated_at', type: 'timestamp' }
+    ]
+  }
+
+  return [
+    { name: 'id', type: 'bigint', isPrimaryKey: true },
+    { name: 'name', type: 'varchar(50)' },
+    { name: 'updated_at', type: 'timestamp' },
+    { name: 'dt', type: 'date', isPartitionKey: true }
+  ]
 }
 
 function cryptoSafeId() {

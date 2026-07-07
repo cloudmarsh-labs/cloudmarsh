@@ -533,7 +533,9 @@ func (r *Repository) ListJobRuns(tenantID, jobID string, limit int) ([]domain.Jo
 	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
 		Where("job_id = ?", jobID).
 		Order("triggered_at desc").
+		Order("updated_at desc").
 		Order("created_at desc").
+		Order("id desc").
 		Limit(limit).
 		Find(&runs).Error; err != nil {
 		return nil, err
@@ -546,7 +548,9 @@ func (r *Repository) GetLatestJobRunForJob(jobID string) (*domain.JobRun, error)
 	if err := r.db.Model(&domain.JobRun{}).
 		Where("job_id = ?", jobID).
 		Order("triggered_at desc").
+		Order("updated_at desc").
 		Order("created_at desc").
+		Order("id desc").
 		First(&run).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -592,7 +596,9 @@ func (r *Repository) LatestJobRunsByJobIDs(tenantID string, jobIDs []string) (ma
 		Where("job_id IN ?", jobIDs).
 		Order("job_id asc").
 		Order("triggered_at desc").
+		Order("updated_at desc").
 		Order("created_at desc").
+		Order("id desc").
 		Find(&runs).Error; err != nil {
 		return nil, err
 	}
@@ -664,7 +670,9 @@ func trimJobRunHistory(tx *gorm.DB, jobID string, keep int) error {
 	if err := tx.Model(&domain.JobRun{}).
 		Where("job_id = ?", jobID).
 		Order("triggered_at desc").
+		Order("updated_at desc").
 		Order("created_at desc").
+		Order("id desc").
 		Offset(keep).
 		Pluck("id", &staleIDs).Error; err != nil {
 		return err

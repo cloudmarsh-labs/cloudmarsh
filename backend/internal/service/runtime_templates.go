@@ -46,6 +46,19 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 	if err != nil {
 		return err
 	}
+	accelerationFlinkDeploymentTemplate, err := repo.EnsureDefaultRuntimeTemplate(domain.RuntimeTemplate{
+		ID:        store.NewID("rtpl"),
+		Type:      domain.RuntimeTemplateTypeAccelerationFlinkDeployment,
+		Name:      "流式加速 FlinkDeployment 模板",
+		Content:   accelerationFlinkDeploymentTemplateFromBase(baseFlinkDeploymentContent),
+		Enabled:   true,
+		IsDefault: true,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		return fmt.Errorf("load acceleration runtime templates: %w", err)
+	}
 	cdcYAMLFlinkDeploymentTemplate, err := repo.EnsureDefaultRuntimeTemplate(domain.RuntimeTemplate{
 		ID:        store.NewID("rtpl"),
 		Type:      domain.RuntimeTemplateTypeCDCYAMLFlinkDeployment,
@@ -62,6 +75,7 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 
 	s.flinkDeploymentTemplate = baseFlinkDeploymentContent
 	s.lakehouseFlinkDeploymentTemplate = lakehouseFlinkDeploymentTemplate.Content
+	s.accelerationFlinkDeploymentTemplate = accelerationFlinkDeploymentTemplate.Content
 	s.cdcYAMLFlinkDeploymentTemplate = cdcYAMLFlinkDeploymentTemplate.Content
 	return nil
 }
@@ -95,6 +109,14 @@ func (s *ArtifactTemplateService) lakehouseFlinkDeploymentTemplateFormat() strin
 		domain.RuntimeTemplateTypeLakehouseFlinkDeployment,
 		&s.lakehouseFlinkDeploymentTemplate,
 		defaultLakehouseFlinkDeploymentTemplate(),
+	)
+}
+
+func (s *ArtifactTemplateService) accelerationFlinkDeploymentTemplateFormat() string {
+	return s.runtimeTemplateFormat(
+		domain.RuntimeTemplateTypeAccelerationFlinkDeployment,
+		&s.accelerationFlinkDeploymentTemplate,
+		defaultAccelerationFlinkDeploymentTemplate(),
 	)
 }
 

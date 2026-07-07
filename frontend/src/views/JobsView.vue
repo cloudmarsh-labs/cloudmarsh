@@ -62,15 +62,17 @@
         <div class="create-kind-head">
           <h3>选择任务类型</h3>
         </div>
-        <div class="create-kind-grid">
-          <button class="create-kind-card create-kind-card-sql" type="button" @click="selectCreateTaskKind('sql')">
-            <strong>SQL 加工任务</strong>
-            <span>适用于批入湖、跑批、建模</span>
-          </button>
-          <button class="create-kind-card create-kind-card-cdc" type="button" @click="selectCreateTaskKind('cdc-yaml')">
-            <strong>CDC YAML 入湖</strong>
-            <span>适用于 CDC 入湖</span>
-          </button>
+        <div class="create-kind-stack">
+          <div class="create-kind-grid">
+            <button class="create-kind-card create-kind-card-sql" type="button" @click="selectCreateTaskKind('sql')">
+              <strong>SQL 加工任务</strong>
+              <span>适用于批入湖、跑批、建模</span>
+            </button>
+            <button class="create-kind-card create-kind-card-cdc" type="button" @click="selectCreateTaskKind('cdc-yaml')">
+              <strong>CDC YAML 入湖</strong>
+              <span>适用于 CDC 入湖</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -176,7 +178,8 @@
           @add-incremental="addDetailIncrementalCondition"
           @remove-incremental="removeDetailIncrementalCondition"
           @clear-incremental="clearDetailIncremental"
-        />
+        >
+        </AntJobConfigForm>
         <AntCdcYamlCreateForm
           v-else
           :form="detailCdcYamlForm"
@@ -193,114 +196,117 @@
           @submit="saveJobConfig"
           @source-change="handleDetailCdcYamlSourceChange"
           @source-database-change="handleDetailCdcYamlDatabaseChange"
-        />
+        >
+        </AntCdcYamlCreateForm>
 
-        <div class="detail-grid">
-          <div>
-            <span class="detail-label">任务名</span>
-            <strong>{{ activeJob.name }}</strong>
+        <div v-if="!isAccelerationJob(activeJob)" class="job-release-panel stack">
+          <div class="detail-grid">
+            <div>
+              <span class="detail-label">任务名</span>
+              <strong>{{ activeJob.name }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">目标表</span>
+              <strong>{{ jobTargetPath(activeJob) }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">同步模式</span>
+              <strong>{{ jobModeLabel(activeJob) }}</strong>
+            </div>
+            <div>
+              <span class="detail-label">调度</span>
+              <strong>{{ isCdcYamlJob(activeJob) ? '常驻运行' : activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
+            </div>
           </div>
-          <div>
-            <span class="detail-label">目标表</span>
-            <strong>{{ jobTargetPath(activeJob) }}</strong>
-          </div>
-          <div>
-            <span class="detail-label">同步模式</span>
-            <strong>{{ jobModeLabel(activeJob) }}</strong>
-          </div>
-          <div>
-            <span class="detail-label">调度</span>
-            <strong>{{ isCdcYamlJob(activeJob) ? '常驻运行' : activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
-          </div>
-        </div>
 
-        <section v-if="artifact" class="list-card stack">
-          <div class="panel-head">
-            <div>
-              <h3>Kubernetes 资源</h3>
-              <p class="muted">发布后可按这些名字或前缀快速定位资源。</p>
+          <section v-if="artifact" class="list-card stack">
+            <div class="panel-head">
+              <div>
+                <h3>Kubernetes 资源</h3>
+                <p class="muted">发布后可按这些名字或前缀快速定位资源。</p>
+              </div>
             </div>
+            <div class="resource-grid">
+              <div>
+                <span class="detail-label">Namespace</span>
+                <strong>{{ artifact.resources.namespace }}</strong>
+              </div>
+              <div>
+                <span class="detail-label">资源前缀</span>
+                <strong>{{ artifact.resources.baseName }}</strong>
+              </div>
+              <div>
+                <span class="detail-label">FlinkDeployment</span>
+                <strong>{{ artifact.resources.flinkDeploymentName }}</strong>
+              </div>
+              <div>
+                <span class="detail-label">ConfigMap</span>
+                <strong>{{ artifact.resources.configMapName }}</strong>
+              </div>
+              <div>
+                <span class="detail-label">CronJob</span>
+                <strong>{{ isCdcYamlJob(activeJob) ? '不使用' : activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
+              </div>
+              <div>
+                <span class="detail-label">Pod 前缀</span>
+                <strong>{{ artifact.resources.jobManagerPodPrefix }} / {{ artifact.resources.taskManagerPodPrefix }}</strong>
+              </div>
+            </div>
+          </section>
+
+          <a-space wrap>
+            <a-button v-if="!isCdcYamlJob(activeJob)" :loading="aiGenerating" @click="openAIPrompt">
+              {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
+            </a-button>
+            <a-button @click="previewArtifacts">重新生成预览</a-button>
+            <a-button type="primary" :loading="releaseSubmitting" @click="releaseJob">
+              {{ releaseSubmitting ? '发布中...' : '发布到 K8s' }}
+            </a-button>
+            <a-button danger :loading="runtimeDeleting" @click="deleteRuntime">
+              {{ runtimeDeleting ? '下线中...' : '下线并清理资源' }}
+            </a-button>
+          </a-space>
+
+          <ArtifactViewer
+            v-if="artifact"
+            :artifact="artifact"
+            :editable="true"
+            :saving="artifactSaving"
+            :primary-label="artifactPrimaryLabel"
+            :show-cron="showArtifactCron"
+            @save="saveArtifacts"
+            @reset="resetArtifacts"
+          />
+
+          <div class="stack">
+            <p class="muted">历史版本由平台数据库维护，默认最多保留最近 10 条。</p>
+            <article v-for="release in releases" :key="release.id" class="list-card stack">
+              <div class="list-row">
+                <strong>v{{ release.version }}</strong>
+                <span>{{ formatDate(release.createdAt) }}</span>
+              </div>
+              <a-space wrap>
+                <a-button
+                  size="small"
+                  :disabled="rollingBackReleaseId === release.id"
+                  :loading="rollingBackReleaseId === release.id"
+                  @click="rollbackRelease(release.id)"
+                >
+                  {{ rollingBackReleaseId === release.id ? '回滚中...' : '回滚到此版本并发布' }}
+                </a-button>
+                <a-button
+                  danger
+                  size="small"
+                  :disabled="deletingReleaseId === release.id"
+                  :loading="deletingReleaseId === release.id"
+                  @click="deleteRelease(release)"
+                >
+                  {{ deletingReleaseId === release.id ? '删除中...' : '删除历史版本' }}
+                </a-button>
+              </a-space>
+            </article>
+            <p v-if="!releases.length" class="muted">当前还没有发布版本。</p>
           </div>
-          <div class="resource-grid">
-            <div>
-              <span class="detail-label">Namespace</span>
-              <strong>{{ artifact.resources.namespace }}</strong>
-            </div>
-            <div>
-              <span class="detail-label">资源前缀</span>
-              <strong>{{ artifact.resources.baseName }}</strong>
-            </div>
-            <div>
-              <span class="detail-label">FlinkDeployment</span>
-              <strong>{{ artifact.resources.flinkDeploymentName }}</strong>
-            </div>
-            <div>
-              <span class="detail-label">ConfigMap</span>
-              <strong>{{ artifact.resources.configMapName }}</strong>
-            </div>
-            <div>
-              <span class="detail-label">CronJob</span>
-              <strong>{{ isCdcYamlJob(activeJob) ? '不使用' : activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
-            </div>
-            <div>
-              <span class="detail-label">Pod 前缀</span>
-              <strong>{{ artifact.resources.jobManagerPodPrefix }} / {{ artifact.resources.taskManagerPodPrefix }}</strong>
-            </div>
-          </div>
-        </section>
-
-        <a-space wrap>
-          <a-button v-if="!isCdcYamlJob(activeJob)" :loading="aiGenerating" @click="openAIPrompt">
-            {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
-          </a-button>
-          <a-button @click="previewArtifacts">重新生成预览</a-button>
-          <a-button type="primary" :loading="releaseSubmitting" @click="releaseJob">
-            {{ releaseSubmitting ? '发布中...' : '发布到 K8s' }}
-          </a-button>
-          <a-button danger :loading="runtimeDeleting" @click="deleteRuntime">
-            {{ runtimeDeleting ? '下线中...' : '下线并清理资源' }}
-          </a-button>
-        </a-space>
-
-        <ArtifactViewer
-          v-if="artifact"
-          :artifact="artifact"
-          :editable="true"
-          :saving="artifactSaving"
-          :primary-label="artifactPrimaryLabel"
-          :show-cron="showArtifactCron"
-          @save="saveArtifacts"
-          @reset="resetArtifacts"
-        />
-
-        <div class="stack">
-          <p class="muted">历史版本由平台数据库维护，默认最多保留最近 10 条。</p>
-          <article v-for="release in releases" :key="release.id" class="list-card stack">
-            <div class="list-row">
-              <strong>v{{ release.version }}</strong>
-              <span>{{ formatDate(release.createdAt) }}</span>
-            </div>
-            <a-space wrap>
-              <a-button
-                size="small"
-                :disabled="rollingBackReleaseId === release.id"
-                :loading="rollingBackReleaseId === release.id"
-                @click="rollbackRelease(release.id)"
-              >
-                {{ rollingBackReleaseId === release.id ? '回滚中...' : '回滚到此版本并发布' }}
-              </a-button>
-              <a-button
-                danger
-                size="small"
-                :disabled="deletingReleaseId === release.id"
-                :loading="deletingReleaseId === release.id"
-                @click="deleteRelease(release)"
-              >
-                {{ deletingReleaseId === release.id ? '删除中...' : '删除历史版本' }}
-              </a-button>
-            </a-space>
-          </article>
-          <p v-if="!releases.length" class="muted">当前还没有发布版本。</p>
         </div>
       </div>
     </a-drawer>
@@ -455,6 +461,28 @@
       @close="closeJobDashboard"
     />
 
+    <LakehouseAccelerationConfigModal
+      :open="accelerationConfigOpen"
+      presentation="drawer"
+      :loading="accelerationConfigLoading"
+      :asset="accelerationConfigAsset"
+      :config="accelerationJobDetail?.config ?? null"
+      :preview="accelerationJobDetail?.preview ?? null"
+      :recommended-config="accelerationJobDetail?.recommendedConfig ?? null"
+      :status="accelerationJobDetail?.status ?? null"
+      :artifact="accelerationArtifact"
+      :show-preview-summary="false"
+      :show-artifact-editor="true"
+      :show-restore-recommended="false"
+      :submitting="accelerationConfigSubmitting"
+      :target-source-options="accelerationTargetOptions"
+      title="配置加速任务"
+      submit-label="保存配置"
+      @close="closeAccelerationConfigModal"
+      @submit="submitAccelerationConfig"
+      @change-artifact="handleAccelerationArtifactChange"
+    />
+
     <ConfirmDialog
       :open="confirmDialog.open"
       :title="confirmDialog.title"
@@ -478,8 +506,10 @@ import AntJobRunsModal from '../components/AntJobRunsModal.vue'
 import AntJobsTable from '../components/AntJobsTable.vue'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import LakehouseAccelerationConfigModal from '../components/lakehouse-assets/LakehouseAccelerationConfigModal.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
+import { buildAssetDetailFromJobAcceleration } from '../components/lakehouse-assets/jobAccelerationAsset'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -503,6 +533,11 @@ import type {
   UsableSourceTable,
   UsableSourceTableDetail
 } from '../api/client'
+import type {
+  JobAccelerationArtifact,
+  JobAccelerationDetail,
+  JobAccelerationConfig as LakehouseJobAccelerationConfig
+} from '../types/job-acceleration'
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 import { syncModeLabel } from '../utils/syncMode'
 
@@ -581,6 +616,7 @@ const createOpen = ref(false)
 const createTaskKind = ref<CreateTaskKind>('')
 const detailOpen = ref(false)
 const cloneOpen = ref(false)
+const accelerationConfigOpen = ref(false)
 const logOpen = ref(false)
 const jobRunsOpen = ref(false)
 const jobDashboardOpen = ref(false)
@@ -588,6 +624,8 @@ const artifactSaving = ref(false)
 const createSaving = ref(false)
 const jobSaving = ref(false)
 const cloneSaving = ref(false)
+const accelerationConfigLoading = ref(false)
+const accelerationConfigSubmitting = ref(false)
 const jobsLoading = ref(false)
 const cdcYamlTables = ref<UsableSourceTable[]>([])
 const detailCdcYamlTables = ref<UsableSourceTable[]>([])
@@ -610,6 +648,8 @@ const jobRunsLoading = ref(false)
 const jobRunsOverview = ref<JobRunOverview | null>(null)
 const jobRunsJob = ref<SyncJob | null>(null)
 const jobDashboardJob = ref<SyncJob | null>(null)
+const accelerationJobDetail = ref<JobAccelerationDetail | null>(null)
+const accelerationArtifact = ref<ArtifactPreview | null>(null)
 const jobRunsError = ref('')
 const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
 const runtimeLogsCopied = ref(false)
@@ -627,6 +667,7 @@ const selectedJobIds = ref<string[]>([])
 const batchAction = ref<'release' | 'offline' | ''>('')
 const batchMode = ref(false)
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
+const accelerationConfigJob = ref<SyncJob | null>(null)
 const confirmDialog = reactive({
   open: false,
   title: '确认操作',
@@ -994,13 +1035,31 @@ const filteredJobs = computed(() => {
   })
 })
 
+const accelerationTargetOptions = computed(() =>
+  sources.value
+    .filter((source) => source.type === 'clickhouse')
+    .map((source) => ({
+      label: source.name,
+      value: source.id,
+      keywords: [source.name, source.id, source.databaseName]
+    }))
+)
+
+const accelerationConfigAsset = computed(() =>
+  accelerationJobDetail.value ? buildAssetDetailFromJobAcceleration(accelerationJobDetail.value) : null
+)
+
 const logAnalysisVisible = computed(
   () => logAnalysisLoading.value || logAnalysisStreamingText.value.trim().length > 0
 )
 
-const artifactPrimaryLabel = computed(() => (isCdcYamlJob(activeJob.value) ? 'pipeline.yaml' : 'Flink SQL'))
+const artifactPrimaryLabel = computed(() => {
+  if (isCdcYamlJob(activeJob.value)) return 'pipeline.yaml'
+  if (isAccelerationJob(activeJob.value)) return 'config.yaml'
+  return 'Flink SQL'
+})
 
-const showArtifactCron = computed(() => !isCdcYamlJob(activeJob.value))
+const showArtifactCron = computed(() => !isCdcYamlJob(activeJob.value) && !isAccelerationJob(activeJob.value))
 
 const jobPageCount = computed(() => Math.max(1, Math.ceil(jobTotal.value / jobPageSize.value)))
 
@@ -1032,7 +1091,14 @@ function isCdcYamlJob(job?: SyncJob | null) {
   return job?.jobType === 'cdc_yaml'
 }
 
+function isAccelerationJob(job?: SyncJob | null) {
+  return job?.jobType === 'acceleration'
+}
+
 function jobModeLabel(job: SyncJob) {
+  if (isAccelerationJob(job)) {
+    return '数据加速'
+  }
   if (isCdcYamlJob(job)) {
     return 'CDC YAML 入湖'
   }
@@ -1085,6 +1151,7 @@ function cdcStartupModeOptionsFor(sourceId: string) {
 }
 
 function sourceEndpointLabel(job: SyncJob) {
+  if (isAccelerationJob(job)) return '湖仓'
   if (isLakehouseId(job.sourceId)) return '湖仓'
   return sourceById(job.sourceId)?.name ?? '外部源'
 }
@@ -1190,6 +1257,9 @@ function resetCreateTaskKind() {
 function selectCreateTaskKind(kind: Exclude<CreateTaskKind, ''>) {
   createTaskKind.value = kind
   if (kind === 'sql') {
+    form.targetSourceId = LAKEHOUSE_SOURCE_ID
+    form.targetCatalog = 'lakehouse'
+    alignCDCMode(form)
     void loadTables()
     return
   }
@@ -1241,7 +1311,113 @@ function closeDetailDrawer() {
 }
 
 function openConfigDrawer(id: string) {
+  const targetJob = jobs.value.find((job) => job.id === id)
+  if (isAccelerationJob(targetJob)) {
+    void openAccelerationConfigModal(id)
+    return
+  }
   void openDetailDrawer(id)
+}
+
+async function openAccelerationConfigModal(id: string) {
+  accelerationConfigOpen.value = true
+  accelerationConfigLoading.value = true
+  accelerationConfigSubmitting.value = false
+  accelerationJobDetail.value = null
+  accelerationArtifact.value = null
+  accelerationConfigJob.value = jobs.value.find((job) => job.id === id) ?? null
+  try {
+    const detail = await api.getJobAcceleration(id)
+    accelerationJobDetail.value = detail
+    accelerationArtifact.value = buildAccelerationArtifactPreview(detail)
+  } catch (error) {
+    pushToast('error', '加载加速任务失败', error instanceof Error ? error.message : '加载加速任务失败')
+    accelerationConfigOpen.value = false
+  } finally {
+    accelerationConfigLoading.value = false
+  }
+}
+
+function closeAccelerationConfigModal() {
+  if (accelerationConfigSubmitting.value) {
+    return
+  }
+  accelerationConfigOpen.value = false
+  accelerationConfigLoading.value = false
+}
+
+async function submitAccelerationConfig(config: LakehouseJobAccelerationConfig) {
+  if (!accelerationConfigJob.value || accelerationConfigSubmitting.value) {
+    return
+  }
+  if (config.enabled && !config.targetSourceId?.trim()) {
+    pushToast('error', '配置未完成', '请选择 ClickHouse 数据源。')
+    return
+  }
+  accelerationConfigSubmitting.value = true
+  try {
+    if (accelerationArtifact.value) {
+      accelerationArtifact.value = await api.updateJobAccelerationArtifacts(accelerationConfigJob.value.id, {
+        sql: accelerationArtifact.value.sql,
+        flinkDeploymentYaml: accelerationArtifact.value.flinkDeploymentYaml,
+        cronJobYaml: accelerationArtifact.value.cronJobYaml
+      })
+    }
+
+    const detail = await api.updateJobAcceleration(accelerationConfigJob.value.id, config)
+
+    accelerationJobDetail.value = detail
+    accelerationArtifact.value = buildAccelerationArtifactPreview(detail, accelerationArtifact.value)
+    pushToast('success', '加速配置已保存', `${accelerationConfigJob.value.name} 的加速配置已更新，发布将在后台继续执行。`)
+    accelerationConfigOpen.value = false
+    await loadJobs()
+  } catch (error) {
+    pushToast('error', '保存加速任务失败', error instanceof Error ? error.message : '保存加速任务失败')
+  } finally {
+    accelerationConfigSubmitting.value = false
+  }
+}
+
+function handleAccelerationArtifactChange(nextArtifact: ArtifactPreview) {
+  accelerationArtifact.value = nextArtifact
+}
+
+function buildAccelerationArtifactPreview(detail: JobAccelerationDetail, fallback?: ArtifactPreview | null): ArtifactPreview {
+  const resources = detail.preview.resources ?? {}
+  const sameRuntimeAsFallback =
+    !fallback?.resources?.flinkDeploymentName ||
+    !resources.flinkDeploymentName ||
+    fallback.resources.flinkDeploymentName === resources.flinkDeploymentName
+  return {
+    sql:
+      detail.preview.runnerConfigYaml ||
+      readAccelerationArtifactContent(detail.preview.artifacts, 'runner-config') ||
+      (sameRuntimeAsFallback ? fallback?.sql : '') ||
+      '',
+    flinkDeploymentYaml:
+      detail.preview.flinkDeploymentYaml ||
+      readAccelerationArtifactContent(detail.preview.artifacts, 'flink-deployment') ||
+      (sameRuntimeAsFallback ? fallback?.flinkDeploymentYaml : '') ||
+      '',
+    cronJobYaml: fallback?.cronJobYaml || '# acceleration runtime runs as a long-lived FlinkDeployment; CronJob disabled.',
+    resources: {
+      namespace: resources.namespace ?? fallback?.resources?.namespace ?? '',
+      baseName: resources.baseName ?? fallback?.resources?.baseName ?? '',
+      configMapName: resources.configMapName ?? fallback?.resources?.configMapName ?? '',
+      flinkDeploymentName: resources.flinkDeploymentName ?? fallback?.resources?.flinkDeploymentName ?? '',
+      cronJobName: resources.cronJobName ?? fallback?.resources?.cronJobName ?? '',
+      jobManagerPodPrefix: resources.jobManagerPodPrefix ?? fallback?.resources?.jobManagerPodPrefix ?? '',
+      taskManagerPodPrefix: resources.taskManagerPodPrefix ?? fallback?.resources?.taskManagerPodPrefix ?? '',
+      labelSelector: resources.labelSelector ?? fallback?.resources?.labelSelector ?? ''
+    }
+  }
+}
+
+function readAccelerationArtifactContent(
+  artifacts: JobAccelerationDetail['preview']['artifacts'],
+  key: JobAccelerationArtifact['key']
+) {
+  return artifacts?.find((item) => item.key === key)?.content?.trim() || ''
 }
 
 async function loadJobRunsModal(id: string) {
@@ -2386,19 +2562,7 @@ async function submitJob() {
   }
   createSaving.value = true
   try {
-    const payload = {
-      ...form,
-      schedule: form.syncMode === 'cdc'
-        ? { enabled: false, cron: '' }
-        : { enabled: form.schedule.enabled, cron: form.schedule.enabled ? form.schedule.cron : '' },
-      incremental: normalizeIncrementalForSubmit(
-        form.incremental,
-        buildIncrementalFieldOptions(createTableDetail),
-        form.syncMode,
-        showCreateIncrementalConfig.value
-      ),
-      cdc: normalizeCDCForSubmit(form.cdc, form.syncMode)
-    }
+    const payload = buildCreateJobPayload(createTableDetail)
     const job = await api.createJob(payload)
     pushToast('success', '任务已创建', `已创建任务 ${job.name}。`)
     closeCreateDrawer()
@@ -2408,6 +2572,22 @@ async function submitJob() {
     pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
   } finally {
     createSaving.value = false
+  }
+}
+
+function buildCreateJobPayload(createTableDetail: UsableSourceTableDetail | null) {
+  return {
+    ...form,
+    schedule: form.syncMode === 'cdc'
+      ? { enabled: false, cron: '' }
+      : { enabled: form.schedule.enabled, cron: form.schedule.enabled ? form.schedule.cron : '' },
+    incremental: normalizeIncrementalForSubmit(
+      form.incremental,
+      buildIncrementalFieldOptions(createTableDetail),
+      form.syncMode,
+      showCreateIncrementalConfig.value
+    ),
+    cdc: normalizeCDCForSubmit(form.cdc, form.syncMode)
   }
 }
 
@@ -2484,6 +2664,12 @@ function normalizeArtifactForDisplay(
   preview: ArtifactPreview,
   preferredSQL?: string
 ) {
+  if (isAccelerationJob(job)) {
+    return {
+      ...preview,
+      sql: preferredSQL ?? job.sqlOverride ?? preview.sql
+    }
+  }
   if (isCdcYamlJob(job)) {
     return {
       ...preview,
@@ -3269,6 +3455,11 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   color: #64748b;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.create-kind-stack {
+  display: grid;
+  gap: 12px;
 }
 
 .create-kind-grid {

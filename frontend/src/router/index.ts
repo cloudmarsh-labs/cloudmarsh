@@ -81,6 +81,22 @@ const router = createRouter({
       }
     },
     {
+      path: '/assets',
+      redirect: (to) => ({
+        path: '/lakehouse-assets',
+        query: to.query,
+        hash: to.hash
+      })
+    },
+    {
+      path: '/assets/:pathMatch(.*)*',
+      redirect: (to) => ({
+        path: '/lakehouse-assets',
+        query: to.query,
+        hash: to.hash
+      })
+    },
+    {
       path: '/lakehouse-assets',
       name: 'lakehouse-assets',
       component: () => import('../views/LakehouseAssetsView.vue'),
@@ -132,24 +148,6 @@ const router = createRouter({
       meta: {
         title: '任务详情',
         subtitle: '查看最近 20 次同步执行记录'
-      }
-    },
-    {
-      path: '/monitoring',
-      name: 'monitoring',
-      component: () => import('../views/MonitoringView.vue'),
-      meta: {
-        title: '任务监控',
-        subtitle: '切换任务实例并内嵌查看 Flink Dashboard'
-      }
-    },
-    {
-      path: '/monitoring/:jobId',
-      name: 'monitoring-detail',
-      component: () => import('../views/MonitoringView.vue'),
-      meta: {
-        title: '任务监控详情',
-        subtitle: '切换任务实例并内嵌查看 Flink Dashboard'
       }
     },
     {

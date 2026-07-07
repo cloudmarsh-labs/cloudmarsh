@@ -3,7 +3,7 @@ export type ClickHouseProtocol = 'http' | 'native'
 export type MongoDBProtocol = 'mongodb' | 'mongodb+srv'
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc'
 export type SQLMode = 'template' | 'custom'
-export type JobType = 'sql_sync' | 'cdc_yaml'
+export type JobType = 'sql_sync' | 'cdc_yaml' | 'acceleration'
 export type JobStatus = 'draft' | 'published' | 'paused'
 export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
 export type DAGStatus = 'draft' | 'active' | 'paused'
@@ -286,18 +286,6 @@ export interface RuntimeLogAnalysis {
   analyzedAt: string
   model: string
   userPrompt?: string
-}
-
-export interface JobMonitor {
-  jobId: string
-  jobName: string
-  status: JobStatus
-  namespace: string
-  serviceName: string
-  serviceUrl: string
-  available: boolean
-  schedule: ScheduleSpec
-  updatedAt: string
 }
 
 export interface JobRelease {

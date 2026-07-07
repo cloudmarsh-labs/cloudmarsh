@@ -85,7 +85,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 		return err
 	}
 
-	shouldObserveManualRun := latestRun != nil && isManualRun(*latestRun) && isActiveRunStatus(latestRun.Status)
+	shouldObserveManualRun := shouldContinueObservingManualRun(latestRun)
 	if !job.Schedule.Enabled && !shouldObserveManualRun {
 		return nil
 	}
@@ -106,9 +106,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 	serviceName := k8sJoinedName(resources.FlinkDeploymentName, "rest", 63)
 	observed, _ := s.releaser.ObserveLatestFlinkJob(ctx, resources.Namespace, serviceName)
 	if deploymentObserved, err := s.releaser.ObserveFlinkDeploymentJob(ctx, resources.Namespace, resources.FlinkDeploymentName); err == nil && deploymentObserved != nil {
-		if observed == nil || isTerminalFlinkState(deploymentObserved.State) {
-			observed = deploymentObserved
-		}
+		observed = preferObservedFlinkJob(observed, deploymentObserved)
 	}
 
 	manualRunObserved := false
@@ -164,7 +162,7 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 			UpdatedAt:         now,
 		}
 
-		if index == 0 && !trigger.Failed && observed != nil && shouldApplyObservedToTrigger(trigger, observed, latestRun) {
+		if index == 0 && shouldMergeObservedIntoCronRun(trigger, observed, latestRun) {
 			applyObservedJobToRun(&run, observed)
 		}
 
@@ -428,6 +426,19 @@ func isActiveRunStatus(status domain.JobRunStatus) bool {
 	return status == domain.JobRunStatusDeploying || status == domain.JobRunStatusRunning
 }
 
+func shouldContinueObservingManualRun(run *domain.JobRun) bool {
+	if run == nil || !isManualRun(*run) {
+		return false
+	}
+	if isActiveRunStatus(run.Status) {
+		return true
+	}
+	if run.Status == domain.JobRunStatusFailed && time.Since(run.TriggeredAt) <= manualDeployingTimeout {
+		return true
+	}
+	return false
+}
+
 func applyObservedJobToRun(run *domain.JobRun, observed *FlinkObservedJob) {
 	if run == nil || observed == nil {
 		return
@@ -470,4 +481,89 @@ func shouldApplyObservedToTrigger(trigger CronTriggeredJob, observed *FlinkObser
 		return false
 	}
 	return shouldApplyObservedToRun(domain.JobRun{TriggeredAt: trigger.TriggeredAt}, observed)
+}
+
+func shouldMergeObservedIntoCronRun(trigger CronTriggeredJob, observed *FlinkObservedJob, latestRun *domain.JobRun) bool {
+	if observed == nil {
+		return false
+	}
+	return shouldApplyObservedToTrigger(trigger, observed, latestRun)
+}
+
+func preferObservedFlinkJob(restObserved *FlinkObservedJob, deploymentObserved *FlinkObservedJob) *FlinkObservedJob {
+	switch {
+	case restObserved == nil:
+		return deploymentObserved
+	case deploymentObserved == nil:
+		return restObserved
+	}
+
+	restJobID := strings.TrimSpace(restObserved.JobID)
+	deploymentJobID := strings.TrimSpace(deploymentObserved.JobID)
+	if restJobID != "" && deploymentJobID != "" && restJobID == deploymentJobID {
+		return mergeObservedFlinkJobs(restObserved, deploymentObserved)
+	}
+
+	restTime := observedFlinkJobTime(restObserved)
+	deploymentTime := observedFlinkJobTime(deploymentObserved)
+	switch {
+	case deploymentTime.After(restTime):
+		return deploymentObserved
+	case restTime.After(deploymentTime):
+		return restObserved
+	}
+
+	if restJobID != "" {
+		return restObserved
+	}
+	return deploymentObserved
+}
+
+func mergeObservedFlinkJobs(primary *FlinkObservedJob, secondary *FlinkObservedJob) *FlinkObservedJob {
+	if primary == nil {
+		return secondary
+	}
+	if secondary == nil {
+		return primary
+	}
+
+	merged := *primary
+	if strings.TrimSpace(merged.JobName) == "" {
+		merged.JobName = secondary.JobName
+	}
+	if strings.TrimSpace(merged.State) == "" {
+		merged.State = secondary.State
+	}
+	if merged.StartedAt == nil {
+		merged.StartedAt = secondary.StartedAt
+	}
+	if merged.FinishedAt == nil {
+		merged.FinishedAt = secondary.FinishedAt
+	}
+	if strings.TrimSpace(merged.ErrorSummary) == "" {
+		merged.ErrorSummary = secondary.ErrorSummary
+	}
+	if isTerminalFlinkState(secondary.State) && !isTerminalFlinkState(merged.State) {
+		merged.State = secondary.State
+		if secondary.FinishedAt != nil {
+			merged.FinishedAt = secondary.FinishedAt
+		}
+		if strings.TrimSpace(secondary.ErrorSummary) != "" {
+			merged.ErrorSummary = secondary.ErrorSummary
+		}
+	}
+	return &merged
+}
+
+func observedFlinkJobTime(observed *FlinkObservedJob) time.Time {
+	if observed == nil {
+		return time.Time{}
+	}
+	if observed.FinishedAt != nil && !observed.FinishedAt.IsZero() {
+		return *observed.FinishedAt
+	}
+	if observed.StartedAt != nil && !observed.StartedAt.IsZero() {
+		return *observed.StartedAt
+	}
+	return time.Time{}
 }

@@ -467,6 +467,14 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 		input.Username = strings.TrimSpace(input.Username)
 		input.Password = strings.TrimSpace(input.Password)
 		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
+		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
+		if input.Type == domain.SourceTypeClickHouse {
+			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
+			if err != nil {
+				return input, err
+			}
+			input.ConnectionOptions = options.normalizedInput
+		}
 		return input, nil
 	case domain.SourceTypeMongoDB:
 		return normalizeMongoDBCreateInput(input)
@@ -484,7 +492,16 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 		input.Username = strings.TrimSpace(input.Username)
 		input.Password = strings.TrimSpace(input.Password)
 		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
-		input.ConnectionOptions = ""
+		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
+		if input.Type == domain.SourceTypeClickHouse {
+			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
+			if err != nil {
+				return input, err
+			}
+			input.ConnectionOptions = options.normalizedInput
+		} else {
+			input.ConnectionOptions = ""
+		}
 		return input, nil
 	case domain.SourceTypeMongoDB:
 		return normalizeMongoDBUpdateInput(existing, input)

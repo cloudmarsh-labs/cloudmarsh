@@ -67,6 +67,19 @@
           />
         </a-form-item>
 
+        <a-form-item
+          v-if="form.type === 'clickhouse'"
+          class="ant-editor-full"
+          label="连接参数"
+          name="connectionOptions"
+        >
+          <a-textarea
+            v-model:value="form.connectionOptions"
+            :auto-size="{ minRows: 3, maxRows: 5 }"
+            placeholder="connection_timeout=60000&#10;socket_timeout=1800000&#10;socket_keepalive=true"
+          />
+        </a-form-item>
+
         <a-alert
           v-if="form.type === 'mongodb'"
           class="ant-editor-full ant-mongodb-tip"
