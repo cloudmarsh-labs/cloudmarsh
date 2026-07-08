@@ -184,7 +184,7 @@ func (r *Repository) GetRunningDAGRunForDAG(tenantID, dagID string) (*domain.DAG
 	return &run, nil
 }
 
-func (r *Repository) RestartDAGNodeRuns(tenantID, dagRunID string, nodeIDs []string, now time.Time) (domain.DAGRun, error) {
+func (r *Repository) RestartDAGNodeRuns(tenantID, dagRunID string, nodeIDs []string, now time.Time, variables map[string]string) (domain.DAGRun, error) {
 	if len(nodeIDs) == 0 {
 		return domain.DAGRun{}, nil
 	}
@@ -214,9 +214,16 @@ func (r *Repository) RestartDAGNodeRuns(tenantID, dagRunID string, nodeIDs []str
 		}
 
 		run.UpdatedAt = now
+		runUpdates := map[string]any{
+			"updated_at": now,
+		}
+		if len(variables) > 0 {
+			runUpdates["run_variables"] = variables
+			run.RunVariables = variables
+		}
 		return tx.Model(&domain.DAGRun{}).
 			Where("id = ? AND status = ?", run.ID, domain.DAGRunStatusRunning).
-			Update("updated_at", now).Error
+			Updates(runUpdates).Error
 	}); err != nil {
 		return domain.DAGRun{}, err
 	}

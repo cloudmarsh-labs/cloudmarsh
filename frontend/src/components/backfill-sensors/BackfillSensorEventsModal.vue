@@ -52,6 +52,16 @@
           </div>
         </template>
 
+        <template v-else-if="column.key === 'runtimeVariables'">
+          <div v-if="runtimeVariableItems(record).length" class="event-runtime-variables">
+            <span v-for="item in runtimeVariableItems(record)" :key="item.name">
+              <code>{{ item.name }}</code>
+              {{ item.value }}
+            </span>
+          </div>
+          <span v-else class="event-muted">-</span>
+        </template>
+
         <template v-else-if="column.key === 'status'">
           <a-tag :color="statusColor(record.status)">{{ statusLabel(record.status) }}</a-tag>
         </template>
@@ -111,9 +121,12 @@ const columns: TableColumnsType<BackfillSensorEventLike> = [
   { title: '操作', dataIndex: 'operation', key: 'operation', width: 92 },
   { title: 'Snapshot', key: 'snapshot', width: 150 },
   { title: '触发对象', key: 'triggerTarget', width: 240 },
+  { title: '运行变量', key: 'runtimeVariables', width: 300 },
   { title: '状态', key: 'status', width: 96 },
   { title: '说明', key: 'summary', width: 260 }
 ]
+
+const runtimeVariableOrder = ['backfill_time', 'latest_time', 'last_fill_time']
 
 const paginationLabel = computed(() => {
   if (props.loading) {
@@ -199,6 +212,17 @@ function triggerTargetLabel(type?: BackfillSensorTriggerType) {
 
 function triggerTargetColor(type?: BackfillSensorTriggerType) {
   return type === 'dag' ? 'purple' : 'geekblue'
+}
+
+function runtimeVariableItems(record: BackfillSensorEventLike) {
+  const variables = record.runtimeVariables ?? {}
+  const orderedNames = [
+    ...runtimeVariableOrder,
+    ...Object.keys(variables).filter((name) => !runtimeVariableOrder.includes(name)).sort()
+  ]
+  return orderedNames
+    .map((name) => ({ name, value: String(variables[name] ?? '').trim() }))
+    .filter((item) => item.value)
 }
 
 function timeWindowTitle(record: BackfillSensorEventLike) {
@@ -371,7 +395,8 @@ function formatWindowPoint(date: Date) {
 }
 
 .event-window span,
-.event-summary {
+.event-summary,
+.event-muted {
   color: #475569;
   font-size: 12px;
 }
@@ -393,6 +418,24 @@ function formatWindowPoint(date: Date) {
   color: #334155;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
+}
+
+.event-runtime-variables {
+  display: grid;
+  gap: 4px;
+}
+
+.event-runtime-variables span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.event-runtime-variables code {
+  display: inline-block;
+  min-width: 88px;
+  color: #1d4ed8;
+  font-size: 11px;
 }
 
 .event-modal-footer {

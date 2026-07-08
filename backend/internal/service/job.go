@@ -529,14 +529,22 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 }
 
 func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, error) {
-	return s.release(auth, id, false)
+	return s.release(auth, id, false, nil)
 }
 
 func (s *JobService) ReleaseSync(auth AuthContext, id string) (domain.JobRelease, error) {
-	return s.release(auth, id, true)
+	return s.release(auth, id, true, nil)
 }
 
-func (s *JobService) release(auth AuthContext, id string, applySync bool) (domain.JobRelease, error) {
+func (s *JobService) ReleaseSyncWithVariables(auth AuthContext, id string, variables map[string]string) (domain.JobRelease, error) {
+	variables = normalizeRuntimeVariables(variables)
+	if len(variables) == 0 {
+		return s.ReleaseSync(auth, id)
+	}
+	return s.releaseSyncWithRuntimeVariables(auth, id, variables)
+}
+
+func (s *JobService) release(auth AuthContext, id string, applySync bool, variables map[string]string) (domain.JobRelease, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
@@ -548,6 +556,7 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
+	preview = renderArtifactPreviewVariables(preview, variables)
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -591,6 +600,50 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 		s.applyRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
 	}
 	return savedRelease, nil
+}
+
+func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string, variables map[string]string) (domain.JobRelease, error) {
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if isAccelerationJob(job) {
+		return domain.JobRelease{}, errors.New("加速任务暂不支持回溯变量触发")
+	}
+	if job.Schedule.Enabled {
+		return domain.JobRelease{}, errors.New("启用独立调度的任务不能直接作为回溯感知触发对象，请关闭任务调度或通过 DAG 触发")
+	}
+
+	preview, err := s.Preview(auth, id)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	preview = renderArtifactPreviewVariables(preview, variables)
+	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
+		return domain.JobRelease{}, err
+	}
+
+	release := domain.JobRelease{
+		ID:                  store.NewID("rel"),
+		JobID:               job.ID,
+		TenantID:            job.TenantID,
+		ResourceScope:       job.ResourceScope,
+		CreatedBy:           auth.User.ID,
+		SQL:                 preview.SQL,
+		FlinkDeploymentYAML: preview.FlinkDeploymentYAML,
+		CronJobYAML:         preview.CronJobYAML,
+		CreatedAt:           time.Now(),
+	}
+	if s.runs != nil {
+		if err := s.runs.RecordManualRelease(job, release.ID); err != nil {
+			return domain.JobRelease{}, err
+		}
+	}
+	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
+	if err := s.applyRuntime(job, release.ID, configMapYAML, preview); err != nil {
+		return domain.JobRelease{}, err
+	}
+	return release, nil
 }
 
 func (s *JobService) releaseAcceleration(auth AuthContext, job domain.SyncJob, applySync bool) (domain.JobRelease, error) {

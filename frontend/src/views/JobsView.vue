@@ -276,6 +276,7 @@
             :show-cron="showArtifactCron"
             @save="saveArtifacts"
             @reset="resetArtifacts"
+            @change="handleArtifactChange"
           />
 
           <div class="stack">
@@ -510,6 +511,7 @@ import LakehouseAccelerationConfigModal from '../components/lakehouse-assets/Lak
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
 import { buildAssetDetailFromJobAcceleration } from '../components/lakehouse-assets/jobAccelerationAsset'
+import { patchYamlScalarPath } from '../utils/yamlScalarPatch'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -2698,14 +2700,55 @@ function stripManagedBootstrapSQL(sql: string) {
     .trim()
 }
 
+function syncActiveCdcYamlArtifactParallelism() {
+  if (!activeJob.value || !isCdcYamlJob(activeJob.value) || !artifact.value) return
+  const parallelism = normalizePositiveInteger(detailCdcYamlForm.parallelism, 1)
+  const nextSQL = patchYamlScalarPath(artifact.value.sql ?? '', ['pipeline', 'parallelism'], parallelism)
+  let nextFlinkDeployment = patchYamlScalarPath(
+    artifact.value.flinkDeploymentYaml ?? '',
+    ['spec', 'job', 'parallelism'],
+    parallelism
+  )
+  nextFlinkDeployment = patchYamlScalarPath(
+    nextFlinkDeployment,
+    ['spec', 'flinkConfiguration', 'parallelism.default'],
+    String(parallelism)
+  )
+  nextFlinkDeployment = patchYamlScalarPath(
+    nextFlinkDeployment,
+    ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'],
+    String(parallelism)
+  )
+
+  if (nextSQL === artifact.value.sql && nextFlinkDeployment === artifact.value.flinkDeploymentYaml) {
+    return
+  }
+  artifact.value = {
+    ...artifact.value,
+    sql: nextSQL,
+    flinkDeploymentYaml: nextFlinkDeployment
+  }
+}
+
+function normalizePositiveInteger(value: number, fallback: number) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+}
+
 async function previewArtifacts() {
   if (!activeJob.value) return
   try {
     const preview = await api.previewJob(activeJob.value.id)
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
+    syncActiveCdcYamlArtifactParallelism()
   } catch (error) {
     pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
   }
+}
+
+function handleArtifactChange(nextArtifact: ArtifactPreview) {
+  artifact.value = nextArtifact
+  syncActiveCdcYamlArtifactParallelism()
 }
 
 async function saveArtifacts(nextArtifact: ArtifactPreview) {
@@ -3359,6 +3402,13 @@ watch(
     }
     void ensureDetailCdcYamlTableDetail()
     alignCdcYamlTransformFields(detailCdcYamlForm, detailCdcYamlFieldOptions.value, detailCdcYamlPartitionKeyOptions.value)
+  }
+)
+
+watch(
+  () => detailCdcYamlForm.parallelism,
+  () => {
+    syncActiveCdcYamlArtifactParallelism()
   }
 )
 

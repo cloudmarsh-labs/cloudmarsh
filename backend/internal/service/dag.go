@@ -317,7 +317,7 @@ func (s *DAGService) SaveGraph(auth AuthContext, id string, input SaveDAGGraphIn
 
 func (s *DAGService) RunOnce(auth AuthContext, id string, input RunDAGInput) (domain.DAGRun, error) {
 	startNodeID := strings.TrimSpace(input.StartNodeID)
-	run, restarted, err := s.restartRunningDAGRun(auth, id, startNodeID)
+	run, restarted, err := s.restartRunningDAGRun(auth, id, startNodeID, nil)
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
@@ -328,7 +328,7 @@ func (s *DAGService) RunOnce(auth AuthContext, id string, input RunDAGInput) (do
 		return s.latestDAGRun(auth.CurrentTenantID, id, run)
 	}
 
-	run, _, _, err = s.startDAGRun(auth, id, "manual", startNodeID)
+	run, _, _, err = s.startDAGRun(auth, id, "manual", startNodeID, nil)
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
@@ -339,7 +339,22 @@ func (s *DAGService) RunOnce(auth AuthContext, id string, input RunDAGInput) (do
 }
 
 func (s *DAGService) RunOnceSync(auth AuthContext, id string, trigger string) (domain.DAGRun, error) {
-	run, _, _, err := s.startDAGRun(auth, id, trigger, "")
+	return s.RunOnceSyncWithVariables(auth, id, trigger, nil)
+}
+
+func (s *DAGService) RunOnceSyncWithVariables(auth AuthContext, id string, trigger string, variables map[string]string) (domain.DAGRun, error) {
+	run, restarted, err := s.restartRunningDAGRun(auth, id, "", variables)
+	if err != nil {
+		return domain.DAGRun{}, err
+	}
+	if restarted {
+		if err := s.reconcileDAGRunWithAuth(context.Background(), auth, run); err != nil {
+			return domain.DAGRun{}, err
+		}
+		return s.latestDAGRun(auth.CurrentTenantID, id, run)
+	}
+
+	run, _, _, err = s.startDAGRun(auth, id, trigger, "", variables)
 	if err != nil {
 		return domain.DAGRun{}, err
 	}
@@ -360,7 +375,7 @@ func (s *DAGService) latestDAGRun(tenantID, dagID string, fallback domain.DAGRun
 	return fallback, nil
 }
 
-func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, startNodeID string) (domain.DAGRun, domain.DAGWorkflow, []domain.DAGNodeRun, error) {
+func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, startNodeID string, variables map[string]string) (domain.DAGRun, domain.DAGWorkflow, []domain.DAGNodeRun, error) {
 	if s.jobs == nil {
 		return domain.DAGRun{}, domain.DAGWorkflow{}, nil, errors.New("DAG 运行服务未初始化")
 	}
@@ -389,6 +404,7 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, st
 		ResourceScope: workflow.ResourceScope,
 		RunKey:        trigger + ":" + now.UTC().Format("20060102150405.000000000"),
 		Status:        domain.DAGRunStatusRunning,
+		RunVariables:  normalizeRuntimeVariables(variables),
 		TriggeredAt:   now,
 		StartedAt:     &startedAt,
 		CreatedAt:     now,
@@ -427,7 +443,7 @@ func (s *DAGService) startDAGRun(auth AuthContext, id string, trigger string, st
 	return run, workflow, nodeRuns, nil
 }
 
-func (s *DAGService) restartRunningDAGRun(auth AuthContext, id string, startNodeID string) (domain.DAGRun, bool, error) {
+func (s *DAGService) restartRunningDAGRun(auth AuthContext, id string, startNodeID string, variables map[string]string) (domain.DAGRun, bool, error) {
 	if s.jobs == nil {
 		return domain.DAGRun{}, false, errors.New("DAG 运行服务未初始化")
 	}
@@ -456,7 +472,7 @@ func (s *DAGService) restartRunningDAGRun(auth AuthContext, id string, startNode
 		return domain.DAGRun{}, false, errors.New("DAG 没有可重跑的节点")
 	}
 
-	run, err := s.store.RestartDAGNodeRuns(auth.CurrentTenantID, runningRun.ID, nodeIDs, time.Now())
+	run, err := s.store.RestartDAGNodeRuns(auth.CurrentTenantID, runningRun.ID, nodeIDs, time.Now(), normalizeRuntimeVariables(variables))
 	if err != nil {
 		return domain.DAGRun{}, false, err
 	}
@@ -738,7 +754,7 @@ func (s *DAGService) reconcileDAGRunState(ctx context.Context, auth AuthContext,
 		return nil
 	}
 
-	results := s.triggerReadyDAGNodes(ctx, auth, readyNodes, nodeRunByNodeID)
+	results := s.triggerReadyDAGNodes(ctx, auth, run, readyNodes, nodeRunByNodeID)
 	for _, result := range results {
 		if result.nodeRun.ID != "" {
 			nodeRunByNodeID[result.nodeRun.DAGNodeID] = result.nodeRun
@@ -760,7 +776,7 @@ type dagNodeTriggerResult struct {
 	err     error
 }
 
-func (s *DAGService) triggerReadyDAGNodes(ctx context.Context, auth AuthContext, nodes []domain.DAGNode, nodeRuns map[string]domain.DAGNodeRun) []dagNodeTriggerResult {
+func (s *DAGService) triggerReadyDAGNodes(ctx context.Context, auth AuthContext, run domain.DAGRun, nodes []domain.DAGNode, nodeRuns map[string]domain.DAGNodeRun) []dagNodeTriggerResult {
 	results := make([]dagNodeTriggerResult, len(nodes))
 	var wg sync.WaitGroup
 	for i, node := range nodes {
@@ -773,14 +789,14 @@ func (s *DAGService) triggerReadyDAGNodes(ctx context.Context, auth AuthContext,
 				results[i].err = err
 				return
 			}
-			results[i].nodeRun, results[i].err = s.triggerDAGNode(auth, node, nodeRun)
+			results[i].nodeRun, results[i].err = s.triggerDAGNode(auth, node, nodeRun, run.RunVariables)
 		}()
 	}
 	wg.Wait()
 	return results
 }
 
-func (s *DAGService) triggerDAGNode(auth AuthContext, node domain.DAGNode, nodeRun domain.DAGNodeRun) (domain.DAGNodeRun, error) {
+func (s *DAGService) triggerDAGNode(auth AuthContext, node domain.DAGNode, nodeRun domain.DAGNodeRun, variables map[string]string) (domain.DAGNodeRun, error) {
 	now := time.Now()
 	claimed, ok, err := s.store.ClaimPendingDAGNodeRun(auth.CurrentTenantID, nodeRun.ID, now)
 	if err != nil || !ok {
@@ -788,7 +804,7 @@ func (s *DAGService) triggerDAGNode(auth AuthContext, node domain.DAGNode, nodeR
 	}
 	nodeRun = claimed
 
-	release, err := s.jobs.ReleaseSync(auth, node.JobID)
+	release, err := s.jobs.ReleaseSyncWithVariables(auth, node.JobID, variables)
 	if err != nil {
 		return nodeRun, s.failDAGNode(&nodeRun, err)
 	}

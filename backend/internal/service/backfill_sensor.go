@@ -516,7 +516,7 @@ func (s *BackfillSensorService) scanRule(ctx context.Context, rule domain.Backfi
 		if err := ensureBackfillSensorClaimHeld(claimState); err != nil {
 			return domain.BackfillSensorRule{}, s.failBackfillSensorScan(rule, claimToken, &offset, scannedAt, manual, err)
 		}
-		event, run, triggerErr := s.triggerBackfillBucket(rule, match.Snapshot, match.Bucket, match.Notes)
+		event, run, triggerErr := s.triggerBackfillBucket(rule, match.Snapshot, match.Bucket, match.Notes, scannedAt)
 		if triggerErr != nil {
 			failedCount++
 		}
@@ -621,40 +621,45 @@ func (s *BackfillSensorService) failBackfillSensorScan(
 	return cause
 }
 
-func (s *BackfillSensorService) triggerBackfillBucket(rule domain.BackfillSensorRule, snapshot LakehouseSnapshot, bucket string, notes []string) (domain.BackfillSensorEvent, domain.BackfillSensorTriggerRun, error) {
+func (s *BackfillSensorService) triggerBackfillBucket(rule domain.BackfillSensorRule, snapshot LakehouseSnapshot, bucket string, notes []string, latestTime time.Time) (domain.BackfillSensorEvent, domain.BackfillSensorTriggerRun, error) {
 	now := time.Now()
 	auth := systemBackfillSensorAuth(rule)
+	variables, variableErr := buildBackfillSensorRuntimeVariables(rule, bucket, latestTime)
 	externalRunID := ""
 	triggerSummary := ""
 	var triggerErr error
 
-	switch rule.TriggerType {
-	case domain.BackfillSensorTriggerJob:
-		if s.jobs == nil {
-			triggerErr = errors.New("JobService 未初始化")
-		} else {
-			release, err := s.jobs.ReleaseSync(auth, rule.TriggerTargetID)
-			if err != nil {
-				triggerErr = err
+	if variableErr != nil {
+		triggerErr = variableErr
+	} else {
+		switch rule.TriggerType {
+		case domain.BackfillSensorTriggerJob:
+			if s.jobs == nil {
+				triggerErr = errors.New("JobService 未初始化")
 			} else {
-				externalRunID = release.ID
-				triggerSummary = fmt.Sprintf("已触发任务发布 %s", release.ID)
+				release, err := s.jobs.ReleaseSyncWithVariables(auth, rule.TriggerTargetID, variables)
+				if err != nil {
+					triggerErr = err
+				} else {
+					externalRunID = release.ID
+					triggerSummary = fmt.Sprintf("已触发任务发布 %s", release.ID)
+				}
 			}
-		}
-	case domain.BackfillSensorTriggerDAG:
-		if s.dags == nil {
-			triggerErr = errors.New("DAGService 未初始化")
-		} else {
-			run, err := s.dags.RunOnceSync(auth, rule.TriggerTargetID, backfillSensorDAGTriggerKey(rule.ID, bucket))
-			if err != nil {
-				triggerErr = err
+		case domain.BackfillSensorTriggerDAG:
+			if s.dags == nil {
+				triggerErr = errors.New("DAGService 未初始化")
 			} else {
-				externalRunID = run.ID
-				triggerSummary = fmt.Sprintf("已触发 DAG 运行 %s", run.ID)
+				run, err := s.dags.RunOnceSyncWithVariables(auth, rule.TriggerTargetID, backfillSensorDAGTriggerKey(rule.ID, bucket), variables)
+				if err != nil {
+					triggerErr = err
+				} else {
+					externalRunID = run.ID
+					triggerSummary = fmt.Sprintf("已触发 DAG 运行 %s", run.ID)
+				}
 			}
+		default:
+			triggerErr = fmt.Errorf("不支持的触发对象类型 %s", rule.TriggerType)
 		}
-	default:
-		triggerErr = fmt.Errorf("不支持的触发对象类型 %s", rule.TriggerType)
 	}
 
 	runStatus := domain.BackfillSensorTriggerRunStatusSuccess
@@ -707,6 +712,23 @@ func (s *BackfillSensorService) triggerBackfillBucket(rule domain.BackfillSensor
 		UpdatedAt:         now,
 	}
 	return event, run, triggerErr
+}
+
+func buildBackfillSensorRuntimeVariables(rule domain.BackfillSensorRule, bucket string, latestTime time.Time) (map[string]string, error) {
+	backfillTime, err := parseBackfillBucket(bucket, rule.Granularity)
+	if err != nil {
+		return nil, err
+	}
+	lastFillTime := shiftBackfillTime(backfillTime, rule.Granularity, -1)
+	return map[string]string{
+		"backfill_time":  formatBackfillRuntimeTime(backfillTime),
+		"latest_time":    formatBackfillRuntimeTime(latestTime),
+		"last_fill_time": formatBackfillRuntimeTime(lastFillTime),
+	}, nil
+}
+
+func formatBackfillRuntimeTime(value time.Time) string {
+	return value.In(currentBackfillTimeLocation()).Format("2006-01-02 15:04:05")
 }
 
 func (s *BackfillSensorService) loadBackfillSensorOffset(rule domain.BackfillSensorRule, now time.Time) (domain.BackfillSensorOffset, error) {

@@ -112,6 +112,7 @@ export interface BackfillSensorEvent {
   happenedAt: string
   timeWindow: BackfillSensorEventTimeWindow
   triggerTarget: BackfillSensorEventTriggerTargetDetail
+  runtimeVariables?: Record<string, string>
 }
 
 export interface BackfillSensorPagedResult<T> {

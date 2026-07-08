@@ -168,7 +168,7 @@ const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const MOCK_MODE_STORAGE_KEY = 'lakehouse-platform:mock-api-enabled'
 const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform:mock-state'
 const MOCK_SESSION_STORAGE_KEY = 'lakehouse-platform:mock-session-user-id'
-const MOCK_STATE_VERSION = 2
+const MOCK_STATE_VERSION = 3
 const DEFAULT_LATENCY_MS = 120
 const BACKFILL_SENSOR_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_PAGE_SIZE_MAX = 100
@@ -3013,6 +3013,14 @@ function createSeedState(): MockState {
     flinkJobName: 'growth-clickhouse-export',
     message: 'ClickHouse 导出完成'
   })
+  const growthCdcRun = buildJobRun({
+    id: 'jobrun-growth-orders-cdc-running',
+    jobId: 'job-growth-orders-cdc',
+    status: 'running',
+    hoursAgo: 0.25,
+    flinkJobName: 'growth-orders-cdc',
+    message: 'CDC YAML 流任务正在持续消费 binlog'
+  })
   const retailCdcRun = buildJobRun({
     id: 'jobrun-retail-cdc-running',
     jobId: 'job-retail-trade-cdc',
@@ -3150,6 +3158,58 @@ function createSeedState(): MockState {
       updatedAt: ts(8)
     },
     {
+      id: 'job-growth-orders-cdc',
+      tenantId: 'tenant-growth',
+      jobType: 'cdc_yaml',
+      name: '增长订单 CDC 入湖',
+      runtimeName: 'growth-orders-cdc',
+      sourceId: 'source-growth-mysql',
+      sourceTableId: 'table-growth-orders',
+      sourceCatalog: '',
+      sourceDatabase: 'growth_app',
+      sourceTable: 'orders',
+      targetSourceId: LAKEHOUSE_SOURCE_ID,
+      targetCatalog: 'lakehouse',
+      targetDatabase: 'ods',
+      targetTable: 'orders_cdc',
+      syncMode: 'cdc',
+      sqlMode: 'template',
+      status: 'published',
+      schedule: { enabled: false, cron: '' },
+      resources: {
+        jobManagerCpu: '500m',
+        jobManagerMemory: '1024m',
+        taskManagerCpu: '1000m',
+        taskManagerMemory: '2048m',
+        taskManagerReplicas: 2,
+        parallelism: 2
+      },
+      clickHouseSink: { columnsSql: '' },
+      incremental: { enabled: false, conditions: [] },
+      cdcYaml: {
+        id: 'cdcyaml-growth-orders',
+        jobId: 'job-growth-orders-cdc',
+        sourceTableIds: ['table-growth-orders'],
+        routeMode: 'same-name',
+        schemaEvolution: 'lenient',
+        icebergFormatVersion: '2',
+        checkpointInterval: '60s',
+        serverId: '6201-6204',
+        startupTimestampMillis: '',
+        transformFilterEnabled: false,
+        transformFilter: '',
+        transformPrimaryKeysEnabled: false,
+        transformPrimaryKeys: [],
+        transformPartitionKeysEnabled: false,
+        transformPartitionKeys: [],
+        transformPartitionExpressions: []
+      },
+      sqlOverride: '',
+      lastRun: growthCdcRun,
+      createdAt: ts(180),
+      updatedAt: ts(0.25)
+    },
+    {
       id: 'job-growth-customer-dim',
       tenantId: 'tenant-growth',
       jobType: 'sql_sync',
@@ -3268,7 +3328,7 @@ function createSeedState(): MockState {
     }
   ]
 
-  const jobRuns = [growthOrdersRun, growthMetricsRun, growthExportRun, retailCdcRun, retailEventRun]
+  const jobRuns = [growthOrdersRun, growthMetricsRun, growthExportRun, growthCdcRun, retailCdcRun, retailEventRun]
 
   memoryState = {
     version: MOCK_STATE_VERSION,
@@ -4582,7 +4642,10 @@ function buildCdcPipeline(job: SyncJob) {
     'route:',
     `  - source-table: "${sourceSelector}"`,
     `    sink-table: "${sinkSelector}"`,
-    ...(sourceNames.length > 1 ? ['    replace-symbol: "<>"'] : [])
+    ...(sourceNames.length > 1 ? ['    replace-symbol: "<>"'] : []),
+    'pipeline:',
+    `  name: "${job.name || job.id}"`,
+    `  parallelism: ${job.resources.parallelism || 1}`
   ].join('\n')
 }
 

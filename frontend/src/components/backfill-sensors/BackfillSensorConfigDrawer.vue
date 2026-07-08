@@ -248,6 +248,22 @@
             <code>target={{ draft.triggerType === 'dag' ? 'dag' : 'job' }}:{{ draft.triggerTargetName || draft.triggerTargetId || '-' }}</code>
             <code>match={{ strategyLabel(resolvedStrategy) }}</code>
           </div>
+
+          <div class="sensor-runtime-variables">
+            <div class="sensor-runtime-variable-title">
+              <strong>任务 SQL 可用变量</strong>
+              <span>触发任务或 DAG 时自动渲染到运行产物</span>
+            </div>
+            <dl>
+              <template v-for="variable in runtimeVariables" :key="variable.name">
+                <dt>
+                  <code>{{ variable.syntax }}</code>
+                  <span>{{ variable.example }}</span>
+                </dt>
+                <dd>{{ variable.description }}</dd>
+              </template>
+            </dl>
+          </div>
           <p v-if="selectedTableDetailIsFallback" class="sensor-field-tip sensor-field-tip--warning">
             当前只拿到了兜底表结构信息，无法确认这张表是否支持可靠的增量时间感知，请等待权威元数据接口恢复后再保存。
           </p>
@@ -388,6 +404,27 @@ const intervalUnitOptions: IntervalUnitOption[] = [
   { label: '小时', value: 'hour' },
   { label: '天', value: 'day' },
   { label: '月', value: 'month' }
+]
+
+const runtimeVariables = [
+  {
+    name: 'backfill_time',
+    syntax: '${backfill_time}',
+    example: '2026-07-07 10:00:00',
+    description: '本次命中的历史业务时间窗口'
+  },
+  {
+    name: 'latest_time',
+    syntax: '${latest_time}',
+    example: '2026-07-07 15:32:18',
+    description: '本轮扫描冻结的当前最新时间'
+  },
+  {
+    name: 'last_fill_time',
+    syntax: '${last_fill_time}',
+    example: '2026-07-07 09:00:00',
+    description: '上一次已回补完成的时间水位'
+  }
 ]
 
 const draft = reactive<SensorDraftPayload>({
@@ -1141,7 +1178,8 @@ onBeforeUnmount(() => {
 }
 
 .sensor-form-hint,
-.sensor-preview {
+.sensor-preview,
+.sensor-runtime-variables {
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   background: #f8fafc;
@@ -1253,6 +1291,63 @@ onBeforeUnmount(() => {
   font-size: 12px;
   white-space: normal;
   word-break: break-all;
+}
+
+.sensor-runtime-variables {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.sensor-runtime-variable-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sensor-runtime-variable-title strong {
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.sensor-runtime-variable-title span {
+  color: #64748b;
+  font-size: 12px;
+  text-align: right;
+}
+
+.sensor-runtime-variables dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.sensor-runtime-variables dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sensor-runtime-variables dt code {
+  color: #1d4ed8;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.sensor-runtime-variables dt span {
+  flex: 0 0 auto;
+  color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.sensor-runtime-variables dd {
+  margin: 2px 0 0;
+  color: #475569;
+  font-size: 12px;
 }
 
 .sensor-trigger-target-option {

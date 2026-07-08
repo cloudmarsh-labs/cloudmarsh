@@ -118,6 +118,32 @@ func TestBackfillSensorDueUsesTimeWindowBoundaries(t *testing.T) {
 	})
 }
 
+func TestBuildBackfillSensorRuntimeVariables(t *testing.T) {
+	previous := currentBackfillTimeLocation()
+	configureBackfillTimeLocation("Asia/Shanghai")
+	t.Cleanup(func() {
+		backfillTimeLocationMu.Lock()
+		backfillTimeLocation = previous
+		backfillTimeLocationMu.Unlock()
+	})
+
+	rule := domain.BackfillSensorRule{Granularity: domain.BackfillSensorGranularityHour}
+	latest := time.Date(2026, 7, 7, 16, 30, 15, 0, currentBackfillTimeLocation())
+	variables, err := buildBackfillSensorRuntimeVariables(rule, "2026-07-07 13:00:00", latest)
+	if err != nil {
+		t.Fatalf("buildBackfillSensorRuntimeVariables() error = %v", err)
+	}
+	if variables["backfill_time"] != "2026-07-07 13:00:00" {
+		t.Fatalf("backfill_time = %q", variables["backfill_time"])
+	}
+	if variables["latest_time"] != "2026-07-07 16:30:15" {
+		t.Fatalf("latest_time = %q", variables["latest_time"])
+	}
+	if variables["last_fill_time"] != "2026-07-07 12:00:00" {
+		t.Fatalf("last_fill_time = %q", variables["last_fill_time"])
+	}
+}
+
 func TestBuildAllowedBackfillBucketsRecentWindowsUsePreviousWindowAsBase(t *testing.T) {
 	previous := currentBackfillTimeLocation()
 	configureBackfillTimeLocation("UTC")

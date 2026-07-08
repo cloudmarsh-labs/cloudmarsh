@@ -578,8 +578,8 @@ func TestBackfillSensorRunAdvancesOffsetAndDoesNotRetriggerAfterSuccessfulRun(t 
 	if err != nil {
 		t.Fatalf("ListReleases() error = %v", err)
 	}
-	if len(releases) != 1 {
-		t.Fatalf("len(releases) = %d, want 1", len(releases))
+	if len(releases) != 0 {
+		t.Fatalf("len(releases) = %d, want 0 because backfill variables use runtime-only trigger", len(releases))
 	}
 
 	secondView, err := fixture.service.Run(fixture.auth, created.ID)

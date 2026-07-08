@@ -449,18 +449,19 @@ type DAGEdge struct {
 }
 
 type DAGRun struct {
-	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	DAGID         string        `gorm:"type:varchar(64);index;not null" json:"dagId"`
-	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	RunKey        string        `gorm:"type:varchar(255);not null;uniqueIndex:idx_dag_run_key" json:"runKey"`
-	Status        DAGRunStatus  `gorm:"type:varchar(32);not null" json:"status"`
-	TriggeredAt   time.Time     `json:"triggeredAt"`
-	StartedAt     *time.Time    `json:"startedAt,omitempty"`
-	FinishedAt    *time.Time    `json:"finishedAt,omitempty"`
-	ErrorSummary  string        `gorm:"type:text" json:"errorSummary,omitempty"`
-	CreatedAt     time.Time     `json:"createdAt"`
-	UpdatedAt     time.Time     `json:"updatedAt"`
+	ID            string            `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	DAGID         string            `gorm:"type:varchar(64);index;not null" json:"dagId"`
+	TenantID      string            `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope     `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	RunKey        string            `gorm:"type:varchar(255);not null;uniqueIndex:idx_dag_run_key" json:"runKey"`
+	Status        DAGRunStatus      `gorm:"type:varchar(32);not null" json:"status"`
+	RunVariables  map[string]string `gorm:"type:jsonb;serializer:json" json:"runVariables,omitempty"`
+	TriggeredAt   time.Time         `json:"triggeredAt"`
+	StartedAt     *time.Time        `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time        `json:"finishedAt,omitempty"`
+	ErrorSummary  string            `gorm:"type:text" json:"errorSummary,omitempty"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 }
 
 type DAGNodeRun struct {

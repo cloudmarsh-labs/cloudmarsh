@@ -488,6 +488,9 @@ type RawBackfillSensorEvent = Partial<BackfillSensorEvent> & {
   triggerTargetInfo?: RawBackfillSensorEventTriggerTarget
   trigger?: RawBackfillSensorEventTriggerTarget
   timeWindow?: RawBackfillSensorEventTimeWindow
+  runtimeVariables?: Record<string, unknown>
+  runVariables?: Record<string, unknown>
+  variables?: Record<string, unknown>
 }
 
 type RawBackfillSensorSummary = Partial<BackfillSensorSummary> & {
@@ -718,8 +721,24 @@ function normalizeBackfillSensorEvent(event: RawBackfillSensorEvent): BackfillSe
         ?? event.triggerTargetName
         ?? ''
       ).trim()
+    },
+    runtimeVariables: normalizeRuntimeVariables(event.runtimeVariables ?? event.runVariables ?? event.variables)
+  }
+}
+
+function normalizeRuntimeVariables(value: Record<string, unknown> | undefined) {
+  if (!value || typeof value !== 'object') {
+    return undefined
+  }
+  const result: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    const name = key.trim()
+    const text = String(raw ?? '').trim()
+    if (name && text) {
+      result[name] = text
     }
   }
+  return Object.keys(result).length ? result : undefined
 }
 
 function normalizeBackfillSensorPage(page: BackfillSensorPage): BackfillSensorPage {
