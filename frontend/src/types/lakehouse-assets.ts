@@ -135,7 +135,19 @@ export interface LakehouseAssetDetail extends LakehouseAssetSummary {
 
 export interface LakehouseAssetListQuery {
   keyword?: string
+  quality?: LakehouseAssetQuality | ''
+  sourceMode?: string
+  partition?: string
+  page?: number
+  pageSize?: number
   refresh?: boolean
+}
+
+export interface LakehouseAssetListResult {
+  items: LakehouseAssetSummary[]
+  total: number
+  page: number
+  pageSize: number
 }
 
 export interface LakehouseAssetTableRef {

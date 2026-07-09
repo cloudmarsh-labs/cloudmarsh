@@ -172,6 +172,7 @@ func (r *Repository) ListBackfillSensorEvents(tenantID, sensorID string, ruleVer
 			"trigger_target_name",
 			"status",
 			"summary",
+			"runtime_variables",
 			"happened_at",
 		).
 		Order("happened_at desc, created_at desc").

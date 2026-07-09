@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -12,14 +13,81 @@ import (
 
 var ErrDAGRunAlreadyRunning = errors.New("DAG 已有运行中的实例，请等待完成后再触发")
 
+var dagWorkflowListColumns = []string{
+	"id",
+	"tenant_id",
+	"resource_scope",
+	"created_by",
+	"name",
+	"description",
+	"status",
+	"schedule",
+	"created_at",
+	"updated_at",
+}
+
+var dagRunSummaryColumns = []string{
+	"id",
+	"dag_id",
+	"tenant_id",
+	"resource_scope",
+	"run_key",
+	"status",
+	"triggered_at",
+	"started_at",
+	"finished_at",
+	"error_summary",
+	"created_at",
+	"updated_at",
+}
+
 func (r *Repository) ListDAGs(tenantID string) ([]domain.DAGWorkflow, error) {
 	var workflows []domain.DAGWorkflow
 	if err := applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID).
+		Select(dagWorkflowListColumns).
 		Order("created_at desc").
 		Find(&workflows).Error; err != nil {
 		return nil, err
 	}
 	return workflows, nil
+}
+
+func (r *Repository) ListDAGsPage(tenantID string, page int, pageSize int, query string) ([]domain.DAGWorkflow, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	base := applyDAGListFilter(applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID), query)
+	var total int64
+	if err := base.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	var workflows []domain.DAGWorkflow
+	if err := applyDAGListFilter(applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID), query).
+		Select(dagWorkflowListColumns).
+		Order("created_at desc").
+		Limit(pageSize).
+		Offset((page - 1) * pageSize).
+		Find(&workflows).Error; err != nil {
+		return nil, 0, err
+	}
+	return workflows, total, nil
+}
+
+func applyDAGListFilter(db *gorm.DB, query string) *gorm.DB {
+	keyword := strings.TrimSpace(query)
+	if keyword == "" {
+		return db
+	}
+	like := "%" + keyword + "%"
+	return db.Where("(id ILIKE ? OR name ILIKE ? OR description ILIKE ? OR status ILIKE ? OR schedule::text ILIKE ?)", like, like, like, like, like)
 }
 
 func (r *Repository) CreateDAG(workflow domain.DAGWorkflow) (domain.DAGWorkflow, error) {
@@ -351,6 +419,7 @@ func (r *Repository) LatestDAGRunsByDAGIDs(tenantID string, dagIDs []string) (ma
 
 	var runs []domain.DAGRun
 	if err := applyResourceScope(r.db.Model(&domain.DAGRun{}), tenantID).
+		Select(dagRunSummaryColumns).
 		Where("dag_id IN ?", dagIDs).
 		Order("dag_id asc").
 		Order("triggered_at desc").

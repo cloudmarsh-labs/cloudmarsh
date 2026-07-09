@@ -151,8 +151,13 @@ function handlePageChange(nextPage: number, nextPageSize: number) {
   void loadAudits()
 }
 
-function openDetail(audit: OperationAudit) {
+async function openDetail(audit: OperationAudit) {
   selectedAudit.value = audit
+  try {
+    selectedAudit.value = await api.getOperationAudit(audit.id)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '审计详情加载失败'
+  }
 }
 
 function prettyJson(value: string) {

@@ -15,6 +15,18 @@ export function patchYamlScalarPath(yaml: string, path: string[], value: YAMLSca
   return document.toString()
 }
 
+export function deleteYamlPath(yaml: string, path: string[]) {
+  const document = YAML.parseDocument(yaml || '{}')
+  if (document.errors.length > 0) {
+    return yaml
+  }
+  if (document.getIn(path) === undefined) {
+    return yaml
+  }
+  document.deleteIn(path)
+  return document.toString()
+}
+
 function yamlScalarEquals(current: unknown, expected: YAMLScalarValue) {
   if (typeof expected === 'number') {
     return Number(current) === expected

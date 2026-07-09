@@ -19,7 +19,7 @@ export interface SourceInstance {
   port: number
   databaseName: string
   databases?: string[]
-  username: string
+  username?: string
   connectionOptions?: string
   status: string
   lastTestedAt?: string
@@ -292,9 +292,9 @@ export interface JobRelease {
   id: string
   jobId: string
   version: number
-  sql: string
-  flinkDeploymentYaml: string
-  cronJobYaml: string
+  sql?: string
+  flinkDeploymentYaml?: string
+  cronJobYaml?: string
   createdAt: string
 }
 

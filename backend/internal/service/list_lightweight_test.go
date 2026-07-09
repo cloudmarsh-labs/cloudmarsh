@@ -1,0 +1,478 @@
+package service
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"lakehouse-platform/backend/internal/domain"
+	"lakehouse-platform/backend/internal/store"
+)
+
+func TestJobListOmitsLargeFieldsAndKeepsDetailComplete(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+
+	now := time.Now()
+	created, err := repo.CreateJob(domain.SyncJob{
+		ID:                      "job-list-lightweight",
+		TenantID:                auth.CurrentTenantID,
+		ResourceScope:           domain.ResourceScopeTenantPrivate,
+		CreatedBy:               auth.User.ID,
+		JobType:                 domain.JobTypeCDCYAML,
+		Name:                    "List Lightweight Job",
+		RuntimeName:             "runtime-list-lightweight",
+		SourceID:                "source-list-lightweight",
+		SourceTableID:           "table-list-lightweight",
+		SourceCatalog:           "mysql",
+		SourceDatabase:          "sales",
+		SourceTable:             "orders",
+		TargetSourceID:          domain.LakehouseSourceID,
+		TargetCatalog:           "lakehouse",
+		TargetDatabase:          "analytics",
+		TargetTable:             "orders",
+		SyncMode:                domain.SyncModeCDC,
+		SQLMode:                 domain.SQLModeCustom,
+		Status:                  domain.JobStatusDraft,
+		Schedule:                domain.ScheduleSpec{Enabled: true, Cron: "0 * * * *"},
+		Resources:               domain.ResourceSpec{Parallelism: 2},
+		ClickHouseSink:          domain.ClickHouseSinkConfig{ColumnsSQL: "`id` UInt64"},
+		SQLOverride:             "source:\n  type: mysql",
+		FlinkDeploymentOverride: "apiVersion: flink.apache.org/v1beta1\nkind: FlinkDeployment",
+		CronJobOverride:         "apiVersion: batch/v1\nkind: CronJob",
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			ID:                   "cdc-yaml-list-lightweight",
+			TenantID:             auth.CurrentTenantID,
+			ResourceScope:        domain.ResourceScopeTenantPrivate,
+			SourceTableIDs:       []string{"table-list-lightweight"},
+			RouteMode:            domain.CDCYAMLRouteSameName,
+			SchemaEvolution:      domain.CDCYAMLSchemaEvolutionLenient,
+			IcebergFormatVersion: "2",
+			CheckpointInterval:   "60s",
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("CreateJob() error = %v", err)
+	}
+
+	jobs, err := repo.ListJobs(auth.CurrentTenantID)
+	if err != nil {
+		t.Fatalf("ListJobs() error = %v", err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("ListJobs() len = %d, want 1", len(jobs))
+	}
+	assertLightweightJobListItem(t, jobs[0], created)
+
+	pageJobs, total, err := repo.ListJobsPage(auth.CurrentTenantID, 1, 20, store.JobListFilter{})
+	if err != nil {
+		t.Fatalf("ListJobsPage() error = %v", err)
+	}
+	if total != 1 || len(pageJobs) != 1 {
+		t.Fatalf("ListJobsPage() total/len = %d/%d, want 1/1", total, len(pageJobs))
+	}
+	assertLightweightJobListItem(t, pageJobs[0], created)
+
+	detail, err := repo.GetJob(auth.CurrentTenantID, created.ID)
+	if err != nil {
+		t.Fatalf("GetJob() error = %v", err)
+	}
+	if detail.SQLOverride == "" || detail.FlinkDeploymentOverride == "" || detail.CronJobOverride == "" {
+		t.Fatalf("GetJob() should keep override fields: sql=%q flink=%q cron=%q", detail.SQLOverride, detail.FlinkDeploymentOverride, detail.CronJobOverride)
+	}
+	if detail.CDCYAMLConfig == nil {
+		t.Fatal("GetJob() should preload CDC YAML config")
+	}
+
+	release, err := repo.RecordRelease(created, domain.JobRelease{
+		ID:                  "release-list-lightweight",
+		JobID:               created.ID,
+		TenantID:            auth.CurrentTenantID,
+		ResourceScope:       domain.ResourceScopeTenantPrivate,
+		CreatedBy:           auth.User.ID,
+		Version:             1,
+		SQL:                 "INSERT INTO sink SELECT * FROM source",
+		FlinkDeploymentYAML: "apiVersion: flink.apache.org/v1beta1\nkind: FlinkDeployment",
+		CronJobYAML:         "apiVersion: batch/v1\nkind: CronJob",
+		CreatedAt:           now,
+	})
+	if err != nil {
+		t.Fatalf("RecordRelease() error = %v", err)
+	}
+	releases, err := repo.ListReleases(auth.CurrentTenantID, created.ID)
+	if err != nil {
+		t.Fatalf("ListReleases() error = %v", err)
+	}
+	if len(releases) != 1 {
+		t.Fatalf("ListReleases() len = %d, want 1", len(releases))
+	}
+	if releases[0].SQL != "" || releases[0].FlinkDeploymentYAML != "" || releases[0].CronJobYAML != "" {
+		t.Fatalf("ListReleases() should omit artifacts: sql=%q flink=%q cron=%q", releases[0].SQL, releases[0].FlinkDeploymentYAML, releases[0].CronJobYAML)
+	}
+	releaseDetail, err := repo.GetRelease(auth.CurrentTenantID, created.ID, release.ID)
+	if err != nil {
+		t.Fatalf("GetRelease() error = %v", err)
+	}
+	if releaseDetail.SQL == "" || releaseDetail.FlinkDeploymentYAML == "" || releaseDetail.CronJobYAML == "" {
+		t.Fatalf("GetRelease() should keep artifacts: sql=%q flink=%q cron=%q", releaseDetail.SQL, releaseDetail.FlinkDeploymentYAML, releaseDetail.CronJobYAML)
+	}
+}
+
+func TestDAGListOmitsGraphAndKeepsDetailComplete(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+	dags := NewDAGService(repo, nil)
+
+	now := time.Now()
+	workflow, err := repo.CreateDAG(domain.DAGWorkflow{
+		ID:            "dag-list-lightweight",
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		CreatedBy:     auth.User.ID,
+		Name:          "List Lightweight DAG",
+		Description:   "has graph details",
+		Status:        domain.DAGStatusDraft,
+		Schedule:      domain.ScheduleSpec{Enabled: true, Cron: "0 1 * * *"},
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("CreateDAG() error = %v", err)
+	}
+	if err := repo.ReplaceDAGGraph(workflow.ID, []domain.DAGNode{
+		{
+			ID:            "dag-node-list-lightweight",
+			DAGID:         workflow.ID,
+			TenantID:      auth.CurrentTenantID,
+			ResourceScope: domain.ResourceScopeTenantPrivate,
+			JobID:         "job-list-lightweight",
+			X:             120,
+			Y:             80,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+	}, []domain.DAGEdge{
+		{
+			ID:               "dag-edge-list-lightweight",
+			DAGID:            workflow.ID,
+			TenantID:         auth.CurrentTenantID,
+			ResourceScope:    domain.ResourceScopeTenantPrivate,
+			UpstreamNodeID:   "dag-node-list-lightweight",
+			DownstreamNodeID: "dag-node-list-lightweight",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		},
+	}); err != nil {
+		t.Fatalf("ReplaceDAGGraph() error = %v", err)
+	}
+	if _, err := repo.SaveDAGRun(domain.DAGRun{
+		ID:            "dag-run-list-lightweight",
+		DAGID:         workflow.ID,
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		RunKey:        "manual:list-lightweight",
+		Status:        domain.DAGRunStatusRunning,
+		RunVariables:  map[string]string{"large": strings.Repeat("x", 1024)},
+		TriggeredAt:   now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		t.Fatalf("SaveDAGRun() error = %v", err)
+	}
+
+	list, err := dags.List(auth)
+	if err != nil {
+		t.Fatalf("DAGService.List() error = %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("DAGService.List() len = %d, want 1", len(list))
+	}
+	if len(list[0].Nodes) != 0 || len(list[0].Edges) != 0 {
+		t.Fatalf("DAGService.List() graph len = nodes:%d edges:%d, want 0/0", len(list[0].Nodes), len(list[0].Edges))
+	}
+	if list[0].LastRun == nil {
+		t.Fatal("DAGService.List() should keep latest run summary")
+	}
+	if len(list[0].LastRun.RunVariables) != 0 {
+		t.Fatalf("DAGService.List() should omit run variables, got %+v", list[0].LastRun.RunVariables)
+	}
+
+	detail, err := dags.Get(auth, workflow.ID)
+	if err != nil {
+		t.Fatalf("DAGService.Get() error = %v", err)
+	}
+	if len(detail.Nodes) != 1 || len(detail.Edges) != 1 {
+		t.Fatalf("DAGService.Get() graph len = nodes:%d edges:%d, want 1/1", len(detail.Nodes), len(detail.Edges))
+	}
+}
+
+func TestDAGListPageUsesDatabasePaging(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+	dags := NewDAGService(repo, nil)
+
+	baseTime := time.Date(2026, 7, 5, 9, 0, 0, 0, time.UTC)
+	for index, name := range []string{"Alpha Daily", "Beta Hourly", "Gamma Manual"} {
+		_, err := repo.CreateDAG(domain.DAGWorkflow{
+			ID:            fmt.Sprintf("dag-page-%d", index),
+			TenantID:      auth.CurrentTenantID,
+			ResourceScope: domain.ResourceScopeTenantPrivate,
+			CreatedBy:     auth.User.ID,
+			Name:          name,
+			Description:   "paged dag",
+			Status:        domain.DAGStatusActive,
+			Schedule:      domain.ScheduleSpec{Enabled: true, Cron: "0 * * * *"},
+			CreatedAt:     baseTime.Add(time.Duration(index) * time.Minute),
+			UpdatedAt:     baseTime.Add(time.Duration(index) * time.Minute),
+		})
+		if err != nil {
+			t.Fatalf("CreateDAG(%s) error = %v", name, err)
+		}
+	}
+
+	page, err := dags.ListPage(auth, 2, 1, DAGPageFilter{})
+	if err != nil {
+		t.Fatalf("ListPage() error = %v", err)
+	}
+	if page.Total != 3 || page.Page != 2 || page.PageSize != 1 || len(page.Items) != 1 {
+		t.Fatalf("ListPage() = total:%d page:%d pageSize:%d items:%d, want 3/2/1/1", page.Total, page.Page, page.PageSize, len(page.Items))
+	}
+	if page.Items[0].Name != "Beta Hourly" {
+		t.Fatalf("ListPage()[0].Name = %q, want Beta Hourly", page.Items[0].Name)
+	}
+
+	filtered, err := dags.ListPage(auth, 1, 20, DAGPageFilter{Query: "gamma"})
+	if err != nil {
+		t.Fatalf("ListPage(filtered) error = %v", err)
+	}
+	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Name != "Gamma Manual" {
+		t.Fatalf("filtered page = total:%d items:%v, want Gamma Manual only", filtered.Total, filtered.Items)
+	}
+}
+
+func TestOperationAuditListOmitsDetailPayloadAndKeepsDetailComplete(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	now := time.Now()
+	audit := domain.OperationAudit{
+		ID:            "audit-list-lightweight",
+		TenantID:      "tenant-lightweight-list-test",
+		TenantCode:    "lightweight",
+		TenantName:    "Lightweight",
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		UserID:        "usr-lightweight-list-test",
+		Username:      "lightweight-list-test",
+		DisplayName:   "Lightweight List Test",
+		GlobalRole:    domain.GlobalRoleSuperAdmin,
+		Method:        "POST",
+		Path:          "/jobs/job-list-lightweight/release",
+		Route:         "/api/v1/jobs/:id/release",
+		Action:        "release_job",
+		ResourceType:  "job",
+		ResourceID:    "job-list-lightweight",
+		QueryJSON:     `{"debug":true}`,
+		RequestJSON:   `{"payload":"` + strings.Repeat("x", 1024) + `"}`,
+		StatusCode:    500,
+		Success:       false,
+		Error:         "large error detail",
+		ClientIP:      "127.0.0.1",
+		UserAgent:     "large user agent",
+		LatencyMs:     42,
+		CreatedAt:     now,
+	}
+	if err := repo.CreateOperationAudit(audit); err != nil {
+		t.Fatalf("CreateOperationAudit() error = %v", err)
+	}
+
+	audits, total, err := repo.ListOperationAudits(1, 20, store.OperationAuditQuery{})
+	if err != nil {
+		t.Fatalf("ListOperationAudits() error = %v", err)
+	}
+	if total != 1 || len(audits) != 1 {
+		t.Fatalf("ListOperationAudits() total/len = %d/%d, want 1/1", total, len(audits))
+	}
+	if audits[0].QueryJSON != "" || audits[0].RequestJSON != "" || audits[0].UserAgent != "" || audits[0].Error != "" {
+		t.Fatalf("ListOperationAudits() should omit detail payload: query=%q request=%q userAgent=%q error=%q", audits[0].QueryJSON, audits[0].RequestJSON, audits[0].UserAgent, audits[0].Error)
+	}
+
+	detail, err := repo.GetOperationAudit(audit.ID)
+	if err != nil {
+		t.Fatalf("GetOperationAudit() error = %v", err)
+	}
+	if detail.QueryJSON == "" || detail.RequestJSON == "" || detail.UserAgent == "" || detail.Error == "" {
+		t.Fatalf("GetOperationAudit() should keep detail payload: query=%q request=%q userAgent=%q error=%q", detail.QueryJSON, detail.RequestJSON, detail.UserAgent, detail.Error)
+	}
+}
+
+func TestAIToolCallListOmitsOutputPayload(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	now := time.Now()
+	if _, err := repo.CreateAIToolCall(domain.AIToolCall{
+		ID:             "toolcall-list-lightweight",
+		ConversationID: "conversation-list-lightweight",
+		MessageID:      "message-list-lightweight",
+		TenantID:       auth.CurrentTenantID,
+		ResourceScope:  domain.ResourceScopeTenantPrivate,
+		ToolName:       "resource_scale_up_release",
+		RiskLevel:      domain.AIToolRiskMedium,
+		Status:         domain.AIToolCallStatusFailed,
+		InputJSON:      `{"jobName":"List Lightweight Job"}`,
+		OutputJSON:     `{"payload":"` + strings.Repeat("x", 1024) + `"}`,
+		Error:          "failed with visible summary",
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}); err != nil {
+		t.Fatalf("CreateAIToolCall() error = %v", err)
+	}
+
+	calls, err := repo.ListAIToolCalls(auth.CurrentTenantID, "conversation-list-lightweight", 20)
+	if err != nil {
+		t.Fatalf("ListAIToolCalls() error = %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("ListAIToolCalls() len = %d, want 1", len(calls))
+	}
+	if calls[0].InputJSON == "" || calls[0].Error == "" {
+		t.Fatalf("ListAIToolCalls() should keep visible fields: input=%q error=%q", calls[0].InputJSON, calls[0].Error)
+	}
+	if calls[0].OutputJSON != "" {
+		t.Fatalf("ListAIToolCalls() should omit output payload, got %q", calls[0].OutputJSON)
+	}
+}
+
+func TestSourceListOmitsConnectionDetailAndKeepsDetailComplete(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+	now := time.Now()
+	source, err := repo.CreateSource(domain.SourceInstance{
+		ID:                "source-list-lightweight",
+		TenantID:          auth.CurrentTenantID,
+		ResourceScope:     domain.ResourceScopeTenantPrivate,
+		CreatedBy:         auth.User.ID,
+		Name:              "List Lightweight Source",
+		Type:              domain.SourceTypeClickHouse,
+		Protocol:          string(domain.ClickHouseProtocolHTTP),
+		Host:              "clickhouse.example",
+		Port:              8123,
+		DatabaseName:      "analytics",
+		Username:          "admin",
+		Password:          "secret",
+		ConnectionOptions: "socket_timeout=1800000",
+		Status:            "ready",
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	})
+	if err != nil {
+		t.Fatalf("CreateSource() error = %v", err)
+	}
+
+	sources, err := repo.ListSources(auth.CurrentTenantID)
+	if err != nil {
+		t.Fatalf("ListSources() error = %v", err)
+	}
+	if len(sources) != 1 {
+		t.Fatalf("ListSources() len = %d, want 1", len(sources))
+	}
+	if sources[0].Name != source.Name || sources[0].Host != source.Host || sources[0].DatabaseName != source.DatabaseName {
+		t.Fatalf("ListSources() should keep visible list fields: got %+v", sources[0])
+	}
+	if sources[0].Username != "" || sources[0].ConnectionOptions != "" {
+		t.Fatalf("ListSources() should omit connection detail: username=%q options=%q", sources[0].Username, sources[0].ConnectionOptions)
+	}
+
+	detail, err := repo.GetSource(auth.CurrentTenantID, source.ID)
+	if err != nil {
+		t.Fatalf("GetSource() error = %v", err)
+	}
+	if detail.Username == "" || detail.ConnectionOptions == "" {
+		t.Fatalf("GetSource() should keep connection detail: username=%q options=%q", detail.Username, detail.ConnectionOptions)
+	}
+}
+
+func assertLightweightJobListItem(t *testing.T, got domain.SyncJob, want domain.SyncJob) {
+	t.Helper()
+
+	if got.ID != want.ID || got.Name != want.Name || got.SourceID != want.SourceID || got.TargetCatalog != want.TargetCatalog {
+		t.Fatalf("list job product fields changed: got %+v want id=%q name=%q source=%q targetCatalog=%q", got, want.ID, want.Name, want.SourceID, want.TargetCatalog)
+	}
+	if got.ClickHouseSink.ColumnsSQL != "" {
+		t.Fatalf("list job should omit ClickHouseSink.ColumnsSQL, got %q", got.ClickHouseSink.ColumnsSQL)
+	}
+	if got.SQLOverride != "" || got.FlinkDeploymentOverride != "" || got.CronJobOverride != "" {
+		t.Fatalf("list job should omit override fields: sql=%q flink=%q cron=%q", got.SQLOverride, got.FlinkDeploymentOverride, got.CronJobOverride)
+	}
+	if got.CDCYAMLConfig != nil {
+		t.Fatalf("list job should not preload CDC YAML config: %+v", got.CDCYAMLConfig)
+	}
+}
+
+func lightweightListAuth() AuthContext {
+	return AuthContext{
+		User: AuthUser{
+			ID:          "usr-lightweight-list-test",
+			Username:    "lightweight-list-test",
+			DisplayName: "Lightweight List Test",
+		},
+		CurrentTenantID:   "tenant-lightweight-list-test",
+		CurrentTenantRole: domain.TenantRoleAdmin,
+	}
+}
+
+func truncateLightweightListTestTables(t *testing.T, db *gorm.DB) {
+	t.Helper()
+
+	statement := strings.Join([]string{
+		"TRUNCATE TABLE",
+		"dag_node_runs,",
+		"dag_runs,",
+		"dag_edges,",
+		"dag_nodes,",
+		"dag_workflows,",
+		"operation_audits,",
+		"ai_action_audits,",
+		"ai_tool_calls,",
+		"ai_messages,",
+		"ai_conversations,",
+		"source_tables,",
+		"source_instances,",
+		"job_releases,",
+		"job_run_events,",
+		"job_runs,",
+		"cdc_yaml_job_configs,",
+		"sync_jobs,",
+		"user_tenant_memberships,",
+		"app_users,",
+		"tenants",
+		"RESTART IDENTITY CASCADE",
+	}, " ")
+	if err := db.Exec(statement).Error; err != nil {
+		t.Fatalf("truncate lightweight list test tables: %v", err)
+	}
+}

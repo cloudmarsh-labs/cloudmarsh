@@ -169,22 +169,29 @@ function closeExcelImportModal() {
   excelImportResult.value = null
 }
 
-function openEditModal(source: SourceInstance) {
+async function openEditModal(source: SourceInstance) {
   if (source.type === 'excel') {
+    return
+  }
+  let detail = source
+  try {
+    detail = await api.getSource(source.id)
+  } catch (error) {
+    showError(error)
     return
   }
   editingSourceId.value = source.id
   Object.assign(form, {
-    name: source.name,
-    type: source.type,
-    protocol: source.type === 'clickhouse' ? (source.protocol ?? 'http') : source.type === 'mongodb' ? (source.protocol ?? 'mongodb') : undefined,
-    host: source.type === 'mongodb' ? '' : source.host,
-    port: source.type === 'mongodb' ? 0 : source.port,
-    databaseName: source.databaseName,
-    username: source.type === 'mongodb' ? '' : source.username,
+    name: detail.name,
+    type: detail.type,
+    protocol: detail.type === 'clickhouse' ? (detail.protocol ?? 'http') : detail.type === 'mongodb' ? (detail.protocol ?? 'mongodb') : undefined,
+    host: detail.type === 'mongodb' ? '' : detail.host,
+    port: detail.type === 'mongodb' ? 0 : detail.port,
+    databaseName: detail.databaseName,
+    username: detail.type === 'mongodb' ? '' : detail.username,
     password: '',
     connectionUri: '',
-    connectionOptions: source.connectionOptions ?? ''
+    connectionOptions: detail.connectionOptions ?? ''
   })
   createOpen.value = true
 }

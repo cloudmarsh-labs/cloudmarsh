@@ -60,14 +60,15 @@ type BackfillSensorEventTimeWindowView struct {
 }
 
 type BackfillSensorEventView struct {
-	ID            string                               `json:"id"`
-	SnapshotID    string                               `json:"snapshotId"`
-	Operation     string                               `json:"operation"`
-	Status        domain.BackfillSensorEventStatus     `json:"status"`
-	Summary       string                               `json:"summary"`
-	HappenedAt    string                               `json:"happenedAt"`
-	TimeWindow    BackfillSensorEventTimeWindowView    `json:"timeWindow"`
-	TriggerTarget BackfillSensorEventTriggerTargetView `json:"triggerTarget"`
+	ID               string                               `json:"id"`
+	SnapshotID       string                               `json:"snapshotId"`
+	Operation        string                               `json:"operation"`
+	Status           domain.BackfillSensorEventStatus     `json:"status"`
+	Summary          string                               `json:"summary"`
+	HappenedAt       string                               `json:"happenedAt"`
+	TimeWindow       BackfillSensorEventTimeWindowView    `json:"timeWindow"`
+	TriggerTarget    BackfillSensorEventTriggerTargetView `json:"triggerTarget"`
+	RuntimeVariables map[string]string                    `json:"runtimeVariables,omitempty"`
 }
 
 type backfillSensorTableCatalogCache struct {
@@ -182,5 +183,6 @@ func mapBackfillSensorEvent(item domain.BackfillSensorEvent) BackfillSensorEvent
 			ID:   item.TriggerTargetID,
 			Name: item.TriggerTargetName,
 		},
+		RuntimeVariables: normalizeRuntimeVariables(item.RuntimeVariables),
 	}
 }

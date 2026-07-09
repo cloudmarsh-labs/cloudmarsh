@@ -3,7 +3,7 @@
     <template #title>
       <div class="ant-admin-title">
         <span>资产列表</span>
-        <a-tag color="blue">{{ assets.length }} 张表</a-tag>
+        <a-tag color="blue">{{ total }} 张表</a-tag>
       </div>
     </template>
 
@@ -116,6 +116,21 @@
         </template>
       </template>
     </a-table>
+
+    <div class="asset-pagination">
+      <span class="ant-admin-muted">第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 张表 · 每页 {{ pageSize }} 条</span>
+      <a-pagination
+        :current="page"
+        :page-size="pageSize"
+        :page-size-options="['20', '50', '100']"
+        :total="total"
+        size="small"
+        show-less-items
+        show-size-changer
+        @change="handlePageChange"
+        @show-size-change="handlePageChange"
+      />
+    </div>
   </a-card>
 </template>
 
@@ -135,6 +150,10 @@ const props = defineProps<{
   sortBy: 'latest_write_desc' | 'latest_write_asc' | 'table_asc' | 'table_desc'
   loading: boolean
   errorText?: string
+  page: number
+  pageSize: number
+  total: number
+  pageCount: number
 }>()
 
 const emit = defineEmits<{
@@ -143,6 +162,7 @@ const emit = defineEmits<{
   (event: 'update:sourceModeFilter', value: string): void
   (event: 'update:partitionFilter', value: string): void
   (event: 'refresh'): void
+  (event: 'page', page: number, pageSize: number): void
   (event: 'view', asset: LakehouseAssetSummary): void
   (event: 'configureAcceleration', asset: LakehouseAssetSummary): void
 }>()
@@ -206,6 +226,10 @@ function handlePartitionFilterChange(value: string | undefined) {
   emit('update:partitionFilter', value ?? '')
 }
 
+function handlePageChange(page: number, pageSize: number) {
+  emit('page', page, pageSize)
+}
+
 function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '暂无记录'
 }
@@ -231,6 +255,14 @@ function formatDate(value?: string) {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+
+.asset-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
 }
 
 .asset-table-name strong,
@@ -274,6 +306,11 @@ function formatDate(value?: string) {
   .asset-toolbar-filters,
   .asset-filter-select {
     width: 100%;
+  }
+
+  .asset-pagination {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>

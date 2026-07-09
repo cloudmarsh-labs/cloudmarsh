@@ -20,6 +20,29 @@ type OperationAuditQuery struct {
 	EndAt        time.Time
 }
 
+var operationAuditListColumns = []string{
+	"id",
+	"tenant_id",
+	"tenant_code",
+	"tenant_name",
+	"resource_scope",
+	"user_id",
+	"username",
+	"display_name",
+	"global_role",
+	"method",
+	"path",
+	"route",
+	"action",
+	"resource_type",
+	"resource_id",
+	"status_code",
+	"success",
+	"client_ip",
+	"latency_ms",
+	"created_at",
+}
+
 func (r *Repository) CreateOperationAudit(audit domain.OperationAudit) error {
 	return r.db.Create(&audit).Error
 }
@@ -43,6 +66,7 @@ func (r *Repository) ListOperationAudits(page int, pageSize int, filter Operatio
 
 	var audits []domain.OperationAudit
 	if err := applyOperationAuditFilter(r.db.Model(&domain.OperationAudit{}), filter).
+		Select(operationAuditListColumns).
 		Order("created_at desc").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
@@ -50,6 +74,14 @@ func (r *Repository) ListOperationAudits(page int, pageSize int, filter Operatio
 		return nil, 0, err
 	}
 	return audits, total, nil
+}
+
+func (r *Repository) GetOperationAudit(id string) (domain.OperationAudit, error) {
+	var audit domain.OperationAudit
+	if err := r.db.Model(&domain.OperationAudit{}).First(&audit, "id = ?", id).Error; err != nil {
+		return domain.OperationAudit{}, normalizeNotFound(err, "operation audit")
+	}
+	return audit, nil
 }
 
 func (r *Repository) DeleteOperationAuditsBefore(cutoff time.Time) error {

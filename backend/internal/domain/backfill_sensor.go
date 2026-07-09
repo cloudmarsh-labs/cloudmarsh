@@ -125,6 +125,7 @@ type BackfillSensorEvent struct {
 	Status            BackfillSensorEventStatus `gorm:"type:varchar(16);not null" json:"status"`
 	RunID             string                    `gorm:"type:varchar(64);not null;default:''" json:"runId"`
 	Summary           string                    `gorm:"type:text;not null;default:''" json:"summary"`
+	RuntimeVariables  map[string]string         `gorm:"type:jsonb;serializer:json" json:"runtimeVariables,omitempty"`
 	HappenedAt        time.Time                 `gorm:"index;not null" json:"happenedAt"`
 	CreatedAt         time.Time                 `json:"createdAt"`
 	UpdatedAt         time.Time                 `json:"updatedAt"`

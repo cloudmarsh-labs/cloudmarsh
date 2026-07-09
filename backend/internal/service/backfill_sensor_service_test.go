@@ -545,6 +545,15 @@ func TestBackfillSensorRunAdvancesOffsetAndDoesNotRetriggerAfterSuccessfulRun(t 
 	if events[0].Status != domain.BackfillSensorEventStatusTriggered {
 		t.Fatalf("events[0].Status = %q, want triggered", events[0].Status)
 	}
+	if events[0].RuntimeVariables["backfill_time"] != "2026-06-29 00:00:00" {
+		t.Fatalf("event backfill_time = %q, want 2026-06-29 00:00:00", events[0].RuntimeVariables["backfill_time"])
+	}
+	if events[0].RuntimeVariables["latest_time"] != "2026-06-29 10:00:00" {
+		t.Fatalf("event latest_time = %q, want 2026-06-29 10:00:00", events[0].RuntimeVariables["latest_time"])
+	}
+	if events[0].RuntimeVariables["last_fill_time"] != "2026-06-28 00:00:00" {
+		t.Fatalf("event last_fill_time = %q, want 2026-06-28 00:00:00", events[0].RuntimeVariables["last_fill_time"])
+	}
 
 	runs, err := fixture.repo.ListBackfillSensorTriggerRunsByEventID(fixture.auth.CurrentTenantID, events[0].ID)
 	if err != nil {

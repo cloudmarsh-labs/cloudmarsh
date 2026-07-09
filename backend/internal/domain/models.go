@@ -127,7 +127,7 @@ type SourceInstance struct {
 	DatabaseName        string        `gorm:"type:varchar(128);not null" json:"databaseName"`
 	DiscoveredDatabases []string      `gorm:"type:jsonb;serializer:json" json:"-"`
 	Databases           []string      `gorm:"-" json:"databases,omitempty"`
-	Username            string        `gorm:"type:varchar(128);not null" json:"username"`
+	Username            string        `gorm:"type:varchar(128);not null" json:"username,omitempty"`
 	Password            string        `gorm:"type:text;not null" json:"-"`
 	ConnectionOptions   string        `gorm:"type:text" json:"connectionOptions,omitempty"`
 	Status              string        `gorm:"type:varchar(32);not null" json:"status"`

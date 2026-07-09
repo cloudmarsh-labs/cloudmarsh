@@ -109,11 +109,59 @@ func (s *DAGService) List(auth AuthContext) ([]domain.DAGWorkflow, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.attachDAGLastRuns(auth.CurrentTenantID, workflows)
+}
+
+type DAGPage struct {
+	Items    []domain.DAGWorkflow `json:"items"`
+	Total    int64                `json:"total"`
+	Page     int                  `json:"page"`
+	PageSize int                  `json:"pageSize"`
+}
+
+type DAGPageFilter struct {
+	Query string
+}
+
+func (s *DAGService) ListPage(auth AuthContext, page int, pageSize int, filter DAGPageFilter) (DAGPage, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	workflows, total, err := s.store.ListDAGsPage(auth.CurrentTenantID, page, pageSize, filter.Query)
+	if err != nil {
+		return DAGPage{}, err
+	}
+	if total > 0 && len(workflows) == 0 && page > 1 {
+		page = int((total + int64(pageSize) - 1) / int64(pageSize))
+		workflows, total, err = s.store.ListDAGsPage(auth.CurrentTenantID, page, pageSize, filter.Query)
+		if err != nil {
+			return DAGPage{}, err
+		}
+	}
+	workflows, err = s.attachDAGLastRuns(auth.CurrentTenantID, workflows)
+	if err != nil {
+		return DAGPage{}, err
+	}
+	return DAGPage{
+		Items:    workflows,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+	}, nil
+}
+
+func (s *DAGService) attachDAGLastRuns(tenantID string, workflows []domain.DAGWorkflow) ([]domain.DAGWorkflow, error) {
 	dagIDs := make([]string, 0, len(workflows))
 	for _, workflow := range workflows {
 		dagIDs = append(dagIDs, workflow.ID)
 	}
-	lastRuns, err := s.store.LatestDAGRunsByDAGIDs(auth.CurrentTenantID, dagIDs)
+	lastRuns, err := s.store.LatestDAGRunsByDAGIDs(tenantID, dagIDs)
 	if err != nil {
 		return nil, err
 	}

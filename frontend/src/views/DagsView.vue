@@ -10,10 +10,14 @@
 
     <AntDagsTable
       v-model:search-term="searchTerm"
-      :dags="filteredDAGs"
+      :dags="dags"
       :loading="dagsLoading"
-      :total="dags.length"
-      @refresh="loadDAGs"
+      :total="dagTotal"
+      :page="dagPage"
+      :page-size="dagPageSize"
+      :page-count="dagPageCount"
+      @refresh="loadDAGs()"
+      @page="goDAGPage"
       @design="openDesigner"
       @configure="openEditModal"
       @delete="deleteDAG"
@@ -41,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api, type UpdateDAGPayload } from '../api/client'
@@ -55,6 +59,9 @@ const router = useRouter()
 const dags = ref<DAGWorkflow[]>([])
 const dagsLoading = ref(false)
 const searchTerm = ref('')
+const dagPage = ref(1)
+const dagPageSize = ref(20)
+const dagTotal = ref(0)
 const modalOpen = ref(false)
 const editingDAGId = ref<string | null>(null)
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
@@ -65,6 +72,10 @@ const confirmDialog = reactive({
   confirmLabel: '确认'
 })
 let confirmResolver: ((value: boolean) => void) | null = null
+let dagSearchTimer: number | null = null
+let dagRefreshTimer: number | null = null
+let dagRequestId = 0
+const DAG_REFRESH_INTERVAL_MS = 30000
 
 const form = reactive<UpdateDAGPayload>({
   name: '',
@@ -76,14 +87,7 @@ const form = reactive<UpdateDAGPayload>({
   }
 })
 
-const filteredDAGs = computed(() => {
-  const keyword = searchTerm.value.trim().toLowerCase()
-  if (!keyword) return dags.value
-  return dags.value.filter((dag) =>
-    [dag.id, dag.name, dag.description, dag.status, dag.schedule.cron]
-      .some((item) => item?.toLowerCase().includes(keyword))
-  )
-})
+const dagPageCount = computed(() => Math.max(1, Math.ceil(dagTotal.value / dagPageSize.value)))
 
 function resetForm() {
   Object.assign(form, {
@@ -135,15 +139,33 @@ function closeModal() {
   resetForm()
 }
 
-async function loadDAGs() {
-  dagsLoading.value = true
+async function loadDAGs(page = dagPage.value, options: { silent?: boolean } = {}) {
+  const requestId = ++dagRequestId
+  if (!options.silent) {
+    dagsLoading.value = true
+  }
   try {
-    dags.value = await api.listDAGs()
+    const result = await api.listDAGsPage(page, dagPageSize.value, searchTerm.value.trim())
+    if (requestId !== dagRequestId) {
+      return
+    }
+    dags.value = result.items
+    dagTotal.value = result.total
+    dagPage.value = result.page
+    dagPageSize.value = result.pageSize
   } catch (error) {
     showError(error)
   } finally {
-    dagsLoading.value = false
+    if (requestId === dagRequestId && !options.silent) {
+      dagsLoading.value = false
+    }
   }
+}
+
+async function goDAGPage(page: number, pageSize = dagPageSize.value) {
+  dagPageSize.value = pageSize
+  const targetPage = Math.min(Math.max(1, page), Math.max(1, Math.ceil(dagTotal.value / pageSize)))
+  await loadDAGs(targetPage)
 }
 
 async function submitDAG() {
@@ -161,7 +183,7 @@ async function submitDAG() {
       : await api.createDAG(payload)
     pushToast('success', isEditing ? 'DAG 配置已保存' : 'DAG 已创建', isEditing ? dag.name : '正在打开 DAG 设计页。')
     closeModal()
-    await loadDAGs()
+    await loadDAGs(dagPage.value)
     if (!isEditing && dag.id) {
       await router.push(`/dags/${dag.id}`)
     }
@@ -180,7 +202,7 @@ async function deleteDAG(dag: DAGWorkflow) {
   try {
     await api.deleteDAG(dag.id)
     pushToast('success', 'DAG 已删除', dag.name)
-    await loadDAGs()
+    await loadDAGs(dagPage.value)
   } catch (error) {
     showError(error)
   }
@@ -204,5 +226,52 @@ function dismissToast(id: string) {
   toasts.value = toasts.value.filter((item) => item.id !== id)
 }
 
-onMounted(loadDAGs)
+watch(searchTerm, () => {
+  if (dagSearchTimer !== null) {
+    window.clearTimeout(dagSearchTimer)
+  }
+  dagSearchTimer = window.setTimeout(() => {
+    void loadDAGs(1)
+  }, 250)
+})
+
+onMounted(() => {
+  void loadDAGs()
+  startDAGRefresh()
+})
+
+onBeforeUnmount(() => {
+  if (dagSearchTimer !== null) {
+    window.clearTimeout(dagSearchTimer)
+  }
+  stopDAGRefresh()
+})
+
+function startDAGRefresh() {
+  if (typeof window === 'undefined') return
+  stopDAGRefresh()
+  dagRefreshTimer = window.setInterval(() => {
+    if (document.hidden || dagsLoading.value) {
+      return
+    }
+    void loadDAGs(dagPage.value, { silent: true })
+  }, DAG_REFRESH_INTERVAL_MS)
+  document.addEventListener('visibilitychange', handleDAGVisibilityChange)
+}
+
+function stopDAGRefresh() {
+  if (typeof window === 'undefined') return
+  if (dagRefreshTimer !== null) {
+    window.clearInterval(dagRefreshTimer)
+    dagRefreshTimer = null
+  }
+  document.removeEventListener('visibilitychange', handleDAGVisibilityChange)
+}
+
+function handleDAGVisibilityChange() {
+  if (document.hidden || dagsLoading.value) {
+    return
+  }
+  void loadDAGs(dagPage.value, { silent: true })
+}
 </script>

@@ -16,6 +16,51 @@ const (
 	maxJobRunHistory     = 20
 )
 
+var jobReleaseListColumns = []string{
+	"id",
+	"job_id",
+	"tenant_id",
+	"resource_scope",
+	"created_by",
+	"version",
+	"created_at",
+}
+
+var jobRunSummaryColumns = []string{
+	"id",
+	"job_id",
+	"tenant_id",
+	"resource_scope",
+	"run_key",
+	"status",
+	"triggered_at",
+	"started_at",
+	"finished_at",
+	"flink_job_id",
+	"flink_job_name",
+	"kubernetes_job_name",
+	"error_summary",
+	"created_at",
+	"updated_at",
+}
+
+var sourceListColumns = []string{
+	"id",
+	"tenant_id",
+	"resource_scope",
+	"created_by",
+	"name",
+	"type",
+	"protocol",
+	"host",
+	"port",
+	"database_name",
+	"status",
+	"last_tested_at",
+	"created_at",
+	"updated_at",
+}
+
 type Repository struct {
 	db *gorm.DB
 }
@@ -141,6 +186,7 @@ func (r *Repository) EnsureMembership(userID, tenantID string, role domain.Tenan
 func (r *Repository) ListSources(tenantID string) ([]domain.SourceInstance, error) {
 	var sources []domain.SourceInstance
 	if err := applyResourceScope(r.db.Model(&domain.SourceInstance{}), tenantID).
+		Select(sourceListColumns).
 		Order("created_at desc").
 		Find(&sources).Error; err != nil {
 		return nil, err
@@ -593,6 +639,7 @@ func (r *Repository) LatestJobRunsByJobIDs(tenantID string, jobIDs []string) (ma
 
 	var runs []domain.JobRun
 	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
+		Select(jobRunSummaryColumns).
 		Where("job_id IN ?", jobIDs).
 		Order("job_id asc").
 		Order("triggered_at desc").
@@ -633,6 +680,7 @@ func (r *Repository) RecordRelease(job domain.SyncJob, release domain.JobRelease
 func (r *Repository) ListReleases(tenantID, jobID string) ([]domain.JobRelease, error) {
 	var releases []domain.JobRelease
 	if err := applyResourceScope(r.db.Model(&domain.JobRelease{}), tenantID).
+		Select(jobReleaseListColumns).
 		Where("job_id = ?", jobID).
 		Order("version desc").
 		Find(&releases).Error; err != nil {

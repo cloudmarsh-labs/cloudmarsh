@@ -37,6 +37,21 @@ func (h *Handler) listOperationAudits(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) getOperationAudit(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	audit, err := h.audit.Get(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, audit)
+}
+
 func queryOptionalBool(c *gin.Context, key string) *bool {
 	value := strings.TrimSpace(c.Query(key))
 	if value == "" {

@@ -19,8 +19,8 @@ import type {
   SyncJob
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
-import type { OperationAuditPage, OperationAuditQuery } from '../types/audit'
-import type { LakehouseAssetDetail, LakehouseAssetListQuery, LakehouseAssetSummary } from '../types/lakehouse-assets'
+import type { OperationAudit, OperationAuditPage, OperationAuditQuery } from '../types/audit'
+import type { LakehouseAssetDetail, LakehouseAssetListQuery, LakehouseAssetListResult } from '../types/lakehouse-assets'
 import type {
   JobAccelerationArtifact,
   JobAccelerationConfig,
@@ -284,6 +284,13 @@ export interface JobPageResponse {
 export interface JobPageQuery {
   query?: string
   lastRunStatus?: JobRun['status']
+}
+
+export interface DAGPageResponse {
+  items: DAGWorkflow[]
+  total: number
+  page: number
+  pageSize: number
 }
 
 export interface LineageMapQuery {
@@ -1153,11 +1160,23 @@ export const api = {
     if (query.resourceType?.trim()) params.set('resourceType', query.resourceType.trim())
     return request<OperationAuditPage>(`/admin/audits?${params.toString()}`)
   },
+  getOperationAudit(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getOperationAudit(id)
+    }
+    return request<OperationAudit>(`/admin/audits/${id}`)
+  },
   listSources() {
     if (isMockApiEnabled) {
       return mockApi.listSources()
     }
     return request<SourceInstance[]>('/sources')
+  },
+  getSource(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getSource(id)
+    }
+    return request<SourceInstance>(`/sources/${id}`)
   },
   createSource(payload: CreateSourcePayload) {
     if (isMockApiEnabled) {
@@ -1259,16 +1278,25 @@ export const api = {
       return mockApi.listLakehouseAssets(query)
     }
     const params = new URLSearchParams()
-    params.set('page', '1')
-    params.set('pageSize', '1000')
+    params.set('page', String(query.page ?? 1))
+    params.set('pageSize', String(query.pageSize ?? 20))
     if (query.keyword?.trim()) {
       params.set('keyword', query.keyword.trim())
+    }
+    if (query.quality) {
+      params.set('quality', query.quality)
+    }
+    if (query.sourceMode?.trim()) {
+      params.set('sourceMode', query.sourceMode.trim())
+    }
+    if (query.partition?.trim()) {
+      params.set('partition', query.partition.trim())
     }
     if (query.refresh) {
       params.set('refresh', '1')
     }
     const suffix = params.toString()
-    return request<LakehouseAssetSummary[]>(suffix ? `/lakehouse/assets?${suffix}` : '/lakehouse/assets')
+    return request<LakehouseAssetListResult>(suffix ? `/lakehouse/assets?${suffix}` : '/lakehouse/assets')
   },
   getLakehouseAsset(id: string) {
     if (isMockApiEnabled) {
@@ -1621,6 +1649,19 @@ export const api = {
       return mockApi.listDAGs()
     }
     return request<DAGWorkflow[]>('/dags')
+  },
+  listDAGsPage(page = 1, pageSize = 20, query = '') {
+    if (isMockApiEnabled) {
+      return mockApi.listDAGsPage(page, pageSize, query)
+    }
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize)
+    })
+    if (query.trim()) {
+      params.set('query', query.trim())
+    }
+    return request<DAGPageResponse>(`/dags/page?${params.toString()}`)
   },
   createDAG(payload: CreateDAGPayload) {
     if (isMockApiEnabled) {

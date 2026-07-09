@@ -3,6 +3,7 @@ import type {
   LakehouseAssetAcceleration,
   LakehouseAssetDetail,
   LakehouseAssetListQuery,
+  LakehouseAssetListResult,
   LakehouseAssetQuality,
   LakehouseAssetSummary,
   LakehouseAssetTableRef,
@@ -185,6 +186,30 @@ export function listMockLakehouseAssets(
   return filterLakehouseAssets(items, query.keyword)
 }
 
+export function listMockLakehouseAssetPage(
+  query: LakehouseAssetListQuery = {},
+  tables: LakehouseAssetTableRef[] = [],
+  jobs: SyncJob[] = []
+): LakehouseAssetListResult {
+  const page = Math.max(1, query.page ?? 1)
+  const pageSize = Math.min(Math.max(1, query.pageSize ?? 20), 100)
+  const items = listMockLakehouseAssets(query, tables, jobs)
+    .filter((item) => !query.quality || item.quality === query.quality)
+    .filter((item) => !query.sourceMode || item.sourceModeLabel === query.sourceMode)
+    .filter((item) => {
+      if (query.partition === 'partitioned') return hasMockPartitionKeys(item)
+      if (query.partition === 'unpartitioned') return !hasMockPartitionKeys(item)
+      return true
+    })
+  const start = (page - 1) * pageSize
+  return {
+    items: items.slice(start, start + pageSize).map(cloneSummary),
+    total: items.length,
+    page,
+    pageSize
+  }
+}
+
 export function getMockLakehouseAsset(
   id: string,
   tables: LakehouseAssetTableRef[] = [],
@@ -272,6 +297,14 @@ function filterLakehouseAssets(items: LakehouseAssetSummary[], keyword?: string)
         .some((value) => value.toLowerCase().includes(text))
     )
     .map(cloneSummary)
+}
+
+function hasMockPartitionKeys(item: LakehouseAssetSummary) {
+  if ((item.partitionKeys?.length ?? 0) > 0) {
+    return true
+  }
+  const value = item.partitionDisplay.trim().toLowerCase()
+  return Boolean(value) && !['未配置', '未分区', '未知', 'unknown'].includes(value)
 }
 
 function inferPartitionDisplay(tableName: string) {

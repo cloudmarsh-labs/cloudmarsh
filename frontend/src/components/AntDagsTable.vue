@@ -69,6 +69,21 @@
     </a-table>
 
     <p v-if="total > 0 && !dags.length" class="ant-admin-empty">没有找到匹配的 DAG。</p>
+
+    <div class="ant-dag-pagination">
+      <span class="ant-admin-muted">第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个 DAG · 每页 {{ pageSize }} 条</span>
+      <a-pagination
+        :current="page"
+        :page-size="pageSize"
+        :page-size-options="['20', '50', '100']"
+        :total="total"
+        size="small"
+        show-less-items
+        show-size-changer
+        @change="handlePageChange"
+        @show-size-change="handlePageChange"
+      />
+    </div>
   </a-card>
 </template>
 
@@ -82,11 +97,15 @@ defineProps<{
   loading: boolean
   searchTerm: string
   total: number
+  page: number
+  pageSize: number
+  pageCount: number
 }>()
 
 const emit = defineEmits<{
   (event: 'update:searchTerm', value: string): void
   (event: 'refresh'): void
+  (event: 'page', page: number, pageSize: number): void
   (event: 'design', id: string): void
   (event: 'configure', dag: DAGWorkflow): void
   (event: 'delete', dag: DAGWorkflow): void
@@ -106,6 +125,10 @@ function rowKey(record: DAGWorkflow) {
 
 function handleSearch(value: string) {
   emit('update:searchTerm', value)
+}
+
+function handlePageChange(page: number, pageSize: number) {
+  emit('page', page, pageSize)
 }
 
 function formatDate(value?: string) {
@@ -170,5 +193,20 @@ function dagRunStatusColor(status: DAGRunStatus) {
   max-width: 100%;
   justify-self: start;
   margin-inline-end: 0;
+}
+
+.ant-dag-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+@media (max-width: 720px) {
+  .ant-dag-pagination {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 </style>

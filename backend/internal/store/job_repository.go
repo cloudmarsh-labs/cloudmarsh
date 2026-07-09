@@ -13,9 +13,38 @@ type JobListFilter struct {
 	LastRunStatus domain.JobRunStatus
 }
 
+var jobListColumns = []string{
+	"id",
+	"tenant_id",
+	"resource_scope",
+	"created_by",
+	"job_type",
+	"name",
+	"runtime_name",
+	"source_id",
+	"source_table_id",
+	"source_catalog",
+	"source_database",
+	"source_table",
+	"target_source_id",
+	"target_catalog",
+	"target_database",
+	"target_table",
+	"sync_mode",
+	"sql_mode",
+	"status",
+	"schedule",
+	"resources",
+	"incremental",
+	"cdc",
+	"created_at",
+	"updated_at",
+}
+
 func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
-	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
+	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+		Select(jobListColumns).
 		Order("created_at desc").
 		Find(&jobs).Error; err != nil {
 		return nil, err
@@ -41,7 +70,8 @@ func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filte
 	}
 
 	var jobs []domain.SyncJob
-	if err := applyJobListFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID), filter).
+	if err := applyJobListFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID), filter).
+		Select(jobListColumns).
 		Order("created_at desc").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).

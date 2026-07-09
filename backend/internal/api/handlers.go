@@ -71,6 +71,21 @@ func (h *Handler) listSources(c *gin.Context) {
 	c.JSON(http.StatusOK, sources)
 }
 
+func (h *Handler) getSource(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	source, err := h.sources.Get(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, source)
+}
+
 func (h *Handler) createSource(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

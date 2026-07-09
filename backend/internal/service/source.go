@@ -90,6 +90,24 @@ func (s *SourceService) List(auth AuthContext) ([]domain.SourceInstance, error) 
 	return s.attachSourceDatabases(auth, sources)
 }
 
+func (s *SourceService) Get(auth AuthContext, id string) (domain.SourceInstance, error) {
+	if !canManageSources(auth) {
+		return domain.SourceInstance{}, sourceManagePermissionError()
+	}
+	source, err := s.store.GetSource(auth.CurrentTenantID, id)
+	if err != nil {
+		return domain.SourceInstance{}, err
+	}
+	sources, err := s.attachSourceDatabases(auth, []domain.SourceInstance{source})
+	if err != nil {
+		return domain.SourceInstance{}, err
+	}
+	if len(sources) == 0 {
+		return source, nil
+	}
+	return sources[0], nil
+}
+
 func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 	sources, err := s.store.ListUsableSources(auth.CurrentTenantID)
 	if err != nil {

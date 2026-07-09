@@ -78,6 +78,7 @@ func NewRouter(
 		secured.POST("/backfill-sensors/:id/run", handler.runBackfillSensor)
 		secured.GET("/backfill-sensors/:id/events", handler.listBackfillSensorEvents)
 		secured.GET("/admin/audits", handler.listOperationAudits)
+		secured.GET("/admin/audits/:id", handler.getOperationAudit)
 		secured.GET("/admin/tenants", handler.listTenants)
 		secured.POST("/admin/tenants", handler.createTenant)
 		secured.PUT("/admin/tenants/:id", handler.updateTenant)
@@ -90,6 +91,7 @@ func NewRouter(
 		secured.GET("/sources", handler.listSources)
 		secured.POST("/sources", handler.createSource)
 		secured.POST("/sources/excel", handler.uploadExcelSource)
+		secured.GET("/sources/:id", handler.getSource)
 		secured.PUT("/sources/:id", handler.updateSource)
 		secured.DELETE("/sources/:id", handler.deleteSource)
 		secured.POST("/sources/:id/test", handler.testSource)
@@ -138,6 +140,7 @@ func NewRouter(
 		secured.DELETE("/jobs/:id/releases/:releaseId", handler.deleteJobRelease)
 
 		secured.GET("/dags", handler.listDAGs)
+		secured.GET("/dags/page", handler.listDAGsPage)
 		secured.POST("/dags", handler.createDAG)
 		secured.GET("/dags/:id", handler.getDAG)
 		secured.PUT("/dags/:id", handler.updateDAG)

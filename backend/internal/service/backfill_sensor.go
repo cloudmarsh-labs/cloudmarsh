@@ -707,6 +707,7 @@ func (s *BackfillSensorService) triggerBackfillBucket(rule domain.BackfillSensor
 		Status:            eventStatus,
 		RunID:             run.ID,
 		Summary:           composeBackfillSensorEventSummary(rule, snapshot, bucket, triggerSummary, notes, triggerErr == nil),
+		RuntimeVariables:  normalizeRuntimeVariables(variables),
 		HappenedAt:        now,
 		CreatedAt:         now,
 		UpdatedAt:         now,

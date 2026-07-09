@@ -97,6 +97,13 @@ func (s *AuditService) List(auth AuthContext, page int, pageSize int, filter Ope
 	}, nil
 }
 
+func (s *AuditService) Get(auth AuthContext, id string) (domain.OperationAudit, error) {
+	if err := requireSuperAdmin(auth); err != nil {
+		return domain.OperationAudit{}, err
+	}
+	return s.store.GetOperationAudit(id)
+}
+
 func (s *AuditService) cleanupExpiredThrottled() {
 	s.cleanupMu.Lock()
 	defer s.cleanupMu.Unlock()

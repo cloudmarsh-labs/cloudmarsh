@@ -9,13 +9,51 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
+var lineageJobColumns = []string{
+	"id",
+	"tenant_id",
+	"resource_scope",
+	"created_by",
+	"job_type",
+	"name",
+	"source_id",
+	"source_table_id",
+	"source_catalog",
+	"source_database",
+	"source_table",
+	"target_source_id",
+	"target_catalog",
+	"target_database",
+	"target_table",
+	"sync_mode",
+	"sql_mode",
+	"status",
+	"schedule",
+	"resources",
+	"incremental",
+	"cdc",
+	"sql_override",
+	"created_at",
+	"updated_at",
+}
+
+var lineageReleaseColumns = []string{
+	"id",
+	"job_id",
+	"tenant_id",
+	"resource_scope",
+	"version",
+	"sql",
+	"created_at",
+}
+
 func (r *Repository) ListLineageJobs(tenantID string, includeAllTenants bool) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
 	query := r.db.Model(&domain.SyncJob{})
 	if !includeAllTenants {
 		query = applyResourceScope(query, tenantID)
 	}
-	if err := query.Order("tenant_id asc").Order("created_at desc").Find(&jobs).Error; err != nil {
+	if err := query.Select(lineageJobColumns).Order("tenant_id asc").Order("created_at desc").Find(&jobs).Error; err != nil {
 		return nil, err
 	}
 	return jobs, nil
@@ -178,6 +216,7 @@ func (r *Repository) LatestLineageJobReleases(jobIDs []string, includeAllTenants
 
 	var releases []domain.JobRelease
 	if err := query.
+		Select(lineageReleaseColumns).
 		Order("job_id asc").
 		Order("version desc").
 		Order("created_at desc").

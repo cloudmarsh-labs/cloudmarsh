@@ -511,7 +511,7 @@ import LakehouseAccelerationConfigModal from '../components/lakehouse-assets/Lak
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
 import { buildAssetDetailFromJobAcceleration } from '../components/lakehouse-assets/jobAccelerationAsset'
-import { patchYamlScalarPath } from '../utils/yamlScalarPatch'
+import { deleteYamlPath, patchYamlScalarPath } from '../utils/yamlScalarPatch'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -2379,8 +2379,9 @@ async function loadJobs(page = jobPage.value, options: { silent?: boolean } = {}
   }
 }
 
-async function goJobPage(page: number) {
-  const targetPage = Math.min(Math.max(1, page), jobPageCount.value)
+async function goJobPage(page: number, pageSize = jobPageSize.value) {
+  jobPageSize.value = pageSize
+  const targetPage = Math.min(Math.max(1, page), Math.max(1, Math.ceil(jobTotal.value / pageSize)))
   await loadJobs(targetPage)
 }
 
@@ -2481,9 +2482,14 @@ function resolveConfirmation(result: boolean) {
   }
 }
 
-function openCloneModal(job: SyncJob) {
-  cloneSourceJob.value = job
+async function openCloneModal(job: SyncJob) {
   cloneOpen.value = true
+  cloneSourceJob.value = job
+  try {
+    cloneSourceJob.value = await api.getJob(job.id)
+  } catch (error) {
+    pushToast('error', '加载克隆配置失败', error instanceof Error ? error.message : '加载任务详情失败')
+  }
 }
 
 function closeCloneModal() {
@@ -2700,10 +2706,39 @@ function stripManagedBootstrapSQL(sql: string) {
     .trim()
 }
 
-function syncActiveCdcYamlArtifactParallelism() {
+function syncActiveCdcYamlArtifactRuntimeOptions() {
   if (!activeJob.value || !isCdcYamlJob(activeJob.value) || !artifact.value) return
   const parallelism = normalizePositiveInteger(detailCdcYamlForm.parallelism, 1)
-  const nextSQL = patchYamlScalarPath(artifact.value.sql ?? '', ['pipeline', 'parallelism'], parallelism)
+  let nextSQL = patchYamlScalarPath(artifact.value.sql ?? '', ['pipeline', 'parallelism'], parallelism)
+  nextSQL = patchYamlScalarPath(nextSQL, ['source', 'scan.startup.mode'], detailCdcYamlForm.startupMode)
+  if (detailCdcYamlForm.startupMode === 'timestamp' && detailCdcYamlForm.startupTimestampMillis) {
+    nextSQL = patchYamlScalarPath(
+      nextSQL,
+      ['source', 'scan.startup.timestamp-millis'],
+      detailCdcYamlForm.startupTimestampMillis
+    )
+  } else {
+    nextSQL = deleteYamlPath(nextSQL, ['source', 'scan.startup.timestamp-millis'])
+  }
+  if (detailCdcYamlForm.startupMode === 'specific-offset') {
+    if (detailCdcYamlForm.startupOffsetFile.trim()) {
+      nextSQL = patchYamlScalarPath(
+        nextSQL,
+        ['source', 'scan.startup.specific-offset.file'],
+        detailCdcYamlForm.startupOffsetFile.trim()
+      )
+    }
+    if (detailCdcYamlForm.startupOffsetPos.trim()) {
+      nextSQL = patchYamlScalarPath(
+        nextSQL,
+        ['source', 'scan.startup.specific-offset.pos'],
+        detailCdcYamlForm.startupOffsetPos.trim()
+      )
+    }
+  } else {
+    nextSQL = deleteYamlPath(nextSQL, ['source', 'scan.startup.specific-offset.file'])
+    nextSQL = deleteYamlPath(nextSQL, ['source', 'scan.startup.specific-offset.pos'])
+  }
   let nextFlinkDeployment = patchYamlScalarPath(
     artifact.value.flinkDeploymentYaml ?? '',
     ['spec', 'job', 'parallelism'],
@@ -2718,6 +2753,11 @@ function syncActiveCdcYamlArtifactParallelism() {
     nextFlinkDeployment,
     ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'],
     String(parallelism)
+  )
+  nextFlinkDeployment = patchYamlScalarPath(
+    nextFlinkDeployment,
+    ['spec', 'flinkConfiguration', 'execution.checkpointing.interval'],
+    detailCdcYamlForm.checkpointInterval
   )
 
   if (nextSQL === artifact.value.sql && nextFlinkDeployment === artifact.value.flinkDeploymentYaml) {
@@ -2740,7 +2780,7 @@ async function previewArtifacts() {
   try {
     const preview = await api.previewJob(activeJob.value.id)
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
-    syncActiveCdcYamlArtifactParallelism()
+    syncActiveCdcYamlArtifactRuntimeOptions()
   } catch (error) {
     pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
   }
@@ -2748,7 +2788,7 @@ async function previewArtifacts() {
 
 function handleArtifactChange(nextArtifact: ArtifactPreview) {
   artifact.value = nextArtifact
-  syncActiveCdcYamlArtifactParallelism()
+  syncActiveCdcYamlArtifactRuntimeOptions()
 }
 
 async function saveArtifacts(nextArtifact: ArtifactPreview) {
@@ -3406,9 +3446,16 @@ watch(
 )
 
 watch(
-  () => detailCdcYamlForm.parallelism,
+  () => [
+    detailCdcYamlForm.parallelism,
+    detailCdcYamlForm.startupMode,
+    detailCdcYamlForm.startupTimestampMillis,
+    detailCdcYamlForm.startupOffsetFile,
+    detailCdcYamlForm.startupOffsetPos,
+    detailCdcYamlForm.checkpointInterval
+  ],
   () => {
-    syncActiveCdcYamlArtifactParallelism()
+    syncActiveCdcYamlArtifactRuntimeOptions()
   }
 )
 

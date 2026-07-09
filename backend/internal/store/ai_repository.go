@@ -193,6 +193,22 @@ func (r *Repository) UpdateAIToolCall(call domain.AIToolCall) error {
 	return normalizeNotFound(r.db.Save(&call).Error, "ai tool call")
 }
 
+var aiToolCallListColumns = []string{
+	"id",
+	"conversation_id",
+	"message_id",
+	"tenant_id",
+	"resource_scope",
+	"tool_name",
+	"risk_level",
+	"status",
+	"input_json",
+	"error",
+	"created_at",
+	"updated_at",
+	"finished_at",
+}
+
 func (r *Repository) ListAIToolCalls(tenantID, conversationID string, limit int) ([]domain.AIToolCall, error) {
 	if limit <= 0 {
 		limit = 50
@@ -203,6 +219,7 @@ func (r *Repository) ListAIToolCalls(tenantID, conversationID string, limit int)
 
 	var calls []domain.AIToolCall
 	if err := applyResourceScope(r.db.Model(&domain.AIToolCall{}), tenantID).
+		Select(aiToolCallListColumns).
 		Where("conversation_id = ?", conversationID).
 		Order("created_at asc").
 		Limit(limit).

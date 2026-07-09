@@ -215,6 +215,7 @@ func (r *Repository) ListLakehouseAssetLatestWrites(tenantID string, keys []Lake
 		Order("j.target_catalog ASC").
 		Order("j.target_database ASC").
 		Order("j.target_table ASC").
+		Order("CASE WHEN jr.status = 'success' THEN 0 ELSE 1 END ASC").
 		Order("jr.triggered_at DESC").
 		Order("jr.created_at DESC").
 		Scan(&rows).Error; err != nil {
@@ -319,10 +320,10 @@ func normalizeLakehouseAssetListFilter(filter LakehouseAssetListFilter) Lakehous
 		filter.Page = 1
 	}
 	if filter.PageSize < 1 {
-		filter.PageSize = 200
+		filter.PageSize = 20
 	}
-	if filter.PageSize > 1000 {
-		filter.PageSize = 1000
+	if filter.PageSize > 100 {
+		filter.PageSize = 100
 	}
 	return filter
 }

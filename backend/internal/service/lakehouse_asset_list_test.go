@@ -70,6 +70,82 @@ func TestLakehouseAssetServiceListUsesDatabasePagingAndFiltering(t *testing.T) {
 	}
 }
 
+func TestLakehouseAssetServiceListPrefersSuccessfulWriteForSameTable(t *testing.T) {
+	fixture := newJobAccelerationTestFixture(t)
+	fixture.lakehouseAssets.cfg.AmoroRestURI = ""
+	fixture.lakehouseAssets.cfg.AmoroWarehouse = ""
+
+	successAt := time.Date(2026, 7, 4, 8, 0, 0, 0, time.UTC)
+	failedAt := successAt.Add(30 * time.Minute)
+	successJob := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-asset-orders-success", "analytics", "orders", successAt)
+	failedJob := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-asset-orders-failed", "analytics", "orders", failedAt)
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, successJob.ID, "run-asset-orders-success", domain.JobRunStatusSuccess, successAt, nil, &successAt)
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, failedJob.ID, "run-asset-orders-failed", domain.JobRunStatusFailed, failedAt, nil, &failedAt)
+
+	list, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Query:    "orders",
+		Page:     1,
+		PageSize: 20,
+	})
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if list.Total != 1 || len(list.Items) != 1 {
+		t.Fatalf("List() total/items = %d/%d, want 1/1", list.Total, len(list.Items))
+	}
+	if list.Items[0].Status != string(domain.JobRunStatusSuccess) {
+		t.Fatalf("asset status = %q, want success", list.Items[0].Status)
+	}
+	if list.Items[0].LatestWrite == nil || list.Items[0].LatestWrite.JobID != successJob.ID {
+		t.Fatalf("latest write = %#v, want successful job %s", list.Items[0].LatestWrite, successJob.ID)
+	}
+	if list.Items[0].SourceName != successJob.Name {
+		t.Fatalf("source name = %q, want successful job %q", list.Items[0].SourceName, successJob.Name)
+	}
+}
+
+func TestLakehouseAssetServiceListOmitsDetailOnlyAccelerationPayload(t *testing.T) {
+	fixture := newJobAccelerationTestFixture(t)
+	fixture.lakehouseAssets.cfg.AmoroRestURI = ""
+	fixture.lakehouseAssets.cfg.AmoroWarehouse = ""
+
+	job := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-asset-accel-summary", "analytics", "orders", time.Date(2026, 7, 4, 8, 0, 0, 0, time.UTC))
+	seedAccelerationConfigAndStatus(t, fixture.repo, fixture.auth, job.ID, "analytics", "orders")
+
+	list, err := fixture.lakehouseAssets.List(fixture.auth, LakehouseAssetListFilter{
+		Query:    "orders",
+		Page:     1,
+		PageSize: 10,
+	})
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(list.Items) != 1 {
+		t.Fatalf("len(list.Items) = %d, want 1", len(list.Items))
+	}
+	item := list.Items[0]
+	if len(item.RelatedTasks) != 0 {
+		t.Fatalf("list item includes related task detail payload: %#v", item.RelatedTasks)
+	}
+	if item.Acceleration == nil || !item.Acceleration.Enabled {
+		t.Fatalf("list item acceleration = %#v, want enabled summary", item.Acceleration)
+	}
+	if item.Acceleration.DDLPreview != "" || item.Acceleration.EnginePreview != "" || len(item.Acceleration.RecentRuns) != 0 {
+		t.Fatalf("list item includes detail-only acceleration payload: %#v", item.Acceleration)
+	}
+
+	detail, err := fixture.lakehouseAssets.GetByTable(fixture.auth, "lakehouse", "analytics", "orders")
+	if err != nil {
+		t.Fatalf("GetByTable() error = %v", err)
+	}
+	if len(detail.RelatedJobs) == 0 {
+		t.Fatal("detail should still include related jobs")
+	}
+	if detail.Acceleration == nil || detail.Acceleration.DDLPreview == "" {
+		t.Fatalf("detail acceleration should still include DDL preview: %#v", detail.Acceleration)
+	}
+}
+
 func TestLakehouseAssetServiceTreatsRunningCDCAssetAsHealthy(t *testing.T) {
 	fixture := newJobAccelerationTestFixture(t)
 	fixture.lakehouseAssets.cfg.AmoroRestURI = ""

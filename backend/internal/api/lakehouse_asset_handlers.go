@@ -19,10 +19,13 @@ func (h *Handler) listLakehouseAssets(c *gin.Context) {
 	}
 
 	result, err := h.lakehouseAssets.List(authContext, service.LakehouseAssetListFilter{
-		Query:    firstLakehouseAssetQueryValue(c.Query("keyword"), c.Query("query")),
-		Page:     queryInt(c, "page", 1),
-		PageSize: queryInt(c, "pageSize", 200),
-		Refresh:  queryBool(c.Query("refresh")),
+		Query:      firstLakehouseAssetQueryValue(c.Query("keyword"), c.Query("query")),
+		Quality:    service.LakehouseAssetQuality(c.Query("quality")),
+		SourceMode: c.Query("sourceMode"),
+		Partition:  c.Query("partition"),
+		Page:       queryInt(c, "page", 1),
+		PageSize:   queryInt(c, "pageSize", 20),
+		Refresh:    queryBool(c.Query("refresh")),
 	})
 	if err != nil {
 		writeError(c, statusForError(err), err)

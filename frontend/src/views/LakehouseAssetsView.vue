@@ -16,10 +16,15 @@
       v-model:source-mode-filter="sourceModeFilter"
       v-model:partition-filter="partitionFilter"
       v-model:sort-by="sortBy"
-      :assets="filteredAssets"
+      :assets="assets"
       :loading="loading"
       :error-text="errorText"
-      @refresh="() => void loadAssets(true)"
+      :page="assetPage"
+      :page-size="assetPageSize"
+      :total="assetTotal"
+      :page-count="assetPageCount"
+      @refresh="() => void loadAssets(true, assetPage)"
+      @page="goAssetPage"
       @view="openAsset"
       @configure-acceleration="openAcceleration"
     />
@@ -45,7 +50,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type UsableSource } from '../api/client'
 import LakehouseAccelerationConfigModal from '../components/lakehouse-assets/LakehouseAccelerationConfigModal.vue'
@@ -55,10 +60,10 @@ import {
   buildFallbackLakehouseAssetDetail,
   buildLocalMockLakehouseAssetDetail,
   buildLakehouseAssetSummaries,
-  buildLocalMockLakehouseAssets,
   normalizeLakehouseAssetDetail,
   normalizeLakehouseAssetSummaries,
   type LakehouseAssetDetail,
+  type LakehouseAssetQuality,
   type LakehouseAssetSummary
 } from '../components/lakehouse-assets/lakehouseAssetPresentation'
 import type { LakehouseAccelerationConfig } from '../components/lakehouse-assets/lakehouseAssetAcceleration'
@@ -70,12 +75,15 @@ const loading = ref(false)
 const detailLoading = ref(false)
 const detailOpen = ref(false)
 const keyword = ref('')
-const qualityFilter = ref('')
+const qualityFilter = ref<LakehouseAssetQuality | ''>('')
 const sourceModeFilter = ref('')
 const partitionFilter = ref('')
 const sortBy = ref<'latest_write_desc' | 'latest_write_asc' | 'table_asc' | 'table_desc'>('latest_write_desc')
 const errorText = ref('')
 const assets = ref<LakehouseAssetSummary[]>([])
+const assetPage = ref(1)
+const assetPageSize = ref(20)
+const assetTotal = ref(0)
 const activeAsset = ref<LakehouseAssetDetail | null>(null)
 const sources = ref<UsableSource[]>([])
 const accelerationOpen = ref(false)
@@ -88,39 +96,17 @@ const accelerationRecommendedConfig = ref<unknown | null>(null)
 const accelerationPreview = ref<unknown | null>(null)
 const accelerationStatus = ref<unknown | null>(null)
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
+const LAKEHOUSE_ASSET_REFRESH_INTERVAL_MS = 30000
+let assetSearchTimer: number | null = null
+let assetRefreshTimer: number | null = null
+let assetsRequestId = 0
 
-const filteredAssets = computed(() => {
-  let items = [...assets.value]
-  const query = keyword.value.trim().toLowerCase()
-  if (query) {
-    items = items.filter((asset) =>
-      [asset.path, asset.catalog, asset.database, asset.table, asset.sourceName, asset.sourceModeLabel].some((value) =>
-        value.toLowerCase().includes(query)
-      )
-    )
-  }
-
-  if (qualityFilter.value) {
-    items = items.filter((asset) => asset.quality === qualityFilter.value)
-  }
-
-  if (sourceModeFilter.value) {
-    items = items.filter((asset) => asset.sourceModeLabel === sourceModeFilter.value)
-  }
-
-  if (partitionFilter.value === 'partitioned') {
-    items = items.filter(hasPartitionKeys)
-  } else if (partitionFilter.value === 'unpartitioned') {
-    items = items.filter((asset) => !hasPartitionKeys(asset))
-  }
-
-  items.sort((left, right) => compareAssets(left, right, sortBy.value))
-  return items
-})
+const assetPageCount = computed(() => Math.max(1, Math.ceil(assetTotal.value / assetPageSize.value)))
 
 onMounted(() => {
   void loadAssets()
   void loadSources()
+  startAssetRefresh()
 })
 
 const clickHouseSourceOptions = computed(() => {
@@ -137,31 +123,51 @@ const clickHouseSourceOptions = computed(() => {
   }))
 })
 
-async function loadAssets(forceRefresh = false) {
-  loading.value = true
+async function loadAssets(forceRefresh = false, page = assetPage.value, options: { silent?: boolean } = {}) {
+  const requestId = ++assetsRequestId
+  if (!options.silent) {
+    loading.value = true
+  }
   errorText.value = ''
   try {
-    if (useLocalMock()) {
-      assets.value = buildLocalMockLakehouseAssets()
+    const result = await api.listLakehouseAssets({
+      keyword: keyword.value.trim() || undefined,
+      quality: qualityFilter.value || undefined,
+      sourceMode: sourceModeFilter.value || undefined,
+      partition: partitionFilter.value || undefined,
+      page,
+      pageSize: assetPageSize.value,
+      refresh: forceRefresh
+    })
+    if (requestId !== assetsRequestId) {
       return
     }
-
-    assets.value = normalizeLakehouseAssetSummaries(
-      await api.listLakehouseAssets({
-        refresh: forceRefresh
-      })
-    )
+    assets.value = normalizeLakehouseAssetSummaries(result.items)
+    assetTotal.value = result.total
+    assetPage.value = result.page
+    assetPageSize.value = result.pageSize
   } catch (error) {
     errorText.value = errorMessage(error, '湖仓资产加载失败')
     try {
       const [tables, jobs] = await Promise.all([api.listLakehouseCatalogTables(), api.listJobs()])
       assets.value = buildLakehouseAssetSummaries(tables, jobs)
+      assetTotal.value = assets.value.length
+      assetPage.value = 1
     } catch {
-      assets.value = useLocalMock() ? buildLocalMockLakehouseAssets() : []
+      assets.value = []
+      assetTotal.value = 0
     }
   } finally {
-    loading.value = false
+    if (requestId === assetsRequestId && !options.silent) {
+      loading.value = false
+    }
   }
+}
+
+async function goAssetPage(page: number, pageSize = assetPageSize.value) {
+  assetPageSize.value = pageSize
+  const targetPage = Math.min(Math.max(1, page), Math.max(1, Math.ceil(assetTotal.value / pageSize)))
+  await loadAssets(false, targetPage)
 }
 
 async function loadSources() {
@@ -272,7 +278,7 @@ async function submitAcceleration(config: LakehouseAccelerationConfig) {
     accelerationStatus.value = detail.status ?? detail.runtime ?? null
     pushToast('success', '加速配置已保存', '湖仓资产的加速配置已更新。')
     accelerationOpen.value = false
-    await loadAssets(true)
+    await loadAssets(true, assetPage.value)
   } catch (error) {
     pushToast('error', '保存加速配置失败', errorMessage(error, '保存加速配置失败'))
   } finally {
@@ -300,6 +306,50 @@ function dismissToast(id: string) {
   toasts.value = toasts.value.filter((item) => item.id !== id)
 }
 
+watch([keyword, qualityFilter, sourceModeFilter, partitionFilter], () => {
+  if (assetSearchTimer !== null) {
+    window.clearTimeout(assetSearchTimer)
+  }
+  assetSearchTimer = window.setTimeout(() => {
+    void loadAssets(false, 1)
+  }, 250)
+})
+
+onBeforeUnmount(() => {
+  if (assetSearchTimer !== null) {
+    window.clearTimeout(assetSearchTimer)
+  }
+  stopAssetRefresh()
+})
+
+function startAssetRefresh() {
+  if (typeof window === 'undefined') return
+  stopAssetRefresh()
+  assetRefreshTimer = window.setInterval(() => {
+    if (document.hidden || loading.value) {
+      return
+    }
+    void loadAssets(false, assetPage.value, { silent: true })
+  }, LAKEHOUSE_ASSET_REFRESH_INTERVAL_MS)
+  document.addEventListener('visibilitychange', handleAssetVisibilityChange)
+}
+
+function stopAssetRefresh() {
+  if (typeof window === 'undefined') return
+  if (assetRefreshTimer !== null) {
+    window.clearInterval(assetRefreshTimer)
+    assetRefreshTimer = null
+  }
+  document.removeEventListener('visibilitychange', handleAssetVisibilityChange)
+}
+
+function handleAssetVisibilityChange() {
+  if (document.hidden || loading.value) {
+    return
+  }
+  void loadAssets(false, assetPage.value, { silent: true })
+}
+
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message.trim()) {
     return error.message
@@ -307,39 +357,4 @@ function errorMessage(error: unknown, fallback: string) {
   return fallback
 }
 
-function hasPartitionKeys(asset: LakehouseAssetSummary) {
-  if ((asset.partitionKeys?.length ?? 0) > 0) {
-    return true
-  }
-  const value = asset.partitionDisplay.trim()
-  return Boolean(value) && !['未配置', '未分区', '未知', 'unknown'].includes(value.toLowerCase())
-}
-
-function compareAssets(
-  left: LakehouseAssetSummary,
-  right: LakehouseAssetSummary,
-  mode: 'latest_write_desc' | 'latest_write_asc' | 'table_asc' | 'table_desc'
-) {
-  if (mode === 'table_asc') {
-    return left.path.localeCompare(right.path)
-  }
-  if (mode === 'table_desc') {
-    return right.path.localeCompare(left.path)
-  }
-
-  const leftTime = parseAssetTime(left.latestWriteAt)
-  const rightTime = parseAssetTime(right.latestWriteAt)
-  if (mode === 'latest_write_asc') {
-    return leftTime - rightTime || left.path.localeCompare(right.path)
-  }
-  return rightTime - leftTime || left.path.localeCompare(right.path)
-}
-
-function parseAssetTime(value?: string) {
-  if (!value) {
-    return 0
-  }
-  const timestamp = new Date(value).getTime()
-  return Number.isNaN(timestamp) ? 0 : timestamp
-}
 </script>

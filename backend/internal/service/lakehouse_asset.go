@@ -18,7 +18,7 @@ import (
 const (
 	lakehouseAssetIDSeparator        = "\x1f"
 	lakehouseAssetCacheTTL           = 90 * time.Second
-	lakehouseAssetPrefetchPageSize   = 1000
+	lakehouseAssetPrefetchPageSize   = 100
 	lakehouseAssetMetadataParallel   = 4
 	lakehouseAssetDefaultOwner       = "数据平台"
 	lakehouseAssetDefaultDescription = "围绕湖仓表的生产状态、来源任务和基础质量信息。"
@@ -69,10 +69,13 @@ type lakehouseAssetDetailCacheEntry struct {
 }
 
 type LakehouseAssetListFilter struct {
-	Query    string `json:"query"`
-	Page     int    `json:"page"`
-	PageSize int    `json:"pageSize"`
-	Refresh  bool   `json:"refresh"`
+	Query      string                `json:"query"`
+	Quality    LakehouseAssetQuality `json:"quality"`
+	SourceMode string                `json:"sourceMode"`
+	Partition  string                `json:"partition"`
+	Page       int                   `json:"page"`
+	PageSize   int                   `json:"pageSize"`
+	Refresh    bool                  `json:"refresh"`
 }
 
 type LakehouseAssetListResult struct {
@@ -107,7 +110,7 @@ type LakehouseAssetListItem struct {
 	PartitionDisplay   string                      `json:"partitionDisplay"`
 	Quality            LakehouseAssetQuality       `json:"quality"`
 	QualityLabel       string                      `json:"qualityLabel"`
-	RelatedTasks       []LakehouseAssetTask        `json:"relatedTasks"`
+	RelatedTasks       []LakehouseAssetTask        `json:"relatedTasks,omitempty"`
 	Acceleration       *LakehouseAssetAcceleration `json:"acceleration,omitempty"`
 	CreatedAt          time.Time                   `json:"createdAt"`
 	UpdatedAt          time.Time                   `json:"updatedAt"`
@@ -245,6 +248,9 @@ func NewLakehouseAssetService(repo *store.Repository, cfg config.Config) *Lakeho
 
 func (s *LakehouseAssetService) List(auth AuthContext, filter LakehouseAssetListFilter) (LakehouseAssetListResult, error) {
 	filter = normalizeLakehouseAssetFilter(filter)
+	if lakehouseAssetRequiresSummaryFilter(filter) {
+		return s.listFilteredLakehouseAssets(auth, filter)
+	}
 
 	rows, total, err := s.store.ListLakehouseAssets(auth.CurrentTenantID, store.LakehouseAssetListFilter{
 		Query:    filter.Query,
@@ -271,6 +277,53 @@ func (s *LakehouseAssetService) List(auth AuthContext, filter LakehouseAssetList
 	return LakehouseAssetListResult{
 		Items:    cloneLakehouseAssetListItems(items),
 		Total:    total,
+		Page:     filter.Page,
+		PageSize: filter.PageSize,
+	}, nil
+}
+
+func (s *LakehouseAssetService) listFilteredLakehouseAssets(auth AuthContext, filter LakehouseAssetListFilter) (LakehouseAssetListResult, error) {
+	const scanPageSize = lakehouseAssetPrefetchPageSize
+	targetStart := (filter.Page - 1) * filter.PageSize
+	targetEnd := targetStart + filter.PageSize
+	items := make([]LakehouseAssetListItem, 0, filter.PageSize)
+	var matchedTotal int64
+	scannedRows := 0
+
+	for scanPage := 1; ; scanPage++ {
+		rows, total, err := s.store.ListLakehouseAssets(auth.CurrentTenantID, store.LakehouseAssetListFilter{
+			Query:    filter.Query,
+			Page:     scanPage,
+			PageSize: scanPageSize,
+		})
+		if err != nil {
+			return LakehouseAssetListResult{}, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		pageItems, err := s.buildLakehouseAssetListItems(auth, rows)
+		if err != nil {
+			return LakehouseAssetListResult{}, err
+		}
+		for _, item := range pageItems {
+			if !lakehouseAssetMatchesSummaryFilter(item, filter) {
+				continue
+			}
+			if int(matchedTotal) >= targetStart && int(matchedTotal) < targetEnd {
+				items = append(items, cloneLakehouseAssetListItem(item))
+			}
+			matchedTotal++
+		}
+		scannedRows += len(rows)
+		if int64(scannedRows) >= total {
+			break
+		}
+	}
+
+	return LakehouseAssetListResult{
+		Items:    items,
+		Total:    matchedTotal,
 		Page:     filter.Page,
 		PageSize: filter.PageSize,
 	}, nil
@@ -516,6 +569,9 @@ func (s *LakehouseAssetService) buildLakehouseAssetListItems(auth AuthContext, r
 		quality := deriveLakehouseAssetQuality(tasks)
 		metadata := metadataByAsset[mapKey]
 		latestWriteAt := lakehouseAssetLatestWriteTime(write, metadata.LatestWriteAt)
+		if write.JobID != "" {
+			sourceName, sourceMode = summarizeLakehouseAssetSourceForWrite(tasks, write.JobID, sourceName, sourceMode)
+		}
 		item := LakehouseAssetListItem{
 			ID:                 EncodeLakehouseAssetID(row.Catalog, row.Database, row.Table),
 			Catalog:            row.Catalog,
@@ -558,6 +614,8 @@ func (s *LakehouseAssetService) buildLakehouseAssetListItems(auth AuthContext, r
 			accelerationStatusesByAsset,
 			false,
 		)
+		item.Acceleration = lakehouseAssetAccelerationListSummary(item.Acceleration)
+		item.RelatedTasks = nil
 		items = append(items, item)
 	}
 
@@ -669,16 +727,50 @@ func composeLakehouseAssetFullName(catalog, database, table string) string {
 
 func normalizeLakehouseAssetFilter(filter LakehouseAssetListFilter) LakehouseAssetListFilter {
 	filter.Query = strings.TrimSpace(filter.Query)
+	filter.SourceMode = strings.TrimSpace(filter.SourceMode)
+	filter.Partition = strings.TrimSpace(filter.Partition)
 	if filter.Page < 1 {
 		filter.Page = 1
 	}
 	if filter.PageSize < 1 {
-		filter.PageSize = 200
+		filter.PageSize = 20
 	}
 	if filter.PageSize > lakehouseAssetPrefetchPageSize {
 		filter.PageSize = lakehouseAssetPrefetchPageSize
 	}
 	return filter
+}
+
+func lakehouseAssetRequiresSummaryFilter(filter LakehouseAssetListFilter) bool {
+	return filter.Quality != "" || filter.SourceMode != "" || filter.Partition != ""
+}
+
+func lakehouseAssetMatchesSummaryFilter(item LakehouseAssetListItem, filter LakehouseAssetListFilter) bool {
+	if filter.Quality != "" && item.Quality != filter.Quality {
+		return false
+	}
+	if filter.SourceMode != "" && item.SourceModeLabel != filter.SourceMode {
+		return false
+	}
+	switch filter.Partition {
+	case "partitioned":
+		if !lakehouseAssetItemHasPartition(item) {
+			return false
+		}
+	case "unpartitioned":
+		if lakehouseAssetItemHasPartition(item) {
+			return false
+		}
+	}
+	return true
+}
+
+func lakehouseAssetItemHasPartition(item LakehouseAssetListItem) bool {
+	if len(item.PartitionKeys) > 0 {
+		return true
+	}
+	value := strings.TrimSpace(strings.ToLower(item.PartitionDisplay))
+	return value != "" && value != "未配置" && value != "未分区" && value != "未知" && value != "unknown"
 }
 
 func filterLakehouseAssetItems(items []LakehouseAssetListItem, keyword string) []LakehouseAssetListItem {
@@ -776,6 +868,15 @@ func summarizeLakehouseAssetSource(tasks []LakehouseAssetTask) (string, string) 
 		return "未关联任务", "待补充"
 	}
 	return firstNonEmpty(tasks[0].Name, "未关联任务"), firstNonEmpty(tasks[0].ModeLabel, "待补充")
+}
+
+func summarizeLakehouseAssetSourceForWrite(tasks []LakehouseAssetTask, jobID string, fallbackName string, fallbackMode string) (string, string) {
+	for _, task := range tasks {
+		if task.ID == jobID {
+			return firstNonEmpty(task.Name, fallbackName), firstNonEmpty(task.ModeLabel, fallbackMode)
+		}
+	}
+	return fallbackName, fallbackMode
 }
 
 func deriveLakehouseAssetQuality(tasks []LakehouseAssetTask) LakehouseAssetQuality {
@@ -1233,6 +1334,30 @@ func lakehouseAssetAccelerationModeLabel(mode LakehouseAssetAccelerationMode) st
 		return "最新态加速"
 	}
 	return "明细加速"
+}
+
+func lakehouseAssetAccelerationListSummary(acceleration *LakehouseAssetAcceleration) *LakehouseAssetAcceleration {
+	if acceleration == nil {
+		return nil
+	}
+	summary := &LakehouseAssetAcceleration{
+		JobID:             acceleration.JobID,
+		Enabled:           acceleration.Enabled,
+		Status:            acceleration.Status,
+		StatusLabel:       acceleration.StatusLabel,
+		Mode:              acceleration.Mode,
+		ModeLabel:         acceleration.ModeLabel,
+		TargetSourceID:    acceleration.TargetSourceID,
+		TargetCluster:     acceleration.TargetCluster,
+		TargetDatabase:    acceleration.TargetDatabase,
+		TargetTable:       acceleration.TargetTable,
+		LastSyncAt:        acceleration.LastSyncAt,
+		LastSyncDisplay:   acceleration.LastSyncDisplay,
+		LagDisplay:        acceleration.LagDisplay,
+		LastSnapshotID:    acceleration.LastSnapshotID,
+		BusinessTimeField: acceleration.BusinessTimeField,
+	}
+	return summary
 }
 
 func lakehouseAssetAccelerationEngineStrategyLabel(value LakehouseAssetAccelerationEngineStrategy) string {

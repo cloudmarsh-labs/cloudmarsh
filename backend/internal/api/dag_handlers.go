@@ -24,6 +24,22 @@ func (h *Handler) listDAGs(c *gin.Context) {
 	c.JSON(http.StatusOK, workflows)
 }
 
+func (h *Handler) listDAGsPage(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+	result, err := h.dags.ListPage(authContext, queryInt(c, "page", 1), queryInt(c, "pageSize", 20), service.DAGPageFilter{
+		Query: c.Query("query"),
+	})
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *Handler) createDAG(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

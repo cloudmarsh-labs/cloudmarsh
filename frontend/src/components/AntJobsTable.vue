@@ -174,10 +174,13 @@
       <a-pagination
         :current="page"
         :page-size="pageSize"
+        :page-size-options="['20', '50', '100']"
         :total="total"
-        :show-size-changer="false"
+        size="small"
+        show-size-changer
         show-less-items
-        @change="(nextPage: number) => $emit('page', nextPage)"
+        @change="handlePageChange"
+        @show-size-change="handlePageChange"
       />
     </div>
   </a-card>
@@ -224,7 +227,7 @@ const emit = defineEmits<{
   (event: 'monitor', job: SyncJob): void
   (event: 'clone', job: SyncJob): void
   (event: 'delete', job: SyncJob): void
-  (event: 'page', page: number): void
+  (event: 'page', page: number, pageSize: number): void
 }>()
 
 const columns = [
@@ -268,6 +271,10 @@ function handleSearch(value: string) {
 
 function handleRunStatusChange(value: JobRunStatus | undefined) {
   emit('update:runStatusFilter', value ?? '')
+}
+
+function handlePageChange(page: number, pageSize: number) {
+  emit('page', page, pageSize)
 }
 
 function handleMoreAction(event: { key: string | number }, job: SyncJob) {

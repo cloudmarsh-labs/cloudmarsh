@@ -67,6 +67,7 @@ import {
 } from '../components/backfill-sensors/backfillSensorPresentation'
 import {
   getMockLakehouseAsset,
+  listMockLakehouseAssetPage,
   listMockLakehouseAssets
 } from '../mocks/lakehouseAssets'
 import {
@@ -595,12 +596,36 @@ export const mockApi = {
       items = items.filter((item) => item.resourceType === query.resourceType?.trim())
     }
     items.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-    return clone(pageSlice(items, page, pageSize))
+    const auditPage = pageSlice(items, page, pageSize)
+    return clone({
+      ...auditPage,
+      items: auditPage.items.map((item) => toOperationAuditListSummary(item))
+    })
+  },
+
+  async getOperationAudit(id: string) {
+    await wait()
+    const currentUser = requireCurrentUser()
+    const tenantId = currentTenantId()
+    const audit = getState().audits.find((item) => item.id === id)
+    if (!audit || (currentUser.globalRole !== 'super_admin' && audit.tenantId !== tenantId)) {
+      throw new Error('审计记录不存在')
+    }
+    return clone(audit)
   },
 
   async listSources() {
     await wait()
-    return clone(listScopedSources())
+    return clone(listScopedSources().map((source) => toSourceListSummary(source)))
+  },
+
+  async getSource(id: string) {
+    await wait()
+    const source = listScopedSources().find((item) => item.id === id)
+    if (!source) {
+      throw new Error('数据源不存在')
+    }
+    return clone(source)
   },
 
   async createSource(payload: CreateSourcePayload) {
@@ -801,7 +826,7 @@ export const mockApi = {
 
   async listJobs() {
     await wait()
-    return clone(listScopedJobs().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)))
+    return clone(listScopedJobs().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).map(toJobListSummary))
   },
 
   async listJobsPage(page = 1, pageSize = 20, query: JobPageQuery = {}) {
@@ -818,7 +843,11 @@ export const mockApi = {
       items = items.filter((job) => job.lastRun?.status === query.lastRunStatus)
     }
     items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-    return clone(pageSlice(items, page, pageSize))
+    const result = pageSlice(items, page, pageSize)
+    return clone({
+      ...result,
+      items: result.items.map(toJobListSummary)
+    })
   },
 
   async listUsableSources() {
@@ -843,7 +872,7 @@ export const mockApi = {
 
   async listLakehouseAssets(query: LakehouseAssetListQuery = {}) {
     await wait()
-    return clone(listMockLakehouseAssets(query, buildLakehouseCatalogTables(), listScopedJobs()))
+    return clone(listMockLakehouseAssetPage(query, buildLakehouseCatalogTables(), listScopedJobs()))
   },
 
   async getLakehouseAsset(id: string) {
@@ -1577,7 +1606,7 @@ export const mockApi = {
   async listJobReleases(jobId: string) {
     await wait()
     const state = getState()
-    return clone(releasesForJob(state, jobId))
+    return clone(releasesForJob(state, jobId).map((release) => toJobReleaseListSummary(release)))
   },
 
   async rollbackJobRelease(jobId: string, releaseId: string) {
@@ -1590,16 +1619,19 @@ export const mockApi = {
       if (!release) {
         throw new Error('历史版本不存在')
       }
+      const releaseSQL = release.sql ?? ''
+      const releaseFlinkDeploymentYaml = release.flinkDeploymentYaml ?? ''
+      const releaseCronJobYaml = release.cronJobYaml ?? ''
       current.status = 'published'
       current.sqlMode = 'custom'
-      current.sqlOverride = release.sql
-      current.flinkDeploymentOverride = release.flinkDeploymentYaml
-      current.cronJobOverride = release.cronJobYaml
+      current.sqlOverride = releaseSQL
+      current.flinkDeploymentOverride = releaseFlinkDeploymentYaml
+      current.cronJobOverride = releaseCronJobYaml
       current.updatedAt = isoNow()
       state.artifacts[jobId] = {
-        sql: release.sql,
-        flinkDeploymentYaml: release.flinkDeploymentYaml,
-        cronJobYaml: release.cronJobYaml,
+        sql: releaseSQL,
+        flinkDeploymentYaml: releaseFlinkDeploymentYaml,
+        cronJobYaml: releaseCronJobYaml,
         resources: artifactResources(current),
         updatedAt: isoNow()
       }
@@ -1607,9 +1639,9 @@ export const mockApi = {
         id: localId('release'),
         jobId,
         version: nextReleaseVersion(state, jobId),
-        sql: release.sql,
-        flinkDeploymentYaml: release.flinkDeploymentYaml,
-        cronJobYaml: release.cronJobYaml,
+        sql: releaseSQL,
+        flinkDeploymentYaml: releaseFlinkDeploymentYaml,
+        cronJobYaml: releaseCronJobYaml,
         createdAt: isoNow()
       }
       state.jobReleases.unshift(publishedRelease)
@@ -1649,7 +1681,25 @@ export const mockApi = {
 
   async listDAGs() {
     await wait()
-    return clone(listScopedDags().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)))
+    return clone(listScopedDags().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).map(toDagListSummary))
+  },
+
+  async listDAGsPage(page = 1, pageSize = 20, query = '') {
+    await wait()
+    const keyword = query.trim().toLowerCase()
+    let items = listScopedDags()
+    if (keyword) {
+      items = items.filter((dag) =>
+        [dag.id, dag.name, dag.description, dag.status, dag.schedule.cron]
+          .some((value) => value?.toLowerCase().includes(keyword))
+      )
+    }
+    items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    const result = pageSlice(items, page, pageSize)
+    return clone({
+      ...result,
+      items: result.items.map(toDagListSummary)
+    })
   },
 
   async createDAG(payload: CreateDAGPayload) {
@@ -3186,6 +3236,15 @@ function createSeedState(): MockState {
       },
       clickHouseSink: { columnsSql: '' },
       incremental: { enabled: false, conditions: [] },
+      cdc: {
+        enabled: true,
+        startupMode: 'initial',
+        startupTimestampMillis: '',
+        startupOffsetFile: '',
+        startupOffsetPos: '',
+        serverId: '6201-6204',
+        serverTimeZone: 'Asia/Shanghai'
+      },
       cdcYaml: {
         id: 'cdcyaml-growth-orders',
         jobId: 'job-growth-orders-cdc',
@@ -3270,6 +3329,15 @@ function createSeedState(): MockState {
       },
       clickHouseSink: { columnsSql: '' },
       incremental: { enabled: false, conditions: [] },
+      cdc: {
+        enabled: true,
+        startupMode: 'latest-offset',
+        startupTimestampMillis: '',
+        startupOffsetFile: '',
+        startupOffsetPos: '',
+        serverId: '6101-6104',
+        serverTimeZone: 'Asia/Shanghai'
+      },
       cdcYaml: {
         id: 'cdcyaml-retail-trade',
         jobId: 'job-retail-trade-cdc',
@@ -3684,6 +3752,18 @@ function toJob(job: MockJob): SyncJob {
   })
 }
 
+function toJobListSummary(job: SyncJob): SyncJob {
+  const {
+    clickHouseSink: _clickHouseSink,
+    cdcYaml: _cdcYaml,
+    sqlOverride: _sqlOverride,
+    flinkDeploymentOverride: _flinkDeploymentOverride,
+    cronJobOverride: _cronJobOverride,
+    ...summary
+  } = job
+  return clone(summary)
+}
+
 function toDag(dag: MockDAG): DAGWorkflow {
   const jobsById = new Map(
     getState().jobs
@@ -3697,6 +3777,51 @@ function toDag(dag: MockDAG): DAGWorkflow {
       job: jobsById.get(node.jobId)
     }))
   })
+}
+
+function toDagListSummary(dag: DAGWorkflow): DAGWorkflow {
+  const {
+    nodes: _nodes,
+    edges: _edges,
+    lastNodeRuns: _lastNodeRuns,
+    ...summary
+  } = dag
+  return clone(summary)
+}
+
+function toJobReleaseListSummary(release: JobRelease): JobRelease {
+  const {
+    sql: _sql,
+    flinkDeploymentYaml: _flinkDeploymentYaml,
+    cronJobYaml: _cronJobYaml,
+    ...summary
+  } = release
+  return clone(summary)
+}
+
+function toOperationAuditListSummary(audit: OperationAudit): OperationAudit {
+  const {
+    queryJson: _queryJson,
+    requestJson: _requestJson,
+    userAgent: _userAgent,
+    error: _error,
+    ...summary
+  } = audit
+  return clone({
+    ...summary,
+    queryJson: '',
+    requestJson: '',
+    userAgent: ''
+  })
+}
+
+function toSourceListSummary(source: SourceInstance): SourceInstance {
+  const {
+    username: _username,
+    connectionOptions: _connectionOptions,
+    ...summary
+  } = source
+  return clone(summary)
 }
 
 function buildLakehouseCatalogTables() {
@@ -4635,6 +4760,7 @@ function buildCdcPipeline(job: SyncJob) {
     'source:',
     '  type: mysql',
     `  tables: "${sourceSelector}"`,
+    `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`,
     'sink:',
     '  type: iceberg',
     `  catalog: ${job.targetCatalog || 'lakehouse'}`,
@@ -4677,6 +4803,10 @@ function buildFlinkDeploymentYaml(job: SyncJob, resources: ArtifactPreview['reso
     `  image: mock/flink-sync:${job.id}`,
     '  serviceAccount: lakehouse-platform',
     '  flinkVersion: v1_18',
+    '  flinkConfiguration:',
+    `    parallelism.default: "${job.resources.parallelism}"`,
+    `    table.exec.resource.default-parallelism: "${job.resources.parallelism}"`,
+    `    execution.checkpointing.interval: "${job.cdcYaml?.checkpointInterval || '60s'}"`,
     '  jobManager:',
     `    resource: { cpu: "${job.resources.jobManagerCpu || '500m'}", memory: "${job.resources.jobManagerMemory}" }`,
     '  taskManager:',
