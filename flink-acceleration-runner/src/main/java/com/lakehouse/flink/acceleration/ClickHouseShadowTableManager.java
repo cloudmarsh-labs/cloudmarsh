@@ -70,11 +70,17 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
 
     @Override
     public void activate(ShadowRefreshPlan plan) throws Exception {
-        execute(exchangeTablesSQL(plan.onlineDistributedTable(), plan.shadowDistributedTable()));
-        dropBestEffort(plan.shadowDistributedTable(), "activated shadow distributed");
-        if (!plan.onlineLocalTable().equals(plan.shadowLocalTable()) && !isConfiguredLocalTable(plan.onlineLocalTable())) {
+        String stableLocalTable = resolveStableLocalTable(plan.onlineLocalTable());
+        ensureLocalTableExists(stableLocalTable, plan.shadowLocalTable());
+        execute(exchangeTablesSQL(stableLocalTable, plan.shadowLocalTable()));
+
+        if (!stableLocalTable.equals(plan.onlineLocalTable())) {
+            switchDistributedTableToStableLocal(plan, stableLocalTable);
             dropBestEffort(plan.onlineLocalTable(), "previous active local");
+        } else {
+            dropBestEffort(plan.shadowDistributedTable(), "write shadow distributed");
         }
+        dropBestEffort(plan.shadowLocalTable(), "exchanged shadow local");
     }
 
     @Override
@@ -112,6 +118,51 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
         return stripShadowSuffix(onlineLocalTable);
     }
 
+    private String resolveStableLocalTable(String onlineLocalTable) {
+        String configuredLocalTable = config.clickhouse.localTable == null ? "" : config.clickhouse.localTable.trim();
+        if (!configuredLocalTable.isBlank()) {
+            return configuredLocalTable;
+        }
+        return stripShadowSuffix(onlineLocalTable);
+    }
+
+    private void ensureLocalTableExists(String table, String templateTable) throws Exception {
+        if (tableExists(table)) {
+            return;
+        }
+        String createSQL = rewriteCreateTableName(showCreate(templateTable), templateTable, table);
+        createSQL = rewriteReplicatedEnginePath(createSQL, templateTable, table);
+        createSQL = rewriteOnClusterClause(createSQL, config.clickhouse.cluster);
+        execute(createSQL);
+    }
+
+    private boolean tableExists(String table) {
+        try {
+            showCreate(table);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void switchDistributedTableToStableLocal(ShadowRefreshPlan plan, String stableLocalTable) throws Exception {
+        dropIfExists(plan.shadowDistributedTable());
+        String distributedCreate = rewriteCreateTableName(
+                showCreate(plan.onlineDistributedTable()),
+                plan.onlineDistributedTable(),
+                plan.shadowDistributedTable());
+        distributedCreate = rewriteDistributedLocalReference(
+                distributedCreate,
+                config.clickhouse.database,
+                plan.onlineLocalTable(),
+                stableLocalTable);
+        distributedCreate = rewriteDistributedClusterReference(distributedCreate, config.clickhouse.cluster);
+        distributedCreate = rewriteOnClusterClause(distributedCreate, config.clickhouse.cluster);
+        execute(distributedCreate);
+        execute(exchangeTablesSQL(plan.onlineDistributedTable(), plan.shadowDistributedTable()));
+        dropBestEffort(plan.shadowDistributedTable(), "previous online distributed");
+    }
+
     private LocalTableCreate showCreateOnlineLocalTable(String onlineLocalTable) throws Exception {
         Exception onlineLocalError = null;
         try {
@@ -134,11 +185,6 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
         }
 
         throw onlineLocalError;
-    }
-
-    private boolean isConfiguredLocalTable(String table) {
-        String configuredLocalTable = config.clickhouse.localTable == null ? "" : config.clickhouse.localTable.trim();
-        return !configuredLocalTable.isBlank() && configuredLocalTable.equals(table);
     }
 
     private String showCreate(String table) throws Exception {

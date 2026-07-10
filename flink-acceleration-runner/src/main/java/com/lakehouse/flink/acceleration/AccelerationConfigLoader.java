@@ -128,6 +128,9 @@ final class AccelerationConfigLoader {
             case "pollInterval" -> sync.pollInterval = kv.value;
             case "startMode" -> sync.startMode = kv.value;
             case "versionField" -> sync.versionField = kv.value;
+            case "writeBatchSize" -> sync.writeBatchSize = parsePositiveInt(
+                    kv.value,
+                    AccelerationConfig.SyncConfig.DEFAULT_WRITE_BATCH_SIZE);
             case "snapshotId" -> sync.snapshotId = parseLong(kv.value);
             case "targetTable" -> sync.targetTable = kv.value;
             default -> {
@@ -183,6 +186,17 @@ final class AccelerationConfigLoader {
         } catch (Exception ignored) {
             return 0L;
         }
+    }
+
+    private static int parsePositiveInt(String value, int fallback) {
+        try {
+            int parsed = Integer.parseInt(value.trim());
+            if (parsed > 0) {
+                return parsed;
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
     }
 
     private record KeyValue(String key, String value) {

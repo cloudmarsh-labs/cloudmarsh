@@ -40,11 +40,13 @@ final class AccelerationConfig implements Serializable {
 
     static final class SyncConfig implements Serializable {
         private static final long serialVersionUID = 1L;
+        static final int DEFAULT_WRITE_BATCH_SIZE = 10_000;
 
         String id = "";
         String pollInterval = "30s";
         String startMode = "table_scan_then_incremental";
         String versionField = "";
+        int writeBatchSize = DEFAULT_WRITE_BATCH_SIZE;
         long snapshotId;
         String targetTable = "";
         final List<String> primaryKeys = new ArrayList<>();

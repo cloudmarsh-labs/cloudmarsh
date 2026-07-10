@@ -416,6 +416,11 @@ class ClickHouseShadowTableManagerTest {
     @Test
     void activateExchangesOnlineAndShadowTablesThenDropsShadowTables() throws Exception {
         FakeJdbcDriver driver = new FakeJdbcDriver();
+        driver.addQueryResult(
+                "SHOW CREATE TABLE `business_data_agg`.`orders_local`",
+                "CREATE TABLE business_data_agg.orders_local ON CLUSTER `lakehouse-ck-ha` "
+                        + "(id UInt64) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/ch-prod/main/tables/{shard}/business_data_agg/orders_local', '{replica}', id) "
+                        + "ORDER BY id");
         AccelerationConfig config = newConfig(driver.url());
         ShadowRefreshPlan plan = new ShadowRefreshPlan(
                 "orders",
@@ -435,20 +440,25 @@ class ClickHouseShadowTableManagerTest {
         List<String> executed = driver.executedSql();
         assertEquals(3, executed.size(), executed.toString());
         assertEquals(
-                "EXCHANGE TABLES `business_data_agg`.`orders` AND `business_data_agg`.`orders__shadow_42_attempt_a` "
+                "EXCHANGE TABLES `business_data_agg`.`orders_local` AND `business_data_agg`.`orders_local__shadow_42_attempt_a` "
                         + "ON CLUSTER '{cluster}'",
                 executed.get(0));
         assertEquals(
                 "DROP TABLE IF EXISTS `business_data_agg`.`orders__shadow_42_attempt_a` ON CLUSTER '{cluster}' SYNC",
                 executed.get(1));
         assertEquals(
-                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local` ON CLUSTER '{cluster}' SYNC",
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_42_attempt_a` ON CLUSTER '{cluster}' SYNC",
                 executed.get(2));
     }
 
     @Test
     void activateKeepsConfiguredBaseLocalTableAfterShadowSwitch() throws Exception {
         FakeJdbcDriver driver = new FakeJdbcDriver();
+        driver.addQueryResult(
+                "SHOW CREATE TABLE `business_data_agg`.`orders_local`",
+                "CREATE TABLE business_data_agg.orders_local ON CLUSTER `lakehouse-ck-ha` "
+                        + "(id UInt64) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/ch-prod/main/tables/{shard}/business_data_agg/orders_local', '{replica}', id) "
+                        + "ORDER BY id");
         AccelerationConfig config = newConfig(driver.url());
         config.clickhouse.localTable = "orders_local";
         ShadowRefreshPlan plan = new ShadowRefreshPlan(
@@ -467,20 +477,30 @@ class ClickHouseShadowTableManagerTest {
         }
 
         List<String> executed = driver.executedSql();
-        assertEquals(2, executed.size(), executed.toString());
+        assertEquals(3, executed.size(), executed.toString());
         assertEquals(
-                "EXCHANGE TABLES `business_data_agg`.`orders` AND `business_data_agg`.`orders__shadow_42_attempt_a` "
+                "EXCHANGE TABLES `business_data_agg`.`orders_local` AND `business_data_agg`.`orders_local__shadow_42_attempt_a` "
                         + "ON CLUSTER '{cluster}'",
                 executed.get(0));
         assertEquals(
                 "DROP TABLE IF EXISTS `business_data_agg`.`orders__shadow_42_attempt_a` ON CLUSTER '{cluster}' SYNC",
                 executed.get(1));
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_42_attempt_a` ON CLUSTER '{cluster}' SYNC",
+                executed.get(2));
     }
 
     @Test
     void activateDoesNotFailWhenPostExchangeCleanupFails() throws Exception {
         FakeJdbcDriver driver = new FakeJdbcDriver();
-        driver.failOnExecuteContaining("`orders_local`", new SQLException("old local already gone"));
+        driver.addQueryResult(
+                "SHOW CREATE TABLE `business_data_agg`.`orders_local`",
+                "CREATE TABLE business_data_agg.orders_local ON CLUSTER `lakehouse-ck-ha` "
+                        + "(id UInt64) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/ch-prod/main/tables/{shard}/business_data_agg/orders_local', '{replica}', id) "
+                        + "ORDER BY id");
+        driver.failOnExecuteContaining(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_42_attempt_a`",
+                new SQLException("shadow local already gone"));
         AccelerationConfig config = newConfig(driver.url());
         ShadowRefreshPlan plan = new ShadowRefreshPlan(
                 "orders",
@@ -500,9 +520,66 @@ class ClickHouseShadowTableManagerTest {
         List<String> executed = driver.executedSql();
         assertEquals(3, executed.size(), executed.toString());
         assertEquals(
-                "EXCHANGE TABLES `business_data_agg`.`orders` AND `business_data_agg`.`orders__shadow_42_attempt_a` "
+                "EXCHANGE TABLES `business_data_agg`.`orders_local` AND `business_data_agg`.`orders_local__shadow_42_attempt_a` "
                         + "ON CLUSTER '{cluster}'",
                 executed.get(0));
+    }
+
+    @Test
+    void activateSwitchesDistributedTableBackToStableLocalWhenOnlinePointsToPreviousShadow() throws Exception {
+        FakeJdbcDriver driver = new FakeJdbcDriver();
+        driver.addQueryResult(
+                "SHOW CREATE TABLE `business_data_agg`.`orders_local`",
+                "CREATE TABLE business_data_agg.orders_local ON CLUSTER `lakehouse-ck-ha` "
+                        + "(id UInt64) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/ch-prod/main/tables/{shard}/business_data_agg/orders_local', '{replica}', id) "
+                        + "ORDER BY id");
+        driver.addQueryResult(
+                "SHOW CREATE TABLE `business_data_agg`.`orders`",
+                "CREATE TABLE business_data_agg.orders ON CLUSTER `lakehouse-ck-ha` "
+                        + "AS business_data_agg.orders_local__shadow_1001 "
+                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local__shadow_1001', cityHash64(id))");
+        AccelerationConfig config = newConfig(driver.url());
+        config.clickhouse.localTable = "orders_local";
+        ShadowRefreshPlan plan = new ShadowRefreshPlan(
+                "orders",
+                "orders_local__shadow_1001",
+                "orders_local__shadow_1002_attempt_a",
+                "orders__shadow_1002_attempt_a");
+
+        DriverManager.registerDriver(driver);
+        try {
+            ClickHouseShadowTableManager manager =
+                    newManager(config);
+            manager.activate(plan);
+        } finally {
+            DriverManager.deregisterDriver(driver);
+        }
+
+        List<String> executed = driver.executedSql();
+        assertEquals(7, executed.size(), executed.toString());
+        assertEquals(
+                "EXCHANGE TABLES `business_data_agg`.`orders_local` AND `business_data_agg`.`orders_local__shadow_1002_attempt_a` "
+                        + "ON CLUSTER '{cluster}'",
+                executed.get(0));
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders__shadow_1002_attempt_a` ON CLUSTER '{cluster}' SYNC",
+                executed.get(1));
+        assertTrue(executed.get(2).contains("CREATE TABLE business_data_agg.`orders__shadow_1002_attempt_a`"), executed.get(2));
+        assertTrue(executed.get(2).contains("'orders_local'"), executed.get(2));
+        assertFalse(executed.get(2).contains("'orders_local__shadow_1001'"), executed.get(2));
+        assertEquals(
+                "EXCHANGE TABLES `business_data_agg`.`orders` AND `business_data_agg`.`orders__shadow_1002_attempt_a` "
+                        + "ON CLUSTER '{cluster}'",
+                executed.get(3));
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders__shadow_1002_attempt_a` ON CLUSTER '{cluster}' SYNC",
+                executed.get(4));
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_1001` ON CLUSTER '{cluster}' SYNC",
+                executed.get(5));
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_1002_attempt_a` ON CLUSTER '{cluster}' SYNC",
+                executed.get(6));
     }
 
     @Test

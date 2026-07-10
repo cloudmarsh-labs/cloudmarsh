@@ -52,6 +52,7 @@ func (s *ArtifactTemplateService) buildJobAccelerationRunnerConfigYAML(
 		fmt.Sprintf("  pollInterval: %s", yamlQuote(jobAccelerationMonitorInterval)),
 		fmt.Sprintf("  startMode: %s", yamlQuote("table_scan_then_incremental")),
 		fmt.Sprintf("  versionField: %s", yamlQuote(plan.versionField)),
+		"  writeBatchSize: 10000",
 		"  primaryKeys:",
 	}
 	if len(plan.orderKeys) == 0 {

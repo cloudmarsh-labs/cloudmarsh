@@ -22,8 +22,6 @@ import java.util.List;
 import java.util.UUID;
 
 final class ClickHouseSnapshotInsertWriter {
-    private static final int DEFAULT_BATCH_SIZE = 10_000;
-
     private final AccelerationConfig config;
     private final ClickHouseConnectionFactory connections;
 
@@ -45,13 +43,14 @@ final class ClickHouseSnapshotInsertWriter {
              Connection connection = connections.open();
              PreparedStatement statement = connection.prepareStatement(insertSQL)) {
             applySessionSettings(connection);
+            int writeBatchSize = writeBatchSize();
             int batchRows = 0;
             for (Record record : records) {
                 bind(statement, record, columns);
                 statement.addBatch();
                 rows++;
                 batchRows++;
-                if (batchRows >= DEFAULT_BATCH_SIZE) {
+                if (batchRows >= writeBatchSize) {
                     statement.executeBatch();
                     batchRows = 0;
                 }
@@ -61,6 +60,13 @@ final class ClickHouseSnapshotInsertWriter {
             }
         }
         return rows;
+    }
+
+    int writeBatchSize() {
+        if (config.sync.writeBatchSize > 0) {
+            return config.sync.writeBatchSize;
+        }
+        return AccelerationConfig.SyncConfig.DEFAULT_WRITE_BATCH_SIZE;
     }
 
     private static void applySessionSettings(Connection connection) throws Exception {

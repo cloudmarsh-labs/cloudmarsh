@@ -4268,6 +4268,7 @@ function buildMockJobAccelerationRunnerConfig(
     '  pollInterval: "30s"',
     '  startMode: "table_scan_then_incremental"',
     config.versionField ? `  versionField: "${escapeMockYamlString(config.versionField)}"` : '  versionField: ""',
+    '  writeBatchSize: 10000',
     '  primaryKeys:',
     ...resolveMockJobAccelerationOrderKeys(asset.fields.length > 0 ? asset.fields : buildMockJobAccelerationFallbackFields(asset))
       .map((key) => `    - "${escapeMockYamlString(key)}"`),

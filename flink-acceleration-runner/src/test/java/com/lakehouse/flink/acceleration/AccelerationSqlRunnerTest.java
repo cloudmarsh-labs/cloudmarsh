@@ -63,6 +63,7 @@ class AccelerationSqlRunnerTest {
                   pollInterval: "30s"
                   startMode: "table_scan_then_incremental"
                   versionField: "biz_time"
+                  writeBatchSize: 5000
                   snapshotId: 2207957646565755605
                   targetTable: "orders__shadow_2207957646565755605"
                   primaryKeys:
@@ -81,6 +82,7 @@ class AccelerationSqlRunnerTest {
         assertEquals("orders_local", config.clickhouse.localTable);
         assertEquals("lakehouse-ck-ha", config.clickhouse.cluster);
         assertEquals("lakehouse.analytics.orders.analytics.orders", config.sync.id);
+        assertEquals(5000, config.sync.writeBatchSize);
         assertEquals(2207957646565755605L, config.sync.snapshotId);
         assertEquals("orders__shadow_2207957646565755605", config.sync.targetTable);
         assertEquals(List.of("order_id"), config.sync.primaryKeys);
