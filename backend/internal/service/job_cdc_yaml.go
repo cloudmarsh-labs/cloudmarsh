@@ -73,7 +73,6 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if err := validateCDCStartupConfig(domain.SourceTypeMySQL, cdc); err != nil {
 		return domain.SyncJob{}, err
 	}
-
 	now := time.Now()
 	job.JobType = domain.JobTypeCDCYAML
 	job.Name = strings.TrimSpace(input.Name)

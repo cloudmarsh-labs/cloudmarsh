@@ -110,8 +110,8 @@ const router = createRouter({
       name: 'backfill-sensors',
       component: () => import('../views/BackfillSensorsView.vue'),
       meta: {
-        title: '回溯感知',
-        subtitle: '感知湖仓分区历史提交并触发同步任务或 DAG'
+        title: '回溯与补数',
+        subtitle: '统一发起历史补数并管理自动感知规则'
       }
     },
     {

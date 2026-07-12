@@ -18,6 +18,7 @@ import {
   Menu,
   Modal,
   Pagination,
+  Segmented,
   Select,
   Skeleton,
   Spin,
@@ -52,6 +53,7 @@ createApp(App)
   .use(Menu)
   .use(Modal)
   .use(Pagination)
+  .use(Segmented)
   .use(Select)
   .use(Skeleton)
   .use(Spin)

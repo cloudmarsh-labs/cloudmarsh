@@ -395,7 +395,7 @@ func (s *BackfillSensorService) scanRule(ctx context.Context, rule domain.Backfi
 		}
 		return s.store.GetBackfillSensor(rule.TenantID, rule.ID)
 	}
-	if selection.Initial {
+	if selection.Initial && !manual {
 		offset.LastSnapshotID = selection.Snapshot.ID
 		offset.LastSnapshotAt = cloneTime(selection.Snapshot.Timestamp)
 		offset.LastError = ""
@@ -516,9 +516,11 @@ func (s *BackfillSensorService) scanRule(ctx context.Context, rule domain.Backfi
 		if err := ensureBackfillSensorClaimHeld(claimState); err != nil {
 			return domain.BackfillSensorRule{}, s.failBackfillSensorScan(rule, claimToken, &offset, scannedAt, manual, err)
 		}
-		event, run, triggerErr := s.triggerBackfillBucket(rule, match.Snapshot, match.Bucket, match.Notes, scannedAt)
+		event, run, triggerErr := s.triggerBackfillBucket(rule, match.Snapshot, match.Bucket, match.Notes, backfillSensorLatestTime(match.Snapshot, scannedAt))
 		if triggerErr != nil {
 			failedCount++
+		} else if event.Status == domain.BackfillSensorEventStatusPending {
+			freshPendingCount++
 		}
 		eventAt = &event.HappenedAt
 		if err := s.store.RetryBackfillSensorTriggerOutcome(rule.TenantID, rule, claimToken, *existingEvent, event, run, nil); err != nil {
@@ -533,14 +535,14 @@ func (s *BackfillSensorService) scanRule(ctx context.Context, rule domain.Backfi
 	if failedCount > 0 {
 		offset.LastError = fmt.Sprintf("%d/%d 个时间窗口触发失败", failedCount, len(sortedMatches))
 	} else if freshPendingCount > 0 {
-		offset.LastError = fmt.Sprintf("%d/%d 个时间窗口仍在等待已有触发结果回写", freshPendingCount, len(sortedMatches))
+		offset.LastError = fmt.Sprintf("%d/%d 个时间窗口仍在等待触发执行结果回写", freshPendingCount, len(sortedMatches))
 	}
 	if err := ensureBackfillSensorClaimHeld(claimState); err != nil {
 		return domain.BackfillSensorRule{}, s.failBackfillSensorScan(rule, claimToken, &offset, scannedAt, manual, err)
 	}
 	summaryExtra := ""
 	if freshPendingCount > 0 {
-		summaryExtra = fmt.Sprintf("%d/%d 个时间窗口仍在等待已有触发结果回写，暂不推进 snapshot offset", freshPendingCount, len(sortedMatches))
+		summaryExtra = fmt.Sprintf("%d/%d 个时间窗口仍在等待触发执行结果回写，暂不推进 snapshot offset", freshPendingCount, len(sortedMatches))
 	}
 	summary := composeBackfillSensorScanSummary(selection, len(allowedBucketSet), len(sortedMatches), failedCount, manual, scanNotes, summaryExtra)
 	status := backfillSensorStatusAfterSuccessfulScan(rule.Status)
@@ -624,7 +626,7 @@ func (s *BackfillSensorService) failBackfillSensorScan(
 func (s *BackfillSensorService) triggerBackfillBucket(rule domain.BackfillSensorRule, snapshot LakehouseSnapshot, bucket string, notes []string, latestTime time.Time) (domain.BackfillSensorEvent, domain.BackfillSensorTriggerRun, error) {
 	now := time.Now()
 	auth := systemBackfillSensorAuth(rule)
-	variables, variableErr := buildBackfillSensorRuntimeVariables(rule, bucket, latestTime)
+	variables, variableErr := buildBackfillSensorRuntimeVariables(rule, bucket, latestTime, now)
 	externalRunID := ""
 	triggerSummary := ""
 	var triggerErr error
@@ -715,17 +717,15 @@ func (s *BackfillSensorService) triggerBackfillBucket(rule domain.BackfillSensor
 	return event, run, triggerErr
 }
 
-func buildBackfillSensorRuntimeVariables(rule domain.BackfillSensorRule, bucket string, latestTime time.Time) (map[string]string, error) {
-	backfillTime, err := parseBackfillBucket(bucket, rule.Granularity)
-	if err != nil {
-		return nil, err
+func backfillSensorLatestTime(snapshot LakehouseSnapshot, fallback time.Time) time.Time {
+	if snapshot.Timestamp != nil && !snapshot.Timestamp.IsZero() {
+		return *snapshot.Timestamp
 	}
-	lastFillTime := shiftBackfillTime(backfillTime, rule.Granularity, -1)
-	return map[string]string{
-		"backfill_time":  formatBackfillRuntimeTime(backfillTime),
-		"latest_time":    formatBackfillRuntimeTime(latestTime),
-		"last_fill_time": formatBackfillRuntimeTime(lastFillTime),
-	}, nil
+	return fallback
+}
+
+func buildBackfillSensorRuntimeVariables(rule domain.BackfillSensorRule, bucket string, latestTime time.Time, executionTime time.Time) (map[string]string, error) {
+	return buildCanonicalBackfillRuntimeVariables(rule.Granularity, bucket, latestTime, executionTime)
 }
 
 func formatBackfillRuntimeTime(value time.Time) string {
@@ -1247,13 +1247,22 @@ func (s *BackfillSensorService) resolveTriggerTargetName(auth AuthContext, trigg
 			}
 			return "", err
 		}
+		if err := validateManualBackfillJob(job); err != nil {
+			return "", err
+		}
 		return job.Name, nil
 	case domain.BackfillSensorTriggerDAG:
-		dag, err := s.store.GetDAG(auth.CurrentTenantID, targetID)
+		if s.dags == nil {
+			return "", errors.New("DAG 服务未初始化")
+		}
+		dag, err := s.dags.Get(auth, targetID)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "not found") {
 				return "", errors.New("触发对象不存在或当前租户不可用")
 			}
+			return "", err
+		}
+		if err := validateManualBackfillDAG(dag); err != nil {
 			return "", err
 		}
 		return dag.Name, nil

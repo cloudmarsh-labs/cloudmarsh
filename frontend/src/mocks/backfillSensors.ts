@@ -597,6 +597,8 @@ export const mockBackfillSensorEventRecords: MockBackfillSensorEventRecord[] = [
       detail: 'Iceberg snapshot 874529441908 已识别到 dt=2026-06-29，当前正在等待任务触发结果回写。',
       runtimeVariables: {
         backfill_time: '2026-06-29 00:00:00',
+        window_start: '2026-06-29 00:00:00',
+        window_end: '2026-06-30 00:00:00',
         latest_time: '2026-06-29 09:18:05',
         last_fill_time: '2026-06-28 00:00:00'
       }
@@ -623,6 +625,8 @@ export const mockBackfillSensorEventRecords: MockBackfillSensorEventRecord[] = [
       detail: 'Iceberg snapshot 874529338120 追加 dt=2026-06-28，命中最近 3 个历史日窗口并触发任务运行。',
       runtimeVariables: {
         backfill_time: '2026-06-28 00:00:00',
+        window_start: '2026-06-28 00:00:00',
+        window_end: '2026-06-29 00:00:00',
         latest_time: '2026-06-29 09:11:18',
         last_fill_time: '2026-06-27 00:00:00'
       },
@@ -656,6 +660,8 @@ export const mockBackfillSensorEventRecords: MockBackfillSensorEventRecord[] = [
       detail: '覆盖写入更新了 dt=2026-06-27 的业务窗口，感知规则按日粒度再次触发任务。',
       runtimeVariables: {
         backfill_time: '2026-06-27 00:00:00',
+        window_start: '2026-06-27 00:00:00',
+        window_end: '2026-06-28 00:00:00',
         latest_time: '2026-06-29 01:20:00',
         last_fill_time: '2026-06-26 00:00:00'
       },
@@ -710,6 +716,8 @@ export const mockBackfillSensorEventRecords: MockBackfillSensorEventRecord[] = [
       detail: '指定业务时间 2026-06-29 07:00:00 发生补写，命中精确时点规则并触发小时聚合任务。',
       runtimeVariables: {
         backfill_time: '2026-06-29 07:00:00',
+        window_start: '2026-06-29 07:00:00',
+        window_end: '2026-06-29 08:00:00',
         latest_time: '2026-06-29 08:02:02',
         last_fill_time: '2026-06-29 06:00:00'
       },
@@ -743,6 +751,8 @@ export const mockBackfillSensorEventRecords: MockBackfillSensorEventRecord[] = [
       detail: '固定窗口 2026-06-20 ~ 2026-06-27 内检测到 2026-06-23 补写，但目标 DAG 当前处于不可运行状态。',
       runtimeVariables: {
         backfill_time: '2026-06-23 00:00:00',
+        window_start: '2026-06-23 00:00:00',
+        window_end: '2026-06-24 00:00:00',
         latest_time: '2026-06-28 22:18:11',
         last_fill_time: '2026-06-22 00:00:00'
       },

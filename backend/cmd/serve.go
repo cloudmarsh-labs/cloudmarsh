@@ -52,6 +52,10 @@ var serveCmd = &cobra.Command{
 		jobs.SetJobAccelerationHook(jobAcceleration)
 		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
+		manualBackfills, err := service.NewManualBackfillService(repo, cfg, jobs, dags)
+		if err != nil {
+			return err
+		}
 		backfillSensors.SetRuntimeServices(jobs, dags)
 		jobs.SetDAGRunFailer(dags)
 		if err := backfillSensors.ReconcileSchedules(context.Background()); err != nil {
@@ -61,7 +65,8 @@ var serveCmd = &cobra.Command{
 		audit := service.NewAuditService(repo)
 		jobs.StartRunTracker(context.Background())
 		dags.StartBackgroundRecovery(context.Background())
-		router := api.NewRouter(auth, admin, sources, lakehouseAssets, jobAcceleration, jobs, dags, lineage, backfillSensors, aiTaskConsole, audit, repo)
+		manualBackfills.StartBackgroundWorker(context.Background())
+		router := api.NewRouter(auth, admin, sources, lakehouseAssets, jobAcceleration, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		log.Printf("lakehouse-platform backend listening on %s", address)

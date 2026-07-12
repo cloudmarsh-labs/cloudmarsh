@@ -107,8 +107,15 @@ func (s *ArtifactTemplateService) buildGeneratedLakehouseFlinkDeployment(job dom
 func (s *ArtifactTemplateService) buildGeneratedAccelerationFlinkDeployment(job domain.SyncJob) string {
 	runnerJarURL := strings.TrimSpace(s.cfg.FlinkAccelerationRunnerJarURL)
 	template := s.accelerationFlinkDeploymentTemplateFormat()
+	parallelism := maxInt(job.Resources.Parallelism, 1)
 	template = upsertFlinkConfigurationEntry(template, "execution.runtime-mode", `"streaming"`)
 	template = upsertFlinkConfigurationEntry(template, "table.dynamic-table-options.enabled", `"true"`)
+	template = upsertFlinkConfigurationEntry(template, "parallelism.default", fmt.Sprintf(`"%d"`, parallelism))
+	template = upsertFlinkConfigurationEntry(
+		template,
+		"table.exec.resource.default-parallelism",
+		fmt.Sprintf(`"%d"`, parallelism),
+	)
 	template = upsertFlinkConfigurationEntry(template, "restart-strategy.fixed-delay.attempts", `"1"`)
 	template = upsertFlinkConfigurationEntry(template, "restart-strategy.fixed-delay.delay", `"10s"`)
 	template = replaceFlinkSQLRunnerJarNames(template, "lakehouse-acceleration-runner.jar")

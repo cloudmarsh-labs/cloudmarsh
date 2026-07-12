@@ -409,6 +409,13 @@ func (s *JobAccelerationService) disableJobAcceleration(
 		return JobAccelerationDetail{}, err
 	}
 	s.invalidateLakehouseAssetCaches(auth.CurrentTenantID)
+	if s.templates == nil {
+		resolved.config = config
+		resolved.storedConfig = &record
+		resolved.status = &status
+		resolved.updatedAt = timePointer(record.UpdatedAt)
+		return s.buildDetail(resolved, JobAccelerationPreview{}, nil), nil
+	}
 	return s.Get(auth, resolved.job.ID)
 }
 

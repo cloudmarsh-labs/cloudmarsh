@@ -56,6 +56,8 @@ func Migrate(db *gorm.DB) error {
 		&domain.BackfillSensorOffset{},
 		&domain.BackfillSensorEvent{},
 		&domain.BackfillSensorTriggerRun{},
+		&domain.ManualBackfillBatch{},
+		&domain.ManualBackfillInstance{},
 		&domain.RuntimeTemplate{},
 		&domain.AIConversation{},
 		&domain.AIMessage{},
@@ -76,6 +78,9 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 	if err := migrateBackfillSensorIndexes(db); err != nil {
+		return err
+	}
+	if err := migrateManualBackfillIndexes(db); err != nil {
 		return err
 	}
 	if err := migrateJobAccelerationIndexes(db); err != nil {
@@ -106,6 +111,7 @@ func migrateSourceConnectionMetadata(db *gorm.DB) error {
 	statements := []string{
 		`ALTER TABLE IF EXISTS source_instances ALTER COLUMN host TYPE text;`,
 		`ALTER TABLE IF EXISTS source_instances ADD COLUMN IF NOT EXISTS connection_options text;`,
+		`ALTER TABLE IF EXISTS source_tables ALTER COLUMN primary_key TYPE text;`,
 	}
 
 	for _, statement := range statements {
@@ -210,6 +216,25 @@ func migrateJobAccelerationIndexes(db *gorm.DB) error {
 	for _, statement := range statements {
 		if err := db.Exec(statement).Error; err != nil {
 			return fmt.Errorf("run job acceleration migration %q: %w", statement, err)
+		}
+	}
+	return nil
+}
+
+func migrateManualBackfillIndexes(db *gorm.DB) error {
+	statements := []string{
+		`ALTER TABLE IF EXISTS manual_backfill_batches ALTER COLUMN request_fingerprint TYPE varchar(64);`,
+		`CREATE INDEX IF NOT EXISTS idx_manual_backfill_batches_scope_created ON manual_backfill_batches (resource_scope, tenant_id, created_at DESC, id DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_manual_backfill_batches_scope_status_created ON manual_backfill_batches (resource_scope, tenant_id, status, created_at DESC, id DESC);`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_backfill_batches_idempotency ON manual_backfill_batches (resource_scope, tenant_id, idempotency_key) WHERE idempotency_key <> '';`,
+		`CREATE INDEX IF NOT EXISTS idx_manual_backfill_batches_active ON manual_backfill_batches (status, updated_at, id) WHERE status IN ('queued', 'running');`,
+		`CREATE INDEX IF NOT EXISTS idx_manual_backfill_instances_batch_status ON manual_backfill_instances (batch_id, status, sequence);`,
+		`CREATE INDEX IF NOT EXISTS idx_manual_backfill_instances_claimable ON manual_backfill_instances (status, claim_until, next_poll_at, created_at, id) WHERE status IN ('queued', 'dispatching', 'running');`,
+		`CREATE INDEX IF NOT EXISTS idx_manual_backfill_instances_running_poll ON manual_backfill_instances (next_poll_at ASC NULLS FIRST, updated_at ASC, id ASC) WHERE status = 'running';`,
+	}
+	for _, statement := range statements {
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("run manual backfill migration %q: %w", statement, err)
 		}
 	}
 	return nil

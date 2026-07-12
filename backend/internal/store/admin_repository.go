@@ -69,6 +69,7 @@ func (r *Repository) CountTenantJobs(tenantID string) (int64, error) {
 	} else {
 		query = query.Where("resource_scope = ? AND tenant_id = ?", domain.ResourceScopeTenantPrivate, tenantID)
 	}
+	query = query.Where("clone_kind = ''")
 	if err := query.Count(&count).Error; err != nil {
 		return 0, err
 	}

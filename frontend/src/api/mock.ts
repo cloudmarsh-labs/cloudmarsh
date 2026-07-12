@@ -58,6 +58,12 @@ import type {
   BackfillSensorTriggerType,
   BackfillSensorUpsertPayload
 } from '../types/backfill-sensors'
+import type {
+  CreateManualBackfillBatchPayload,
+  ManualBackfillBatchQuery,
+  ManualBackfillTargetQuery,
+  ManualBackfillTargetType
+} from '../types/manual-backfill'
 import {
   backfillSensorIntervalLabel,
   backfillSensorIntervalSeconds,
@@ -77,6 +83,12 @@ import {
   mockBackfillSensorTables,
   mockBackfillSensorTriggerTargets
 } from '../mocks/backfillSensors'
+import {
+  createMockManualBackfillBatch,
+  getMockManualBackfillTarget,
+  listMockManualBackfillBatches,
+  listMockManualBackfillTargets
+} from '../mocks/manualBackfills'
 import type {
   AnalyzeRuntimeLogsPayload,
   ApplyAISQLPayload,
@@ -1824,6 +1836,31 @@ export const mockApi = {
     })
     await wait()
     return clone(dag)
+  },
+
+  async listManualBackfillTargets(
+    type: ManualBackfillTargetType,
+    page = 1,
+    pageSize = 20,
+    query: ManualBackfillTargetQuery = {}
+  ) {
+    await wait()
+    return clone(listMockManualBackfillTargets(type, page, pageSize, query))
+  },
+
+  async getManualBackfillTarget(type: ManualBackfillTargetType, id: string) {
+    await wait()
+    return clone(getMockManualBackfillTarget(type, id))
+  },
+
+  async createManualBackfillBatch(payload: CreateManualBackfillBatchPayload) {
+    await wait()
+    return clone(createMockManualBackfillBatch(payload))
+  },
+
+  async listManualBackfillBatches(page = 1, pageSize = 20, query: ManualBackfillBatchQuery = {}) {
+    await wait()
+    return clone(listMockManualBackfillBatches(page, pageSize, query))
   },
 
   async runDAGOnce(id: string, payload?: RunDAGPayload) {

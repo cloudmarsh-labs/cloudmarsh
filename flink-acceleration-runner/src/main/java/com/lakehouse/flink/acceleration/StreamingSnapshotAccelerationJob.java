@@ -13,6 +13,10 @@ final class StreamingSnapshotAccelerationJob {
     void execute() throws Exception {
         validate();
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        config.sync.writeParallelism = resolveWriteParallelism(config.sync.writeParallelism);
+        log("ClickHouse write parallelism: " + config.sync.writeParallelism);
+
+        // Snapshot discovery and table activation remain single-coordinator operations.
         env.setParallelism(1);
         env.fromSource(
                         new SnapshotPollingSource(config),
@@ -23,6 +27,13 @@ final class StreamingSnapshotAccelerationJob {
                 .name("clickhouse-shadow-refresh-sink")
                 .setParallelism(1);
         env.execute(jobName());
+    }
+
+    static int resolveWriteParallelism(int configuredWriteParallelism) {
+        if (configuredWriteParallelism <= 0) {
+            return 1;
+        }
+        return Math.min(configuredWriteParallelism, AccelerationConfig.SyncConfig.MAX_WRITE_PARALLELISM);
     }
 
     private void validate() {

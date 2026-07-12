@@ -26,6 +26,7 @@ final class SnapshotRefreshSink extends RichSinkFunction<SnapshotTrigger> implem
         ClickHouseConnectionFactory connectionFactory = new ClickHouseConnectionFactory(config.clickhouse);
         this.shadowTables = new ClickHouseShadowTableManager(config, connectionFactory);
         this.insertWriter = new ClickHouseSnapshotInsertWriter(config, connectionFactory);
+        this.shadowTables.cleanupStaleShadows();
     }
 
     @Override

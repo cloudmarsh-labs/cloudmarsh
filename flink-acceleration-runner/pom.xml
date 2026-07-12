@@ -6,7 +6,7 @@
 
   <groupId>com.lakehouse.flink</groupId>
   <artifactId>lakehouse-acceleration-runner</artifactId>
-  <version>1.0.16</version>
+  <version>1.0.18</version>
   <packaging>jar</packaging>
 
   <properties>
@@ -72,6 +72,11 @@
       <artifactId>hadoop-common</artifactId>
       <version>${hadoop.version}</version>
       <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <version>2.2</version>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>

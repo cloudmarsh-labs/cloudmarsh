@@ -297,11 +297,14 @@ class ClickHouseShadowTableManagerTest {
     @Test
     void prepareUsesCurrentDistributedLocalButStableBaseShadowName() throws Exception {
         FakeJdbcDriver driver = new FakeJdbcDriver();
-        driver.addQueryResult(
+        driver.addQueryResultSequence(
                 "SHOW CREATE TABLE `business_data_agg`.`orders`",
                 "CREATE TABLE business_data_agg.orders ON CLUSTER `lakehouse-ck-ha` "
                         + "AS business_data_agg.orders_local__shadow_1001 "
-                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local__shadow_1001', cityHash64(id))");
+                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local__shadow_1001', cityHash64(id))",
+                "CREATE TABLE business_data_agg.orders ON CLUSTER `lakehouse-ck-ha` "
+                        + "AS business_data_agg.orders_local "
+                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local', cityHash64(id))");
         driver.addQueryResult(
                 "SHOW CREATE TABLE `business_data_agg`.`orders_local__shadow_1001`",
                 "CREATE TABLE business_data_agg.orders_local__shadow_1001 "
@@ -342,11 +345,14 @@ class ClickHouseShadowTableManagerTest {
     @Test
     void prepareFallsBackToConfiguredBaseLocalWhenOnlineShadowLocalIsMissing() throws Exception {
         FakeJdbcDriver driver = new FakeJdbcDriver();
-        driver.addQueryResult(
+        driver.addQueryResultSequence(
                 "SHOW CREATE TABLE `business_data_agg`.`orders`",
                 "CREATE TABLE business_data_agg.orders ON CLUSTER `lakehouse-ck-ha` "
                         + "AS business_data_agg.orders_local__shadow_1001 "
-                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local__shadow_1001', cityHash64(id))");
+                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local__shadow_1001', cityHash64(id))",
+                "CREATE TABLE business_data_agg.orders ON CLUSTER `lakehouse-ck-ha` "
+                        + "AS business_data_agg.orders_local "
+                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local', cityHash64(id))");
         driver.addQueryResult(
                 "SHOW CREATE TABLE `business_data_agg`.`orders_local`",
                 "CREATE TABLE business_data_agg.orders_local "
@@ -518,7 +524,7 @@ class ClickHouseShadowTableManagerTest {
         }
 
         List<String> executed = driver.executedSql();
-        assertEquals(3, executed.size(), executed.toString());
+        assertEquals(5, executed.size(), executed.toString());
         assertEquals(
                 "EXCHANGE TABLES `business_data_agg`.`orders_local` AND `business_data_agg`.`orders_local__shadow_42_attempt_a` "
                         + "ON CLUSTER '{cluster}'",
@@ -603,12 +609,48 @@ class ClickHouseShadowTableManagerTest {
         }
 
         List<String> executed = driver.executedSql();
-        assertEquals(2, executed.size(), executed.toString());
+        assertEquals(4, executed.size(), executed.toString());
         assertEquals(
                 "DROP TABLE IF EXISTS `business_data_agg`.`orders__shadow_42_attempt_a` ON CLUSTER '{cluster}' SYNC",
                 executed.get(0));
+        assertEquals(executed.get(0), executed.get(1));
+        assertEquals(executed.get(0), executed.get(2));
         assertEquals(
                 "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_42_attempt_a` ON CLUSTER '{cluster}' SYNC",
+                executed.get(3));
+    }
+
+    @Test
+    void cleanupStaleShadowsDropsDistributedFirstAndProtectsActiveLocal() throws Exception {
+        FakeJdbcDriver driver = new FakeJdbcDriver();
+        driver.addQueryResult(
+                "SHOW CREATE TABLE `business_data_agg`.`orders`",
+                "CREATE TABLE business_data_agg.orders "
+                        + "ENGINE = Distributed('{cluster}', 'business_data_agg', 'orders_local__shadow_active')");
+        driver.addQueryResults(
+                "SELECT name FROM system.tables WHERE database = 'business_data_agg' "
+                        + "AND (startsWith(name, 'orders__shadow_') OR startsWith(name, 'orders_local__shadow_'))",
+                List.of(
+                        "orders_local__shadow_stale",
+                        "orders__shadow_stale",
+                        "orders_local__shadow_active"));
+        AccelerationConfig config = newConfig(driver.url());
+        config.clickhouse.localTable = "orders_local";
+
+        DriverManager.registerDriver(driver);
+        try {
+            newManager(config).cleanupStaleShadows();
+        } finally {
+            DriverManager.deregisterDriver(driver);
+        }
+
+        List<String> executed = driver.executedSql();
+        assertEquals(2, executed.size(), executed.toString());
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders__shadow_stale` ON CLUSTER '{cluster}' SYNC",
+                executed.get(0));
+        assertEquals(
+                "DROP TABLE IF EXISTS `business_data_agg`.`orders_local__shadow_stale` ON CLUSTER '{cluster}' SYNC",
                 executed.get(1));
     }
 
@@ -641,7 +683,9 @@ class ClickHouseShadowTableManagerTest {
         return new ClickHouseShadowTableManager(
                 config,
                 new ClickHouseConnectionFactory(config.clickhouse),
-                () -> "attempt_a");
+                () -> "attempt_a",
+                millis -> {
+                });
     }
 
     private static void assertNoClusterTopologyQueries(List<String> queries) {
@@ -653,6 +697,8 @@ class ClickHouseShadowTableManagerTest {
 
     private static final class FakeJdbcDriver implements Driver {
         private final Map<String, List<String>> queryResults = new HashMap<>();
+        private final Map<String, List<List<String>>> queryResultSequences = new HashMap<>();
+        private final Map<String, Integer> queryResultSequenceIndexes = new HashMap<>();
         private final Map<String, SQLException> executeFailures = new HashMap<>();
         private final List<String> executedSql = new ArrayList<>();
         private final List<String> queryLog = new ArrayList<>();
@@ -663,6 +709,18 @@ class ClickHouseShadowTableManagerTest {
 
         void addQueryResult(String sql, String value) {
             queryResults.put(sql, List.of(value));
+        }
+
+        void addQueryResults(String sql, List<String> values) {
+            queryResults.put(sql, values);
+        }
+
+        void addQueryResultSequence(String sql, String... values) {
+            List<List<String>> sequence = new ArrayList<>();
+            for (String value : values) {
+                sequence.add(List.of(value));
+            }
+            queryResultSequences.put(sql, sequence);
         }
 
         void failOnExecuteContaining(String token, SQLException error) {
@@ -747,7 +805,7 @@ class ClickHouseShadowTableManagerTest {
                 if ("executeQuery".equals(name)) {
                     String sql = (String) args[0];
                     queryLog.add(sql);
-                    List<String> rows = queryResults.getOrDefault(sql, defaultQueryResult(sql));
+                    List<String> rows = queryResult(sql);
                     return newResultSetProxy(rows);
                 }
                 if ("execute".equals(name) || "executeUpdate".equals(name)) {
@@ -779,6 +837,16 @@ class ClickHouseShadowTableManagerTest {
 
         private List<String> defaultQueryResult(String sql) {
             return List.of();
+        }
+
+        private List<String> queryResult(String sql) {
+            List<List<String>> sequence = queryResultSequences.get(sql);
+            if (sequence != null && !sequence.isEmpty()) {
+                int index = queryResultSequenceIndexes.getOrDefault(sql, 0);
+                queryResultSequenceIndexes.put(sql, index + 1);
+                return sequence.get(Math.min(index, sequence.size() - 1));
+            }
+            return queryResults.getOrDefault(sql, defaultQueryResult(sql));
         }
 
         private ResultSet newResultSetProxy(List<String> rows) {

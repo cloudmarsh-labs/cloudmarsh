@@ -8,9 +8,6 @@ import org.apache.iceberg.types.Types;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -40,39 +37,44 @@ final class ClickHouseSnapshotInsertWriter {
                 .useSnapshot(snapshotId)
                 .select(columns)
                 .build();
-             Connection connection = connections.open();
-             PreparedStatement statement = connection.prepareStatement(insertSQL)) {
-            applySessionSettings(connection);
+             ClickHouseBatchInsertExecutor executor = new ClickHouseBatchInsertExecutor(
+                     connections,
+                     insertSQL,
+                     writeParallelism())) {
             int writeBatchSize = writeBatchSize();
-            int batchRows = 0;
+            List<Object[]> batch = new ArrayList<>(writeBatchSize);
             for (Record record : records) {
-                bind(statement, record, columns);
-                statement.addBatch();
+                batch.add(toRow(record, columns));
                 rows++;
-                batchRows++;
-                if (batchRows >= writeBatchSize) {
-                    statement.executeBatch();
-                    batchRows = 0;
+                if (batch.size() >= writeBatchSize) {
+                    executor.submit(batch);
+                    batch = new ArrayList<>(writeBatchSize);
                 }
             }
-            if (batchRows > 0) {
-                statement.executeBatch();
+            if (!batch.isEmpty()) {
+                executor.submit(batch);
+            }
+            long writtenRows = executor.finish();
+            if (writtenRows != rows) {
+                throw new IllegalStateException(
+                        "ClickHouse batch row count mismatch: expected " + rows + ", wrote " + writtenRows);
             }
         }
         return rows;
     }
 
     int writeBatchSize() {
-        if (config.sync.writeBatchSize > 0) {
-            return config.sync.writeBatchSize;
+        if (config.sync.writeBatchSize <= 0) {
+            return AccelerationConfig.SyncConfig.DEFAULT_WRITE_BATCH_SIZE;
         }
-        return AccelerationConfig.SyncConfig.DEFAULT_WRITE_BATCH_SIZE;
+        return Math.min(config.sync.writeBatchSize, AccelerationConfig.SyncConfig.MAX_WRITE_BATCH_SIZE);
     }
 
-    private static void applySessionSettings(Connection connection) throws Exception {
-        try (Statement statement = connection.createStatement()) {
-            statement.execute(distributedForegroundInsertSQL());
+    int writeParallelism() {
+        if (config.sync.writeParallelism <= 0) {
+            return 1;
         }
+        return Math.min(config.sync.writeParallelism, AccelerationConfig.SyncConfig.MAX_WRITE_PARALLELISM);
     }
 
     static String distributedForegroundInsertSQL() {
@@ -115,10 +117,12 @@ final class ClickHouseSnapshotInsertWriter {
         return builder.toString();
     }
 
-    private static void bind(PreparedStatement statement, Record record, List<String> columns) throws Exception {
+    private static Object[] toRow(Record record, List<String> columns) {
+        Object[] row = new Object[columns.size()];
         for (int index = 0; index < columns.size(); index++) {
-            statement.setObject(index + 1, normalize(record.getField(columns.get(index))));
+            row[index] = normalize(record.getField(columns.get(index)));
         }
+        return row;
     }
 
     private static Object normalize(Object value) {
@@ -140,6 +144,9 @@ final class ClickHouseSnapshotInsertWriter {
         }
         if (value instanceof UUID uuid) {
             return uuid.toString();
+        }
+        if (value instanceof byte[] bytes) {
+            return bytes.clone();
         }
         if (value instanceof ByteBuffer buffer) {
             ByteBuffer copy = buffer.slice();

@@ -49,7 +49,7 @@ var lineageReleaseColumns = []string{
 
 func (r *Repository) ListLineageJobs(tenantID string, includeAllTenants bool) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
-	query := r.db.Model(&domain.SyncJob{})
+	query := r.db.Model(&domain.SyncJob{}).Where("clone_kind = ''")
 	if !includeAllTenants {
 		query = applyResourceScope(query, tenantID)
 	}

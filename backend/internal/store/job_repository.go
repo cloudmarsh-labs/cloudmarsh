@@ -44,6 +44,7 @@ var jobListColumns = []string{
 func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
 	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+		Where("clone_kind = ''").
 		Select(jobListColumns).
 		Order("created_at desc").
 		Find(&jobs).Error; err != nil {
@@ -145,6 +146,7 @@ func (r *Repository) ListAccelerationJobsBySourceTableOrEmptyCatalog(tenantID st
 func (r *Repository) FindPrimaryJobByLakehouseTarget(tenantID string, catalog string, database string, table string) (domain.SyncJob, error) {
 	var job domain.SyncJob
 	err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
+		Where("clone_kind = ''").
 		Where("job_type <> ?", domain.JobTypeAcceleration).
 		Where("target_source_id = ?", domain.LakehouseSourceID).
 		Where("target_catalog = ? AND target_database = ? AND target_table = ?", catalog, database, table).
@@ -162,6 +164,7 @@ func (r *Repository) FindPrimaryJobByLakehouseTarget(tenantID string, catalog st
 }
 
 func applyJobListFilter(db *gorm.DB, filter JobListFilter) *gorm.DB {
+	db = db.Where("clone_kind = ''")
 	keyword := strings.TrimSpace(filter.Query)
 	if keyword != "" {
 		like := "%" + keyword + "%"

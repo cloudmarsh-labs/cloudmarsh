@@ -106,7 +106,10 @@ func backfillSensorIntervalUnit(rule domain.BackfillSensorRule) domain.BackfillS
 	if rule.ScanIntervalUnit == domain.BackfillSensorIntervalHour ||
 		rule.ScanIntervalUnit == domain.BackfillSensorIntervalDay ||
 		rule.ScanIntervalUnit == domain.BackfillSensorIntervalMonth {
-		return rule.ScanIntervalUnit
+		if rule.ScanIntervalSeconds <= 0 ||
+			backfillSensorIntervalSeconds(rule.ScanIntervalValue, rule.ScanIntervalUnit) == rule.ScanIntervalSeconds {
+			return rule.ScanIntervalUnit
+		}
 	}
 	_, unit := deriveBackfillSensorIntervalFromSeconds(rule.ScanIntervalSeconds)
 	return unit
@@ -117,7 +120,10 @@ func backfillSensorIntervalValue(rule domain.BackfillSensorRule) int {
 		(rule.ScanIntervalUnit == domain.BackfillSensorIntervalHour ||
 			rule.ScanIntervalUnit == domain.BackfillSensorIntervalDay ||
 			rule.ScanIntervalUnit == domain.BackfillSensorIntervalMonth) {
-		return rule.ScanIntervalValue
+		if rule.ScanIntervalSeconds <= 0 ||
+			backfillSensorIntervalSeconds(rule.ScanIntervalValue, rule.ScanIntervalUnit) == rule.ScanIntervalSeconds {
+			return rule.ScanIntervalValue
+		}
 	}
 	value, _ := deriveBackfillSensorIntervalFromSeconds(rule.ScanIntervalSeconds)
 	return value

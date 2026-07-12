@@ -121,7 +121,7 @@ func TestBuildGeneratedAccelerationFlinkDeploymentUsesAccelerationRunner(t *test
 		JobType: domain.JobTypeAcceleration,
 		Resources: domain.ResourceSpec{
 			TaskManagerReplicas: 1,
-			Parallelism:         1,
+			Parallelism:         4,
 		},
 	}
 
@@ -134,6 +134,9 @@ func TestBuildGeneratedAccelerationFlinkDeploymentUsesAccelerationRunner(t *test
 		"args:\n      - /rendered-sql/config.yaml",
 		"USRLIB_DIR=${SHARED_ROOT}/acceleration-usrlib",
 		"subPath: acceleration-usrlib",
+		`parallelism.default: "4"`,
+		`table.exec.resource.default-parallelism: "4"`,
+		"parallelism: 4",
 	}
 	for _, part := range required {
 		if !strings.Contains(got, part) {

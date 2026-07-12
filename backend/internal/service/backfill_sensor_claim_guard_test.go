@@ -76,7 +76,7 @@ func TestBackfillSensorRunDoesNotAdvanceOffsetWhenFreshPendingEventExists(t *tes
 	if offset.LastSnapshotID != "" {
 		t.Fatalf("offset.LastSnapshotID = %q, want empty while fresh pending exists", offset.LastSnapshotID)
 	}
-	if offset.LastError != "1/1 个时间窗口仍在等待已有触发结果回写" {
+	if offset.LastError != "1/1 个时间窗口仍在等待触发执行结果回写" {
 		t.Fatalf("offset.LastError = %q, want fresh pending guard reason", offset.LastError)
 	}
 

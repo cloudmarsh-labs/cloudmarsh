@@ -95,6 +95,15 @@ func TestShouldRetryBackfillSensorEvent(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "pending event with run id waits for reconciler",
+			event: domain.BackfillSensorEvent{
+				Status:    domain.BackfillSensorEventStatusPending,
+				RunID:     "bstrun-running",
+				UpdatedAt: now.Add(-2 * backfillSensorPendingRetryAfter),
+			},
+			want: false,
+		},
+		{
 			name:  "triggered event does not retry",
 			event: domain.BackfillSensorEvent{Status: domain.BackfillSensorEventStatusTriggered},
 			want:  false,

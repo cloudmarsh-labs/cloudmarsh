@@ -129,7 +129,8 @@ func TestBuildBackfillSensorRuntimeVariables(t *testing.T) {
 
 	rule := domain.BackfillSensorRule{Granularity: domain.BackfillSensorGranularityHour}
 	latest := time.Date(2026, 7, 7, 16, 30, 15, 0, currentBackfillTimeLocation())
-	variables, err := buildBackfillSensorRuntimeVariables(rule, "2026-07-07 13:00:00", latest)
+	execution := time.Date(2026, 7, 7, 16, 31, 20, 0, currentBackfillTimeLocation())
+	variables, err := buildBackfillSensorRuntimeVariables(rule, "2026-07-07 13:00:00", latest, execution)
 	if err != nil {
 		t.Fatalf("buildBackfillSensorRuntimeVariables() error = %v", err)
 	}
@@ -141,6 +142,15 @@ func TestBuildBackfillSensorRuntimeVariables(t *testing.T) {
 	}
 	if variables["last_fill_time"] != "2026-07-07 12:00:00" {
 		t.Fatalf("last_fill_time = %q", variables["last_fill_time"])
+	}
+	if variables["window_start"] != "2026-07-07 13:00:00" {
+		t.Fatalf("window_start = %q", variables["window_start"])
+	}
+	if variables["window_end"] != "2026-07-07 14:00:00" {
+		t.Fatalf("window_end = %q", variables["window_end"])
+	}
+	if len(variables) != 5 {
+		t.Fatalf("variables = %#v, want exactly five variables", variables)
 	}
 }
 
@@ -367,7 +377,11 @@ func TestNormalizeBackfillSensorPage(t *testing.T) {
 }
 
 func TestMapBackfillSensorRuleCopiesSpecificValuesAndDefaults(t *testing.T) {
-	scanAt := time.Date(2026, 6, 29, 9, 30, 0, 0, time.Local)
+	originalLocation := currentBackfillTimeLocation()
+	configureBackfillTimeLocation("Asia/Shanghai")
+	t.Cleanup(func() { configureBackfillTimeLocation(originalLocation.String()) })
+
+	scanAt := time.Date(2026, 6, 29, 9, 30, 0, 0, currentBackfillTimeLocation())
 	rule := domain.BackfillSensorRule{
 		ID:                  "bfs_1",
 		Catalog:             "",

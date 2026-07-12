@@ -170,6 +170,9 @@ func (s *JobAccelerationService) UpdateArtifacts(
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	if err := s.validateJobAccelerationArtifactOverrides(auth, job, input); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
 
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = strings.TrimSpace(input.SQL)
@@ -184,10 +187,39 @@ func (s *JobAccelerationService) UpdateArtifacts(
 	if err := s.ValidateArtifacts(auth, job.ID, preview); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	if strings.TrimSpace(input.SQL) != "" {
+		job.SQLOverride = strings.TrimSpace(preview.SQL)
+	}
+	if strings.TrimSpace(input.FlinkDeploymentYAML) != "" {
+		job.FlinkDeploymentOverride = strings.TrimSpace(preview.FlinkDeploymentYAML)
+	}
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 	return preview, nil
+}
+
+func (s *JobAccelerationService) validateJobAccelerationArtifactOverrides(
+	auth AuthContext,
+	job domain.SyncJob,
+	input UpdateJobArtifactsInput,
+) error {
+	if config := strings.TrimSpace(input.SQL); config != "" && !shouldApplyJobAccelerationRunnerOverride(config) {
+		return errors.New("任务加速 config.yaml 必须包含 version、sqlFile、iceberg、clickhouse 和 sync 配置")
+	}
+	manifest := strings.TrimSpace(input.FlinkDeploymentYAML)
+	if manifest == "" {
+		return nil
+	}
+	runtimeJob, err := s.buildRuntimeJobForAcceleratableJob(auth, job.ID)
+	if err != nil {
+		return err
+	}
+	expectedName := s.templates.ResourceRefs(runtimeJob).FlinkDeploymentName
+	if !shouldApplyJobAccelerationDeploymentOverride(manifest, expectedName) {
+		return errors.New("任务加速 FlinkDeployment 必须使用受平台管理的资源名、lakehouse-acceleration-runner 和 /rendered-sql/config.yaml")
+	}
+	return nil
 }
 
 func (s *JobAccelerationService) ValidateArtifacts(

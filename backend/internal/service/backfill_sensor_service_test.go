@@ -554,6 +554,12 @@ func TestBackfillSensorRunAdvancesOffsetAndDoesNotRetriggerAfterSuccessfulRun(t 
 	if events[0].RuntimeVariables["last_fill_time"] != "2026-06-28 00:00:00" {
 		t.Fatalf("event last_fill_time = %q, want 2026-06-28 00:00:00", events[0].RuntimeVariables["last_fill_time"])
 	}
+	if events[0].RuntimeVariables["window_start"] != "2026-06-29 00:00:00" {
+		t.Fatalf("event window_start = %q, want 2026-06-29 00:00:00", events[0].RuntimeVariables["window_start"])
+	}
+	if events[0].RuntimeVariables["window_end"] != "2026-06-30 00:00:00" {
+		t.Fatalf("event window_end = %q, want 2026-06-30 00:00:00", events[0].RuntimeVariables["window_end"])
+	}
 
 	runs, err := fixture.repo.ListBackfillSensorTriggerRunsByEventID(fixture.auth.CurrentTenantID, events[0].ID)
 	if err != nil {
@@ -727,7 +733,7 @@ func TestBackfillSensorScanDueSensorsOnlyScansDueRules(t *testing.T) {
 	}
 
 	notDueAfter := loadBackfillSensorRule(t, fixture.repo, fixture.auth, notDueRule.ID)
-	if notDueAfter.LastScanAt == nil || !notDueAfter.LastScanAt.Equal(*notDueRule.LastScanAt) {
+	if notDueAfter.LastScanAt == nil || !notDueAfter.LastScanAt.UTC().Truncate(time.Microsecond).Equal(notDueRule.LastScanAt.UTC().Truncate(time.Microsecond)) {
 		t.Fatalf("notDueAfter.LastScanAt = %v, want unchanged %v", notDueAfter.LastScanAt, notDueRule.LastScanAt)
 	}
 	if notDueAfter.LastResult != "最近刚扫描" {
@@ -848,6 +854,7 @@ func newBackfillSensorServiceFixture(t *testing.T, metadata map[string]any, s3Ob
 		S3PathStyleAccess: "true",
 		S3AccessKey:       "test",
 		S3SecretKey:       "test",
+		AppTimeZone:       "UTC",
 	})
 
 	return backfillSensorServiceFixture{
@@ -888,6 +895,8 @@ func truncateBackfillSensorTestTables(t *testing.T, db *gorm.DB) {
 
 	statement := strings.Join([]string{
 		"TRUNCATE TABLE",
+		"manual_backfill_instances,",
+		"manual_backfill_batches,",
 		"sensor_trigger_runs,",
 		"sensor_events,",
 		"sensor_offsets,",
@@ -948,7 +957,7 @@ func seedBackfillSensorJobTarget(t *testing.T, repo *store.Repository, auth Auth
 		TargetTable:    "orders",
 		SyncMode:       domain.SyncModeOverwrite,
 		SQLMode:        domain.SQLModeTemplate,
-		Status:         domain.JobStatusDraft,
+		Status:         domain.JobStatusPublished,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	})
@@ -982,7 +991,7 @@ func seedBackfillSensorLakehouseJobTarget(t *testing.T, repo *store.Repository, 
 		TargetTable:    "orders_target",
 		SyncMode:       domain.SyncModeOverwrite,
 		SQLMode:        domain.SQLModeTemplate,
-		Status:         domain.JobStatusDraft,
+		Status:         domain.JobStatusPublished,
 		Resources: domain.ResourceSpec{
 			Parallelism:         1,
 			TaskManagerReplicas: 1,

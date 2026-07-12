@@ -756,7 +756,9 @@ func (r *Repository) DashboardSummary(tenantID string) (domain.DashboardSummary,
 	if err := applyResourceScope(r.db.Model(&domain.SourceTable{}), tenantID).Count(&tableCount).Error; err != nil {
 		return domain.DashboardSummary{}, err
 	}
-	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).Count(&jobCount).Error; err != nil {
+	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+		Where("clone_kind = ''").
+		Count(&jobCount).Error; err != nil {
 		return domain.DashboardSummary{}, err
 	}
 	if err := applyResourceScope(r.db.Model(&domain.JobRelease{}), tenantID).Count(&releaseCount).Error; err != nil {

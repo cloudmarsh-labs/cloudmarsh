@@ -158,7 +158,13 @@ const navItems = computed(() => {
     { to: '/lakehouse-assets', title: '湖仓资产', note: '表资产状态', icon: TableOutlined },
     { to: '/jobs', title: '同步任务', note: '发布与回滚', icon: SyncOutlined },
     { to: '/dags', title: 'DAG编排', note: '上下游调度', icon: ApartmentOutlined },
-    { to: '/backfill-sensors', title: '回溯感知', note: '分区提交触发', badge: 'Beta', icon: FieldTimeOutlined }
+    {
+      to: '/backfill-sensors',
+      title: '回溯与补数',
+      note: '手动补数与自动感知',
+      badge: 'Beta',
+      icon: FieldTimeOutlined
+    }
   )
 
   if (canManageAccess()) {
@@ -172,8 +178,14 @@ const navItems = computed(() => {
   return items
 })
 
-const pageTitle = computed(() => String(route.meta.title ?? '湖仓中台'))
-const pageSubtitle = computed(() => String(route.meta.subtitle ?? ''))
+const pageTitle = computed(() => {
+  if (route.path.startsWith('/backfill-sensors')) return '回溯与补数'
+  return String(route.meta.title ?? '湖仓中台')
+})
+const pageSubtitle = computed(() => {
+  if (route.path.startsWith('/backfill-sensors')) return '统一发起历史补数并管理自动感知规则'
+  return String(route.meta.subtitle ?? '')
+})
 const userInitial = computed(() => (authState.user?.displayName?.slice(0, 1) ?? 'U').toUpperCase())
 const activeMenuKey = computed(() => {
   if (route.path.startsWith('/ai-task-console') || route.path.startsWith('/ai-diagnosis')) return '/ai-task-console'

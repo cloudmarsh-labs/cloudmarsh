@@ -171,6 +171,7 @@ func (r *Repository) ListBackfillSensorEvents(tenantID, sensorID string, ruleVer
 			"trigger_target_id",
 			"trigger_target_name",
 			"status",
+			"run_id",
 			"summary",
 			"runtime_variables",
 			"happened_at",
@@ -341,15 +342,16 @@ func (r *Repository) ListBackfillJobTargets(tenantID string, page int, pageSize 
 	if pageSize > 50 {
 		pageSize = 50
 	}
-	db := applyBackfillTargetFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID), query)
+	db := applyManualBackfillJobTargetFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID), query)
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var rows []BackfillTriggerTarget
-	if err := db.
+	if err := applyManualBackfillJobTargetFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID), query).
 		Select("id, name").
 		Order("updated_at desc").
+		Order("id desc").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
 		Find(&rows).Error; err != nil {
@@ -368,15 +370,16 @@ func (r *Repository) ListBackfillDAGTargets(tenantID string, page int, pageSize 
 	if pageSize > 50 {
 		pageSize = 50
 	}
-	db := applyBackfillTargetFilter(applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID), query)
+	db := applyBackfillSensorDAGTargetFilter(applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID), query)
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var rows []BackfillTriggerTarget
-	if err := db.
+	if err := applyBackfillSensorDAGTargetFilter(applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID), query).
 		Select("id, name").
 		Order("updated_at desc").
+		Order("id desc").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
 		Find(&rows).Error; err != nil {
@@ -472,12 +475,13 @@ func (r *Repository) RetryBackfillSensorTriggerOutcome(
 		if err := applyResourceScope(tx.Model(&domain.BackfillSensorEvent{}), tenantID).
 			Where("id = ?", existing.ID).
 			Updates(map[string]any{
-				"status":      event.Status,
-				"run_id":      run.ID,
-				"summary":     event.Summary,
-				"happened_at": event.HappenedAt,
-				"updated_at":  time.Now(),
-				"operation":   event.Operation,
+				"status":            event.Status,
+				"run_id":            run.ID,
+				"summary":           event.Summary,
+				"runtime_variables": event.RuntimeVariables,
+				"happened_at":       event.HappenedAt,
+				"updated_at":        time.Now(),
+				"operation":         event.Operation,
 			}).Error; err != nil {
 			return err
 		}
@@ -581,11 +585,6 @@ func applyBackfillSensorFilter(db *gorm.DB, filter BackfillSensorListFilter) *go
 	return db
 }
 
-func applyBackfillTargetFilter(db *gorm.DB, query string) *gorm.DB {
-	keyword := strings.TrimSpace(query)
-	if keyword == "" {
-		return db
-	}
-	like := "%" + keyword + "%"
-	return db.Where("(id ILIKE ? OR name ILIKE ?)", like, like)
+func applyBackfillSensorDAGTargetFilter(db *gorm.DB, query string) *gorm.DB {
+	return applyManualBackfillDAGTargetFilter(db, query)
 }

@@ -56,6 +56,16 @@ import type {
   BackfillSensorTriggerType,
   BackfillSensorUpsertPayload
 } from '../types/backfill-sensors'
+import type {
+  CreateManualBackfillBatchPayload,
+  ManualBackfillBatch,
+  ManualBackfillBatchPage,
+  ManualBackfillBatchQuery,
+  ManualBackfillTarget,
+  ManualBackfillTargetPage,
+  ManualBackfillTargetQuery,
+  ManualBackfillTargetType
+} from '../types/manual-backfill'
 import { clearSession, authState, type AuthContext } from '../auth'
 import {
   backfillSensorIntervalLabel,
@@ -1703,6 +1713,48 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
+  },
+  listManualBackfillTargets(
+    type: ManualBackfillTargetType,
+    page = 1,
+    pageSize = 20,
+    query: ManualBackfillTargetQuery = {}
+  ) {
+    if (isMockApiEnabled) {
+      return mockApi.listManualBackfillTargets(type, page, pageSize, query)
+    }
+    const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize) })
+    if (query.query?.trim()) params.set('query', query.query.trim())
+    return request<ManualBackfillTargetPage>(`/manual-backfills/targets?${params.toString()}`)
+  },
+  getManualBackfillTarget(type: ManualBackfillTargetType, id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getManualBackfillTarget(type, id)
+    }
+    return request<ManualBackfillTarget>(
+      `/manual-backfills/targets/${encodeURIComponent(type)}/${encodeURIComponent(id)}`
+    )
+  },
+  createManualBackfillBatch(payload: CreateManualBackfillBatchPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.createManualBackfillBatch(payload)
+    }
+    const requestKey = payload.requestKey?.trim()
+    return request<ManualBackfillBatch>('/manual-backfills', {
+      method: 'POST',
+      headers: requestKey ? { 'Idempotency-Key': requestKey } : undefined,
+      body: JSON.stringify(payload)
+    })
+  },
+  listManualBackfillBatches(page = 1, pageSize = 20, query: ManualBackfillBatchQuery = {}) {
+    if (isMockApiEnabled) {
+      return mockApi.listManualBackfillBatches(page, pageSize, query)
+    }
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+    if (query.status) params.set('status', query.status)
+    if (query.targetType) params.set('targetType', query.targetType)
+    if (query.query?.trim()) params.set('query', query.query.trim())
+    return request<ManualBackfillBatchPage>(`/manual-backfills?${params.toString()}`)
   },
   runDAGOnce(id: string, payload?: RunDAGPayload) {
     if (isMockApiEnabled) {

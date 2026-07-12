@@ -2,24 +2,31 @@
   <div class="backfill-sensors-page">
     <ToastStack :items="toasts" @dismiss="dismissToast" />
 
-    <BackfillSensorTable
-      v-model:keyword="keyword"
-      v-model:status="status"
-      :sensors="sensors"
-      :loading="loading"
-      :action-loading-by-id="actionLoadingById"
-      :error-text="listError"
-      :page="page"
-      :page-size="pageSize"
-      :total="total"
-      @page-change="handlePageChange"
-      @refresh="refreshSensors"
-      @create="openCreate"
-      @edit="openEdit"
-      @events="openEvents"
-      @run="runSensor"
-      @toggle="toggleSensor"
-    />
+    <ManualBackfillWorkspace
+      @sensor-activate="ensureSensorsLoaded"
+      @toast="showToast($event.type, $event.title, $event.text)"
+    >
+      <template #sensors>
+        <BackfillSensorTable
+          v-model:keyword="keyword"
+          v-model:status="status"
+          :sensors="sensors"
+          :loading="loading"
+          :action-loading-by-id="actionLoadingById"
+          :error-text="listError"
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          @page-change="handlePageChange"
+          @refresh="refreshSensors"
+          @create="openCreate"
+          @edit="openEdit"
+          @events="openEvents"
+          @run="runSensor"
+          @toggle="toggleSensor"
+        />
+      </template>
+    </ManualBackfillWorkspace>
 
     <BackfillSensorConfigDrawer
       :open="configOpen"
@@ -55,6 +62,7 @@ import BackfillSensorConfigDrawer from '../components/backfill-sensors/BackfillS
 import BackfillSensorEventsModal from '../components/backfill-sensors/BackfillSensorEventsModal.vue'
 import { listBackfillSensorEventsPage } from '../components/backfill-sensors/backfillSensorPagedApi'
 import BackfillSensorTable from '../components/backfill-sensors/BackfillSensorTable.vue'
+import ManualBackfillWorkspace from '../components/manual-backfill/ManualBackfillWorkspace.vue'
 import ToastStack from '../components/ToastStack.vue'
 import type {
   BackfillSensor,
@@ -113,6 +121,7 @@ let searchTimer: ReturnType<typeof window.setTimeout> | undefined
 let requestId = 0
 let eventsRequestId = 0
 let configRequestId = 0
+let sensorsLoaded = false
 
 watch([keyword, status], ([nextKeyword]) => {
   if (searchTimer) {
@@ -126,17 +135,11 @@ watch([keyword, status], ([nextKeyword]) => {
   }, 180)
 })
 
-void loadInitialData()
-
 onBeforeUnmount(() => {
   if (searchTimer) {
     window.clearTimeout(searchTimer)
   }
 })
-
-async function loadInitialData() {
-  await loadSensors()
-}
 
 async function loadSensors(nextPage = page.value, nextPageSize = pageSize.value) {
   const currentRequestId = ++requestId
@@ -151,6 +154,7 @@ async function loadSensors(nextPage = page.value, nextPageSize = pageSize.value)
       return
     }
     sensors.value = Array.isArray(result.items) ? result.items : []
+		sensorsLoaded = true
     total.value = Number(result.total ?? 0)
     page.value = Number(result.page ?? nextPage)
     pageSize.value = Number(result.pageSize ?? nextPageSize)
@@ -179,6 +183,10 @@ function handlePageChange(nextPage: number, nextPageSize: number) {
 
 function refreshSensors() {
   void loadSensors()
+}
+
+function ensureSensorsLoaded() {
+	if (!sensorsLoaded) void loadSensors()
 }
 
 function openCreate() {

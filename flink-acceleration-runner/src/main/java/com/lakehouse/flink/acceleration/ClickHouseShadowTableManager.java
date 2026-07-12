@@ -3,6 +3,8 @@ package com.lakehouse.flink.acceleration;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 
@@ -10,22 +12,58 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
     private static final String UUID_MARKER = " UUID '";
     private static final String ENGINE_DISTRIBUTED_MARKER = "Distributed(";
     private static final String ENGINE_REPLICATED_MARKER = "ENGINE = Replicated";
+    private static final int DROP_ATTEMPTS = 3;
+    private static final long DROP_RETRY_INITIAL_DELAY_MILLIS = 250L;
 
     private final AccelerationConfig config;
     private final ClickHouseConnectionFactory connections;
     private final Supplier<String> shadowAttemptTokens;
+    private final Sleeper sleeper;
 
     ClickHouseShadowTableManager(AccelerationConfig config, ClickHouseConnectionFactory connections) {
-        this(config, connections, ClickHouseShadowTableManager::newShadowAttemptToken);
+        this(config, connections, ClickHouseShadowTableManager::newShadowAttemptToken, Thread::sleep);
     }
 
     ClickHouseShadowTableManager(
             AccelerationConfig config,
             ClickHouseConnectionFactory connections,
             Supplier<String> shadowAttemptTokens) {
+        this(config, connections, shadowAttemptTokens, Thread::sleep);
+    }
+
+    ClickHouseShadowTableManager(
+            AccelerationConfig config,
+            ClickHouseConnectionFactory connections,
+            Supplier<String> shadowAttemptTokens,
+            Sleeper sleeper) {
         this.config = config;
         this.connections = connections;
         this.shadowAttemptTokens = shadowAttemptTokens;
+        this.sleeper = sleeper;
+    }
+
+    @Override
+    public void cleanupStaleShadows() {
+        String onlineDistributedTable = required(config.clickhouse.table, "clickhouse.table");
+        String baseLocalTable = required(config.clickhouse.localTable, "clickhouse.localTable");
+        String activeLocalTable = "";
+        try {
+            activeLocalTable = extractDistributedLocalTable(showCreate(onlineDistributedTable));
+        } catch (Exception error) {
+            log("Skip active local lookup before stale shadow cleanup: " + error.getMessage());
+            return;
+        }
+        if (activeLocalTable.isBlank()) {
+            log("Skip stale shadow cleanup because the active local table could not be resolved.");
+            return;
+        }
+
+        try {
+            List<String> staleTables = listShadowTables(onlineDistributedTable, baseLocalTable);
+            dropStaleTables(staleTables, activeLocalTable, onlineDistributedTable, baseLocalTable);
+        } catch (Exception error) {
+            log("Stale shadow cleanup failed: " + error.getMessage());
+        }
     }
 
     @Override
@@ -75,8 +113,13 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
         execute(exchangeTablesSQL(stableLocalTable, plan.shadowLocalTable()));
 
         if (!stableLocalTable.equals(plan.onlineLocalTable())) {
-            switchDistributedTableToStableLocal(plan, stableLocalTable);
-            dropBestEffort(plan.onlineLocalTable(), "previous active local");
+            boolean switched = switchDistributedTableToStableLocal(plan, stableLocalTable);
+            if (switched) {
+                dropBestEffort(plan.onlineLocalTable(), "previous active local");
+            } else {
+                log("Keep previous active local table " + plan.onlineLocalTable()
+                        + " because the online Distributed table pointer could not be verified.");
+            }
         } else {
             dropBestEffort(plan.shadowDistributedTable(), "write shadow distributed");
         }
@@ -88,16 +131,8 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
         if (plan == null) {
             return;
         }
-        try {
-            dropIfExists(plan.shadowDistributedTable());
-        } catch (Exception error) {
-            log("Cleanup shadow distributed table failed: " + error.getMessage());
-        }
-        try {
-            dropIfExists(plan.shadowLocalTable());
-        } catch (Exception error) {
-            log("Cleanup shadow local table failed: " + error.getMessage());
-        }
+        dropBestEffort(plan.shadowDistributedTable(), "failed refresh shadow distributed");
+        dropBestEffort(plan.shadowLocalTable(), "failed refresh shadow local");
     }
 
     private String resolveOnlineLocalTable(String onlineDistributedTable, String onlineDistributedCreate) {
@@ -145,7 +180,7 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
         }
     }
 
-    private void switchDistributedTableToStableLocal(ShadowRefreshPlan plan, String stableLocalTable) throws Exception {
+    private boolean switchDistributedTableToStableLocal(ShadowRefreshPlan plan, String stableLocalTable) throws Exception {
         dropIfExists(plan.shadowDistributedTable());
         String distributedCreate = rewriteCreateTableName(
                 showCreate(plan.onlineDistributedTable()),
@@ -161,6 +196,17 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
         execute(distributedCreate);
         execute(exchangeTablesSQL(plan.onlineDistributedTable(), plan.shadowDistributedTable()));
         dropBestEffort(plan.shadowDistributedTable(), "previous online distributed");
+        return distributedTablePointsToLocal(plan.onlineDistributedTable(), stableLocalTable);
+    }
+
+    private boolean distributedTablePointsToLocal(String distributedTable, String expectedLocalTable) {
+        try {
+            String actualLocalTable = extractDistributedLocalTable(showCreate(distributedTable));
+            return expectedLocalTable.equals(actualLocalTable);
+        } catch (Exception error) {
+            log("Verify online Distributed table pointer failed: " + error.getMessage());
+            return false;
+        }
     }
 
     private LocalTableCreate showCreateOnlineLocalTable(String onlineLocalTable) throws Exception {
@@ -223,10 +269,68 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
     }
 
     private void dropBestEffort(String table, String label) {
+        Exception lastError = null;
+        for (int attempt = 1; attempt <= DROP_ATTEMPTS; attempt++) {
+            try {
+                dropIfExists(table);
+                return;
+            } catch (Exception error) {
+                lastError = error;
+                if (attempt < DROP_ATTEMPTS) {
+                    log("Drop " + label + " table failed on attempt " + attempt
+                            + ", retrying: " + error.getMessage());
+                    sleepBeforeRetry(attempt);
+                }
+            }
+        }
+        log("Drop " + label + " table failed after " + DROP_ATTEMPTS
+                + " attempts: " + (lastError == null ? "unknown error" : lastError.getMessage()));
+    }
+
+    private List<String> listShadowTables(String distributedTable, String localTable) throws Exception {
+        String distributedPrefix = stripShadowSuffix(distributedTable) + "__shadow_";
+        String localPrefix = stripShadowSuffix(localTable) + "__shadow_";
+        String sql = "SELECT name FROM system.tables WHERE database = "
+                + quoteString(config.clickhouse.database)
+                + " AND (startsWith(name, " + quoteString(distributedPrefix)
+                + ") OR startsWith(name, " + quoteString(localPrefix) + "))";
+        List<String> tables = new ArrayList<>();
+        try (Connection connection = connections.open();
+             Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery(sql)) {
+            while (resultSet.next()) {
+                tables.add(resultSet.getString(1));
+            }
+        }
+        return tables;
+    }
+
+    private void dropStaleTables(
+            List<String> tables,
+            String activeLocalTable,
+            String distributedTable,
+            String localTable) {
+        String distributedPrefix = stripShadowSuffix(distributedTable) + "__shadow_";
+        String localPrefix = stripShadowSuffix(localTable) + "__shadow_";
+        for (String table : tables) {
+            if (table != null && table.startsWith(distributedPrefix)) {
+                dropBestEffort(table, "stale shadow distributed");
+            }
+        }
+        for (String table : tables) {
+            if (table == null || !table.startsWith(localPrefix) || table.equals(activeLocalTable)) {
+                continue;
+            }
+            dropBestEffort(table, "stale shadow local");
+        }
+    }
+
+    private void sleepBeforeRetry(int failedAttempt) {
+        long delayMillis = DROP_RETRY_INITIAL_DELAY_MILLIS * (1L << Math.max(0, failedAttempt - 1));
         try {
-            dropIfExists(table);
-        } catch (Exception error) {
-            log("Drop " + label + " table failed: " + error.getMessage());
+            sleeper.sleep(delayMillis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -618,6 +722,11 @@ final class ClickHouseShadowTableManager implements ShadowTableManager {
 
     private static void log(String message) {
         System.out.println("[ClickHouseShadowTableManager] " + message);
+    }
+
+    @FunctionalInterface
+    interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
     }
 
     private record LocalTableCreate(String table, String createSQL) {

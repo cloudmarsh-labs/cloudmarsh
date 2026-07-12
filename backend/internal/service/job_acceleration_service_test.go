@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
 	"lakehouse-platform/backend/internal/config"
@@ -150,9 +151,6 @@ func TestJobAccelerationServiceGetBuildsDetailFromStoredConfigAndStatus(t *testi
 	}
 	if !strings.Contains(detail.Preview.FlinkSQL, "jdbc:clickhouse://clickhouse.example:8123/analytics?compress=0&decompress=0") {
 		t.Fatalf("detail.Preview.FlinkSQL missing ClickHouse sink URL:\n%s", detail.Preview.FlinkSQL)
-	}
-	if !strings.Contains(detail.Preview.FlinkSQL, "OPTIONS('streaming'='true', 'monitor-interval'='30s')") {
-		t.Fatalf("detail.Preview.FlinkSQL missing Iceberg streaming read hint:\n%s", detail.Preview.FlinkSQL)
 	}
 	if strings.Contains(detail.Preview.FlinkSQL, "SET execution.runtime-mode") {
 		t.Fatalf("detail.Preview.FlinkSQL should rely on acceleration runner injected config, not SQL SET:\n%s", detail.Preview.FlinkSQL)
@@ -410,18 +408,8 @@ func TestJobAccelerationArtifactsRespectJobOverrides(t *testing.T) {
 		t.Fatalf("Get() error = %v", err)
 	}
 
-	overrideConfig := strings.Join([]string{
-		`version: 1`,
-		`mode: "upsert_latest"`,
-		`sqlFile: "/rendered-sql/statements.sql"`,
-		`note: "custom override"`,
-	}, "\n")
-	overrideDeployment := strings.Replace(
-		detail.Preview.FlinkDeploymentYAML,
-		`execution.runtime-mode: "streaming"`,
-		`execution.runtime-mode: "batch"`,
-		1,
-	)
+	overrideConfig := strings.TrimSpace(detail.Preview.RunnerConfigYAML) + "\nnote: \"custom override\"\n"
+	overrideDeployment := strings.TrimSpace(detail.Preview.FlinkDeploymentYAML) + "\n# custom acceleration deployment override\n"
 
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = overrideConfig
@@ -435,10 +423,8 @@ func TestJobAccelerationArtifactsRespectJobOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get() with overrides error = %v", err)
 	}
-	if strings.TrimSpace(detail.Preview.RunnerConfigYAML) != overrideConfig {
-		t.Fatalf("detail.Preview.RunnerConfigYAML = %q, want override", detail.Preview.RunnerConfigYAML)
-	}
-	if !strings.Contains(detail.Preview.FlinkDeploymentYAML, `execution.runtime-mode: "batch"`) {
+	assertJobAccelerationRunnerOverrideContent(t, detail.Preview.RunnerConfigYAML)
+	if !strings.Contains(detail.Preview.FlinkDeploymentYAML, "custom acceleration deployment override") {
 		t.Fatalf("detail.Preview.FlinkDeploymentYAML missing override content:\n%s", detail.Preview.FlinkDeploymentYAML)
 	}
 
@@ -454,11 +440,26 @@ func TestJobAccelerationArtifactsRespectJobOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAccelerationRuntimePreview() error = %v", err)
 	}
-	if strings.TrimSpace(runtimePreview.AdditionalFiles["config.yaml"]) != overrideConfig {
-		t.Fatalf("runtimePreview config.yaml = %q, want override", runtimePreview.AdditionalFiles["config.yaml"])
-	}
-	if !strings.Contains(runtimePreview.FlinkDeploymentYAML, `execution.runtime-mode: "batch"`) {
+	assertJobAccelerationRunnerOverrideContent(t, runtimePreview.AdditionalFiles["config.yaml"])
+	if !strings.Contains(runtimePreview.FlinkDeploymentYAML, "custom acceleration deployment override") {
 		t.Fatalf("runtimePreview.FlinkDeploymentYAML missing override content:\n%s", runtimePreview.FlinkDeploymentYAML)
+	}
+}
+
+func assertJobAccelerationRunnerOverrideContent(t *testing.T, content string) {
+	t.Helper()
+
+	var parsed struct {
+		Note string `yaml:"note"`
+		Sync struct {
+			ID string `yaml:"id"`
+		} `yaml:"sync"`
+	}
+	if err := yaml.Unmarshal([]byte(content), &parsed); err != nil {
+		t.Fatalf("runner config is not valid YAML: %v\n%s", err, content)
+	}
+	if parsed.Note != "custom override" || parsed.Sync.ID != "analytics.orders" {
+		t.Fatalf("runner config missing override content: note=%q sync.id=%q\n%s", parsed.Note, parsed.Sync.ID, content)
 	}
 }
 
@@ -492,11 +493,7 @@ func TestJobAccelerationUpdateArtifactsAcceptsRuntimeAccelerationNames(t *testin
 	}
 
 	preview, err := fixture.service.UpdateArtifacts(fixture.auth, job.ID, UpdateJobArtifactsInput{
-		SQL: strings.Join([]string{
-			"version: 1",
-			`mode: "upsert_latest"`,
-			`sqlFile: "/rendered-sql/statements.sql"`,
-		}, "\n"),
+		SQL:                 detail.Preview.RunnerConfigYAML,
 		FlinkDeploymentYAML: detail.Preview.FlinkDeploymentYAML,
 		CronJobYAML:         jobAccelerationCronJobDisabledYAML,
 	})
@@ -556,11 +553,7 @@ func TestJobAccelerationUpdateArtifactsRejectsOrdinarySyncDeployment(t *testing.
 	ordinaryDeployment = strings.ReplaceAll(ordinaryDeployment, "acceleration-usrlib", "usrlib")
 
 	_, err = fixture.service.UpdateArtifacts(fixture.auth, job.ID, UpdateJobArtifactsInput{
-		SQL: strings.Join([]string{
-			"version: 1",
-			`mode: "upsert_latest"`,
-			`sqlFile: "/rendered-sql/statements.sql"`,
-		}, "\n"),
+		SQL:                 detail.Preview.RunnerConfigYAML,
 		FlinkDeploymentYAML: ordinaryDeployment,
 		CronJobYAML:         jobAccelerationCronJobDisabledYAML,
 	})
@@ -1123,7 +1116,7 @@ func TestJobAccelerationServiceUpsertForAssetEnableDoesNotCreateGeneratedTaskWhe
 	if err == nil {
 		t.Fatal("UpsertForAsset() error = nil, want target source resolve failure")
 	}
-	if !strings.Contains(err.Error(), "不存在或不可用") {
+	if !strings.Contains(err.Error(), "ClickHouse 目标源") {
 		t.Fatalf("UpsertForAsset() error = %v, want target unavailable hint", err)
 	}
 

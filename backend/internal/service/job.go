@@ -529,11 +529,11 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 }
 
 func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, error) {
-	return s.release(auth, id, false, nil)
+	return s.release(auth, id, false)
 }
 
 func (s *JobService) ReleaseSync(auth AuthContext, id string) (domain.JobRelease, error) {
-	return s.release(auth, id, true, nil)
+	return s.release(auth, id, true)
 }
 
 func (s *JobService) ReleaseSyncWithVariables(auth AuthContext, id string, variables map[string]string) (domain.JobRelease, error) {
@@ -544,7 +544,7 @@ func (s *JobService) ReleaseSyncWithVariables(auth AuthContext, id string, varia
 	return s.releaseSyncWithRuntimeVariables(auth, id, variables)
 }
 
-func (s *JobService) release(auth AuthContext, id string, applySync bool, variables map[string]string) (domain.JobRelease, error) {
+func (s *JobService) release(auth AuthContext, id string, applySync bool) (domain.JobRelease, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
@@ -556,7 +556,6 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool, variab
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	preview = renderArtifactPreviewVariables(preview, variables)
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -618,7 +617,10 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	preview = renderArtifactPreviewVariables(preview, variables)
+	preview.FlinkDeploymentYAML, err = injectFlinkDeploymentRuntimeVariableEnv(preview.FlinkDeploymentYAML, variables)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
 	}

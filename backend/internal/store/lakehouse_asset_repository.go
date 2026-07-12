@@ -192,6 +192,7 @@ func (r *Repository) ListLakehouseAssetLatestWrites(tenantID string, keys []Lake
 		"j",
 		tenantID,
 	).
+		Where("j.clone_kind = ''").
 		Where("j.target_source_id = ?", domain.LakehouseSourceID).
 		Where("j.target_catalog <> '' AND j.target_database <> '' AND j.target_table <> ''")
 	query = applyLakehouseAssetKeysWithAlias(query, "j", keys)
@@ -235,6 +236,7 @@ func (r *Repository) ListLakehouseAssetLatestJobRuns(tenantID string, jobIDs []s
 		"j",
 		tenantID,
 	).
+		Where("j.clone_kind = ''").
 		Where("j.target_source_id = ?", domain.LakehouseSourceID).
 		Where("jr.job_id IN ?", jobIDs)
 
@@ -274,6 +276,7 @@ func (r *Repository) ListLakehouseAssetRecentRuns(tenantID string, key Lakehouse
 		"j",
 		tenantID,
 	).
+		Where("j.clone_kind = ''").
 		Where("j.target_source_id = ?", domain.LakehouseSourceID)
 	query = applySingleLakehouseAssetKeyWithAlias(query, "j", key)
 
@@ -330,6 +333,7 @@ func normalizeLakehouseAssetListFilter(filter LakehouseAssetListFilter) Lakehous
 
 func lakehouseAssetJobBaseQuery(db *gorm.DB, tenantID string, query string) *gorm.DB {
 	result := applyResourceScope(db.Model(&domain.SyncJob{}), tenantID).
+		Where("clone_kind = ''").
 		Where("target_source_id = ?", domain.LakehouseSourceID).
 		Where("target_catalog <> '' AND target_database <> '' AND target_table <> ''")
 

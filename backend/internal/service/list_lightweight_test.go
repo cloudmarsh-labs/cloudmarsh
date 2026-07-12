@@ -267,6 +267,142 @@ func TestDAGListPageUsesDatabasePaging(t *testing.T) {
 	}
 }
 
+func TestTemporaryBackfillClonesStayOutOfNormalReadModels(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+	now := time.Now()
+	original := domain.SyncJob{
+		ID:             "job-normal-visible",
+		TenantID:       auth.CurrentTenantID,
+		ResourceScope:  domain.ResourceScopeTenantPrivate,
+		CreatedBy:      auth.User.ID,
+		JobType:        domain.JobTypeSQLSync,
+		Name:           "Visible Job",
+		RuntimeName:    "sync-visible",
+		SourceID:       "source-visible",
+		SourceTableID:  "table-visible",
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "analytics",
+		TargetTable:    "orders",
+		SyncMode:       domain.SyncModeOverwrite,
+		SQLMode:        domain.SQLModeCustom,
+		Status:         domain.JobStatusPublished,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if _, err := repo.CreateJob(original); err != nil {
+		t.Fatal(err)
+	}
+	clone := original
+	clone.ID = "job-hidden-backfill-clone"
+	clone.Name = "Hidden Backfill Clone"
+	clone.RuntimeName = "sync-hidden-clone"
+	clone.CloneSourceJobID = original.ID
+	clone.CloneKind = manualBackfillCloneKind
+	clone.CreatedAt = now.Add(time.Minute)
+	clone.UpdatedAt = clone.CreatedAt
+	if _, err := repo.CreateJob(clone); err != nil {
+		t.Fatal(err)
+	}
+
+	jobs, err := repo.ListJobs(auth.CurrentTenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].ID != original.ID {
+		t.Fatalf("ListJobs() = %+v, want only original job", jobs)
+	}
+
+	summary, err := repo.DashboardSummary(auth.CurrentTenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.JobCount != 1 || summary.PublishedJobs != 1 {
+		t.Fatalf("DashboardSummary() counts = %d/%d, want 1/1", summary.JobCount, summary.PublishedJobs)
+	}
+
+	tenantJobCount, err := repo.CountTenantJobs(auth.CurrentTenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tenantJobCount != 1 {
+		t.Fatalf("CountTenantJobs() = %d, want 1", tenantJobCount)
+	}
+
+	lineageJobs, err := repo.ListLineageJobs(auth.CurrentTenantID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lineageJobs) != 1 || lineageJobs[0].ID != original.ID {
+		t.Fatalf("ListLineageJobs() = %+v, want only original job", lineageJobs)
+	}
+
+	assets, total, err := repo.ListLakehouseAssets(auth.CurrentTenantID, store.LakehouseAssetListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(assets) != 1 || assets[0].JobCount != 1 {
+		t.Fatalf("ListLakehouseAssets() total/items/jobCount = %d/%d/%v, want 1/1/1", total, len(assets), assets)
+	}
+
+	primary, err := repo.FindPrimaryJobByLakehouseTarget(
+		auth.CurrentTenantID,
+		original.TargetCatalog,
+		original.TargetDatabase,
+		original.TargetTable,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if primary.ID != original.ID {
+		t.Fatalf("FindPrimaryJobByLakehouseTarget() = %q, want %q", primary.ID, original.ID)
+	}
+
+	originalDAG := domain.DAGWorkflow{
+		ID:            "dag-normal-visible",
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		CreatedBy:     auth.User.ID,
+		Name:          "Visible DAG",
+		Status:        domain.DAGStatusActive,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if _, err := repo.CreateDAG(originalDAG); err != nil {
+		t.Fatal(err)
+	}
+	cloneDAG := originalDAG
+	cloneDAG.ID = "dag-hidden-backfill-clone"
+	cloneDAG.Name = "Hidden Backfill DAG"
+	cloneDAG.CloneSourceDAGID = originalDAG.ID
+	cloneDAG.CloneKind = manualBackfillCloneKind
+	cloneDAG.CreatedAt = now.Add(time.Minute)
+	cloneDAG.UpdatedAt = cloneDAG.CreatedAt
+	if _, err := repo.CreateDAG(cloneDAG); err != nil {
+		t.Fatal(err)
+	}
+
+	workflows, err := repo.ListDAGs(auth.CurrentTenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(workflows) != 1 || workflows[0].ID != originalDAG.ID {
+		t.Fatalf("ListDAGs() = %+v, want only original DAG", workflows)
+	}
+	workflowPage, workflowTotal, err := repo.ListDAGsPage(auth.CurrentTenantID, 1, 20, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workflowTotal != 1 || len(workflowPage) != 1 || workflowPage[0].ID != originalDAG.ID {
+		t.Fatalf("ListDAGsPage() = total %d items %+v, want only original DAG", workflowTotal, workflowPage)
+	}
+}
+
 func TestOperationAuditListOmitsDetailPayloadAndKeepsDetailComplete(t *testing.T) {
 	db := openBackfillSensorTestDB(t)
 	truncateLightweightListTestTables(t, db)
@@ -465,7 +601,7 @@ func truncateLightweightListTestTables(t *testing.T, db *gorm.DB) {
 		"job_releases,",
 		"job_run_events,",
 		"job_runs,",
-		"cdc_yaml_job_configs,",
+		"cdcyaml_job_configs,",
 		"sync_jobs,",
 		"user_tenant_memberships,",
 		"app_users,",

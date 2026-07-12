@@ -17,6 +17,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /out/lakehouse-platform ./cmd/server
 
+FROM builder AS test
+
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=secret,id=postgres_dsn,env=BACKFILL_SENSOR_TEST_POSTGRES_DSN \
+    go test ./...
+
 FROM ${RUNTIME_BASE_IMAGE}
 
 COPY --from=builder /etc/ssl/certs /etc/ssl/certs

@@ -19,6 +19,7 @@ type Handler struct {
 	dags            *service.DAGService
 	lineage         *service.LineageService
 	backfillSensors *service.BackfillSensorService
+	manualBackfills *service.ManualBackfillService
 	aiTaskConsole   *service.AITaskConsoleService
 	audit           *service.AuditService
 	repo            *store.Repository
@@ -34,6 +35,7 @@ func NewRouter(
 	dags *service.DAGService,
 	lineage *service.LineageService,
 	backfillSensors *service.BackfillSensorService,
+	manualBackfills *service.ManualBackfillService,
 	aiTaskConsole *service.AITaskConsoleService,
 	audit *service.AuditService,
 	repo *store.Repository,
@@ -48,6 +50,7 @@ func NewRouter(
 		dags:            dags,
 		lineage:         lineage,
 		backfillSensors: backfillSensors,
+		manualBackfills: manualBackfills,
 		aiTaskConsole:   aiTaskConsole,
 		audit:           audit,
 		repo:            repo,
@@ -77,6 +80,11 @@ func NewRouter(
 		secured.PUT("/backfill-sensors/:id/status", handler.setBackfillSensorStatus)
 		secured.POST("/backfill-sensors/:id/run", handler.runBackfillSensor)
 		secured.GET("/backfill-sensors/:id/events", handler.listBackfillSensorEvents)
+		secured.GET("/manual-backfills/targets", handler.listManualBackfillTargets)
+		secured.GET("/manual-backfills/targets/:type/:id", handler.getManualBackfillTarget)
+		secured.GET("/manual-backfills", handler.listManualBackfills)
+		secured.POST("/manual-backfills", handler.submitManualBackfill)
+		secured.GET("/manual-backfills/:id", handler.getManualBackfill)
 		secured.GET("/admin/audits", handler.listOperationAudits)
 		secured.GET("/admin/audits/:id", handler.getOperationAudit)
 		secured.GET("/admin/tenants", handler.listTenants)
@@ -163,7 +171,7 @@ func NewRouter(
 func cors() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tenant-ID")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tenant-ID, Idempotency-Key")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)

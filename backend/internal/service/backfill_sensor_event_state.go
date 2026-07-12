@@ -16,6 +16,9 @@ func shouldRetryBackfillSensorEvent(event domain.BackfillSensorEvent, now time.T
 	case domain.BackfillSensorEventStatusFailed:
 		return true
 	case domain.BackfillSensorEventStatusPending:
+		if strings.TrimSpace(event.RunID) != "" {
+			return false
+		}
 		return isBackfillSensorPendingEventStale(event, now)
 	default:
 		return false

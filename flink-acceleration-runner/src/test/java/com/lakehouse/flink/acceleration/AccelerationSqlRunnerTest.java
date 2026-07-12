@@ -64,6 +64,7 @@ class AccelerationSqlRunnerTest {
                   startMode: "table_scan_then_incremental"
                   versionField: "biz_time"
                   writeBatchSize: 5000
+                  writeParallelism: 4
                   snapshotId: 2207957646565755605
                   targetTable: "orders__shadow_2207957646565755605"
                   primaryKeys:
@@ -83,8 +84,47 @@ class AccelerationSqlRunnerTest {
         assertEquals("lakehouse-ck-ha", config.clickhouse.cluster);
         assertEquals("lakehouse.analytics.orders.analytics.orders", config.sync.id);
         assertEquals(5000, config.sync.writeBatchSize);
+        assertEquals(4, config.sync.writeParallelism);
         assertEquals(2207957646565755605L, config.sync.snapshotId);
         assertEquals("orders__shadow_2207957646565755605", config.sync.targetTable);
+        assertEquals(List.of("order_id"), config.sync.primaryKeys);
+        assertEquals(List.of("order_id", "biz_time"), config.sync.columns);
+        assertEquals("INSERT INTO sink SELECT * FROM source", config.sql);
+    }
+
+    @Test
+    void configLoaderReadsFourSpaceIndentedSyncWriteSettings() throws Exception {
+        Path configFile = Files.createTempFile("acceleration-runner-four-space", ".yaml");
+        Files.writeString(configFile, """
+                version: 1
+                mode: "upsert_latest"
+                iceberg:
+                    database: "analytics"
+                    table: "orders"
+                    properties:
+                        uri: "http://amoro.example"
+                clickhouse:
+                    jdbcUrl: "jdbc:clickhouse://clickhouse.example:8123/analytics"
+                    database: "analytics"
+                    table: "orders"
+                    localTable: "orders_local"
+                sync:
+                    writeBatchSize: 7500
+                    writeParallelism: 6
+                    primaryKeys:
+                        - "order_id"
+                    columns:
+                        - "order_id"
+                        - "biz_time"
+                sql: |
+                    INSERT INTO sink SELECT * FROM source
+                """);
+
+        AccelerationConfig config = AccelerationConfigLoader.load(configFile);
+
+        assertEquals(7500, config.sync.writeBatchSize);
+        assertEquals(6, config.sync.writeParallelism);
+        assertEquals("http://amoro.example", config.iceberg.properties.get("uri"));
         assertEquals(List.of("order_id"), config.sync.primaryKeys);
         assertEquals(List.of("order_id", "biz_time"), config.sync.columns);
         assertEquals("INSERT INTO sink SELECT * FROM source", config.sql);

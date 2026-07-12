@@ -159,7 +159,7 @@ type SourceTable struct {
 	CreatedBy          string         `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
 	DatabaseName       string         `gorm:"type:varchar(128);not null" json:"databaseName"`
 	TableName          string         `gorm:"type:varchar(128);index;not null" json:"tableName"`
-	PrimaryKey         string         `gorm:"type:varchar(128)" json:"primaryKey"`
+	PrimaryKey         string         `gorm:"type:text" json:"primaryKey"`
 	UpdateColumn       string         `gorm:"type:varchar(128)" json:"updateColumn"`
 	Columns            []SourceColumn `gorm:"type:jsonb;serializer:json" json:"columns"`
 	Indexes            []SourceIndex  `gorm:"type:jsonb;serializer:json" json:"indexes"`
@@ -339,6 +339,8 @@ type SyncJob struct {
 	JobType                 JobType              `gorm:"type:varchar(32);index;not null;default:sql_sync" json:"jobType"`
 	Name                    string               `gorm:"type:varchar(128);index;not null" json:"name"`
 	RuntimeName             string               `gorm:"type:varchar(40);index;not null;default:''" json:"runtimeName,omitempty"`
+	CloneSourceJobID        string               `gorm:"type:varchar(64);index;not null;default:''" json:"cloneSourceJobId,omitempty"`
+	CloneKind               string               `gorm:"type:varchar(32);index;not null;default:''" json:"cloneKind,omitempty"`
 	SourceID                string               `gorm:"type:varchar(64);index;not null" json:"sourceId"`
 	SourceTableID           string               `gorm:"type:varchar(64);index;not null" json:"sourceTableId"`
 	SourceCatalog           string               `gorm:"type:varchar(64);not null;default:''" json:"sourceCatalog"`
@@ -408,20 +410,22 @@ type JobRunOverview struct {
 }
 
 type DAGWorkflow struct {
-	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	CreatedBy     string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
-	Name          string        `gorm:"type:varchar(128);index;not null" json:"name"`
-	Description   string        `gorm:"type:text" json:"description"`
-	Status        DAGStatus     `gorm:"type:varchar(32);not null;default:draft" json:"status"`
-	Schedule      ScheduleSpec  `gorm:"type:jsonb;serializer:json" json:"schedule"`
-	Nodes         []DAGNode     `gorm:"-" json:"nodes,omitempty"`
-	Edges         []DAGEdge     `gorm:"-" json:"edges,omitempty"`
-	LastRun       *DAGRun       `gorm:"-" json:"lastRun,omitempty"`
-	LastNodeRuns  []DAGNodeRun  `gorm:"-" json:"lastNodeRuns,omitempty"`
-	CreatedAt     time.Time     `json:"createdAt"`
-	UpdatedAt     time.Time     `json:"updatedAt"`
+	ID               string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID         string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope    ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy        string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name             string        `gorm:"type:varchar(128);index;not null" json:"name"`
+	CloneSourceDAGID string        `gorm:"type:varchar(64);index;not null;default:''" json:"cloneSourceDagId,omitempty"`
+	CloneKind        string        `gorm:"type:varchar(32);index;not null;default:''" json:"cloneKind,omitempty"`
+	Description      string        `gorm:"type:text" json:"description"`
+	Status           DAGStatus     `gorm:"type:varchar(32);not null;default:draft" json:"status"`
+	Schedule         ScheduleSpec  `gorm:"type:jsonb;serializer:json" json:"schedule"`
+	Nodes            []DAGNode     `gorm:"-" json:"nodes,omitempty"`
+	Edges            []DAGEdge     `gorm:"-" json:"edges,omitempty"`
+	LastRun          *DAGRun       `gorm:"-" json:"lastRun,omitempty"`
+	LastNodeRuns     []DAGNodeRun  `gorm:"-" json:"lastNodeRuns,omitempty"`
+	CreatedAt        time.Time     `json:"createdAt"`
+	UpdatedAt        time.Time     `json:"updatedAt"`
 }
 
 type DAGNode struct {

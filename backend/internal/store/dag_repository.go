@@ -44,6 +44,7 @@ var dagRunSummaryColumns = []string{
 func (r *Repository) ListDAGs(tenantID string) ([]domain.DAGWorkflow, error) {
 	var workflows []domain.DAGWorkflow
 	if err := applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID).
+		Where("clone_kind = ''").
 		Select(dagWorkflowListColumns).
 		Order("created_at desc").
 		Find(&workflows).Error; err != nil {
@@ -82,6 +83,7 @@ func (r *Repository) ListDAGsPage(tenantID string, page int, pageSize int, query
 }
 
 func applyDAGListFilter(db *gorm.DB, query string) *gorm.DB {
+	db = db.Where("clone_kind = ''")
 	keyword := strings.TrimSpace(query)
 	if keyword == "" {
 		return db
@@ -434,6 +436,18 @@ func (r *Repository) LatestDAGRunsByDAGIDs(tenantID string, dagIDs []string) (ma
 		result[run.DAGID] = run
 	}
 	return result, nil
+}
+
+func (r *Repository) GetDAGRunByID(tenantID, id string) (*domain.DAGRun, error) {
+	var run domain.DAGRun
+	if err := applyResourceScope(r.db.Model(&domain.DAGRun{}), tenantID).
+		First(&run, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &run, nil
 }
 
 func (r *Repository) ListDAGNodeRuns(tenantID, dagRunID string) ([]domain.DAGNodeRun, error) {
