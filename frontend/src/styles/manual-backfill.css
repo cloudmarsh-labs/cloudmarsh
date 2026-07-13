@@ -322,6 +322,102 @@
   font-size: 12px;
 }
 
+.manual-backfill-detail-drawer .ant-drawer-body {
+  padding: 18px 20px 24px;
+}
+
+.manual-backfill-detail-content {
+  min-width: 0;
+}
+
+.manual-backfill-detail-summary {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) minmax(210px, 1.2fr) minmax(120px, 0.7fr) minmax(110px, 0.6fr) minmax(90px, 0.5fr) minmax(200px, 1fr);
+  border-top: 1px solid #e5e7eb;
+  border-left: 1px solid #e5e7eb;
+}
+
+.manual-backfill-detail-summary > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 11px 13px;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.manual-backfill-detail-summary span,
+.manual-backfill-detail-summary small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.manual-backfill-detail-summary strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.manual-backfill-detail-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 22px 0 12px;
+}
+
+.manual-backfill-detail-heading h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.manual-backfill-detail-heading span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.manual-backfill-detail-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.manual-backfill-detail-stack strong,
+.manual-backfill-detail-stack code,
+.manual-backfill-detail-stack span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.manual-backfill-detail-stack code {
+  color: #475569;
+  font-size: 11px;
+}
+
+.manual-backfill-detail-stack > span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.manual-backfill-detail-error {
+  display: -webkit-box;
+  max-width: 140px;
+  overflow: hidden;
+  color: #b42318 !important;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.manual-backfill-detail-muted {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
 .manual-backfill-panel .full-width {
   width: 100%;
 }
@@ -334,6 +430,10 @@
   .manual-backfill-preview-pane {
     border-top: 1px solid #e5e7eb;
     border-left: 0;
+  }
+
+  .manual-backfill-detail-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -370,5 +470,13 @@
     align-items: flex-start;
     flex-direction: column;
   }
-}
 
+  .manual-backfill-detail-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .manual-backfill-detail-summary {
+    grid-template-columns: 1fr;
+  }
+}

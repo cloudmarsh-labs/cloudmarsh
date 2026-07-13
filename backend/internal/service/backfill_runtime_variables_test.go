@@ -124,4 +124,7 @@ func TestBuildManualBackfillRuntimeVariablesUsesCalendarMonthWindow(t *testing.T
 		variables["window_end"] != "2026-03-01 00:00:00" {
 		t.Fatalf("month window = [%q, %q)", variables["window_start"], variables["window_end"])
 	}
+	if variables["backfill_time"] != "2026-02-01 00:00:00" {
+		t.Fatalf("backfill_time = %q", variables["backfill_time"])
+	}
 }

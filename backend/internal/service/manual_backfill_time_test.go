@@ -109,3 +109,13 @@ func TestCanonicalManualBackfillSpecificValuesDeduplicatesCanonicalValues(t *tes
 		t.Fatalf("values = %#v", values)
 	}
 }
+
+func TestManualBackfillRangeLabelShowsSinglePartitionValue(t *testing.T) {
+	got := manualBackfillRangeLabel(
+		domain.ManualBackfillSelectionSpecific,
+		[]string{"2026-07-11"},
+	)
+	if got != "2026-07-11" {
+		t.Fatalf("manualBackfillRangeLabel() = %q, want %q", got, "2026-07-11")
+	}
+}

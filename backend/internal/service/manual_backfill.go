@@ -182,9 +182,23 @@ func (s *ManualBackfillService) ListBatches(
 			return ManualBackfillBatchPage{}, err
 		}
 	}
+	singleInstanceBatchIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.InstanceCount == 1 {
+			singleInstanceBatchIDs = append(singleInstanceBatchIDs, row.ID)
+		}
+	}
+	singlePartitionValues, err := s.store.ManualBackfillSinglePartitionValues(auth.CurrentTenantID, singleInstanceBatchIDs)
+	if err != nil {
+		return ManualBackfillBatchPage{}, err
+	}
 	items := make([]ManualBackfillBatchView, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, s.manualBackfillBatchView(row))
+		view := s.manualBackfillBatchView(row)
+		if value := strings.TrimSpace(singlePartitionValues[row.ID]); value != "" {
+			view.RangeLabel = value
+		}
+		items = append(items, view)
 	}
 	return ManualBackfillBatchPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
@@ -198,7 +212,137 @@ func (s *ManualBackfillService) GetBatch(auth AuthContext, id string) (ManualBac
 	if err != nil {
 		return ManualBackfillBatchDetail{}, err
 	}
-	return ManualBackfillBatchDetail{Batch: s.manualBackfillBatchView(batch), Instances: instances}, nil
+	instanceViews, err := s.manualBackfillInstanceViews(auth.CurrentTenantID, batch, instances)
+	if err != nil {
+		return ManualBackfillBatchDetail{}, err
+	}
+	return ManualBackfillBatchDetail{Batch: s.manualBackfillBatchView(batch), Instances: instanceViews}, nil
+}
+
+func (s *ManualBackfillService) Cancel(auth AuthContext, id string) (ManualBackfillBatchView, error) {
+	if s == nil || s.store == nil || s.jobs == nil || s.dags == nil {
+		return ManualBackfillBatchView{}, errors.New("手动补数服务未初始化")
+	}
+	batch, instances, err := s.store.CancelManualBackfillBatch(auth.CurrentTenantID, strings.TrimSpace(id))
+	if err != nil {
+		return ManualBackfillBatchView{}, err
+	}
+
+	runtimeAuth := systemManualBackfillAuth(batch)
+	var cleanupErr error
+	for _, instance := range instances {
+		if strings.TrimSpace(instance.CloneJobID) == "" && strings.TrimSpace(instance.CloneDAGID) == "" {
+			continue
+		}
+		if err := s.cleanupManualBackfillInstance(runtimeAuth, batch, instance); err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	view := s.manualBackfillBatchView(batch)
+	if cleanupErr != nil {
+		return view, fmt.Errorf("补数批次已取消，但部分克隆资源清理失败: %w", cleanupErr)
+	}
+	return view, nil
+}
+
+func (s *ManualBackfillService) manualBackfillInstanceViews(
+	tenantID string,
+	batch domain.ManualBackfillBatch,
+	instances []domain.ManualBackfillInstance,
+) ([]ManualBackfillInstanceView, error) {
+	jobIDSet := make(map[string]struct{})
+	dagIDSet := make(map[string]struct{})
+	for _, instance := range instances {
+		if id := strings.TrimSpace(instance.CloneJobID); id != "" {
+			jobIDSet[id] = struct{}{}
+		}
+		if id := strings.TrimSpace(instance.CloneDAGID); id != "" {
+			dagIDSet[id] = struct{}{}
+		}
+	}
+	jobIDs := stringSetValues(jobIDSet)
+	dagIDs := stringSetValues(dagIDSet)
+	jobs, err := s.store.JobSummariesByIDs(tenantID, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	jobRuns, err := s.store.LatestJobRunsByJobIDs(tenantID, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	dags, err := s.store.DAGSummariesByIDs(tenantID, dagIDs)
+	if err != nil {
+		return nil, err
+	}
+	dagRuns, err := s.store.LatestDAGRunsByDAGIDs(tenantID, dagIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	views := make([]ManualBackfillInstanceView, 0, len(instances))
+	for _, instance := range instances {
+		view := ManualBackfillInstanceView{
+			ID:             instance.ID,
+			Sequence:       instance.Sequence,
+			PartitionValue: instance.PartitionValue,
+			BackfillTime:   instance.RuntimeVariables["backfill_time"],
+			WindowStart:    instance.RuntimeVariables["window_start"],
+			WindowEnd:      instance.RuntimeVariables["window_end"],
+			Status:         instance.Status,
+			Attempt:        instance.Attempt,
+			ErrorSummary:   instance.ErrorSummary,
+			StartedAt:      manualBackfillOptionalDisplayTime(instance.StartedAt, s.location),
+			FinishedAt:     manualBackfillOptionalDisplayTime(instance.FinishedAt, s.location),
+			UpdatedAt:      manualBackfillDisplayTime(instance.UpdatedAt, s.location),
+		}
+		if cloneJobID := strings.TrimSpace(instance.CloneJobID); cloneJobID != "" {
+			related := ManualBackfillRelatedTaskView{
+				Type:      domain.ManualBackfillTargetJob,
+				ID:        cloneJobID,
+				Name:      manualBackfillCloneName(batch.TargetName, instance.ExecutionKey),
+				RunStatus: string(instance.Status),
+			}
+			if job, exists := jobs[cloneJobID]; exists {
+				related.Name = job.Name
+				related.RuntimeName = job.RuntimeName
+			}
+			if run, exists := jobRuns[cloneJobID]; exists {
+				related.RunStatus = string(run.Status)
+			}
+			if instance.Status == domain.ManualBackfillInstanceCanceled {
+				related.RunStatus = string(domain.ManualBackfillInstanceCanceled)
+			}
+			view.RelatedTask = &related
+		}
+		if cloneDAGID := strings.TrimSpace(instance.CloneDAGID); cloneDAGID != "" {
+			related := ManualBackfillRelatedTaskView{
+				Type:      domain.ManualBackfillTargetDAG,
+				ID:        cloneDAGID,
+				Name:      manualBackfillDAGCloneName(batch.TargetName, instance.ExecutionKey),
+				RunStatus: string(instance.Status),
+			}
+			if workflow, exists := dags[cloneDAGID]; exists {
+				related.Name = workflow.Name
+			}
+			if run, exists := dagRuns[cloneDAGID]; exists {
+				related.RunStatus = string(run.Status)
+			}
+			if instance.Status == domain.ManualBackfillInstanceCanceled {
+				related.RunStatus = string(domain.ManualBackfillInstanceCanceled)
+			}
+			view.RelatedTask = &related
+		}
+		views = append(views, view)
+	}
+	return views, nil
+}
+
+func stringSetValues(values map[string]struct{}) []string {
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	return result
 }
 
 func (s *ManualBackfillService) buildManualBackfillTargetSnapshot(
@@ -225,10 +369,13 @@ func (s *ManualBackfillService) manualBackfillBatchView(batch domain.ManualBackf
 		TargetLabel:    batch.TargetLabel,
 		RangeLabel:     batch.RangeLabel,
 		Granularity:    batch.Granularity,
+		Concurrency:    batch.Concurrency,
 		InstanceCount:  batch.InstanceCount,
 		CompletedCount: batch.CompletedCount,
+		QueuedCount:    batch.QueuedCount,
 		SuccessCount:   batch.SuccessCount,
 		FailedCount:    batch.FailedCount,
+		CanceledCount:  batch.CanceledCount,
 		RunningCount:   batch.RunningCount,
 		Status:         batch.Status,
 		SubmittedBy:    batch.SubmittedBy,
@@ -260,6 +407,9 @@ func normalizeManualBackfillPage(page, pageSize int) (int, int) {
 }
 
 func manualBackfillRangeLabel(mode domain.ManualBackfillSelectionMode, values []string) string {
+	if len(values) == 1 {
+		return values[0]
+	}
 	if mode == domain.ManualBackfillSelectionRange && len(values) > 0 {
 		return values[0] + " 至 " + values[len(values)-1]
 	}

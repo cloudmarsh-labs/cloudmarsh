@@ -132,6 +132,110 @@ func TestManualBackfillBindPersistsCloneAndRunLinkage(t *testing.T) {
 	}
 }
 
+func TestCancelManualBackfillBatchStopsActiveInstancesAndPreservesTerminalResults(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateBackfillSensorTestTables(t, db)
+	repo := store.NewRepository(db)
+	now := time.Now()
+	batch := manualBackfillTestBatch("mbf-cancel", "tenant-backfill-test", 4, now)
+	batch.Concurrency = 2
+	instances := []domain.ManualBackfillInstance{
+		manualBackfillTestInstance("mbfi-cancel-running", batch, 1, "2026-07-01", now),
+		manualBackfillTestInstance("mbfi-cancel-queued", batch, 2, "2026-07-02", now),
+		manualBackfillTestInstance("mbfi-cancel-success", batch, 3, "2026-07-03", now),
+		manualBackfillTestInstance("mbfi-cancel-failed", batch, 4, "2026-07-04", now),
+	}
+	if _, err := repo.CreateManualBackfillBatch(batch, instances); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&domain.ManualBackfillInstance{}).Where("id = ?", instances[0].ID).Updates(map[string]any{
+		"status":       domain.ManualBackfillInstanceRunning,
+		"clone_job_id": "clone-running",
+		"job_run_id":   "run-running",
+		"claim_token":  "stale-running-claim",
+		"started_at":   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&domain.ManualBackfillInstance{}).Where("id = ?", instances[2].ID).Updates(map[string]any{
+		"status":      domain.ManualBackfillInstanceSuccess,
+		"finished_at": now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&domain.ManualBackfillInstance{}).Where("id = ?", instances[3].ID).Updates(map[string]any{
+		"status":       domain.ManualBackfillInstanceFailed,
+		"clone_job_id": "clone-failed",
+		"finished_at":  now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&domain.ManualBackfillBatch{}).Where("id = ?", batch.ID).Updates(map[string]any{
+		"status":          domain.ManualBackfillBatchRunning,
+		"queued_count":    1,
+		"running_count":   1,
+		"success_count":   1,
+		"failed_count":    1,
+		"completed_count": 2,
+		"started_at":      now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	canceled, cleanupInstances, err := repo.CancelManualBackfillBatch(batch.TenantID, batch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled.Status != domain.ManualBackfillBatchCanceled ||
+		canceled.QueuedCount != 0 ||
+		canceled.RunningCount != 0 ||
+		canceled.SuccessCount != 1 ||
+		canceled.FailedCount != 1 ||
+		canceled.CanceledCount != 2 ||
+		canceled.CompletedCount != 4 ||
+		canceled.FinishedAt == nil {
+		t.Fatalf("canceled batch = %+v", canceled)
+	}
+	if len(cleanupInstances) != 4 {
+		t.Fatalf("cleanup instances = %d, want 4", len(cleanupInstances))
+	}
+	if cleanupInstances[0].Status != domain.ManualBackfillInstanceCanceled ||
+		cleanupInstances[0].ClaimToken != "" ||
+		cleanupInstances[1].Status != domain.ManualBackfillInstanceCanceled ||
+		cleanupInstances[2].Status != domain.ManualBackfillInstanceSuccess ||
+		cleanupInstances[3].Status != domain.ManualBackfillInstanceFailed {
+		t.Fatalf("canceled instances = %+v", cleanupInstances)
+	}
+	if err := repo.BindManualBackfillInstanceRun(
+		instances[0].ID,
+		"stale-running-claim",
+		"orphan-clone",
+		"",
+		"orphan-run",
+		"",
+		time.Second,
+	); !errors.Is(err, store.ErrManualBackfillClaimLost) {
+		t.Fatalf("bind after cancel error = %v, want claim lost", err)
+	}
+	claimed, err := repo.ClaimManualBackfillDispatches(batch.ID, "new-claim", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 0 {
+		t.Fatalf("claimed after cancel = %d, want 0", len(claimed))
+	}
+	rolledUp, err := repo.RefreshManualBackfillBatch(batch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rolledUp.Status != domain.ManualBackfillBatchCanceled || rolledUp.CanceledCount != 2 {
+		t.Fatalf("rollup after cancel = %+v", rolledUp)
+	}
+	if retried, _, err := repo.CancelManualBackfillBatch(batch.TenantID, batch.ID); err != nil || retried.Status != domain.ManualBackfillBatchCanceled {
+		t.Fatalf("idempotent cancel = %+v, %v", retried, err)
+	}
+}
+
 func TestCreateManualBackfillBatchIsIdempotentByRequestKey(t *testing.T) {
 	db := openBackfillSensorTestDB(t)
 	truncateBackfillSensorTestTables(t, db)

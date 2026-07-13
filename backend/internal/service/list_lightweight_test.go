@@ -267,7 +267,7 @@ func TestDAGListPageUsesDatabasePaging(t *testing.T) {
 	}
 }
 
-func TestTemporaryBackfillClonesStayOutOfNormalReadModels(t *testing.T) {
+func TestTemporaryBackfillClonesAppearOnlyInJobManagementList(t *testing.T) {
 	db := openBackfillSensorTestDB(t)
 	truncateLightweightListTestTables(t, db)
 
@@ -316,6 +316,30 @@ func TestTemporaryBackfillClonesStayOutOfNormalReadModels(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].ID != original.ID {
 		t.Fatalf("ListJobs() = %+v, want only original job", jobs)
+	}
+	defaultPageJobs, defaultPageTotal, err := repo.ListJobsPage(auth.CurrentTenantID, 1, 20, store.JobListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultPageTotal != 1 || len(defaultPageJobs) != 1 || defaultPageJobs[0].ID != original.ID {
+		t.Fatalf("default ListJobsPage() = total %d items %+v, want only original job", defaultPageTotal, defaultPageJobs)
+	}
+	pageJobs, pageTotal, err := repo.ListJobsPage(auth.CurrentTenantID, 1, 20, store.JobListFilter{IncludeBackfillClones: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageTotal != 2 || len(pageJobs) != 2 {
+		t.Fatalf("ListJobsPage() = total %d items %+v, want original and backfill clone", pageTotal, pageJobs)
+	}
+	var listedClone *domain.SyncJob
+	for index := range pageJobs {
+		if pageJobs[index].ID == clone.ID {
+			listedClone = &pageJobs[index]
+			break
+		}
+	}
+	if listedClone == nil || listedClone.CloneKind != manualBackfillCloneKind || listedClone.CloneSourceJobID != original.ID {
+		t.Fatalf("listed clone = %+v, want clone metadata", listedClone)
 	}
 
 	summary, err := repo.DashboardSummary(auth.CurrentTenantID)

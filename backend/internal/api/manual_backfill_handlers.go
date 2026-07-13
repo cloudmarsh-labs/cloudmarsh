@@ -117,6 +117,20 @@ func (h *Handler) getManualBackfill(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) cancelManualBackfill(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+	result, err := h.manualBackfills.Cancel(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForManualBackfillError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func decodeManualBackfillJSON(c *gin.Context, target any) error {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, manualBackfillMaxRequestBytes)
 	decoder := json.NewDecoder(c.Request.Body)
@@ -144,12 +158,16 @@ func statusForManualBackfillError(err error) int {
 		return http.StatusNotFound
 	case strings.Contains(message, "claim 已失效"):
 		return http.StatusConflict
+	case strings.Contains(message, "不可取消"):
+		return http.StatusConflict
 	case strings.Contains(message, "幂等键已用于不同请求"):
 		return http.StatusConflict
 	case strings.Contains(message, "未初始化"):
 		return http.StatusServiceUnavailable
 	case strings.Contains(message, "kubernetes client unavailable"):
 		return http.StatusServiceUnavailable
+	case strings.Contains(message, "清理失败"):
+		return http.StatusInternalServerError
 	default:
 		return http.StatusBadRequest
 	}

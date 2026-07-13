@@ -21,7 +21,17 @@
       :message="`单次最多提交 ${instanceLimit} 个运行实例，请缩小补数范围`"
     />
     <a-alert
-      v-else-if="selectedTarget && !targetDetailReady"
+      v-else-if="selectedTarget && targetDetailError"
+      type="error"
+      show-icon
+      :message="targetDetailError"
+    >
+      <template #action>
+        <a-button size="small" @click="retryTargetDetail">重试</a-button>
+      </template>
+    </a-alert>
+    <a-alert
+      v-else-if="selectedTarget && (targetDetailLoading || !targetDetailReady)"
       type="info"
       show-icon
       message="正在加载执行对象运行信息"
@@ -70,6 +80,8 @@ const props = defineProps<{
   targetLoading: boolean
   targetHasMore: boolean
   targetError: string
+  targetDetailLoading: boolean
+  targetDetailError: string
   submitting: boolean
 }>()
 
@@ -128,6 +140,11 @@ function changeTarget(value: string) {
   if (!target) return
   draft.value = buildDraftForTarget(target)
   emit('target-select', { type: target.type, id: target.id })
+}
+
+function retryTargetDetail() {
+  if (!selectedTarget.value) return
+  emit('target-select', { type: selectedTarget.value.type, id: selectedTarget.value.id })
 }
 
 function resetDraft() {
@@ -189,4 +206,3 @@ function cloneDraft(value: ManualBackfillDraft): ManualBackfillDraft {
   return { ...value, specificValues: [...value.specificValues] }
 }
 </script>
-

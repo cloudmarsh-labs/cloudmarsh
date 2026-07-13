@@ -98,20 +98,49 @@ func (s *JobService) SyncManualBackfillJobRun(
 	cloneJobID string,
 	jobRunID string,
 ) (*domain.JobRun, error) {
-	run, err := s.store.GetJobRunByID(tenantID, strings.TrimSpace(jobRunID))
-	if err != nil || run == nil || isTerminalJobRunStatus(run.Status) {
-		return run, err
+	boundRun, err := s.store.GetJobRunByID(tenantID, strings.TrimSpace(jobRunID))
+	if err != nil || boundRun == nil || isTerminalJobRunStatus(boundRun.Status) {
+		return boundRun, err
 	}
 	if s.runs != nil {
 		clone, cloneErr := s.store.GetJob(tenantID, strings.TrimSpace(cloneJobID))
 		if cloneErr != nil {
-			return run, cloneErr
+			return boundRun, cloneErr
 		}
 		if err := s.runs.SyncJob(ctx, clone); err != nil {
-			return run, err
+			return boundRun, err
 		}
 	}
-	return s.store.GetJobRunByID(tenantID, run.ID)
+
+	boundRun, err = s.store.GetJobRunByID(tenantID, boundRun.ID)
+	if err != nil || boundRun == nil || isTerminalJobRunStatus(boundRun.Status) {
+		return boundRun, err
+	}
+	runs, err := s.store.ListJobRuns(tenantID, strings.TrimSpace(cloneJobID), 20)
+	if err != nil {
+		return boundRun, err
+	}
+	if replacement := replacementManualBackfillJobRun(*boundRun, runs); replacement != nil {
+		return replacement, nil
+	}
+	return boundRun, nil
+}
+
+func replacementManualBackfillJobRun(boundRun domain.JobRun, runs []domain.JobRun) *domain.JobRun {
+	for index := range runs {
+		candidate := runs[index]
+		if strings.TrimSpace(candidate.ID) == strings.TrimSpace(boundRun.ID) {
+			if isTerminalJobRunStatus(candidate.Status) {
+				return &candidate
+			}
+			continue
+		}
+		if !isTerminalJobRunStatus(candidate.Status) || !shouldReplaceBoundManualJobRun(boundRun, candidate) {
+			continue
+		}
+		return &candidate
+	}
+	return nil
 }
 
 func (s *JobService) CleanupManualBackfillJobExecution(
@@ -122,7 +151,19 @@ func (s *JobService) CleanupManualBackfillJobExecution(
 	if cloneJobID == "" {
 		return nil
 	}
-	return s.Delete(auth, cloneJobID)
+	err := s.Delete(auth, cloneJobID)
+	if isManualBackfillCleanupNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+func isManualBackfillCleanupNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(strings.TrimSpace(err.Error()))
+	return strings.Contains(message, "not found") || strings.Contains(message, "不存在")
 }
 
 func manualBackfillCloneName(sourceName string, executionKey string) string {

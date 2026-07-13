@@ -1,5 +1,6 @@
 export type ManualBackfillTargetType = 'job' | 'dag'
-export type ManualBackfillBatchStatus = 'queued' | 'running' | 'success' | 'failed'
+export type ManualBackfillBatchStatus = 'queued' | 'running' | 'success' | 'failed' | 'canceled'
+export type ManualBackfillInstanceStatus = 'queued' | 'dispatching' | 'running' | 'success' | 'failed' | 'canceled'
 export type ManualBackfillGranularity = 'day' | 'hour' | 'month'
 export type ManualBackfillSelectionMode = 'specific' | 'range'
 
@@ -42,10 +43,13 @@ export interface ManualBackfillBatch {
   targetLabel: string
   rangeLabel: string
   granularity: ManualBackfillGranularity
+  concurrency?: number
   instanceCount: number
   completedCount: number
+  queuedCount?: number
   successCount?: number
   failedCount?: number
+  canceledCount?: number
   runningCount?: number
   status: ManualBackfillBatchStatus
   submittedBy: string
@@ -53,6 +57,35 @@ export interface ManualBackfillBatch {
   startedAt?: string
   finishedAt?: string
   errorSummary?: string
+}
+
+export interface ManualBackfillRelatedTask {
+  type: ManualBackfillTargetType
+  id: string
+  name: string
+  runtimeName?: string
+  runStatus?: string
+}
+
+export interface ManualBackfillInstance {
+  id: string
+  sequence: number
+  partitionValue: string
+  backfillTime?: string
+  windowStart?: string
+  windowEnd?: string
+  status: ManualBackfillInstanceStatus
+  attempt: number
+  relatedTask?: ManualBackfillRelatedTask
+  errorSummary?: string
+  startedAt?: string
+  finishedAt?: string
+  updatedAt: string
+}
+
+export interface ManualBackfillBatchDetail {
+  batch: ManualBackfillBatch
+  instances: ManualBackfillInstance[]
 }
 
 export interface ManualBackfillTargetPage {
@@ -90,4 +123,3 @@ export interface CreateManualBackfillBatchPayload {
   concurrency: number
   requestKey?: string
 }
-

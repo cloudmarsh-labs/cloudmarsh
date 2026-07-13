@@ -84,7 +84,9 @@ import {
   mockBackfillSensorTriggerTargets
 } from '../mocks/backfillSensors'
 import {
+  cancelMockManualBackfillBatch,
   createMockManualBackfillBatch,
+  getMockManualBackfillBatch,
   getMockManualBackfillTarget,
   listMockManualBackfillBatches,
   listMockManualBackfillTargets
@@ -181,7 +183,7 @@ const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const MOCK_MODE_STORAGE_KEY = 'lakehouse-platform:mock-api-enabled'
 const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform:mock-state'
 const MOCK_SESSION_STORAGE_KEY = 'lakehouse-platform:mock-session-user-id'
-const MOCK_STATE_VERSION = 3
+const MOCK_STATE_VERSION = 4
 const DEFAULT_LATENCY_MS = 120
 const BACKFILL_SENSOR_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_PAGE_SIZE_MAX = 100
@@ -844,6 +846,9 @@ export const mockApi = {
   async listJobsPage(page = 1, pageSize = 20, query: JobPageQuery = {}) {
     await wait()
     let items = listScopedJobs()
+    if (!query.includeBackfillClones) {
+      items = items.filter((job) => job.cloneKind !== 'manual_backfill')
+    }
     const keyword = query.query?.trim().toLowerCase()
     if (keyword) {
       items = items.filter((job) =>
@@ -1861,6 +1866,44 @@ export const mockApi = {
   async listManualBackfillBatches(page = 1, pageSize = 20, query: ManualBackfillBatchQuery = {}) {
     await wait()
     return clone(listMockManualBackfillBatches(page, pageSize, query))
+  },
+
+  async getManualBackfillBatch(id: string) {
+    await wait()
+    return clone(getMockManualBackfillBatch(id))
+  },
+
+  async cancelManualBackfillBatch(id: string) {
+    const detail = getMockManualBackfillBatch(id)
+    const cloneJobIds = new Set(
+      detail.instances
+        .filter((instance) => instance.relatedTask?.type === 'job')
+        .map((instance) => instance.relatedTask?.id ?? '')
+        .filter(Boolean)
+    )
+    const cloneDAGIds = new Set(
+      detail.instances
+        .filter((instance) => instance.relatedTask?.type === 'dag')
+        .map((instance) => instance.relatedTask?.id ?? '')
+        .filter(Boolean)
+    )
+    const batch = cancelMockManualBackfillBatch(id)
+    mutateState((state) => {
+      state.jobs = state.jobs.filter((job) => !cloneJobIds.has(job.id))
+      state.jobRuns = state.jobRuns.filter((run) => !cloneJobIds.has(run.jobId))
+      state.jobReleases = state.jobReleases.filter((release) => !cloneJobIds.has(release.jobId))
+      cloneJobIds.forEach((jobId) => delete state.artifacts[jobId])
+      state.dags = state.dags.filter((dag) => !cloneDAGIds.has(dag.id))
+      recordAudit(state, {
+        method: 'POST',
+        path: `/manual-backfills/${id}/cancel`,
+        action: 'cancel_manual_backfill',
+        resourceType: 'manual_backfill',
+        resourceId: id
+      })
+    })
+    await wait()
+    return clone(batch)
   },
 
   async runDAGOnce(id: string, payload?: RunDAGPayload) {
@@ -3083,6 +3126,23 @@ function createSeedState(): MockState {
     flinkJobName: 'growth-orders-ods',
     message: '订单增量同步完成，共写入 12,840 行'
   })
+  const growthOrdersBackfillRunningRun = buildJobRun({
+    id: 'jobrun-growth-orders-backfill-20260710-running',
+    jobId: 'job-growth-orders-ods-backfill-20260710',
+    status: 'running',
+    hoursAgo: 0.1,
+    flinkJobName: 'growth-orders-ods-backfill-20260710',
+    message: '补数任务正在回填 2026-07-10 分区'
+  })
+  const growthOrdersBackfillFailedRun = buildJobRun({
+    id: 'jobrun-growth-orders-backfill-20260709-failed',
+    jobId: 'job-growth-orders-ods-backfill-20260709',
+    status: 'failed',
+    hoursAgo: 2,
+    flinkJobName: 'growth-orders-ods-backfill-20260709',
+    errorSummary: 'FlinkDeployment 运行失败，克隆任务已保留以便查看日志',
+    message: 'TaskManager 执行回填 SQL 时退出，请查看任务运行日志'
+  })
   const growthMetricsRun = buildJobRun({
     id: 'jobrun-growth-metrics-failed',
     jobId: 'job-growth-order-metrics',
@@ -3430,10 +3490,95 @@ function createSeedState(): MockState {
       lastRun: retailEventRun,
       createdAt: ts(140),
       updatedAt: ts(24)
+    },
+    {
+      id: 'job-growth-orders-ods-backfill-20260710',
+      tenantId: 'tenant-growth',
+      jobType: 'sql_sync',
+      name: '增长订单入湖（补数 2026-07-10）',
+      runtimeName: 'growth-orders-ods-backfill-20260710',
+      cloneSourceJobId: 'job-growth-orders-ods',
+      cloneKind: 'manual_backfill',
+      sourceId: 'source-growth-mysql',
+      sourceTableId: 'table-growth-orders',
+      sourceCatalog: '',
+      sourceDatabase: 'growth_app',
+      sourceTable: 'orders',
+      targetSourceId: LAKEHOUSE_SOURCE_ID,
+      targetCatalog: 'lakehouse',
+      targetDatabase: 'ods',
+      targetTable: 'orders_ods',
+      syncMode: 'incremental',
+      sqlMode: 'template',
+      status: 'published',
+      schedule: { enabled: false, cron: '' },
+      resources: {
+        jobManagerCpu: '500m',
+        jobManagerMemory: '1024m',
+        taskManagerCpu: '1000m',
+        taskManagerMemory: '2048m',
+        taskManagerReplicas: 2,
+        parallelism: 2
+      },
+      clickHouseSink: { columnsSql: '' },
+      incremental: {
+        enabled: true,
+        conditions: [{ field: 'updated_at', logic: 'AND' }]
+      },
+      lastRun: growthOrdersBackfillRunningRun,
+      createdAt: ts(0.2),
+      updatedAt: ts(0.1)
+    },
+    {
+      id: 'job-growth-orders-ods-backfill-20260709',
+      tenantId: 'tenant-growth',
+      jobType: 'sql_sync',
+      name: '增长订单入湖（补数 2026-07-09）',
+      runtimeName: 'growth-orders-ods-backfill-20260709',
+      cloneSourceJobId: 'job-growth-orders-ods',
+      cloneKind: 'manual_backfill',
+      sourceId: 'source-growth-mysql',
+      sourceTableId: 'table-growth-orders',
+      sourceCatalog: '',
+      sourceDatabase: 'growth_app',
+      sourceTable: 'orders',
+      targetSourceId: LAKEHOUSE_SOURCE_ID,
+      targetCatalog: 'lakehouse',
+      targetDatabase: 'ods',
+      targetTable: 'orders_ods',
+      syncMode: 'incremental',
+      sqlMode: 'template',
+      status: 'published',
+      schedule: { enabled: false, cron: '' },
+      resources: {
+        jobManagerCpu: '500m',
+        jobManagerMemory: '1024m',
+        taskManagerCpu: '1000m',
+        taskManagerMemory: '2048m',
+        taskManagerReplicas: 2,
+        parallelism: 2
+      },
+      clickHouseSink: { columnsSql: '' },
+      incremental: {
+        enabled: true,
+        conditions: [{ field: 'updated_at', logic: 'AND' }]
+      },
+      lastRun: growthOrdersBackfillFailedRun,
+      createdAt: ts(2.1),
+      updatedAt: ts(2)
     }
   ]
 
-  const jobRuns = [growthOrdersRun, growthMetricsRun, growthExportRun, growthCdcRun, retailCdcRun, retailEventRun]
+  const jobRuns = [
+    growthOrdersRun,
+    growthMetricsRun,
+    growthExportRun,
+    growthCdcRun,
+    retailCdcRun,
+    retailEventRun,
+    growthOrdersBackfillRunningRun,
+    growthOrdersBackfillFailedRun
+  ]
 
   memoryState = {
     version: MOCK_STATE_VERSION,

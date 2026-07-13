@@ -9,8 +9,9 @@ import (
 )
 
 type JobListFilter struct {
-	Query         string
-	LastRunStatus domain.JobRunStatus
+	Query                 string
+	LastRunStatus         domain.JobRunStatus
+	IncludeBackfillClones bool
 }
 
 var jobListColumns = []string{
@@ -21,6 +22,8 @@ var jobListColumns = []string{
 	"job_type",
 	"name",
 	"runtime_name",
+	"clone_source_job_id",
+	"clone_kind",
 	"source_id",
 	"source_table_id",
 	"source_catalog",
@@ -51,6 +54,25 @@ func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
 		return nil, err
 	}
 	return jobs, nil
+}
+
+func (r *Repository) JobSummariesByIDs(tenantID string, ids []string) (map[string]domain.SyncJob, error) {
+	result := make(map[string]domain.SyncJob)
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	var jobs []domain.SyncJob
+	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
+		Select("id", "name", "runtime_name", "status").
+		Where("id IN ?", ids).
+		Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		result[job.ID] = job
+	}
+	return result, nil
 }
 
 func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filter JobListFilter) ([]domain.SyncJob, int64, error) {
@@ -164,7 +186,9 @@ func (r *Repository) FindPrimaryJobByLakehouseTarget(tenantID string, catalog st
 }
 
 func applyJobListFilter(db *gorm.DB, filter JobListFilter) *gorm.DB {
-	db = db.Where("clone_kind = ''")
+	if !filter.IncludeBackfillClones {
+		db = db.Where("clone_kind = ''")
+	}
 	keyword := strings.TrimSpace(filter.Query)
 	if keyword != "" {
 		like := "%" + keyword + "%"

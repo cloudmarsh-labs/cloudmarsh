@@ -6,6 +6,8 @@
         :target-loading="activeTargetState.loading"
         :target-has-more="activeTargetState.page * targetPageSize < activeTargetState.total"
         :target-error="activeTargetState.error"
+        :target-detail-loading="targetDetailState.loading"
+        :target-detail-error="targetDetailState.error"
         :submitting="submitting"
         @target-type-change="handleTargetTypeChange"
         @target-search="handleTargetSearch"
@@ -26,12 +28,23 @@
         :page="page"
         :page-size="pageSize"
         :total="total"
+        :canceling-ids="cancelingBatchIds"
         @status-change="handleStatusChange"
         @page-change="handlePageChange"
         @refresh="loadBatches(false)"
+        @detail="openBatchDetail"
+        @cancel="cancelManualBackfill"
       />
     </a-tab-pane>
   </a-tabs>
+  <ManualBackfillRunDetailDrawer
+    :open="Boolean(detailBatchId)"
+    :batch-id="detailBatchId"
+    :canceling="cancelingBatchIds.includes(detailBatchId)"
+    :refresh-key="detailRefreshKey"
+    @close="detailBatchId = ''"
+    @cancel="cancelManualBackfill"
+  />
 </template>
 
 <script setup lang="ts">
@@ -46,10 +59,12 @@ import type {
   ManualBackfillTargetType
 } from '../../types/manual-backfill'
 import ManualBackfillPanel from './ManualBackfillPanel.vue'
+import ManualBackfillRunDetailDrawer from './ManualBackfillRunDetailDrawer.vue'
 import ManualBackfillRunsTable from './ManualBackfillRunsTable.vue'
 
 type WorkspaceTab = 'manual' | 'sensors' | 'records'
 type TargetState = { page: number; total: number; query: string; loading: boolean; error: string; requestId: number }
+type TargetDetailState = { key: string; loading: boolean; error: string; requestId: number }
 
 const emit = defineEmits<{
   (event: 'sensor-activate'): void
@@ -65,6 +80,7 @@ const targetStates = reactive<Record<ManualBackfillTargetType, TargetState>>({
   dag: { page: 0, total: 0, query: '', loading: false, error: '', requestId: 0 }
 })
 const activeTargetState = computed(() => targetStates[activeTargetType.value])
+const targetDetailState = reactive<TargetDetailState>({ key: '', loading: false, error: '', requestId: 0 })
 const batches = shallowRef<ManualBackfillBatch[]>([])
 const status = ref<ManualBackfillBatchStatus | ''>('')
 const page = ref(1)
@@ -72,6 +88,9 @@ const pageSize = ref(20)
 const total = ref(0)
 const loading = ref(false)
 const submitting = ref(false)
+const detailBatchId = ref('')
+const detailRefreshKey = ref(0)
+const cancelingBatchIds = ref<string[]>([])
 const recordsError = ref('')
 let recordsRequestId = 0
 let searchTimer: ReturnType<typeof window.setTimeout> | undefined
@@ -109,7 +128,11 @@ async function loadTargets(type: ManualBackfillTargetType, reset: boolean, query
     const result = await api.listManualBackfillTargets(type, nextPage, targetPageSize, { query })
     if (requestId !== state.requestId) return
     const incoming = Array.isArray(result.items) ? result.items : []
-    const retained = reset ? targets.value.filter((target) => target.type !== type) : targets.value
+    const retained = reset
+      ? targets.value.filter(
+          (target) => target.type !== type || manualBackfillTargetKey(target.type, target.id) === targetDetailState.key
+        )
+      : targets.value
     targets.value = mergeTargets(retained, incoming)
     state.page = Number(result.page ?? nextPage)
     state.total = Number(result.total ?? incoming.length)
@@ -125,6 +148,10 @@ async function loadTargets(type: ManualBackfillTargetType, reset: boolean, query
 
 function handleTargetTypeChange(type: ManualBackfillTargetType) {
   activeTargetType.value = type
+  targetDetailState.requestId += 1
+  targetDetailState.key = ''
+  targetDetailState.loading = false
+  targetDetailState.error = ''
   const state = targetStates[type]
   if (state.page === 0) void loadTargets(type, true, '')
 }
@@ -143,14 +170,28 @@ function loadMoreTargets(type: ManualBackfillTargetType) {
 }
 
 async function loadTargetDetail(value: { type: ManualBackfillTargetType; id: string }) {
+  const key = manualBackfillTargetKey(value.type, value.id)
+  const requestId = ++targetDetailState.requestId
+  targetDetailState.key = key
+  targetDetailState.error = ''
+  const existing = targets.value.find((target) => manualBackfillTargetKey(target.type, target.id) === key)
+  if (existing?.runtimeVariables) {
+    targetDetailState.loading = false
+    return
+  }
+  targetDetailState.loading = true
   try {
     const detail = await api.getManualBackfillTarget(value.type, value.id)
-    targets.value = mergeTargets(
-      targets.value.filter((target) => target.type !== detail.type || target.id !== detail.id),
-      [detail]
-    )
+    if (requestId !== targetDetailState.requestId) return
+    if (!detail.runtimeVariables) throw new Error('执行对象详情缺少运行变量')
+    targets.value = mergeTargets(targets.value, [detail])
   } catch (error) {
-    emit('toast', { type: 'error', title: '配置加载失败', text: errorMessage(error, '执行对象详情加载失败') })
+    if (requestId !== targetDetailState.requestId) return
+    const message = errorMessage(error, '执行对象详情加载失败')
+    targetDetailState.error = message
+    emit('toast', { type: 'error', title: '配置加载失败', text: message })
+  } finally {
+    if (requestId === targetDetailState.requestId) targetDetailState.loading = false
   }
 }
 
@@ -219,6 +260,33 @@ function handlePageChange(nextPage: number, nextPageSize: number) {
   void loadBatches(false, nextPage, nextPageSize)
 }
 
+function openBatchDetail(batch: ManualBackfillBatch) {
+  detailBatchId.value = batch.id
+}
+
+async function cancelManualBackfill(batch: ManualBackfillBatch) {
+  if (!['queued', 'running'].includes(batch.status) || cancelingBatchIds.value.includes(batch.id)) return
+  cancelingBatchIds.value = [...cancelingBatchIds.value, batch.id]
+  try {
+    await api.cancelManualBackfillBatch(batch.id)
+    emit('toast', {
+      type: 'success',
+      title: '补数批次已取消',
+      text: '待执行实例已停止，关联的克隆任务和 Kubernetes 资源已清理。'
+    })
+  } catch (error) {
+    emit('toast', {
+      type: 'error',
+      title: '取消未完全完成',
+      text: errorMessage(error, '补数批次取消失败')
+    })
+  } finally {
+    cancelingBatchIds.value = cancelingBatchIds.value.filter((id) => id !== batch.id)
+    detailRefreshKey.value += 1
+    await loadBatches(false)
+  }
+}
+
 function startRecordsRefresh() {
   stopRecordsRefresh()
   refreshTimer = window.setInterval(() => {
@@ -249,6 +317,10 @@ function mergeTargets(current: ManualBackfillTarget[], incoming: ManualBackfillT
   return Array.from(byKey.values())
 }
 
+function manualBackfillTargetKey(type: ManualBackfillTargetType, id: string) {
+  return `${type}:${id}`
+}
+
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message.trim() ? error.message : fallback
 }
@@ -260,4 +332,3 @@ function createManualBackfillRequestKey() {
   return `mbf-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 </script>
-

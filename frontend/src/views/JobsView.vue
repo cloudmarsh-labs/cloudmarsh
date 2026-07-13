@@ -1098,6 +1098,9 @@ function isAccelerationJob(job?: SyncJob | null) {
 }
 
 function jobModeLabel(job: SyncJob) {
+  if (job.cloneKind === 'manual_backfill') {
+    return '补数'
+  }
   if (isAccelerationJob(job)) {
     return '数据加速'
   }
@@ -2361,7 +2364,8 @@ async function loadJobs(page = jobPage.value, options: { silent?: boolean } = {}
     const keyword = jobSearchTerm.value.trim()
     const result = await api.listJobsPage(page, jobPageSize.value, {
       query: keyword || undefined,
-      lastRunStatus: jobRunStatusFilter.value || undefined
+      lastRunStatus: jobRunStatusFilter.value || undefined,
+      includeBackfillClones: true
     })
     if (requestId !== jobsRequestId) {
       return

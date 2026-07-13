@@ -53,6 +53,25 @@ func (r *Repository) ListDAGs(tenantID string) ([]domain.DAGWorkflow, error) {
 	return workflows, nil
 }
 
+func (r *Repository) DAGSummariesByIDs(tenantID string, ids []string) (map[string]domain.DAGWorkflow, error) {
+	result := make(map[string]domain.DAGWorkflow)
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	var workflows []domain.DAGWorkflow
+	if err := applyResourceScope(r.db.Model(&domain.DAGWorkflow{}), tenantID).
+		Select("id", "name", "status").
+		Where("id IN ?", ids).
+		Find(&workflows).Error; err != nil {
+		return nil, err
+	}
+	for _, workflow := range workflows {
+		result[workflow.ID] = workflow
+	}
+	return result, nil
+}
+
 func (r *Repository) ListDAGsPage(tenantID string, page int, pageSize int, query string) ([]domain.DAGWorkflow, int64, error) {
 	if page < 1 {
 		page = 1

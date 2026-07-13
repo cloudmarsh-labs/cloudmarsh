@@ -88,6 +88,9 @@ func (s *ManualBackfillService) dispatchManualBackfillInstance(
 		_, finishErr := s.store.FailClaimedManualBackfillDispatch(instance.ID, claimToken, err.Error())
 		return firstManualBackfillError(err, finishErr)
 	}
+	if batch.Status == domain.ManualBackfillBatchCanceled {
+		return store.ErrManualBackfillClaimLost
+	}
 	auth := systemManualBackfillAuth(batch)
 	switch batch.TargetType {
 	case domain.ManualBackfillTargetJob:
@@ -99,28 +102,27 @@ func (s *ManualBackfillService) dispatchManualBackfillInstance(
 		)
 		if runErr != nil {
 			if runtime.Run.ID != "" {
-				return s.store.BindManualBackfillInstanceRun(
+				return s.bindManualBackfillJobRuntime(
+					auth,
 					instance.ID,
 					claimToken,
-					runtime.CloneJobID,
-					"",
-					runtime.Run.ID,
-					"",
-					manualBackfillPollInterval,
+					runtime,
 				)
 			}
-			cleanupErr := s.jobs.CleanupManualBackfillJobExecution(auth, runtime.CloneJobID)
-			_, finishErr := s.store.FailClaimedManualBackfillDispatch(instance.ID, claimToken, errors.Join(runErr, cleanupErr).Error())
+			_, finishErr := s.store.FailClaimedManualBackfillDispatch(instance.ID, claimToken, runErr.Error())
+			if errors.Is(finishErr, store.ErrManualBackfillClaimLost) {
+				cleanupErr := s.jobs.CleanupManualBackfillJobExecution(auth, runtime.CloneJobID)
+				if cleanupErr != nil {
+					return errors.Join(finishErr, cleanupErr)
+				}
+			}
 			return firstManualBackfillError(runErr, finishErr)
 		}
-		return s.store.BindManualBackfillInstanceRun(
+		return s.bindManualBackfillJobRuntime(
+			auth,
 			instance.ID,
 			claimToken,
-			runtime.CloneJobID,
-			"",
-			runtime.Run.ID,
-			"",
-			manualBackfillPollInterval,
+			runtime,
 		)
 	case domain.ManualBackfillTargetDAG:
 		runtime, runErr := s.dags.StartManualBackfillRun(
@@ -132,34 +134,81 @@ func (s *ManualBackfillService) dispatchManualBackfillInstance(
 		)
 		if runErr != nil {
 			if runtime.Run.ID != "" {
-				return s.store.BindManualBackfillInstanceRun(
+				return s.bindManualBackfillDAGRuntime(
+					auth,
 					instance.ID,
 					claimToken,
-					"",
-					runtime.CloneDAGID,
-					"",
-					runtime.Run.ID,
-					manualBackfillPollInterval,
+					runtime,
 				)
 			}
-			cleanupErr := s.dags.cleanupManualBackfillDAGRuntime(auth, runtime)
-			_, finishErr := s.store.FailClaimedManualBackfillDispatch(instance.ID, claimToken, errors.Join(runErr, cleanupErr).Error())
+			_, finishErr := s.store.FailClaimedManualBackfillDispatch(instance.ID, claimToken, runErr.Error())
+			if errors.Is(finishErr, store.ErrManualBackfillClaimLost) {
+				cleanupErr := s.dags.cleanupManualBackfillDAGRuntime(auth, runtime)
+				if cleanupErr != nil {
+					return errors.Join(finishErr, cleanupErr)
+				}
+			}
 			return firstManualBackfillError(runErr, finishErr)
 		}
-		return s.store.BindManualBackfillInstanceRun(
+		return s.bindManualBackfillDAGRuntime(
+			auth,
 			instance.ID,
 			claimToken,
-			"",
-			runtime.CloneDAGID,
-			"",
-			runtime.Run.ID,
-			manualBackfillPollInterval,
+			runtime,
 		)
 	default:
 		reason := fmt.Sprintf("不支持的补数执行对象类型 %q", batch.TargetType)
 		_, finishErr := s.store.FailClaimedManualBackfillDispatch(instance.ID, claimToken, reason)
 		return finishErr
 	}
+}
+
+func (s *ManualBackfillService) bindManualBackfillJobRuntime(
+	auth AuthContext,
+	instanceID string,
+	claimToken string,
+	runtime ManualBackfillJobRuntime,
+) error {
+	err := s.store.BindManualBackfillInstanceRun(
+		instanceID,
+		claimToken,
+		runtime.CloneJobID,
+		"",
+		runtime.Run.ID,
+		"",
+		manualBackfillPollInterval,
+	)
+	if err == nil {
+		return nil
+	}
+	if cleanupErr := s.jobs.CleanupManualBackfillJobExecution(auth, runtime.CloneJobID); cleanupErr != nil {
+		return errors.Join(err, cleanupErr)
+	}
+	return err
+}
+
+func (s *ManualBackfillService) bindManualBackfillDAGRuntime(
+	auth AuthContext,
+	instanceID string,
+	claimToken string,
+	runtime ManualBackfillDAGRuntime,
+) error {
+	err := s.store.BindManualBackfillInstanceRun(
+		instanceID,
+		claimToken,
+		"",
+		runtime.CloneDAGID,
+		"",
+		runtime.Run.ID,
+		manualBackfillPollInterval,
+	)
+	if err == nil {
+		return nil
+	}
+	if cleanupErr := s.dags.cleanupManualBackfillDAGRuntime(auth, runtime); cleanupErr != nil {
+		return errors.Join(err, cleanupErr)
+	}
+	return err
 }
 
 func (s *ManualBackfillService) reconcileManualBackfillInstances(ctx context.Context) error {
@@ -201,14 +250,12 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 			domain.ManualBackfillInstanceFailed,
 			"补数实例超过最大运行时长，已停止等待",
 		)
-		_ = s.cleanupManualBackfillInstance(auth, batch, instance)
 		return err
 	}
 	switch batch.TargetType {
 	case domain.ManualBackfillTargetJob:
 		if strings.TrimSpace(instance.JobRunID) == "" {
 			_, err := s.store.FinishManualBackfillInstance(instance.ID, claimToken, domain.ManualBackfillInstanceFailed, "补数实例缺少 JobRun 绑定")
-			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
 			return err
 		}
 		run, syncErr := s.jobs.SyncManualBackfillJobRun(
@@ -222,7 +269,6 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 		}
 		if run == nil {
 			_, err := s.store.FinishManualBackfillInstance(instance.ID, claimToken, domain.ManualBackfillInstanceFailed, "补数任务运行记录已不存在")
-			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
 			return err
 		}
 		if !isTerminalJobRunStatus(run.Status) {
@@ -235,12 +281,13 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 			reason = valueOrDefault(strings.TrimSpace(run.ErrorSummary), "Flink 补数任务执行失败")
 		}
 		_, finishErr := s.store.FinishManualBackfillInstance(instance.ID, claimToken, status, reason)
-		_ = s.cleanupManualBackfillInstance(auth, batch, instance)
+		if shouldCleanupManualBackfillRuntime(status) {
+			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
+		}
 		return finishErr
 	case domain.ManualBackfillTargetDAG:
 		if strings.TrimSpace(instance.DAGRunID) == "" {
 			_, err := s.store.FinishManualBackfillInstance(instance.ID, claimToken, domain.ManualBackfillInstanceFailed, "补数实例缺少 DAGRun 绑定")
-			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
 			return err
 		}
 		run, syncErr := s.dags.SyncManualBackfillRun(ctx, auth, instance.DAGRunID)
@@ -249,7 +296,6 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 		}
 		if run == nil {
 			_, err := s.store.FinishManualBackfillInstance(instance.ID, claimToken, domain.ManualBackfillInstanceFailed, "补数 DAG 运行记录已不存在")
-			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
 			return err
 		}
 		if run.Status == domain.DAGRunStatusRunning || run.Status == domain.DAGRunStatusPending {
@@ -262,13 +308,18 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 			reason = valueOrDefault(strings.TrimSpace(run.ErrorSummary), "补数 DAG 执行失败")
 		}
 		_, err = s.store.FinishManualBackfillInstance(instance.ID, claimToken, status, reason)
-		_ = s.cleanupManualBackfillInstance(auth, batch, instance)
+		if shouldCleanupManualBackfillRuntime(status) {
+			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
+		}
 		return err
 	default:
 		_, err := s.store.FinishManualBackfillInstance(instance.ID, claimToken, domain.ManualBackfillInstanceFailed, "补数执行对象类型不合法")
-		_ = s.cleanupManualBackfillInstance(auth, batch, instance)
 		return err
 	}
+}
+
+func shouldCleanupManualBackfillRuntime(status domain.ManualBackfillInstanceStatus) bool {
+	return status == domain.ManualBackfillInstanceSuccess
 }
 
 func (s *ManualBackfillService) cleanupManualBackfillInstance(

@@ -300,12 +300,14 @@ function jobTargetPath(job: SyncJob) {
 }
 
 function jobModeLabel(job: SyncJob) {
+  if (job.cloneKind === 'manual_backfill') return '补数'
   if (job.jobType === 'acceleration') return '数据加速'
   if (job.jobType === 'cdc_yaml') return 'CDC YAML'
   return syncModeLabel(job.syncMode)
 }
 
 function jobModeTagColor(job: SyncJob) {
+  if (job.cloneKind === 'manual_backfill') return 'volcano'
   if (job.jobType === 'acceleration') return 'gold'
   if (job.jobType === 'cdc_yaml') return 'purple'
   return syncModeTagColor(job.syncMode)

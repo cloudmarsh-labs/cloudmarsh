@@ -1,7 +1,9 @@
 import type {
   CreateManualBackfillBatchPayload,
   ManualBackfillBatch,
+  ManualBackfillBatchDetail,
   ManualBackfillBatchQuery,
+  ManualBackfillInstance,
   ManualBackfillSubmission,
   ManualBackfillTarget,
   ManualBackfillTargetSummary,
@@ -62,8 +64,13 @@ const initialMockManualBackfillBatches: ManualBackfillBatch[] = [
     targetLabel: '3 个节点',
     rangeLabel: '2026-07-01 至 2026-07-03',
     granularity: 'day',
+    concurrency: 2,
     instanceCount: 3,
     completedCount: 3,
+    queuedCount: 0,
+    successCount: 3,
+    failedCount: 0,
+    runningCount: 0,
     status: 'success',
     submittedBy: 'admin',
     submittedAt: '2026-07-09 18:32:16'
@@ -76,8 +83,13 @@ const initialMockManualBackfillBatches: ManualBackfillBatch[] = [
     targetLabel: 'ods.orders_ods',
     rangeLabel: '2026-06-28 至 2026-06-30',
     granularity: 'day',
+    concurrency: 1,
     instanceCount: 3,
     completedCount: 2,
+    queuedCount: 0,
+    successCount: 2,
+    failedCount: 0,
+    runningCount: 1,
     status: 'running',
     submittedBy: 'admin',
     submittedAt: '2026-07-10 20:46:08'
@@ -90,8 +102,13 @@ const initialMockManualBackfillBatches: ManualBackfillBatch[] = [
     targetLabel: 'ads.order_metrics',
     rangeLabel: '2026-06-01 至 2026-06-07',
     granularity: 'day',
+    concurrency: 2,
     instanceCount: 7,
-    completedCount: 4,
+    completedCount: 7,
+    queuedCount: 0,
+    successCount: 4,
+    failedCount: 3,
+    runningCount: 0,
     status: 'failed',
     submittedBy: 'platform-ops',
     submittedAt: '2026-07-08 11:20:43'
@@ -100,6 +117,35 @@ const initialMockManualBackfillBatches: ManualBackfillBatch[] = [
 
 let mockBatchSequence = 0
 let mockManualBackfillBatches = initialMockManualBackfillBatches.map((item) => ({ ...item }))
+const mockManualBackfillInstances = new Map<string, ManualBackfillInstance[]>([
+  [
+    'backfill-batch-growth-0701',
+    ['2026-07-01', '2026-07-02', '2026-07-03'].map((value, index) =>
+      buildMockInstance('backfill-batch-growth-0701', index + 1, value, 'success', 'dag')
+    )
+  ],
+  [
+    'backfill-batch-orders-0628',
+    [
+      buildMockInstance('backfill-batch-orders-0628', 1, '2026-06-28', 'success', 'job'),
+      buildMockInstance('backfill-batch-orders-0628', 2, '2026-06-29', 'success', 'job'),
+      buildMockInstance('backfill-batch-orders-0628', 3, '2026-06-30', 'running', 'job')
+    ]
+  ],
+  [
+    'backfill-batch-metrics-0601',
+    ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04', '2026-06-05', '2026-06-06', '2026-06-07'].map(
+      (value, index) =>
+        buildMockInstance(
+          'backfill-batch-metrics-0601',
+          index + 1,
+          value,
+          index < 4 ? 'success' : 'failed',
+          'job'
+        )
+    )
+  ]
+])
 
 export function submitMockManualBackfillBatch(submission: ManualBackfillSubmission): ManualBackfillBatch {
   return createMockManualBackfillBatch({
@@ -164,13 +210,72 @@ export function createMockManualBackfillBatch(payload: CreateManualBackfillBatch
     rangeLabel:
       payload.selectionMode === 'specific' ? `指定 ${values.length} 个分区` : `${values[0]} 至 ${values[values.length - 1]}`,
     granularity: payload.granularity,
+    concurrency: payload.concurrency,
     instanceCount: values.length,
     completedCount: 0,
+    queuedCount: values.length,
     status: 'queued',
     submittedBy: 'admin',
     submittedAt: formatSubmittedAt(new Date())
   }
   mockManualBackfillBatches = [batch, ...mockManualBackfillBatches]
+  mockManualBackfillInstances.set(
+    batch.id,
+    values.map((value, index) => buildMockInstance(batch.id, index + 1, value, 'queued', batch.targetType))
+  )
+  return { ...batch }
+}
+
+export function getMockManualBackfillBatch(id: string): ManualBackfillBatchDetail {
+  const batch = mockManualBackfillBatches.find((item) => item.id === id)
+  if (!batch) throw new Error('补数批次不存在')
+  return {
+    batch: { ...batch },
+    instances: (mockManualBackfillInstances.get(id) ?? []).map((instance) => ({
+      ...instance,
+      relatedTask: instance.relatedTask ? { ...instance.relatedTask } : undefined
+    }))
+  }
+}
+
+export function cancelMockManualBackfillBatch(id: string): ManualBackfillBatch {
+  const batchIndex = mockManualBackfillBatches.findIndex((item) => item.id === id)
+  if (batchIndex < 0) throw new Error('补数批次不存在')
+  const current = mockManualBackfillBatches[batchIndex]
+  if (current.status === 'success' || current.status === 'failed') {
+    throw new Error('补数批次当前状态不可取消')
+  }
+
+  const finishedAt = formatSubmittedAt(new Date())
+  const instances = (mockManualBackfillInstances.get(id) ?? []).map((instance) => {
+    if (!['queued', 'dispatching', 'running'].includes(instance.status)) return instance
+    return {
+      ...instance,
+      status: 'canceled' as const,
+      finishedAt,
+      updatedAt: finishedAt,
+      relatedTask: instance.relatedTask
+        ? { ...instance.relatedTask, runStatus: 'canceled' }
+        : undefined
+    }
+  })
+  mockManualBackfillInstances.set(id, instances)
+
+  const successCount = instances.filter((instance) => instance.status === 'success').length
+  const failedCount = instances.filter((instance) => instance.status === 'failed').length
+  const canceledCount = instances.filter((instance) => instance.status === 'canceled').length
+  const batch: ManualBackfillBatch = {
+    ...current,
+    status: 'canceled',
+    queuedCount: 0,
+    runningCount: 0,
+    successCount,
+    failedCount,
+    canceledCount,
+    completedCount: successCount + failedCount + canceledCount,
+    finishedAt
+  }
+  mockManualBackfillBatches[batchIndex] = batch
   return { ...batch }
 }
 
@@ -210,6 +315,43 @@ function cloneTarget(target: ManualBackfillTarget): ManualBackfillTarget {
   return {
     ...target,
     runtimeVariables: target.runtimeVariables ? { ...target.runtimeVariables } : undefined
+  }
+}
+
+function buildMockInstance(
+  batchId: string,
+  sequence: number,
+  value: string,
+  status: ManualBackfillInstance['status'],
+  type: ManualBackfillTargetType
+): ManualBackfillInstance {
+  const timestamp = value.length === 10 ? `${value} 00:00:00` : value
+  const activeOrdersClone = batchId === 'backfill-batch-orders-0628' && sequence === 3
+  const relatedId = activeOrdersClone ? 'job-growth-orders-ods-backfill-20260710' : `${type}-${batchId}-${sequence}`
+  return {
+    id: `instance-${batchId}-${sequence}`,
+    sequence,
+    partitionValue: value,
+    backfillTime: timestamp,
+    windowStart: timestamp,
+    status,
+    attempt: status === 'queued' ? 0 : 1,
+    relatedTask:
+      status === 'queued'
+        ? undefined
+        : {
+            type,
+            id: relatedId,
+            name: activeOrdersClone
+              ? '增长订单入湖（补数 2026-06-30）'
+              : `${type === 'dag' ? '增长业务每日加工链路' : '增长订单入湖'}（补数 ${value}）`,
+            runtimeName: type === 'job' ? (activeOrdersClone ? 'growth-orders-ods-backfill-20260710' : `sync-${batchId}-${sequence}`) : undefined,
+            runStatus: status
+          },
+    errorSummary: status === 'failed' ? 'TaskManager 网络缓冲区不足，克隆任务已保留' : undefined,
+    startedAt: status === 'queued' ? undefined : '2026-07-10 20:46:08',
+    finishedAt: status === 'success' || status === 'failed' ? '2026-07-10 20:52:31' : undefined,
+    updatedAt: '2026-07-10 20:52:31'
   }
 }
 

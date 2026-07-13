@@ -59,6 +59,7 @@ import type {
 import type {
   CreateManualBackfillBatchPayload,
   ManualBackfillBatch,
+  ManualBackfillBatchDetail,
   ManualBackfillBatchPage,
   ManualBackfillBatchQuery,
   ManualBackfillTarget,
@@ -294,6 +295,7 @@ export interface JobPageResponse {
 export interface JobPageQuery {
   query?: string
   lastRunStatus?: JobRun['status']
+  includeBackfillClones?: boolean
 }
 
 export interface DAGPageResponse {
@@ -1269,6 +1271,9 @@ export const api = {
     if (query.lastRunStatus) {
       params.set('lastRunStatus', query.lastRunStatus)
     }
+    if (query.includeBackfillClones) {
+      params.set('includeBackfillClones', 'true')
+    }
     return request<JobPageResponse>(`/jobs/page?${params.toString()}`)
   },
   listUsableSources() {
@@ -1755,6 +1760,20 @@ export const api = {
     if (query.targetType) params.set('targetType', query.targetType)
     if (query.query?.trim()) params.set('query', query.query.trim())
     return request<ManualBackfillBatchPage>(`/manual-backfills?${params.toString()}`)
+  },
+  getManualBackfillBatch(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getManualBackfillBatch(id)
+    }
+    return request<ManualBackfillBatchDetail>(`/manual-backfills/${encodeURIComponent(id)}`)
+  },
+  cancelManualBackfillBatch(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.cancelManualBackfillBatch(id)
+    }
+    return request<ManualBackfillBatch>(`/manual-backfills/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST'
+    })
   },
   runDAGOnce(id: string, payload?: RunDAGPayload) {
     if (isMockApiEnabled) {

@@ -124,6 +124,8 @@ export interface SyncJob {
   jobType?: JobType
   name: string
   runtimeName?: string
+  cloneSourceJobId?: string
+  cloneKind?: string
   sourceId: string
   sourceTableId: string
   sourceCatalog: string

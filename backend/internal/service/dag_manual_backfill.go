@@ -124,7 +124,6 @@ func (s *DAGService) StartManualBackfillRun(
 				return runtime, err
 			}
 		}
-		_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
 		return runtime, err
 	}
 	runtime.Run = run
@@ -156,6 +155,9 @@ func (s *DAGService) CleanupManualBackfillDAGExecution(
 	}
 	nodes, err := s.store.ListDAGNodes(auth.CurrentTenantID, cloneDAGID)
 	if err != nil {
+		if isManualBackfillCleanupNotFound(err) {
+			return nil
+		}
 		return err
 	}
 	runtime := ManualBackfillDAGRuntime{CloneDAGID: cloneDAGID}
@@ -170,11 +172,14 @@ func (s *DAGService) cleanupManualBackfillDAGRuntime(
 	runtime ManualBackfillDAGRuntime,
 ) error {
 	var cleanupErr error
-	if strings.TrimSpace(runtime.CloneDAGID) != "" {
-		cleanupErr = errors.Join(cleanupErr, s.Delete(auth, runtime.CloneDAGID))
-	}
 	for _, cloneJobID := range runtime.CloneJobIDs {
 		cleanupErr = errors.Join(cleanupErr, s.jobs.CleanupManualBackfillJobExecution(auth, cloneJobID))
+	}
+	if strings.TrimSpace(runtime.CloneDAGID) != "" {
+		err := s.Delete(auth, runtime.CloneDAGID)
+		if !isManualBackfillCleanupNotFound(err) {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
 	}
 	return cleanupErr
 }

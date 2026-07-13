@@ -16,6 +16,7 @@ import (
 var (
 	ErrManualBackfillClaimLost           = errors.New("补数实例 claim 已失效")
 	ErrManualBackfillIdempotencyConflict = errors.New("补数请求幂等键已用于不同请求")
+	ErrManualBackfillBatchNotCancelable  = errors.New("补数批次当前状态不可取消")
 )
 
 type ManualBackfillListFilter struct {
@@ -150,6 +151,32 @@ func (r *Repository) ListManualBackfillInstances(tenantID, batchID string) ([]do
 	return instances, nil
 }
 
+func (r *Repository) ManualBackfillSinglePartitionValues(
+	tenantID string,
+	batchIDs []string,
+) (map[string]string, error) {
+	result := make(map[string]string)
+	if len(batchIDs) == 0 {
+		return result, nil
+	}
+
+	type partitionRow struct {
+		BatchID        string `gorm:"column:batch_id"`
+		PartitionValue string `gorm:"column:partition_value"`
+	}
+	var rows []partitionRow
+	if err := applyResourceScope(r.db.Model(&domain.ManualBackfillInstance{}), tenantID).
+		Select("batch_id", "partition_value").
+		Where("batch_id IN ? AND sequence = ?", batchIDs, 1).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.BatchID] = row.PartitionValue
+	}
+	return result, nil
+}
+
 func (r *Repository) ListActiveManualBackfillBatchIDs(limit int) ([]string, error) {
 	if limit < 1 {
 		limit = 50
@@ -168,6 +195,74 @@ func (r *Repository) ListActiveManualBackfillBatchIDs(limit int) ([]string, erro
 	return ids, nil
 }
 
+func (r *Repository) CancelManualBackfillBatch(
+	tenantID string,
+	batchID string,
+) (domain.ManualBackfillBatch, []domain.ManualBackfillInstance, error) {
+	var batch domain.ManualBackfillBatch
+	var instances []domain.ManualBackfillInstance
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := applyResourceScope(tx.Model(&domain.ManualBackfillBatch{}), tenantID).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&batch, "id = ?", batchID).Error; err != nil {
+			return normalizeNotFound(err, "manual backfill batch")
+		}
+		if batch.Status == domain.ManualBackfillBatchSuccess || batch.Status == domain.ManualBackfillBatchFailed {
+			return ErrManualBackfillBatchNotCancelable
+		}
+
+		if err := applyResourceScope(tx.Model(&domain.ManualBackfillInstance{}), tenantID).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("batch_id = ?", batch.ID).
+			Order("sequence ASC").
+			Find(&instances).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.ManualBackfillInstance{}).
+			Where("batch_id = ? AND status IN ?", batch.ID, []domain.ManualBackfillInstanceStatus{
+				domain.ManualBackfillInstanceQueued,
+				domain.ManualBackfillInstanceDispatching,
+				domain.ManualBackfillInstanceRunning,
+			}).
+			Updates(map[string]any{
+				"status":       domain.ManualBackfillInstanceCanceled,
+				"claim_token":  "",
+				"claim_until":  nil,
+				"next_poll_at": nil,
+				"finished_at":  gorm.Expr("COALESCE(finished_at, NOW())"),
+				"updated_at":   gorm.Expr("NOW()"),
+			}).Error; err != nil {
+			return err
+		}
+
+		values, err := loadManualBackfillInstanceCounts(tx, batch.ID)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.ManualBackfillBatch{}).Where("id = ?", batch.ID).Updates(map[string]any{
+			"status":          domain.ManualBackfillBatchCanceled,
+			"queued_count":    values.Queued,
+			"running_count":   values.Dispatching + values.Running,
+			"success_count":   values.Success,
+			"failed_count":    values.Failed,
+			"canceled_count":  values.Canceled,
+			"completed_count": values.Success + values.Failed + values.Canceled,
+			"finished_at":     gorm.Expr("COALESCE(finished_at, NOW())"),
+			"updated_at":      gorm.Expr("NOW()"),
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&batch, "id = ?", batch.ID).Error; err != nil {
+			return err
+		}
+		return applyResourceScope(tx.Model(&domain.ManualBackfillInstance{}), tenantID).
+			Where("batch_id = ?", batch.ID).
+			Order("sequence ASC").
+			Find(&instances).Error
+	})
+	return batch, instances, err
+}
+
 func (r *Repository) ClaimManualBackfillDispatches(batchID, claimToken string, leaseSeconds int) ([]domain.ManualBackfillInstance, error) {
 	if leaseSeconds < 1 {
 		leaseSeconds = 60
@@ -178,7 +273,9 @@ func (r *Repository) ClaimManualBackfillDispatches(batchID, claimToken string, l
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&batch, "id = ?", batchID).Error; err != nil {
 			return err
 		}
-		if batch.Status == domain.ManualBackfillBatchSuccess || batch.Status == domain.ManualBackfillBatchFailed {
+		if batch.Status == domain.ManualBackfillBatchSuccess ||
+			batch.Status == domain.ManualBackfillBatchFailed ||
+			batch.Status == domain.ManualBackfillBatchCanceled {
 			return nil
 		}
 
@@ -360,6 +457,9 @@ func (r *Repository) FinishManualBackfillInstance(
 		if instance.Status == domain.ManualBackfillInstanceSuccess || instance.Status == domain.ManualBackfillInstanceFailed {
 			return tx.First(&batch, "id = ?", instance.BatchID).Error
 		}
+		if instance.Status == domain.ManualBackfillInstanceCanceled {
+			return ErrManualBackfillClaimLost
+		}
 		if instance.ClaimToken != claimToken {
 			return ErrManualBackfillClaimLost
 		}
@@ -403,37 +503,26 @@ func rollupManualBackfillBatch(tx *gorm.DB, batchID string) (domain.ManualBackfi
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&batch, "id = ?", batchID).Error; err != nil {
 		return domain.ManualBackfillBatch{}, err
 	}
-	type counts struct {
-		Queued      int
-		Dispatching int
-		Running     int
-		Success     int
-		Failed      int
-	}
-	var values counts
-	if err := tx.Model(&domain.ManualBackfillInstance{}).
-		Where("batch_id = ?", batchID).
-		Select(`
-			COALESCE(SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
-			COALESCE(SUM(CASE WHEN status = 'dispatching' THEN 1 ELSE 0 END), 0) AS dispatching,
-			COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS running,
-			COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) AS success,
-			COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed`).
-		Scan(&values).Error; err != nil {
+	values, err := loadManualBackfillInstanceCounts(tx, batchID)
+	if err != nil {
 		return domain.ManualBackfillBatch{}, err
 	}
 
-	completed := values.Success + values.Failed
+	completed := values.Success + values.Failed + values.Canceled
 	status := domain.ManualBackfillBatchRunning
 	updates := map[string]any{
 		"queued_count":    values.Queued,
 		"running_count":   values.Dispatching + values.Running,
 		"success_count":   values.Success,
 		"failed_count":    values.Failed,
+		"canceled_count":  values.Canceled,
 		"completed_count": completed,
 		"updated_at":      gorm.Expr("NOW()"),
 	}
 	switch {
+	case batch.Status == domain.ManualBackfillBatchCanceled || values.Canceled > 0:
+		status = domain.ManualBackfillBatchCanceled
+		updates["finished_at"] = gorm.Expr("COALESCE(finished_at, NOW())")
 	case completed == batch.InstanceCount && values.Failed == 0:
 		status = domain.ManualBackfillBatchSuccess
 		updates["finished_at"] = gorm.Expr("COALESCE(finished_at, NOW())")
@@ -460,6 +549,30 @@ func rollupManualBackfillBatch(tx *gorm.DB, batchID string) (domain.ManualBackfi
 		return domain.ManualBackfillBatch{}, err
 	}
 	return batch, nil
+}
+
+type manualBackfillInstanceCounts struct {
+	Queued      int
+	Dispatching int
+	Running     int
+	Success     int
+	Failed      int
+	Canceled    int
+}
+
+func loadManualBackfillInstanceCounts(tx *gorm.DB, batchID string) (manualBackfillInstanceCounts, error) {
+	var values manualBackfillInstanceCounts
+	err := tx.Model(&domain.ManualBackfillInstance{}).
+		Where("batch_id = ?", batchID).
+		Select(`
+			COALESCE(SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
+			COALESCE(SUM(CASE WHEN status = 'dispatching' THEN 1 ELSE 0 END), 0) AS dispatching,
+			COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS running,
+			COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) AS success,
+			COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+			COALESCE(SUM(CASE WHEN status = 'canceled' THEN 1 ELSE 0 END), 0) AS canceled`).
+		Scan(&values).Error
+	return values, err
 }
 
 func durationSeconds(value time.Duration) int64 {

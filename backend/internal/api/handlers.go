@@ -243,8 +243,9 @@ func (h *Handler) listJobsPage(c *gin.Context) {
 	page := queryInt(c, "page", 1)
 	pageSize := queryInt(c, "pageSize", 20)
 	result, err := h.jobs.ListPage(authContext, page, pageSize, service.JobPageFilter{
-		Query:         c.Query("query"),
-		LastRunStatus: domain.JobRunStatus(c.Query("lastRunStatus")),
+		Query:                 c.Query("query"),
+		LastRunStatus:         domain.JobRunStatus(c.Query("lastRunStatus")),
+		IncludeBackfillClones: queryBool(c.Query("includeBackfillClones")),
 	})
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)

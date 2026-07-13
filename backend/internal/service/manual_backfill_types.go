@@ -63,10 +63,13 @@ type ManualBackfillBatchView struct {
 	TargetLabel    string                           `json:"targetLabel"`
 	RangeLabel     string                           `json:"rangeLabel"`
 	Granularity    domain.ManualBackfillGranularity `json:"granularity"`
+	Concurrency    int                              `json:"concurrency"`
 	InstanceCount  int                              `json:"instanceCount"`
 	CompletedCount int                              `json:"completedCount"`
+	QueuedCount    int                              `json:"queuedCount"`
 	SuccessCount   int                              `json:"successCount"`
 	FailedCount    int                              `json:"failedCount"`
+	CanceledCount  int                              `json:"canceledCount"`
 	RunningCount   int                              `json:"runningCount"`
 	Status         domain.ManualBackfillBatchStatus `json:"status"`
 	SubmittedBy    string                           `json:"submittedBy"`
@@ -74,6 +77,30 @@ type ManualBackfillBatchView struct {
 	StartedAt      string                           `json:"startedAt,omitempty"`
 	FinishedAt     string                           `json:"finishedAt,omitempty"`
 	ErrorSummary   string                           `json:"errorSummary,omitempty"`
+}
+
+type ManualBackfillRelatedTaskView struct {
+	Type        domain.ManualBackfillTargetType `json:"type"`
+	ID          string                          `json:"id"`
+	Name        string                          `json:"name"`
+	RuntimeName string                          `json:"runtimeName,omitempty"`
+	RunStatus   string                          `json:"runStatus,omitempty"`
+}
+
+type ManualBackfillInstanceView struct {
+	ID             string                              `json:"id"`
+	Sequence       int                                 `json:"sequence"`
+	PartitionValue string                              `json:"partitionValue"`
+	BackfillTime   string                              `json:"backfillTime,omitempty"`
+	WindowStart    string                              `json:"windowStart,omitempty"`
+	WindowEnd      string                              `json:"windowEnd,omitempty"`
+	Status         domain.ManualBackfillInstanceStatus `json:"status"`
+	Attempt        int                                 `json:"attempt"`
+	RelatedTask    *ManualBackfillRelatedTaskView      `json:"relatedTask,omitempty"`
+	ErrorSummary   string                              `json:"errorSummary,omitempty"`
+	StartedAt      string                              `json:"startedAt,omitempty"`
+	FinishedAt     string                              `json:"finishedAt,omitempty"`
+	UpdatedAt      string                              `json:"updatedAt"`
 }
 
 type ManualBackfillBatchPage struct {
@@ -84,8 +111,8 @@ type ManualBackfillBatchPage struct {
 }
 
 type ManualBackfillBatchDetail struct {
-	Batch     ManualBackfillBatchView         `json:"batch"`
-	Instances []domain.ManualBackfillInstance `json:"instances"`
+	Batch     ManualBackfillBatchView      `json:"batch"`
+	Instances []ManualBackfillInstanceView `json:"instances"`
 }
 
 func manualBackfillDisplayTime(value time.Time, location *time.Location) string {

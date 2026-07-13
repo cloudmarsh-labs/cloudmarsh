@@ -28,7 +28,7 @@
       :loading="loading"
       :pagination="false"
       :row-key="(record: ManualBackfillBatch) => record.id"
-      :scroll="{ x: 1120 }"
+      :scroll="{ x: 1190 }"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'target'">
@@ -68,6 +68,24 @@
             <span>{{ record.submittedBy }}</span>
           </div>
         </template>
+        <template v-else-if="column.key === 'actions'">
+          <a-space size="small">
+            <a-button type="link" size="small" @click="$emit('detail', record)">任务明细</a-button>
+            <Popconfirm
+              v-if="canCancel(record)"
+              title="确认取消该补数批次？运行中的克隆任务及 Kubernetes 资源会被删除。"
+              trigger="click"
+              ok-text="确认取消"
+              cancel-text="返回"
+              @confirm="$emit('cancel', record)"
+            >
+              <a-button danger type="link" size="small" :loading="cancelingIds.includes(record.id)">
+                <template #icon><StopOutlined /></template>
+                取消
+              </a-button>
+            </Popconfirm>
+          </a-space>
+        </template>
       </template>
     </a-table>
 
@@ -87,7 +105,8 @@
 </template>
 
 <script setup lang="ts">
-import type { TableColumnsType } from 'ant-design-vue'
+import { StopOutlined } from '@ant-design/icons-vue'
+import { Popconfirm, type TableColumnsType } from 'ant-design-vue'
 import type { ManualBackfillBatch, ManualBackfillBatchStatus } from '../../types/manual-backfill'
 
 defineProps<{
@@ -98,12 +117,15 @@ defineProps<{
   page: number
   pageSize: number
   total: number
+  cancelingIds: string[]
 }>()
 
 defineEmits<{
   (event: 'status-change', value: ManualBackfillBatchStatus | ''): void
   (event: 'page-change', page: number, pageSize: number): void
   (event: 'refresh'): void
+  (event: 'detail', batch: ManualBackfillBatch): void
+  (event: 'cancel', batch: ManualBackfillBatch): void
 }>()
 
 const columns: TableColumnsType<ManualBackfillBatch> = [
@@ -111,14 +133,16 @@ const columns: TableColumnsType<ManualBackfillBatch> = [
   { title: '补数范围', key: 'range', width: 280 },
   { title: '运行进度', key: 'progress', width: 190 },
   { title: '状态', key: 'status', width: 110 },
-  { title: '提交信息', key: 'submitted', width: 220 }
+  { title: '提交信息', key: 'submitted', width: 220 },
+  { title: '操作', key: 'actions', width: 170, fixed: 'right' }
 ]
 
 const statusOptions = [
   { label: '排队中', value: 'queued' },
   { label: '运行中', value: 'running' },
   { label: '成功', value: 'success' },
-  { label: '失败', value: 'failed' }
+  { label: '失败', value: 'failed' },
+  { label: '已取消', value: 'canceled' }
 ]
 
 function progressPercent(batch: ManualBackfillBatch) {
@@ -130,14 +154,20 @@ function statusLabel(status: ManualBackfillBatchStatus) {
   if (status === 'queued') return '排队中'
   if (status === 'running') return '运行中'
   if (status === 'success') return '成功'
-  return '失败'
+  if (status === 'failed') return '失败'
+  return '已取消'
 }
 
 function statusColor(status: ManualBackfillBatchStatus) {
   if (status === 'queued') return 'default'
   if (status === 'running') return 'processing'
   if (status === 'success') return 'success'
-  return 'error'
+  if (status === 'failed') return 'error'
+  return 'warning'
+}
+
+function canCancel(batch: ManualBackfillBatch) {
+  return batch.status === 'queued' || batch.status === 'running'
 }
 
 function granularityLabel(granularity: ManualBackfillBatch['granularity']) {

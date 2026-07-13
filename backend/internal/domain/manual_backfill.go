@@ -27,10 +27,11 @@ const (
 type ManualBackfillBatchStatus string
 
 const (
-	ManualBackfillBatchQueued  ManualBackfillBatchStatus = "queued"
-	ManualBackfillBatchRunning ManualBackfillBatchStatus = "running"
-	ManualBackfillBatchSuccess ManualBackfillBatchStatus = "success"
-	ManualBackfillBatchFailed  ManualBackfillBatchStatus = "failed"
+	ManualBackfillBatchQueued   ManualBackfillBatchStatus = "queued"
+	ManualBackfillBatchRunning  ManualBackfillBatchStatus = "running"
+	ManualBackfillBatchSuccess  ManualBackfillBatchStatus = "success"
+	ManualBackfillBatchFailed   ManualBackfillBatchStatus = "failed"
+	ManualBackfillBatchCanceled ManualBackfillBatchStatus = "canceled"
 )
 
 type ManualBackfillInstanceStatus string
@@ -41,6 +42,7 @@ const (
 	ManualBackfillInstanceRunning     ManualBackfillInstanceStatus = "running"
 	ManualBackfillInstanceSuccess     ManualBackfillInstanceStatus = "success"
 	ManualBackfillInstanceFailed      ManualBackfillInstanceStatus = "failed"
+	ManualBackfillInstanceCanceled    ManualBackfillInstanceStatus = "canceled"
 )
 
 type ManualBackfillDAGNodeSnapshot struct {
@@ -88,6 +90,7 @@ type ManualBackfillBatch struct {
 	RunningCount       int                          `gorm:"not null" json:"runningCount"`
 	SuccessCount       int                          `gorm:"not null" json:"successCount"`
 	FailedCount        int                          `gorm:"not null" json:"failedCount"`
+	CanceledCount      int                          `gorm:"not null;default:0" json:"canceledCount"`
 	CompletedCount     int                          `gorm:"not null" json:"completedCount"`
 	Status             ManualBackfillBatchStatus    `gorm:"type:varchar(16);index;not null" json:"status"`
 	ErrorSummary       string                       `gorm:"type:text;not null;default:''" json:"errorSummary,omitempty"`
