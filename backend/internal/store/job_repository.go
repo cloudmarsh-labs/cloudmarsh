@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"strings"
 
 	"gorm.io/gorm"
@@ -113,6 +114,25 @@ func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {
 		return nil, err
 	}
 	return jobs, nil
+}
+
+func (r *Repository) GetPublishedJobForRunSync(jobID string) (*domain.SyncJob, error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return nil, nil
+	}
+	var job domain.SyncJob
+	err := r.db.Model(&domain.SyncJob{}).
+		Preload("CDCYAMLConfig").
+		Where("id = ? AND status = ?", jobID, domain.JobStatusPublished).
+		First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
 }
 
 func (r *Repository) ListPublishedJobsWithAcceleration() ([]domain.SyncJob, error) {

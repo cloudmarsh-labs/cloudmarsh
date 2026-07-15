@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -29,11 +30,13 @@ func containsControlRune(value string) bool {
 }
 
 type ManualBackfillService struct {
-	store    *store.Repository
-	jobs     *JobService
-	dags     *DAGService
-	location *time.Location
-	wake     chan struct{}
+	store     *store.Repository
+	jobs      *JobService
+	dags      *DAGService
+	location  *time.Location
+	wake      chan struct{}
+	startOnce sync.Once
+	workers   sync.WaitGroup
 }
 
 func NewManualBackfillService(

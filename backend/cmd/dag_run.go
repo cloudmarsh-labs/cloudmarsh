@@ -35,6 +35,11 @@ var dagRunCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			return err
+		}
+		defer sqlDB.Close()
 		if err := database.Migrate(db); err != nil {
 			return err
 		}
@@ -45,8 +50,11 @@ var dagRunCmd = &cobra.Command{
 			return err
 		}
 		releaser := service.NewKubernetesReleaseService(cfg)
+		defer releaser.CloseIdleConnections()
 		alerts := alert.NewService(cfg)
+		defer alerts.CloseIdleConnections()
 		ai := service.NewAISQLService(cfg)
+		defer ai.CloseIdleConnections()
 		lineage := service.NewLineageService(repo, templates)
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
 		jobs.SetLineageService(lineage)

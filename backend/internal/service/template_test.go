@@ -279,6 +279,7 @@ func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 		"`down_bandwidth` FLOAT",
 		"`down_bandwidth` DOUBLE",
 		"CAST(`down_bandwidth` AS DOUBLE) AS `down_bandwidth`",
+		"'write.upsert.enabled' = 'true'",
 	}
 	for _, part := range expectedParts {
 		if !strings.Contains(sql, part) {

@@ -112,14 +112,14 @@ func (s *JobAccelerationService) applyAccelerationAsync(auth AuthContext, jobID 
 	if s == nil || jobID == "" {
 		return
 	}
-	go func() {
+	s.startAsync(func() {
 		if _, err := s.Apply(auth, jobID); err != nil {
 			if markErr := s.markAccelerationApplyFailed(auth, jobID, err); markErr != nil {
 				log.Printf("job acceleration async apply %s failed and status update failed: %v", jobID, markErr)
 			}
 			log.Printf("job acceleration async apply %s failed: %v", jobID, err)
 		}
-	}()
+	})
 }
 
 func (s *JobAccelerationService) markAccelerationApplyFailed(auth AuthContext, jobID string, cause error) error {

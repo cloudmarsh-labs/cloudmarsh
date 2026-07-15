@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"lakehouse-platform/backend/internal/alert"
@@ -23,6 +24,9 @@ type JobService struct {
 	lineage   *LineageService
 	dagRuns   dagRunFailer
 	accel     jobAccelerationHook
+	asyncMu   sync.Mutex
+	asyncWG   sync.WaitGroup
+	stopping  bool
 }
 
 type dagRunFailer interface {
@@ -697,7 +701,7 @@ func (s *JobService) releaseAcceleration(auth AuthContext, job domain.SyncJob, a
 			return domain.JobRelease{}, err
 		}
 	} else {
-		go apply()
+		s.startAsync(apply)
 	}
 	return savedRelease, nil
 }
@@ -939,12 +943,12 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 }
 
 func (s *JobService) applyRuntimeAsync(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) {
-	go func() {
+	s.startAsync(func() {
 		if err := s.applyRuntime(job, releaseID, configMapYAML, preview); err != nil {
 			return
 		}
-		s.syncAccelerationBestEffort(job)
-	}()
+		s.syncAcceleration(job)
+	})
 }
 
 func (s *JobService) applyRuntime(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) error {
@@ -1013,18 +1017,24 @@ func (s *JobService) syncAccelerationBestEffort(job domain.SyncJob) {
 	if s.accel == nil {
 		return
 	}
-	go func() {
+	s.startAsync(func() {
+		s.syncAcceleration(job)
+	})
+}
+
+func (s *JobService) syncAcceleration(job domain.SyncJob) {
+	if s.accel != nil {
 		_ = s.accel.SyncForJob(context.Background(), job)
-	}()
+	}
 }
 
 func (s *JobService) deleteAccelerationBestEffort(job domain.SyncJob) {
 	if s.accel == nil {
 		return
 	}
-	go func() {
+	s.startAsync(func() {
 		_ = s.accel.DeleteForJob(context.Background(), job)
-	}()
+	})
 }
 
 func (s *JobService) Monitors(auth AuthContext) ([]domain.JobMonitor, error) {

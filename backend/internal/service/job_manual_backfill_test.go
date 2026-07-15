@@ -35,6 +35,43 @@ func TestManualBackfillDAGCloneNameIsStableDistinctAndBounded(t *testing.T) {
 	}
 }
 
+func TestValidateManualBackfillJobAllowsDraftPublishedAndPaused(t *testing.T) {
+	for _, status := range []domain.JobStatus{
+		domain.JobStatusDraft,
+		domain.JobStatusPublished,
+		domain.JobStatusPaused,
+	} {
+		job := domain.SyncJob{
+			Name:     "collector",
+			JobType:  domain.JobTypeSQLSync,
+			SyncMode: domain.SyncModeOverwrite,
+			Status:   status,
+		}
+		if err := validateManualBackfillJob(job); err != nil {
+			t.Fatalf("validateManualBackfillJob(status=%q) error = %v", status, err)
+		}
+	}
+}
+
+func TestValidateManualBackfillDAGAllowsPausedJobNodes(t *testing.T) {
+	job := domain.SyncJob{
+		Name:     "collector",
+		JobType:  domain.JobTypeSQLSync,
+		SyncMode: domain.SyncModeOverwrite,
+		Status:   domain.JobStatusPaused,
+	}
+	workflow := domain.DAGWorkflow{
+		Status: domain.DAGStatusActive,
+		Nodes: []domain.DAGNode{{
+			ID:  "node-paused-job",
+			Job: &job,
+		}},
+	}
+	if err := validateManualBackfillDAG(workflow); err != nil {
+		t.Fatalf("validateManualBackfillDAG() error = %v", err)
+	}
+}
+
 func TestReplacementManualBackfillJobRunUsesNewerTerminalManualRun(t *testing.T) {
 	triggeredAt := time.Now().Add(-time.Hour)
 	bound := domain.JobRun{

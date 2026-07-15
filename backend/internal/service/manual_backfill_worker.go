@@ -25,21 +25,25 @@ func (s *ManualBackfillService) StartBackgroundWorker(ctx context.Context) {
 	if s == nil || s.store == nil || s.jobs == nil || s.dags == nil {
 		return
 	}
-	go func() {
-		ticker := time.NewTicker(manualBackfillWorkerInterval)
-		defer ticker.Stop()
-		_ = s.ProcessOnce(ctx)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = s.ProcessOnce(ctx)
-			case <-s.wake:
-				_ = s.ProcessOnce(ctx)
+	s.startOnce.Do(func() {
+		s.workers.Add(1)
+		go func() {
+			defer s.workers.Done()
+			ticker := time.NewTicker(manualBackfillWorkerInterval)
+			defer ticker.Stop()
+			_ = s.ProcessOnce(ctx)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					_ = s.ProcessOnce(ctx)
+				case <-s.wake:
+					_ = s.ProcessOnce(ctx)
+				}
 			}
-		}
-	}()
+		}()
+	})
 }
 
 func (s *ManualBackfillService) ProcessOnce(ctx context.Context) error {
@@ -66,7 +70,11 @@ func (s *ManualBackfillService) ProcessOnce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, instance := range instances {
+		for index, instance := range instances {
+			if err := ctx.Err(); err != nil {
+				s.releaseManualBackfillDispatchClaims(instances[index:], claimToken)
+				return err
+			}
 			if err := s.dispatchManualBackfillInstance(ctx, instance, claimToken); err != nil && !errors.Is(err, store.ErrManualBackfillClaimLost) {
 				continue
 			}
@@ -221,8 +229,9 @@ func (s *ManualBackfillService) reconcileManualBackfillInstances(ctx context.Con
 	if err != nil {
 		return err
 	}
-	for _, instance := range instances {
+	for index, instance := range instances {
 		if err := ctx.Err(); err != nil {
+			s.releaseManualBackfillPollClaims(instances[index:], claimToken)
 			return err
 		}
 		if err := s.reconcileManualBackfillInstance(ctx, instance, claimToken); err != nil && !errors.Is(err, store.ErrManualBackfillClaimLost) {
@@ -281,9 +290,6 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 			reason = valueOrDefault(strings.TrimSpace(run.ErrorSummary), "Flink 补数任务执行失败")
 		}
 		_, finishErr := s.store.FinishManualBackfillInstance(instance.ID, claimToken, status, reason)
-		if shouldCleanupManualBackfillRuntime(status) {
-			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
-		}
 		return finishErr
 	case domain.ManualBackfillTargetDAG:
 		if strings.TrimSpace(instance.DAGRunID) == "" {
@@ -308,18 +314,11 @@ func (s *ManualBackfillService) reconcileManualBackfillInstance(
 			reason = valueOrDefault(strings.TrimSpace(run.ErrorSummary), "补数 DAG 执行失败")
 		}
 		_, err = s.store.FinishManualBackfillInstance(instance.ID, claimToken, status, reason)
-		if shouldCleanupManualBackfillRuntime(status) {
-			_ = s.cleanupManualBackfillInstance(auth, batch, instance)
-		}
 		return err
 	default:
 		_, err := s.store.FinishManualBackfillInstance(instance.ID, claimToken, domain.ManualBackfillInstanceFailed, "补数执行对象类型不合法")
 		return err
 	}
-}
-
-func shouldCleanupManualBackfillRuntime(status domain.ManualBackfillInstanceStatus) bool {
-	return status == domain.ManualBackfillInstanceSuccess
 }
 
 func (s *ManualBackfillService) cleanupManualBackfillInstance(

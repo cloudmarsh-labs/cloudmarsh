@@ -490,7 +490,9 @@ func (r *Repository) AddRelease(release domain.JobRelease) (domain.JobRelease, e
 func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 	if err := r.db.Transaction(func(tx *gorm.DB) error {
 		var existing domain.JobRun
-		err := tx.Where("job_id = ? AND run_key = ?", run.JobID, run.RunKey).First(&existing).Error
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("job_id = ? AND run_key = ?", run.JobID, run.RunKey).
+			First(&existing).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			if err := tx.Create(&run).Error; err != nil {

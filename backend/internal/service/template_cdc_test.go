@@ -187,6 +187,7 @@ func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
 		`catalog.properties.rest.auth.basic.username: "admin"`,
 		`catalog.properties.s3.path-style-access: "true"`,
 		`table.properties.format-version: "2"`,
+		`table.properties.write.upsert.enabled: "true"`,
 		`sink-table: "test_database.test_tables_11"`,
 	} {
 		if !strings.Contains(yaml, want) {

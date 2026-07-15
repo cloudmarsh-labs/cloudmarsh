@@ -301,7 +301,7 @@ func TestManualBackfillSubmitPersistsFrozenVariables(t *testing.T) {
 		TargetTable:    "orders",
 		SyncMode:       domain.SyncModeOverwrite,
 		SQLMode:        domain.SQLModeCustom,
-		Status:         domain.JobStatusPublished,
+		Status:         domain.JobStatusPaused,
 		Schedule:       domain.ScheduleSpec{Enabled: true, Cron: "0 1 * * *"},
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -353,6 +353,97 @@ func TestManualBackfillSubmitPersistsFrozenVariables(t *testing.T) {
 		if instance.RuntimeVariables["latest_time"] != latest || len(instance.RuntimeVariables) != 5 {
 			t.Fatalf("instance %d latest variables = %#v", index, instance.RuntimeVariables)
 		}
+	}
+}
+
+func TestManualBackfillTargetsIncludePausedJobsAndActiveDAGsUsingThem(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateBackfillSensorTestTables(t, db)
+	repo := store.NewRepository(db)
+	auth := AuthContext{
+		User:              AuthUser{ID: "usr-targets", Username: "targets", DisplayName: "Target User"},
+		CurrentTenantID:   "tenant-targets",
+		CurrentTenantRole: domain.TenantRoleAdmin,
+	}
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+
+	pausedJob := seedBackfillSensorJobTarget(t, repo, auth, "job-paused-target", "已下线补数任务")
+	pausedJob.Status = domain.JobStatusPaused
+	if err := repo.UpdateJob(pausedJob); err != nil {
+		t.Fatal(err)
+	}
+	draftJob := seedBackfillSensorJobTarget(t, repo, auth, "job-draft-target", "草稿任务")
+	draftJob.Status = domain.JobStatusDraft
+	if err := repo.UpdateJob(draftJob); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	workflow, err := repo.CreateDAG(domain.DAGWorkflow{
+		ID:            "dag-paused-job-target",
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		CreatedBy:     auth.User.ID,
+		Name:          "包含已下线任务的补数 DAG",
+		Status:        domain.DAGStatusActive,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReplaceDAGGraph(workflow.ID, []domain.DAGNode{{
+		ID:            "node-paused-target",
+		DAGID:         workflow.ID,
+		TenantID:      workflow.TenantID,
+		ResourceScope: workflow.ResourceScope,
+		JobID:         pausedJob.ID,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	jobs := &JobService{store: repo}
+	dags := NewDAGService(repo, jobs)
+	manual, err := NewManualBackfillService(repo, config.Config{AppTimeZone: "Asia/Shanghai"}, jobs, dags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobPage, err := manual.ListTargets(auth, domain.ManualBackfillTargetJob, 1, 100, ManualBackfillTargetFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobIDs := make(map[string]bool, len(jobPage.Items))
+	for _, item := range jobPage.Items {
+		jobIDs[item.ID] = true
+	}
+	if !jobIDs[pausedJob.ID] {
+		t.Fatalf("paused job %q missing from manual backfill targets: %#v", pausedJob.ID, jobIDs)
+	}
+	if !jobIDs[draftJob.ID] {
+		t.Fatalf("draft job %q missing from manual backfill targets: %#v", draftJob.ID, jobIDs)
+	}
+	if _, err := manual.GetTarget(auth, domain.ManualBackfillTargetJob, pausedJob.ID); err != nil {
+		t.Fatalf("GetTarget(paused job) error = %v", err)
+	}
+	if _, err := manual.GetTarget(auth, domain.ManualBackfillTargetJob, draftJob.ID); err != nil {
+		t.Fatalf("GetTarget(draft job) error = %v", err)
+	}
+
+	dagPage, err := manual.ListTargets(auth, domain.ManualBackfillTargetDAG, 1, 100, ManualBackfillTargetFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dagIDs := make(map[string]bool, len(dagPage.Items))
+	for _, item := range dagPage.Items {
+		dagIDs[item.ID] = true
+	}
+	if !dagIDs[workflow.ID] {
+		t.Fatalf("active DAG %q using a paused job is missing from manual backfill targets: %#v", workflow.ID, dagIDs)
+	}
+	if _, err := manual.GetTarget(auth, domain.ManualBackfillTargetDAG, workflow.ID); err != nil {
+		t.Fatalf("GetTarget(DAG with paused job) error = %v", err)
 	}
 }
 

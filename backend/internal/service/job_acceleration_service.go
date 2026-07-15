@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"lakehouse-platform/backend/internal/domain"
@@ -18,6 +19,9 @@ type JobAccelerationService struct {
 	lakehouseAssets *LakehouseAssetService
 	templates       *ArtifactTemplateService
 	runs            *JobRunTrackerService
+	asyncMu         sync.Mutex
+	asyncWG         sync.WaitGroup
+	stopping        bool
 }
 
 var jobAccelerationQuotedSecretPattern = regexp.MustCompile(

@@ -307,7 +307,11 @@ func (s *KubernetesReleaseService) getFlinkJSON(
 		return err
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := s.flinkHTTPClient
+	if client == nil {
+		client = newFlinkHTTPClient()
+		defer client.CloseIdleConnections()
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return err

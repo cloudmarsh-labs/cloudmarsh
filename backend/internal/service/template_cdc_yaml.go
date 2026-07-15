@@ -64,6 +64,7 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 		fmt.Sprintf("  catalog.properties.s3.access-key-id: %s", yamlString(s.cfg.S3AccessKey)),
 		fmt.Sprintf("  catalog.properties.s3.secret-access-key: %s", yamlString(s.cfg.S3SecretKey)),
 		fmt.Sprintf("  table.properties.format-version: %s", yamlString(config.IcebergFormatVersion)),
+		fmt.Sprintf("  table.properties.write.upsert.enabled: %s", yamlString("true")),
 	)
 
 	lines = appendCDCYAMLTransform(lines, source, table, config)

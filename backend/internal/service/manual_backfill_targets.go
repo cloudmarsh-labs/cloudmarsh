@@ -81,8 +81,10 @@ func (s *ManualBackfillService) GetTarget(
 }
 
 func validateManualBackfillJob(job domain.SyncJob) error {
-	if job.Status != domain.JobStatusPublished {
-		return fmt.Errorf("任务“%s”不是已发布状态，不能用于补数", job.Name)
+	if job.Status != domain.JobStatusDraft &&
+		job.Status != domain.JobStatusPublished &&
+		job.Status != domain.JobStatusPaused {
+		return fmt.Errorf("任务“%s”的状态不支持补数", job.Name)
 	}
 	if job.JobType != domain.JobTypeSQLSync {
 		return fmt.Errorf("任务“%s”不是 Flink SQL 同步任务，不能用于补数", job.Name)

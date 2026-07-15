@@ -79,9 +79,33 @@
               cancel-text="返回"
               @confirm="$emit('cancel', record)"
             >
-              <a-button danger type="link" size="small" :loading="cancelingIds.includes(record.id)">
+              <a-button
+                danger
+                type="link"
+                size="small"
+                :disabled="deletingIds.includes(record.id)"
+                :loading="cancelingIds.includes(record.id)"
+              >
                 <template #icon><StopOutlined /></template>
                 取消
+              </a-button>
+            </Popconfirm>
+            <Popconfirm
+              title="确认永久删除该补数任务？关联的克隆任务、DAG、运行记录及 Kubernetes 资源都会被删除，且无法恢复。"
+              trigger="click"
+              ok-text="确认删除"
+              cancel-text="返回"
+              @confirm="$emit('delete', record)"
+            >
+              <a-button
+                danger
+                type="link"
+                size="small"
+                :disabled="cancelingIds.includes(record.id)"
+                :loading="deletingIds.includes(record.id)"
+              >
+                <template #icon><DeleteOutlined /></template>
+                删除
               </a-button>
             </Popconfirm>
           </a-space>
@@ -105,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { StopOutlined } from '@ant-design/icons-vue'
+import { DeleteOutlined, StopOutlined } from '@ant-design/icons-vue'
 import { Popconfirm, type TableColumnsType } from 'ant-design-vue'
 import type { ManualBackfillBatch, ManualBackfillBatchStatus } from '../../types/manual-backfill'
 
@@ -118,6 +142,7 @@ defineProps<{
   pageSize: number
   total: number
   cancelingIds: string[]
+  deletingIds: string[]
 }>()
 
 defineEmits<{
@@ -126,6 +151,7 @@ defineEmits<{
   (event: 'refresh'): void
   (event: 'detail', batch: ManualBackfillBatch): void
   (event: 'cancel', batch: ManualBackfillBatch): void
+  (event: 'delete', batch: ManualBackfillBatch): void
 }>()
 
 const columns: TableColumnsType<ManualBackfillBatch> = [
@@ -134,7 +160,7 @@ const columns: TableColumnsType<ManualBackfillBatch> = [
   { title: '运行进度', key: 'progress', width: 190 },
   { title: '状态', key: 'status', width: 110 },
   { title: '提交信息', key: 'submitted', width: 220 },
-  { title: '操作', key: 'actions', width: 170, fixed: 'right' }
+  { title: '操作', key: 'actions', width: 230, fixed: 'right' }
 ]
 
 const statusOptions = [

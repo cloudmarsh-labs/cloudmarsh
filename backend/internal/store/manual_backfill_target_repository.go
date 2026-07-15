@@ -8,6 +8,12 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
+var manualBackfillSelectableJobStatuses = []domain.JobStatus{
+	domain.JobStatusDraft,
+	domain.JobStatusPublished,
+	domain.JobStatusPaused,
+}
+
 type ManualBackfillJobTargetRow struct {
 	ID             string
 	Name           string
@@ -57,7 +63,7 @@ func (r *Repository) ListManualBackfillJobTargets(
 
 func applyManualBackfillJobTargetFilter(db *gorm.DB, query string) *gorm.DB {
 	db = db.
-		Where("status = ?", domain.JobStatusPublished).
+		Where("status IN ?", manualBackfillSelectableJobStatuses).
 		Where("clone_kind = ''").
 		Where("job_type = ?", domain.JobTypeSQLSync).
 		Where("sync_mode <> ?", domain.SyncModeCDC)
@@ -115,11 +121,11 @@ func applyManualBackfillDAGTargetFilter(db *gorm.DB, query string) *gorm.DB {
 			  AND (
 				sync_jobs.id IS NULL OR
 				sync_jobs.clone_kind <> '' OR
-				sync_jobs.status <> ? OR
+				sync_jobs.status NOT IN ? OR
 				sync_jobs.job_type <> ? OR
 					sync_jobs.sync_mode = ?
 			  )
-		)`, domain.JobStatusPublished, domain.JobTypeSQLSync, domain.SyncModeCDC)
+		)`, manualBackfillSelectableJobStatuses, domain.JobTypeSQLSync, domain.SyncModeCDC)
 	if keyword := strings.TrimSpace(query); keyword != "" {
 		like := "%" + keyword + "%"
 		db = db.Where("(dag_workflows.id ILIKE ? OR dag_workflows.name ILIKE ? OR dag_workflows.description ILIKE ?)", like, like, like)

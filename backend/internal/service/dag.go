@@ -18,6 +18,8 @@ type DAGService struct {
 	jobs             *JobService
 	alerts           *alert.Service
 	activeReconciles sync.Map
+	startOnce        sync.Once
+	workers          sync.WaitGroup
 }
 
 type CreateDAGInput struct {
@@ -74,20 +76,24 @@ func (s *DAGService) StartBackgroundRecovery(ctx context.Context) {
 	if s == nil || s.store == nil || s.jobs == nil {
 		return
 	}
-	go func() {
-		ticker := time.NewTicker(dagRunReconcileInterval)
-		defer ticker.Stop()
+	s.startOnce.Do(func() {
+		s.workers.Add(1)
+		go func() {
+			defer s.workers.Done()
+			ticker := time.NewTicker(dagRunReconcileInterval)
+			defer ticker.Stop()
 
-		_ = s.RecoverRunningDAGRuns(ctx)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = s.RecoverRunningDAGRuns(ctx)
+			_ = s.RecoverRunningDAGRuns(ctx)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					_ = s.RecoverRunningDAGRuns(ctx)
+				}
 			}
-		}
-	}()
+		}()
+	})
 }
 
 func (s *DAGService) RecoverRunningDAGRuns(ctx context.Context) error {

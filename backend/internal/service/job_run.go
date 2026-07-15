@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
+
+	"k8s.io/client-go/util/workqueue"
 
 	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/domain"
@@ -22,6 +25,15 @@ type JobRunTrackerService struct {
 	alerts    *alert.Service
 	lineage   *LineageService
 	interval  time.Duration
+	startOnce sync.Once
+	workers   sync.WaitGroup
+	events    workqueue.RateLimitingInterface
+	asyncMu   sync.Mutex
+	asyncWG   sync.WaitGroup
+	stopping  bool
+	eventMu   sync.RWMutex
+	onEvent   func(context.Context, domain.SyncJob) error
+	syncLocks sync.Map
 }
 
 func NewJobRunTrackerService(
@@ -45,29 +57,15 @@ func (s *JobRunTrackerService) SetLineageService(lineage *LineageService) {
 	s.lineage = lineage
 }
 
-func (s *JobRunTrackerService) StartBackgroundSync(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(s.interval)
-		defer ticker.Stop()
-
-		_ = s.SyncAll(ctx)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = s.SyncAll(ctx)
-			}
-		}
-	}()
-}
-
 func (s *JobRunTrackerService) SyncAll(ctx context.Context) error {
 	jobs, err := s.store.ListJobsForRunSync()
 	if err != nil {
 		return err
 	}
 	for _, job := range jobs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := s.SyncJob(ctx, job); err != nil {
 			continue
 		}
@@ -76,6 +74,14 @@ func (s *JobRunTrackerService) SyncAll(ctx context.Context) error {
 }
 
 func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) error {
+	lockValue, _ := s.syncLocks.LoadOrStore(job.ID, &sync.Mutex{})
+	lock := lockValue.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	return s.syncJob(ctx, job)
+}
+
+func (s *JobRunTrackerService) syncJob(ctx context.Context, job domain.SyncJob) error {
 	if job.Status != domain.JobStatusPublished {
 		return nil
 	}
@@ -291,7 +297,7 @@ func (s *JobRunTrackerService) notifyJobFailure(job domain.SyncJob, run domain.J
 		return
 	}
 
-	go func() {
+	s.startAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 
@@ -313,7 +319,7 @@ func (s *JobRunTrackerService) notifyJobFailure(job domain.SyncJob, run domain.J
 			}
 		}
 		_ = s.alerts.NotifySyncJobFailure(ctx, input)
-	}()
+	})
 }
 
 func (s *JobRunTrackerService) AttachLatestRuns(tenantID string, jobs []domain.SyncJob) ([]domain.SyncJob, error) {

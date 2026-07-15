@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,16 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestKubernetesEventSyncContextStaysUsableDuringShutdownDrain(t *testing.T) {
+	parent, cancelParent := context.WithCancel(context.Background())
+	cancelParent()
+	drainCtx, cancelDrain := kubernetesEventSyncContext(parent)
+	defer cancelDrain()
+	if err := drainCtx.Err(); err != nil {
+		t.Fatalf("kubernetesEventSyncContext() is already canceled: %v", err)
+	}
+}
 
 func TestStatusFromCronTriggerKeepsLatestCompletedJobRunning(t *testing.T) {
 	finishedAt := time.Now()

@@ -86,6 +86,7 @@ import {
 import {
   cancelMockManualBackfillBatch,
   createMockManualBackfillBatch,
+  deleteMockManualBackfillBatch,
   getMockManualBackfillBatch,
   getMockManualBackfillTarget,
   listMockManualBackfillBatches,
@@ -1904,6 +1905,38 @@ export const mockApi = {
     })
     await wait()
     return clone(batch)
+  },
+
+  async deleteManualBackfillBatch(id: string) {
+    const detail = getMockManualBackfillBatch(id)
+    const cloneJobIds = new Set(
+      detail.instances
+        .filter((instance) => instance.relatedTask?.type === 'job')
+        .map((instance) => instance.relatedTask?.id ?? '')
+        .filter(Boolean)
+    )
+    const cloneDAGIds = new Set(
+      detail.instances
+        .filter((instance) => instance.relatedTask?.type === 'dag')
+        .map((instance) => instance.relatedTask?.id ?? '')
+        .filter(Boolean)
+    )
+    deleteMockManualBackfillBatch(id)
+    mutateState((state) => {
+      state.jobs = state.jobs.filter((job) => !cloneJobIds.has(job.id))
+      state.jobRuns = state.jobRuns.filter((run) => !cloneJobIds.has(run.jobId))
+      state.jobReleases = state.jobReleases.filter((release) => !cloneJobIds.has(release.jobId))
+      cloneJobIds.forEach((jobId) => delete state.artifacts[jobId])
+      state.dags = state.dags.filter((dag) => !cloneDAGIds.has(dag.id))
+      recordAudit(state, {
+        method: 'DELETE',
+        path: `/manual-backfills/${id}`,
+        action: 'delete_manual_backfill',
+        resourceType: 'manual_backfill',
+        resourceId: id
+      })
+    })
+    await wait()
   },
 
   async runDAGOnce(id: string, payload?: RunDAGPayload) {

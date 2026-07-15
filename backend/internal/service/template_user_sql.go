@@ -71,7 +71,8 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
 ) WITH (
   'format-version' = '2',
   'write.target-file-size-bytes' = '268435456',
-  'write.distribution-mode' = 'hash'
+  'write.distribution-mode' = 'hash',
+  'write.upsert.enabled' = 'true'
 );
 
 	%s %s

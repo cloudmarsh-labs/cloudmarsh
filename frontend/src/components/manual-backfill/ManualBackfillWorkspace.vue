@@ -29,11 +29,13 @@
         :page-size="pageSize"
         :total="total"
         :canceling-ids="cancelingBatchIds"
+        :deleting-ids="deletingBatchIds"
         @status-change="handleStatusChange"
         @page-change="handlePageChange"
         @refresh="loadBatches(false)"
         @detail="openBatchDetail"
         @cancel="cancelManualBackfill"
+        @delete="deleteManualBackfill"
       />
     </a-tab-pane>
   </a-tabs>
@@ -41,9 +43,11 @@
     :open="Boolean(detailBatchId)"
     :batch-id="detailBatchId"
     :canceling="cancelingBatchIds.includes(detailBatchId)"
+    :deleting="deletingBatchIds.includes(detailBatchId)"
     :refresh-key="detailRefreshKey"
     @close="detailBatchId = ''"
     @cancel="cancelManualBackfill"
+    @delete="deleteManualBackfill"
   />
 </template>
 
@@ -91,6 +95,7 @@ const submitting = ref(false)
 const detailBatchId = ref('')
 const detailRefreshKey = ref(0)
 const cancelingBatchIds = ref<string[]>([])
+const deletingBatchIds = ref<string[]>([])
 const recordsError = ref('')
 let recordsRequestId = 0
 let searchTimer: ReturnType<typeof window.setTimeout> | undefined
@@ -283,6 +288,29 @@ async function cancelManualBackfill(batch: ManualBackfillBatch) {
   } finally {
     cancelingBatchIds.value = cancelingBatchIds.value.filter((id) => id !== batch.id)
     detailRefreshKey.value += 1
+    await loadBatches(false)
+  }
+}
+
+async function deleteManualBackfill(batch: ManualBackfillBatch) {
+  if (deletingBatchIds.value.includes(batch.id)) return
+  deletingBatchIds.value = [...deletingBatchIds.value, batch.id]
+  try {
+    await api.deleteManualBackfillBatch(batch.id)
+    if (detailBatchId.value === batch.id) detailBatchId.value = ''
+    emit('toast', {
+      type: 'success',
+      title: '补数任务已删除',
+      text: '关联的克隆任务、DAG、运行记录及 Kubernetes 资源已清理。'
+    })
+  } catch (error) {
+    emit('toast', {
+      type: 'error',
+      title: '删除未完成',
+      text: errorMessage(error, '补数任务删除失败')
+    })
+  } finally {
+    deletingBatchIds.value = deletingBatchIds.value.filter((id) => id !== batch.id)
     await loadBatches(false)
   }
 }

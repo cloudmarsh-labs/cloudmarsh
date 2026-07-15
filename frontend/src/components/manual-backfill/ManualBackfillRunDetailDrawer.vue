@@ -17,9 +17,22 @@
           cancel-text="返回"
           @confirm="detail && $emit('cancel', detail.batch)"
         >
-          <a-button danger :loading="canceling">
+          <a-button danger :disabled="deleting" :loading="canceling">
             <template #icon><StopOutlined /></template>
             取消批次
+          </a-button>
+        </Popconfirm>
+        <Popconfirm
+          v-if="detail"
+          title="确认永久删除该补数任务？关联的克隆任务、DAG、运行记录及 Kubernetes 资源都会被删除，且无法恢复。"
+          trigger="click"
+          ok-text="确认删除"
+          cancel-text="返回"
+          @confirm="detail && $emit('delete', detail.batch)"
+        >
+          <a-button danger :disabled="canceling" :loading="deleting">
+            <template #icon><DeleteOutlined /></template>
+            删除任务
           </a-button>
         </Popconfirm>
         <a-button :loading="loading" @click="loadDetail">刷新</a-button>
@@ -134,7 +147,7 @@
 </template>
 
 <script setup lang="ts">
-import { StopOutlined } from '@ant-design/icons-vue'
+import { DeleteOutlined, StopOutlined } from '@ant-design/icons-vue'
 import { Popconfirm, type TableColumnsType } from 'ant-design-vue'
 import { computed, ref, watch } from 'vue'
 import { api } from '../../api/client'
@@ -148,12 +161,14 @@ const props = defineProps<{
   open: boolean
   batchId: string
   canceling: boolean
+  deleting: boolean
   refreshKey: number
 }>()
 
 defineEmits<{
   (event: 'close'): void
   (event: 'cancel', batch: ManualBackfillBatchDetail['batch']): void
+  (event: 'delete', batch: ManualBackfillBatchDetail['batch']): void
 }>()
 
 const detail = ref<ManualBackfillBatchDetail | null>(null)

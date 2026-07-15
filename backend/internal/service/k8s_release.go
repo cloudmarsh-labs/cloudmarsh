@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,10 +23,12 @@ import (
 )
 
 type KubernetesReleaseService struct {
-	client    dynamic.Interface
-	core      kubernetes.Interface
-	namespace string
-	initErr   error
+	client          dynamic.Interface
+	core            kubernetes.Interface
+	kubeHTTPClient  *http.Client
+	flinkHTTPClient *http.Client
+	namespace       string
+	initErr         error
 }
 
 func NewKubernetesReleaseService(cfg config.Config) *KubernetesReleaseService {
@@ -37,14 +40,21 @@ func NewKubernetesReleaseService(cfg config.Config) *KubernetesReleaseService {
 		}
 	}
 
-	client, err := dynamic.NewForConfig(clientConfig)
+	kubeHTTPClient, err := rest.HTTPClientFor(clientConfig)
 	if err != nil {
 		return &KubernetesReleaseService{
 			namespace: cfg.KubernetesNamespace,
 			initErr:   err,
 		}
 	}
-	coreClient, err := kubernetes.NewForConfig(clientConfig)
+	client, err := dynamic.NewForConfigAndClient(clientConfig, kubeHTTPClient)
+	if err != nil {
+		return &KubernetesReleaseService{
+			namespace: cfg.KubernetesNamespace,
+			initErr:   err,
+		}
+	}
+	coreClient, err := kubernetes.NewForConfigAndClient(clientConfig, kubeHTTPClient)
 	if err != nil {
 		return &KubernetesReleaseService{
 			namespace: cfg.KubernetesNamespace,
@@ -53,9 +63,34 @@ func NewKubernetesReleaseService(cfg config.Config) *KubernetesReleaseService {
 	}
 
 	return &KubernetesReleaseService{
-		client:    client,
-		core:      coreClient,
-		namespace: cfg.KubernetesNamespace,
+		client:          client,
+		core:            coreClient,
+		kubeHTTPClient:  kubeHTTPClient,
+		flinkHTTPClient: newFlinkHTTPClient(),
+		namespace:       cfg.KubernetesNamespace,
+	}
+}
+
+func (s *KubernetesReleaseService) CloseIdleConnections() {
+	if s == nil {
+		return
+	}
+	if s.kubeHTTPClient != nil {
+		s.kubeHTTPClient.CloseIdleConnections()
+	}
+	if s.flinkHTTPClient != nil {
+		s.flinkHTTPClient.CloseIdleConnections()
+	}
+}
+
+func newFlinkHTTPClient() *http.Client {
+	transport, _ := http.DefaultTransport.(*http.Transport)
+	if transport == nil {
+		return &http.Client{Timeout: 5 * time.Second}
+	}
+	return &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: transport.Clone(),
 	}
 }
 

@@ -3398,8 +3398,10 @@ watch(
     const table = cdcYamlTables.value.find((item) => item.id === tableID)
     if (!table) {
       selectedCdcYamlTableDetail.value = null
-      alignCdcYamlTransformFields(cdcYamlForm, cdcYamlFieldOptions.value, cdcYamlPartitionKeyOptions.value)
       return
+    }
+    if (selectedCdcYamlTableDetail.value?.id !== tableID) {
+      selectedCdcYamlTableDetail.value = null
     }
     const previousTable = cdcYamlTables.value.find((item) => item.id === previousTableID)
     cdcYamlForm.sourceDatabase = table.databaseName
@@ -3413,7 +3415,6 @@ watch(
       cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
     void ensureCreateCdcYamlTableDetail()
-    alignCdcYamlTransformFields(cdcYamlForm, cdcYamlFieldOptions.value, cdcYamlPartitionKeyOptions.value)
   }
 )
 
@@ -3430,8 +3431,10 @@ watch(
     const table = detailCdcYamlTables.value.find((item) => item.id === tableID)
     if (!table) {
       selectedDetailCdcYamlTableDetail.value = null
-      alignCdcYamlTransformFields(detailCdcYamlForm, detailCdcYamlFieldOptions.value, detailCdcYamlPartitionKeyOptions.value)
       return
+    }
+    if (selectedDetailCdcYamlTableDetail.value?.id !== tableID) {
+      selectedDetailCdcYamlTableDetail.value = null
     }
     const previousTable = detailCdcYamlTables.value.find((item) => item.id === previousTableID)
     detailCdcYamlForm.sourceDatabase = table.databaseName
@@ -3445,7 +3448,6 @@ watch(
       detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
     void ensureDetailCdcYamlTableDetail()
-    alignCdcYamlTransformFields(detailCdcYamlForm, detailCdcYamlFieldOptions.value, detailCdcYamlPartitionKeyOptions.value)
   }
 )
 
@@ -3472,10 +3474,12 @@ watch(detailIncrementalFieldOptions, (options) => {
 })
 
 watch(cdcYamlFieldOptions, (fieldOptions) => {
+  if (!selectedCdcYamlTableDetail.value) return
   alignCdcYamlTransformFields(cdcYamlForm, fieldOptions, cdcYamlPartitionKeyOptions.value)
 })
 
 watch(detailCdcYamlFieldOptions, (fieldOptions) => {
+  if (!selectedDetailCdcYamlTableDetail.value) return
   alignCdcYamlTransformFields(detailCdcYamlForm, fieldOptions, detailCdcYamlPartitionKeyOptions.value)
 })
 

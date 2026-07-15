@@ -131,6 +131,19 @@ func (h *Handler) cancelManualBackfill(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) deleteManualBackfill(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+	if err := h.manualBackfills.Delete(authContext, c.Param("id")); err != nil {
+		writeError(c, statusForManualBackfillError(err), err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func decodeManualBackfillJSON(c *gin.Context, target any) error {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, manualBackfillMaxRequestBytes)
 	decoder := json.NewDecoder(c.Request.Body)

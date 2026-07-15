@@ -86,6 +86,7 @@ func NewRouter(
 		secured.POST("/manual-backfills", handler.submitManualBackfill)
 		secured.GET("/manual-backfills/:id", handler.getManualBackfill)
 		secured.POST("/manual-backfills/:id/cancel", handler.cancelManualBackfill)
+		secured.DELETE("/manual-backfills/:id", handler.deleteManualBackfill)
 		secured.GET("/admin/audits", handler.listOperationAudits)
 		secured.GET("/admin/audits/:id", handler.getOperationAudit)
 		secured.GET("/admin/tenants", handler.listTenants)

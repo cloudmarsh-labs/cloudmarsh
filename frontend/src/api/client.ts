@@ -1775,6 +1775,14 @@ export const api = {
       method: 'POST'
     })
   },
+  deleteManualBackfillBatch(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.deleteManualBackfillBatch(id)
+    }
+    return request<void>(`/manual-backfills/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    })
+  },
   runDAGOnce(id: string, payload?: RunDAGPayload) {
     if (isMockApiEnabled) {
       return mockApi.runDAGOnce(id, payload)

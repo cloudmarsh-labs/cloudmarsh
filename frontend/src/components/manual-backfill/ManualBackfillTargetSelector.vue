@@ -2,7 +2,7 @@
   <section class="manual-backfill-section">
     <div class="manual-backfill-section-heading">
       <h3>执行对象</h3>
-      <span>选择一个已发布任务或 DAG</span>
+      <span>选择草稿、已发布或已下线的任务，或启用中的 DAG</span>
     </div>
 
     <a-segmented
@@ -86,4 +86,3 @@ function handlePopupScroll(event: Event) {
   }
 }
 </script>
-

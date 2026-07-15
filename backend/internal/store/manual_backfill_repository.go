@@ -424,6 +424,55 @@ func (r *Repository) ClaimManualBackfillRunning(claimToken string, limit int, le
 	return claimed, err
 }
 
+func (r *Repository) ClaimManualBackfillRunningForJob(
+	jobID string,
+	claimToken string,
+	limit int,
+	leaseSeconds int,
+) ([]domain.ManualBackfillInstance, error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return nil, nil
+	}
+	if limit < 1 {
+		limit = 100
+	}
+	if leaseSeconds < 1 {
+		leaseSeconds = 60
+	}
+	claimed := []domain.ManualBackfillInstance{}
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		dagRunsForJob := tx.Model(&domain.DAGNodeRun{}).
+			Select("dag_run_id").
+			Where("job_id = ?", jobID)
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Where("status = ?", domain.ManualBackfillInstanceRunning).
+			Where("claim_until IS NULL OR claim_until < NOW()").
+			Where("clone_job_id = ? OR dag_run_id IN (?)", jobID, dagRunsForJob).
+			Order("updated_at ASC, id ASC").
+			Limit(limit).
+			Find(&claimed).Error; err != nil {
+			return err
+		}
+		if len(claimed) == 0 {
+			return nil
+		}
+		ids := make([]string, 0, len(claimed))
+		for index := range claimed {
+			ids = append(ids, claimed[index].ID)
+			claimed[index].ClaimToken = claimToken
+		}
+		return tx.Model(&domain.ManualBackfillInstance{}).
+			Where("id IN ?", ids).
+			Updates(map[string]any{
+				"claim_token": claimToken,
+				"claim_until": gorm.Expr("NOW() + (? * INTERVAL '1 second')", leaseSeconds),
+				"updated_at":  gorm.Expr("NOW()"),
+			}).Error
+	})
+	return claimed, err
+}
+
 func (r *Repository) DeferManualBackfillInstancePoll(instanceID, claimToken string, pollAfter time.Duration) error {
 	result := r.db.Model(&domain.ManualBackfillInstance{}).
 		Where("id = ? AND status = ? AND claim_token = ?", instanceID, domain.ManualBackfillInstanceRunning, claimToken).

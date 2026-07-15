@@ -25,6 +25,7 @@ spec:
         app: lakehouse-platform-api
     spec:
       serviceAccountName: lakehouse-platform-runtime
+      terminationGracePeriodSeconds: 120
       containers:
         - name: lakehouse-platform-api
           image: registry.example.invalid/lakehouse/lakehouse-platform-backend:latest

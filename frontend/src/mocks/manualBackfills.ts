@@ -279,6 +279,13 @@ export function cancelMockManualBackfillBatch(id: string): ManualBackfillBatch {
   return { ...batch }
 }
 
+export function deleteMockManualBackfillBatch(id: string) {
+  const batchIndex = mockManualBackfillBatches.findIndex((item) => item.id === id)
+  if (batchIndex < 0) throw new Error('补数批次不存在')
+  mockManualBackfillBatches.splice(batchIndex, 1)
+  mockManualBackfillInstances.delete(id)
+}
+
 export function listMockManualBackfillBatches(
   page: number,
   pageSize: number,
