@@ -18,29 +18,9 @@ func (s *JobRunTrackerService) StartBackgroundSync(ctx context.Context) {
 			workqueue.DefaultControllerRateLimiter(),
 			"job-run-kubernetes-events",
 		)
-		s.startPollingWorker(ctx)
 		s.startKubernetesWatch(ctx)
 		s.startKubernetesEventWorker(ctx)
 	})
-}
-
-func (s *JobRunTrackerService) startPollingWorker(ctx context.Context) {
-	s.workers.Add(1)
-	go func() {
-		defer s.workers.Done()
-		ticker := time.NewTicker(s.interval)
-		defer ticker.Stop()
-
-		_ = s.SyncAll(ctx)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = s.SyncAll(ctx)
-			}
-		}
-	}()
 }
 
 func (s *JobRunTrackerService) startKubernetesWatch(ctx context.Context) {

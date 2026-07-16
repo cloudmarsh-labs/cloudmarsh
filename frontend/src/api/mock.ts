@@ -111,6 +111,8 @@ import type {
   ManagedUser,
   RunDAGPayload,
   SaveDAGGraphPayload,
+  SourceTablePage,
+  SourceTablePageQuery,
   TenantSummary,
   UpdateArtifactsPayload,
   UpdateDAGPayload,
@@ -800,7 +802,7 @@ export const mockApi = {
   },
 
   async discoverSource(id: string, databaseNames?: string[]) {
-    const tables = mutateState((state) => {
+    const discoveredCount = mutateState((state) => {
       const source = state.sources.find((item) => item.id === id && item.tenantId === currentTenantId())
       if (!source) {
         throw new Error('数据源不存在')
@@ -814,7 +816,7 @@ export const mockApi = {
         .filter((table) => cleanDatabases.length === 0 || cleanDatabases.includes(table.databaseName))
         .map((table) => {
           table.lastDiscoveredAt = isoNow()
-          return toSourceTable(table)
+          return table
         })
       recordAudit(state, {
         method: 'POST',
@@ -824,19 +826,50 @@ export const mockApi = {
         resourceId: id,
         request: { databaseNames: cleanDatabases }
       })
-      return nextTables
+      return nextTables.length
     })
     await wait()
-    return clone(tables)
+    return { discoveredCount }
   },
 
-  async listSourceTables(id: string) {
+  async listSourceTables(
+    id: string,
+    page = 1,
+    pageSize = 20,
+    query: SourceTablePageQuery = {}
+  ): Promise<SourceTablePage> {
     await wait()
-    return clone(
-      listScopedTables()
-        .filter((table) => table.sourceId === id)
-        .sort((left, right) => left.tableName.localeCompare(right.tableName))
-    )
+    const normalizedPage = Math.max(1, Math.trunc(page) || 1)
+    const normalizedPageSize = Math.min(100, Math.max(1, Math.trunc(pageSize) || 20))
+    const allTables = listScopedTables()
+      .filter((table) => table.sourceId === id)
+      .sort((left, right) => (
+        left.databaseName.localeCompare(right.databaseName)
+        || left.tableName.localeCompare(right.tableName)
+      ))
+    const databaseNames = Array.from(new Set(
+      allTables.map((table) => table.databaseName).filter(Boolean)
+    )).sort((left, right) => left.localeCompare(right))
+    const database = query.database?.trim() ?? ''
+    const keyword = query.query?.trim().toLocaleLowerCase() ?? ''
+    const filtered = allTables.filter((table) => {
+      if (database && table.databaseName !== database) {
+        return false
+      }
+      if (!keyword) {
+        return true
+      }
+      return table.tableName.toLocaleLowerCase().includes(keyword)
+        || `${table.databaseName}.${table.tableName}`.toLocaleLowerCase().includes(keyword)
+    })
+    const offset = (normalizedPage - 1) * normalizedPageSize
+    return clone({
+      items: filtered.slice(offset, offset + normalizedPageSize),
+      total: filtered.length,
+      page: normalizedPage,
+      pageSize: normalizedPageSize,
+      databaseNames
+    })
   },
 
   async listJobs() {

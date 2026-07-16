@@ -69,6 +69,7 @@ var serveCmd = &cobra.Command{
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
 		jobAcceleration.SetRunTrackerService(jobs.RunTracker())
 		jobs.SetJobAccelerationHook(jobAcceleration)
+		jobs.SetRuntimeLogArchiveService(service.NewRuntimeLogArchiveService(repo, releaser))
 		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
 		manualBackfills, err := service.NewManualBackfillService(repo, cfg, jobs, dags)

@@ -43,6 +43,7 @@ func Migrate(db *gorm.DB) error {
 		&domain.JobAccelerationStatus{},
 		&domain.JobRun{},
 		&domain.JobRunEvent{},
+		&domain.JobRuntimeLog{},
 		&domain.JobRelease{},
 		&domain.LineageNodeRecord{},
 		&domain.LineageEdgeRecord{},

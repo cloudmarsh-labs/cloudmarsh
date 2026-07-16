@@ -75,6 +75,23 @@ type DiscoverSourceInput struct {
 	DatabaseNames []string `json:"databaseNames"`
 }
 
+type DiscoverSourceResult struct {
+	DiscoveredCount int `json:"discoveredCount"`
+}
+
+type SourceTablePage struct {
+	Items         []domain.SourceTable `json:"items"`
+	Total         int64                `json:"total"`
+	Page          int                  `json:"page"`
+	PageSize      int                  `json:"pageSize"`
+	DatabaseNames []string             `json:"databaseNames"`
+}
+
+type SourceTablePageFilter struct {
+	Query    string
+	Database string
+}
+
 func NewSourceService(store *store.Repository, cfg config.Config) *SourceService {
 	return &SourceService{store: store, cfg: cfg}
 }
@@ -312,7 +329,10 @@ func (s *SourceService) Discover(auth AuthContext, id string, input DiscoverSour
 		}
 	}
 
-	return tables, s.store.ReplaceTablesForDatabases(id, databaseNames, tables)
+	if err := s.store.ReplaceTablesForDatabases(id, databaseNames, tables); err != nil {
+		return nil, err
+	}
+	return tables, nil
 }
 
 func (s *SourceService) ListTables(auth AuthContext, id string) ([]domain.SourceTable, error) {
@@ -323,6 +343,57 @@ func (s *SourceService) ListTables(auth AuthContext, id string) ([]domain.Source
 		return nil, err
 	}
 	return s.store.ListTables(auth.CurrentTenantID, id)
+}
+
+func (s *SourceService) ListTablesPage(
+	auth AuthContext,
+	id string,
+	page int,
+	pageSize int,
+	filter SourceTablePageFilter,
+) (SourceTablePage, error) {
+	if !canManageSources(auth) {
+		return SourceTablePage{}, sourceManagePermissionError()
+	}
+	if _, err := s.store.GetSource(auth.CurrentTenantID, id); err != nil {
+		return SourceTablePage{}, err
+	}
+
+	page, pageSize = normalizeSourceTablePage(page, pageSize)
+	items, total, databaseNames, err := s.store.ListTablesPage(
+		auth.CurrentTenantID,
+		id,
+		page,
+		pageSize,
+		store.SourceTableListFilter{
+			Query:    filter.Query,
+			Database: filter.Database,
+		},
+	)
+	if err != nil {
+		return SourceTablePage{}, err
+	}
+
+	return SourceTablePage{
+		Items:         items,
+		Total:         total,
+		Page:          page,
+		PageSize:      pageSize,
+		DatabaseNames: databaseNames,
+	}, nil
+}
+
+func normalizeSourceTablePage(page int, pageSize int) (int, int) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize
 }
 
 func (s *SourceService) ListUsableTables(auth AuthContext, sourceID string) ([]UsableSourceTable, error) {

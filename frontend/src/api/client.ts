@@ -175,6 +175,23 @@ export interface DiscoverSourcePayload {
   databaseNames?: string[]
 }
 
+export interface DiscoverSourceResult {
+  discoveredCount: number
+}
+
+export interface SourceTablePageQuery {
+  query?: string
+  database?: string
+}
+
+export interface SourceTablePage {
+  items: SourceTable[]
+  total: number
+  page: number
+  pageSize: number
+  databaseNames: string[]
+}
+
 export interface ExcelUploadResult {
   source: SourceInstance
   tables: SourceTable[]
@@ -1240,16 +1257,26 @@ export const api = {
       return mockApi.discoverSource(id, databaseNames)
     }
     const payload: DiscoverSourcePayload = { databaseNames }
-    return request<SourceTable[]>(`/sources/${id}/discover`, {
+    return request<DiscoverSourceResult>(`/sources/${id}/discover`, {
       method: 'POST',
       body: JSON.stringify(payload)
     })
   },
-  listSourceTables(id: string) {
+  listSourceTables(id: string, page = 1, pageSize = 20, query: SourceTablePageQuery = {}) {
     if (isMockApiEnabled) {
-      return mockApi.listSourceTables(id)
+      return mockApi.listSourceTables(id, page, pageSize, query)
     }
-    return request<SourceTable[]>(`/sources/${id}/tables`)
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize)
+    })
+    if (query.query?.trim()) {
+      params.set('query', query.query.trim())
+    }
+    if (query.database?.trim()) {
+      params.set('database', query.database.trim())
+    }
+    return request<SourceTablePage>(`/sources/${id}/tables?${params.toString()}`)
   },
   listJobs() {
     if (isMockApiEnabled) {

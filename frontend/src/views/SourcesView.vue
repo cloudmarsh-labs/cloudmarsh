@@ -52,10 +52,20 @@
       :open="discoveryOpen"
       :active-source="activeSource"
       :tables="tables"
+      :loading="tablesLoading"
+      :page="tablePage"
+      :page-size="tablePageSize"
+      :total="tableTotal"
+      :database-names="tableDatabaseNames"
+      :query="tableQuery"
+      :database-filter="tableDatabaseFilter"
       :drawer-message="drawerMessage"
       @close="closeDiscoveryDrawer"
       @test="runTest"
       @discover="runDiscovery"
+      @search="handleTableSearch"
+      @database-change="handleTableDatabaseChange"
+      @page-change="handleTablePageChange"
     />
 
     <ConfirmDialog
@@ -85,6 +95,13 @@ import type { ExcelLakehouseImportRequest, ExcelLakehouseImportResult } from '..
 const sources = ref<SourceInstance[]>([])
 const tables = ref<SourceTable[]>([])
 const sourcesLoading = ref(false)
+const tablesLoading = ref(false)
+const tablePage = ref(1)
+const tablePageSize = ref(20)
+const tableTotal = ref(0)
+const tableDatabaseNames = ref<string[]>([])
+const tableQuery = ref('')
+const tableDatabaseFilter = ref('')
 const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const drawerMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const createOpen = ref(false)
@@ -103,6 +120,7 @@ const confirmDialog = reactive({
 })
 
 let confirmResolver: ((value: boolean) => void) | null = null
+let tableLoadSequence = 0
 
 const form = reactive<UpdateSourcePayload>({
   name: '',
@@ -206,11 +224,24 @@ function openDiscoveryDrawer(source: SourceInstance) {
   activeSource.value = source
   discoveryOpen.value = true
   drawerMessage.value = null
+  resetTableBrowser()
   void loadSourceTables(source.id)
 }
 
 function closeDiscoveryDrawer() {
   discoveryOpen.value = false
+  tableLoadSequence += 1
+  tablesLoading.value = false
+}
+
+function resetTableBrowser() {
+  tables.value = []
+  tablePage.value = 1
+  tablePageSize.value = 20
+  tableTotal.value = 0
+  tableDatabaseNames.value = []
+  tableQuery.value = ''
+  tableDatabaseFilter.value = ''
 }
 
 async function loadSources() {
@@ -228,11 +259,58 @@ async function loadSources() {
 }
 
 async function loadSourceTables(id: string) {
+  const requestSequence = ++tableLoadSequence
+  tablesLoading.value = true
   try {
-    tables.value = await api.listSourceTables(id)
+    const result = await api.listSourceTables(id, tablePage.value, tablePageSize.value, {
+      query: tableQuery.value,
+      database: tableDatabaseFilter.value
+    })
+    if (requestSequence !== tableLoadSequence || activeSource.value?.id !== id) {
+      return
+    }
+    tables.value = result.items
+    tablePage.value = result.page
+    tablePageSize.value = result.pageSize
+    tableTotal.value = result.total
+    tableDatabaseNames.value = result.databaseNames
   } catch (error) {
-    showDrawerError(error)
+    if (requestSequence === tableLoadSequence) {
+      showDrawerError(error)
+    }
+  } finally {
+    if (requestSequence === tableLoadSequence) {
+      tablesLoading.value = false
+    }
   }
+}
+
+function handleTableSearch(query: string) {
+  if (!activeSource.value) {
+    return
+  }
+  tableQuery.value = query.trim()
+  tablePage.value = 1
+  void loadSourceTables(activeSource.value.id)
+}
+
+function handleTableDatabaseChange(database: string) {
+  if (!activeSource.value) {
+    return
+  }
+  tableDatabaseFilter.value = database
+  tablePage.value = 1
+  void loadSourceTables(activeSource.value.id)
+}
+
+function handleTablePageChange(page: number, pageSize: number) {
+  if (!activeSource.value) {
+    return
+  }
+  const pageSizeChanged = pageSize !== tablePageSize.value
+  tablePageSize.value = pageSize
+  tablePage.value = pageSizeChanged ? 1 : page
+  void loadSourceTables(activeSource.value.id)
 }
 
 async function submitSource() {
@@ -315,7 +393,7 @@ async function deleteSource(source: SourceInstance) {
     if (activeSource.value?.id === source.id) {
       closeDiscoveryDrawer()
       activeSource.value = null
-      tables.value = []
+      resetTableBrowser()
     }
     await loadSources()
   } catch (error) {
@@ -342,10 +420,11 @@ async function runTest(id: string) {
 
 async function runDiscovery(id: string, databaseNames?: string[]) {
   try {
-    const discoveredTables = await api.discoverSource(id, databaseNames)
+    const result = await api.discoverSource(id, databaseNames)
+    tablePage.value = 1
     await loadSourceTables(id)
     const databaseLabel = databaseNames?.length ? `：${databaseNames.join('、')}` : ''
-    drawerMessage.value = { type: 'success', text: `探测完成${databaseLabel}，发现 ${discoveredTables.length} 张表。` }
+    drawerMessage.value = { type: 'success', text: `探测完成${databaseLabel}，发现 ${result.discoveredCount} 张表。` }
     await loadSources()
   } catch (error) {
     showDrawerError(error)

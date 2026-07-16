@@ -105,17 +105,6 @@ func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filte
 	return jobs, total, nil
 }
 
-func (r *Repository) ListJobsForRunSync() ([]domain.SyncJob, error) {
-	var jobs []domain.SyncJob
-	if err := r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig").
-		Where("status = ?", domain.JobStatusPublished).
-		Order("updated_at desc").
-		Find(&jobs).Error; err != nil {
-		return nil, err
-	}
-	return jobs, nil
-}
-
 func (r *Repository) GetPublishedJobForRunSync(jobID string) (*domain.SyncJob, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {

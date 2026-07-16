@@ -29,8 +29,7 @@ type KubernetesRunResourceEvent struct {
 }
 
 // WatchRunResources performs the initial Kubernetes list and then keeps the
-// watches alive through client-go reflectors. Existing polling remains the
-// fallback when a resource is missing labels or a watch temporarily fails.
+// watches alive through client-go reflectors.
 func (s *KubernetesReleaseService) WatchRunResources(
 	ctx context.Context,
 	handler func(KubernetesRunResourceEvent),

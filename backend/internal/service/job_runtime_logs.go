@@ -24,7 +24,17 @@ func (s *JobService) runtimeLogsWithTimeout(job domain.SyncJob) (domain.RuntimeL
 }
 
 func (s *JobService) runtimeLogsForJob(ctx context.Context, job domain.SyncJob) (domain.RuntimeLogSnapshot, error) {
-	return s.releaser.RuntimeLogs(ctx, s.runtimeResourcesForJob(job))
+	live, liveErr := s.releaser.RuntimeLogs(ctx, s.runtimeResourcesForJob(job))
+	if liveErr == nil {
+		return live, nil
+	}
+	if s.logArchive != nil {
+		archived, archiveErr := s.logArchive.LatestSnapshot(job.TenantID, job.ID)
+		if archiveErr == nil && archived != nil {
+			return *archived, nil
+		}
+	}
+	return domain.RuntimeLogSnapshot{}, liveErr
 }
 
 func (s *JobService) runtimeResourcesForJob(job domain.SyncJob) domain.ArtifactResources {

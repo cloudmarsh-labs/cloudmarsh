@@ -16,17 +16,18 @@ import (
 )
 
 type JobService struct {
-	store     *store.Repository
-	templates *ArtifactTemplateService
-	releaser  *KubernetesReleaseService
-	ai        *AISQLService
-	runs      *JobRunTrackerService
-	lineage   *LineageService
-	dagRuns   dagRunFailer
-	accel     jobAccelerationHook
-	asyncMu   sync.Mutex
-	asyncWG   sync.WaitGroup
-	stopping  bool
+	store      *store.Repository
+	templates  *ArtifactTemplateService
+	releaser   *KubernetesReleaseService
+	ai         *AISQLService
+	runs       *JobRunTrackerService
+	lineage    *LineageService
+	dagRuns    dagRunFailer
+	accel      jobAccelerationHook
+	logArchive *RuntimeLogArchiveService
+	asyncMu    sync.Mutex
+	asyncWG    sync.WaitGroup
+	stopping   bool
 }
 
 type dagRunFailer interface {
@@ -143,6 +144,13 @@ func (s *JobService) SetDAGRunFailer(failer dagRunFailer) {
 
 func (s *JobService) SetJobAccelerationHook(hook jobAccelerationHook) {
 	s.accel = hook
+}
+
+func (s *JobService) SetRuntimeLogArchiveService(archive *RuntimeLogArchiveService) {
+	s.logArchive = archive
+	if s.runs != nil {
+		s.runs.SetRuntimeLogArchiveService(archive, s.runtimeResourcesForJob)
+	}
 }
 
 func (s *JobService) StartRunTracker(ctx context.Context) {

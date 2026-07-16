@@ -3,7 +3,7 @@
     class="ant-source-drawer ant-source-discovery"
     :open="open"
     title="连接测试与探表"
-    :width="960"
+    width="min(1280px, calc(100vw - 16px))"
     keyboard
     :mask-closable="false"
     @close="$emit('close')"
@@ -28,21 +28,34 @@
         </div>
         <div>
           <span>已探测库</span>
-          <strong>{{ databaseSummary }}</strong>
+          <strong :title="discoveredDatabases.join(' / ')">{{ databaseSummary }}</strong>
         </div>
       </div>
 
       <div class="ant-discovery-actions">
-        <a-select
-          v-model:value="selectedDatabase"
-          class="ant-discovery-database-picker"
-          :options="databaseOptions"
-          placeholder="按库筛选"
-        />
-        <a-button v-if="activeSource.type !== 'excel'" @click="$emit('test', activeSource.id)">测试连接</a-button>
-        <a-button type="primary" @click="emitDiscover">
-          {{ discoverButtonLabel }}
-        </a-button>
+        <div class="ant-discovery-filters">
+          <a-input-search
+            v-model:value="searchValue"
+            class="ant-discovery-search"
+            allow-clear
+            placeholder="搜索表名或 库名.表名"
+            @search="submitSearch"
+            @change="handleSearchInputChange"
+          />
+          <a-select
+            class="ant-discovery-database-picker"
+            :value="databaseFilter || '__all__'"
+            :options="databaseOptions"
+            placeholder="按库筛选"
+            @change="handleDatabaseChange"
+          />
+        </div>
+        <a-space class="ant-discovery-commands">
+          <a-button v-if="activeSource.type !== 'excel'" @click="$emit('test', activeSource.id)">测试连接</a-button>
+          <a-button type="primary" @click="emitDiscover">
+            {{ discoverButtonLabel }}
+          </a-button>
+        </a-space>
       </div>
 
       <a-alert
@@ -52,39 +65,55 @@
         :message="drawerMessage.text"
       />
 
-      <a-table
-        class="ant-admin-table"
-        size="small"
-        :columns="columns"
-        :data-source="filteredTables"
-        :pagination="{ pageSize: 8, size: 'small' }"
-        :row-key="rowKey"
-        table-layout="fixed"
-        :scroll="{ x: 900 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'databaseName'">
-            <a-tag color="blue">{{ record.databaseName }}</a-tag>
+      <div class="ant-discovery-table-wrap">
+        <a-table
+          class="ant-admin-table"
+          size="small"
+          :columns="columns"
+          :data-source="tables"
+          :loading="loading"
+          :locale="{ emptyText }"
+          :pagination="false"
+          :row-key="rowKey"
+          table-layout="fixed"
+          :scroll="{ x: 1200 }"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'databaseName'">
+              <a-tag color="blue">{{ record.databaseName }}</a-tag>
+            </template>
+            <template v-if="column.key === 'tableName'">
+              <strong class="ant-discovery-wrap">{{ record.tableName }}</strong>
+            </template>
+            <template v-else-if="column.key === 'primaryKey'">
+              <span class="ant-discovery-wrap">{{ record.primaryKey || '-' }}</span>
+            </template>
+            <template v-else-if="column.key === 'indexes'">
+              <span class="ant-discovery-long-text" :title="formatIndexes(record)">{{ formatIndexes(record) }}</span>
+            </template>
+            <template v-else-if="column.key === 'updateColumn'">
+              <span class="ant-discovery-wrap">{{ record.updateColumn || '-' }}</span>
+            </template>
+            <template v-else-if="column.key === 'columns'">
+              <span class="ant-discovery-long-text" :title="formatColumns(record)">{{ formatColumns(record) }}</span>
+            </template>
           </template>
-          <template v-if="column.key === 'tableName'">
-            <strong class="ant-discovery-wrap">{{ record.tableName }}</strong>
-          </template>
-          <template v-else-if="column.key === 'primaryKey'">
-            <span class="ant-discovery-wrap">{{ record.primaryKey || '-' }}</span>
-          </template>
-          <template v-else-if="column.key === 'indexes'">
-            <span class="ant-discovery-long-text" :title="formatIndexes(record)">{{ formatIndexes(record) }}</span>
-          </template>
-          <template v-else-if="column.key === 'updateColumn'">
-            <span class="ant-discovery-wrap">{{ record.updateColumn || '-' }}</span>
-          </template>
-          <template v-else-if="column.key === 'columns'">
-            <span class="ant-discovery-long-text" :title="formatColumns(record)">{{ formatColumns(record) }}</span>
-          </template>
-        </template>
-      </a-table>
+        </a-table>
+      </div>
 
-      <p v-if="!tables.length" class="ant-admin-empty">当前还没有探测结果，先执行一次探测表。</p>
+      <div class="ant-discovery-pagination">
+        <span class="ant-admin-muted">第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 张表 · 每页 {{ pageSize }} 条</span>
+        <a-pagination
+          :current="page"
+          :page-size="pageSize"
+          :page-size-options="['20', '50', '100']"
+          :total="total"
+          size="small"
+          show-less-items
+          show-size-changer
+          @change="handlePageChange"
+        />
+      </div>
     </div>
   </a-drawer>
 </template>
@@ -97,6 +126,13 @@ const props = defineProps<{
   open: boolean
   activeSource: SourceInstance | null
   tables: SourceTable[]
+  loading: boolean
+  page: number
+  pageSize: number
+  total: number
+  databaseNames: string[]
+  query: string
+  databaseFilter: string
   drawerMessage: { type: 'success' | 'error'; text: string } | null
 }>()
 
@@ -104,17 +140,17 @@ const emit = defineEmits<{
   (event: 'close'): void
   (event: 'test', id: string): void
   (event: 'discover', id: string, databaseNames?: string[]): void
+  (event: 'search', query: string): void
+  (event: 'database-change', database: string): void
+  (event: 'page-change', page: number, pageSize: number): void
 }>()
 
-const selectedDatabase = ref('__all__')
+const searchValue = ref('')
+const submittedQuery = ref('')
 
 const discoveredDatabases = computed(() => {
   const names = new Set<string>()
-  props.tables.forEach((table) => {
-    if (table.databaseName) {
-      names.add(table.databaseName)
-    }
-  })
+  props.databaseNames.forEach((database) => names.add(database))
   props.activeSource?.databases?.forEach((database) => names.add(database))
   return Array.from(names).sort((left, right) => left.localeCompare(right))
 })
@@ -127,38 +163,47 @@ const databaseOptions = computed(() => [
   }))
 ])
 
-const filteredTables = computed(() => (
-  selectedDatabase.value === '__all__'
-    ? props.tables
-    : props.tables.filter((table) => table.databaseName === selectedDatabase.value)
-))
+const databaseSummary = computed(() => {
+  if (!discoveredDatabases.value.length) {
+    return '-'
+  }
+  if (discoveredDatabases.value.length <= 3) {
+    return discoveredDatabases.value.join(' / ')
+  }
+  return `${discoveredDatabases.value.slice(0, 3).join(' / ')} 等 ${discoveredDatabases.value.length} 个库`
+})
 
-const databaseSummary = computed(() => (
-  discoveredDatabases.value.length ? discoveredDatabases.value.join(' / ') : '-'
+const pageCount = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
+
+const emptyText = computed(() => (
+  props.query || props.databaseFilter
+    ? '没有匹配的表'
+    : '当前还没有探测结果'
 ))
 
 const discoverButtonLabel = computed(() => {
   if (props.activeSource?.type === 'excel') {
     return '刷新表'
   }
-  return selectedDatabase.value === '__all__' ? '探测默认库' : '探测当前库'
+  return props.databaseFilter ? '探测当前库' : '探测默认库'
 })
 
 watch(
-  () => props.activeSource?.id,
-  () => {
-    selectedDatabase.value = '__all__'
+  () => props.query,
+  (value) => {
+    searchValue.value = value
+    submittedQuery.value = value
   },
   { immediate: true }
 )
 
 const columns = [
   { title: '库名', key: 'databaseName', width: 130 },
-  { title: '表名', key: 'tableName', width: 180 },
-  { title: '主键', key: 'primaryKey', width: 120 },
-  { title: '索引', key: 'indexes', width: 180 },
-  { title: '更新时间字段', key: 'updateColumn', width: 120 },
-  { title: '字段摘要', key: 'columns', width: 320 }
+  { title: '表名', key: 'tableName', width: 200 },
+  { title: '主键', key: 'primaryKey', width: 130 },
+  { title: '索引', key: 'indexes', width: 220 },
+  { title: '更新时间字段', key: 'updateColumn', width: 150 },
+  { title: '字段摘要', key: 'columns', width: 370 }
 ]
 
 function rowKey(record: SourceTable) {
@@ -170,8 +215,32 @@ function emitDiscover() {
   if (!source) {
     return
   }
-  const databaseName = selectedDatabase.value === '__all__' ? source.databaseName : selectedDatabase.value
+  const databaseName = props.databaseFilter || source.databaseName
   emit('discover', source.id, databaseName ? [databaseName] : undefined)
+}
+
+function submitSearch(value: string) {
+  const normalized = value.trim()
+  if (normalized === submittedQuery.value) {
+    return
+  }
+  submittedQuery.value = normalized
+  emit('search', normalized)
+}
+
+function handleSearchInputChange(event: Event) {
+  const value = (event.target as HTMLInputElement | null)?.value ?? searchValue.value
+  if (!value) {
+    submitSearch('')
+  }
+}
+
+function handleDatabaseChange(value: string) {
+  emit('database-change', value === '__all__' ? '' : value)
+}
+
+function handlePageChange(page: number, pageSize: number) {
+  emit('page-change', page, pageSize)
 }
 
 function sourceAddress(source: SourceInstance) {
@@ -258,13 +327,46 @@ function formatIndexes(table: SourceTable) {
 
 .ant-discovery-actions {
   display: flex;
-  justify-content: flex-start;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
 }
 
+.ant-discovery-filters {
+  display: flex;
+  flex: 1 1 520px;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ant-discovery-search {
+  flex: 1 1 320px;
+  max-width: 420px;
+  min-width: 240px;
+}
+
 .ant-discovery-database-picker {
-  min-width: 220px;
+  flex: 0 1 240px;
+  min-width: 200px;
+}
+
+.ant-discovery-commands {
+  margin-left: auto;
+}
+
+.ant-discovery-table-wrap {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ant-discovery-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .ant-ellipsis-text {
@@ -290,7 +392,7 @@ function formatIndexes(table: SourceTable) {
 }
 
 :global(.ant-source-discovery .ant-drawer-body) {
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
 :global(.ant-source-discovery .ant-table-cell) {
@@ -301,11 +403,30 @@ function formatIndexes(table: SourceTable) {
   .ant-discovery-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .ant-discovery-filters {
+    flex-basis: 100%;
+  }
 }
 
 @media (max-width: 520px) {
   .ant-discovery-summary {
     grid-template-columns: 1fr;
+  }
+
+  .ant-discovery-filters {
+    display: grid;
+  }
+
+  .ant-discovery-search,
+  .ant-discovery-database-picker {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .ant-discovery-pagination {
+    align-items: flex-start;
   }
 }
 </style>

@@ -74,3 +74,59 @@ func TestDeleteManualBackfillBatchRecordsIsTenantScoped(t *testing.T) {
 		t.Fatalf("batch count = %d, want 1", count)
 	}
 }
+
+func TestDeleteJobRemovesRuntimeLogArchive(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateBackfillSensorTestTables(t, db)
+	repo := store.NewRepository(db)
+	tenantID := "tenant-runtime-log-delete"
+	seedBackfillSensorTenant(t, repo, tenantID)
+	now := time.Now()
+	job := domain.SyncJob{
+		ID:             "job-runtime-log-delete",
+		TenantID:       tenantID,
+		ResourceScope:  domain.ResourceScopeTenantPrivate,
+		CreatedBy:      "usr-delete",
+		JobType:        domain.JobTypeSQLSync,
+		Name:           "Runtime Log Delete",
+		RuntimeName:    "runtime-log-delete",
+		SourceID:       domain.LakehouseSourceID,
+		TargetSourceID: domain.LakehouseSourceID,
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "analytics",
+		TargetTable:    "runtime_log_delete",
+		SyncMode:       domain.SyncModeOverwrite,
+		SQLMode:        domain.SQLModeCustom,
+		Status:         domain.JobStatusPaused,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if _, err := repo.CreateJob(job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveJobRuntimeLog(domain.JobRuntimeLog{
+		JobID:           job.ID,
+		JobRunID:        "run-runtime-log-delete",
+		TenantID:        tenantID,
+		ResourceScope:   job.ResourceScope,
+		RunStatus:       domain.JobRunStatusSuccess,
+		RunTriggeredAt:  now,
+		PodName:         "runtime-log-delete-jm",
+		Container:       "flink-main-container",
+		Content:         []byte("compressed"),
+		ContentEncoding: "identity",
+		CollectedAt:     now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteJob(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&domain.JobRuntimeLog{}).Where("job_id = ?", job.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("runtime log archive count = %d, want 0", count)
+	}
+}

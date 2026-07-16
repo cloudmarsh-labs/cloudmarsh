@@ -404,6 +404,26 @@ type JobRunEvent struct {
 	CreatedAt         time.Time     `json:"createdAt"`
 }
 
+type JobRuntimeLog struct {
+	JobID           string        `gorm:"primaryKey;type:varchar(64)" json:"jobId"`
+	JobRunID        string        `gorm:"type:varchar(64);index;not null" json:"jobRunId"`
+	TenantID        string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope   ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	RunStatus       JobRunStatus  `gorm:"type:varchar(32);not null" json:"runStatus"`
+	RunTriggeredAt  time.Time     `gorm:"index;not null" json:"runTriggeredAt"`
+	FlinkJobID      string        `gorm:"type:varchar(128)" json:"flinkJobId,omitempty"`
+	PodName         string        `gorm:"type:varchar(255);not null" json:"podName"`
+	Container       string        `gorm:"type:varchar(255);not null" json:"container"`
+	Content         []byte        `gorm:"type:bytea;not null" json:"-"`
+	ContentEncoding string        `gorm:"type:varchar(32);not null;default:gzip" json:"contentEncoding"`
+	SourceBytes     int64         `gorm:"not null;default:0" json:"sourceBytes"`
+	StoredBytes     int64         `gorm:"not null;default:0" json:"storedBytes"`
+	Truncated       bool          `gorm:"not null;default:false" json:"truncated"`
+	CollectedAt     time.Time     `gorm:"index;not null" json:"collectedAt"`
+	CreatedAt       time.Time     `json:"createdAt"`
+	UpdatedAt       time.Time     `json:"updatedAt"`
+}
+
 type JobRunOverview struct {
 	RecentRuns  []JobRun  `json:"recentRuns"`
 	RefreshedAt time.Time `json:"refreshedAt"`

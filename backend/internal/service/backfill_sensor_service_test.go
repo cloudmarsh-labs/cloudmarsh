@@ -901,6 +901,7 @@ func truncateBackfillSensorTestTables(t *testing.T, db *gorm.DB) {
 		"sensor_events,",
 		"sensor_offsets,",
 		"sensor_rules,",
+		"job_runtime_logs,",
 		"job_run_events,",
 		"job_runs,",
 		"job_releases,",

@@ -463,6 +463,9 @@ func (r *Repository) DeleteJob(jobID string) error {
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRunEvent{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRuntimeLog{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobRun{}).Error; err != nil {
 			return err
 		}

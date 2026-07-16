@@ -13,27 +13,27 @@ import (
 	"lakehouse-platform/backend/internal/store"
 )
 
-const defaultJobRunSyncInterval = 30 * time.Second
 const observedRunMatchLeeway = 2 * time.Minute
 const manualDeployingTimeout = 15 * time.Minute
 
 type JobRunTrackerService struct {
-	store     *store.Repository
-	releaser  *KubernetesReleaseService
-	templates *ArtifactTemplateService
-	ai        *AISQLService
-	alerts    *alert.Service
-	lineage   *LineageService
-	interval  time.Duration
-	startOnce sync.Once
-	workers   sync.WaitGroup
-	events    workqueue.RateLimitingInterface
-	asyncMu   sync.Mutex
-	asyncWG   sync.WaitGroup
-	stopping  bool
-	eventMu   sync.RWMutex
-	onEvent   func(context.Context, domain.SyncJob) error
-	syncLocks sync.Map
+	store        *store.Repository
+	releaser     *KubernetesReleaseService
+	templates    *ArtifactTemplateService
+	ai           *AISQLService
+	alerts       *alert.Service
+	lineage      *LineageService
+	logArchive   *RuntimeLogArchiveService
+	logResources func(domain.SyncJob) domain.ArtifactResources
+	startOnce    sync.Once
+	workers      sync.WaitGroup
+	events       workqueue.RateLimitingInterface
+	asyncMu      sync.Mutex
+	asyncWG      sync.WaitGroup
+	stopping     bool
+	eventMu      sync.RWMutex
+	onEvent      func(context.Context, domain.SyncJob) error
+	syncLocks    sync.Map
 }
 
 func NewJobRunTrackerService(
@@ -49,7 +49,6 @@ func NewJobRunTrackerService(
 		templates: templates,
 		ai:        ai,
 		alerts:    alerts,
-		interval:  defaultJobRunSyncInterval,
 	}
 }
 
@@ -57,20 +56,12 @@ func (s *JobRunTrackerService) SetLineageService(lineage *LineageService) {
 	s.lineage = lineage
 }
 
-func (s *JobRunTrackerService) SyncAll(ctx context.Context) error {
-	jobs, err := s.store.ListJobsForRunSync()
-	if err != nil {
-		return err
-	}
-	for _, job := range jobs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := s.SyncJob(ctx, job); err != nil {
-			continue
-		}
-	}
-	return nil
+func (s *JobRunTrackerService) SetRuntimeLogArchiveService(
+	archive *RuntimeLogArchiveService,
+	resources func(domain.SyncJob) domain.ArtifactResources,
+) {
+	s.logArchive = archive
+	s.logResources = resources
 }
 
 func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) error {
@@ -78,7 +69,32 @@ func (s *JobRunTrackerService) SyncJob(ctx context.Context, job domain.SyncJob) 
 	lock := lockValue.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
-	return s.syncJob(ctx, job)
+	err := s.syncJob(ctx, job)
+	s.archiveLatestRuntimeLog(job)
+	return err
+}
+
+func (s *JobRunTrackerService) archiveLatestRuntimeLog(job domain.SyncJob) {
+	if s.logArchive == nil {
+		return
+	}
+	run, err := s.store.GetLatestJobRunForJob(job.ID)
+	if err != nil || run == nil || !runtimeLogArchiveEligible(*run, time.Now()) {
+		return
+	}
+	if s.logArchive.Archived(run.ID) {
+		return
+	}
+	resources := s.templates.ResourceRefs(job)
+	if s.logResources != nil {
+		resources = s.logResources(job)
+	}
+	runCopy := *run
+	s.startAsync(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), runtimeLogsTimeout)
+		defer cancel()
+		_ = s.logArchive.Archive(ctx, job, runCopy, resources)
+	})
 }
 
 func (s *JobRunTrackerService) syncJob(ctx context.Context, job domain.SyncJob) error {

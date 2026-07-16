@@ -200,7 +200,7 @@ func (h *Handler) discoverSource(c *gin.Context) {
 		writeError(c, statusForError(err), err)
 		return
 	}
-	c.JSON(http.StatusOK, tables)
+	c.JSON(http.StatusOK, service.DiscoverSourceResult{DiscoveredCount: len(tables)})
 }
 
 func (h *Handler) listSourceTables(c *gin.Context) {
@@ -210,12 +210,21 @@ func (h *Handler) listSourceTables(c *gin.Context) {
 		return
 	}
 
-	tables, err := h.sources.ListTables(authContext, c.Param("id"))
+	result, err := h.sources.ListTablesPage(
+		authContext,
+		c.Param("id"),
+		queryInt(c, "page", 1),
+		queryInt(c, "pageSize", 20),
+		service.SourceTablePageFilter{
+			Query:    c.Query("query"),
+			Database: c.Query("database"),
+		},
+	)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
 	}
-	c.JSON(http.StatusOK, tables)
+	c.JSON(http.StatusOK, result)
 }
 
 func (h *Handler) listJobs(c *gin.Context) {
