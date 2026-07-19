@@ -98,23 +98,23 @@ func (s *JobRunTrackerService) archiveLatestRuntimeLog(job domain.SyncJob) {
 }
 
 func (s *JobRunTrackerService) syncJob(ctx context.Context, job domain.SyncJob) error {
-	if job.Status != domain.JobStatusPublished {
-		return nil
-	}
-
 	latestRun, err := s.store.GetLatestJobRunForJob(job.ID)
 	if err != nil {
 		return err
 	}
 
 	shouldObserveManualRun := shouldContinueObservingManualRun(latestRun)
-	if !job.Schedule.Enabled && !shouldObserveManualRun {
+	shouldObserveSchedule := job.Status == domain.JobStatusPublished && job.Schedule.Enabled
+	if job.Status != domain.JobStatusPublished && !shouldObserveManualRun {
+		return nil
+	}
+	if !shouldObserveSchedule && !shouldObserveManualRun {
 		return nil
 	}
 
 	resources := s.templates.ResourceRefs(job)
 	cronRuns := make([]CronTriggeredJob, 0, 20)
-	if job.Schedule.Enabled {
+	if shouldObserveSchedule {
 		cronRuns, err = s.releaser.ListCronTriggeredJobs(ctx, resources.Namespace, resources.CronJobName, resources.LabelSelector)
 		if err != nil {
 			return err

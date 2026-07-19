@@ -63,7 +63,7 @@ func (s *JobRunTrackerService) processKubernetesRunEvent(ctx context.Context) bo
 	}
 	syncCtx, cancel := kubernetesEventSyncContext(ctx)
 	defer cancel()
-	job, err := s.store.GetPublishedJobForRunSync(jobID)
+	job, err := s.store.GetJobForRunSync(jobID)
 	if err == nil && job != nil {
 		err = s.SyncJob(syncCtx, *job)
 		if err == nil {

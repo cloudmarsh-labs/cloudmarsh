@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 
+	"k8s.io/client-go/util/workqueue"
+
 	"lakehouse-platform/backend/internal/config"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
@@ -34,9 +36,11 @@ type ManualBackfillService struct {
 	jobs      *JobService
 	dags      *DAGService
 	location  *time.Location
-	wake      chan struct{}
 	startOnce sync.Once
 	workers   sync.WaitGroup
+	queueMu   sync.RWMutex
+	dispatch  workqueue.RateLimitingInterface
+	reconcile workqueue.RateLimitingInterface
 }
 
 func NewManualBackfillService(
@@ -58,7 +62,6 @@ func NewManualBackfillService(
 		jobs:     jobs,
 		dags:     dags,
 		location: location,
-		wake:     make(chan struct{}, 1),
 	}, nil
 }
 
@@ -154,7 +157,7 @@ func (s *ManualBackfillService) Submit(
 	if err != nil {
 		return ManualBackfillBatchView{}, err
 	}
-	s.wakeWorker()
+	s.enqueueManualBackfillBatch(created.ID)
 	return s.manualBackfillBatchView(created), nil
 }
 
@@ -386,13 +389,6 @@ func (s *ManualBackfillService) manualBackfillBatchView(batch domain.ManualBackf
 		StartedAt:      manualBackfillOptionalDisplayTime(batch.StartedAt, s.location),
 		FinishedAt:     manualBackfillOptionalDisplayTime(batch.FinishedAt, s.location),
 		ErrorSummary:   batch.ErrorSummary,
-	}
-}
-
-func (s *ManualBackfillService) wakeWorker() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
 	}
 }
 

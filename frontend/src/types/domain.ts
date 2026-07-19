@@ -253,6 +253,22 @@ export interface DAGNodeRun {
   updatedAt: string
 }
 
+export type DAGCardRunStatus = JobRunStatus | JobStatus | DAGNodeRunStatus | 'idle'
+
+export interface DAGNodeRuntimeSnapshot {
+  dagNodeId: string
+  jobId: string
+  jobStatus?: JobStatus
+  runStatus: DAGCardRunStatus
+}
+
+export interface DAGRuntimeSnapshot {
+  dagId: string
+  dagStatus: DAGStatus
+  runStatus?: DAGRunStatus
+  nodes: DAGNodeRuntimeSnapshot[]
+}
+
 export interface ArtifactPreview {
   sql: string
   flinkDeploymentYaml: string

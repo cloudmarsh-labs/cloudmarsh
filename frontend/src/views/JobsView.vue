@@ -411,7 +411,7 @@
           </a-button>
         </div>
         <div class="log-preview-shell">
-          <pre ref="logPreviewRef" class="artifact-preview log-preview">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
+          <pre ref="logPreviewRef" class="artifact-preview log-preview" @scroll="handleRuntimeLogScroll">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
           <a-button
             class="log-copy-button"
             :class="{ copied: runtimeLogsCopied }"
@@ -684,12 +684,14 @@ let jobsRefreshTimer: number | null = null
 let runtimeLogRefreshTimer: number | null = null
 let runtimeLogsCopiedTimer: number | null = null
 let runtimeLogRefreshing = false
+let runtimeLogFollowTail = true
 let jobsRequestId = 0
 const usableSourceTableDetailCache = new Map<string, UsableSourceTableDetail>()
 const usableSourceTableDetailRequests = new Map<string, Promise<UsableSourceTableDetail | null>>()
 const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const JOB_STATUS_REFRESH_INTERVAL_MS = 30000
 const RUNTIME_LOG_REFRESH_INTERVAL_MS = 10000
+const RUNTIME_LOG_TAIL_THRESHOLD_PX = 40
 const clickHouseSQLPlaceholder = `INSERT INTO default_catalog.default_database.ck_<目标表>_sink
 SELECT ...
 FROM lakehouse.db.table;`
@@ -1467,6 +1469,7 @@ function closeLogModal() {
   dismissLogAnalysis()
   stopRuntimeLogRefresh()
   resetRuntimeLogCopyState()
+  runtimeLogFollowTail = true
   logOpen.value = false
 }
 
@@ -3121,12 +3124,13 @@ async function applyAISQL() {
 async function openRuntimeLogs(job?: SyncJob) {
   runtimeLogJob.value = job ?? activeJob.value
   dismissLogAnalysis()
+  runtimeLogFollowTail = true
   logOpen.value = true
-  await refreshRuntimeLogs()
+  await refreshRuntimeLogs({ forceTail: true })
   startRuntimeLogRefresh()
 }
 
-async function refreshRuntimeLogs(options: { silent?: boolean } = {}) {
+async function refreshRuntimeLogs(options: { silent?: boolean; forceTail?: boolean } = {}) {
   if (!runtimeLogJob.value) return
   if (runtimeLogRefreshing) return
   runtimeLogRefreshing = true
@@ -3134,8 +3138,12 @@ async function refreshRuntimeLogs(options: { silent?: boolean } = {}) {
     logLoading.value = true
   }
   try {
-    runtimeLogs.value = await api.jobRuntimeLogs(runtimeLogJob.value.id)
-    await scrollRuntimeLogsToBottom()
+    const snapshot = await api.jobRuntimeLogs(runtimeLogJob.value.id)
+    const preview = logPreviewRef.value
+    const followTail = Boolean(options.forceTail) || runtimeLogFollowTail
+    const preservedScrollTop = preview?.scrollTop ?? 0
+    runtimeLogs.value = snapshot
+    await restoreRuntimeLogScroll(followTail, preservedScrollTop)
   } catch (error) {
     pushToast('error', '获取日志失败', error instanceof Error ? error.message : '获取日志失败')
   } finally {
@@ -3216,11 +3224,18 @@ function resetRuntimeLogCopyState() {
   runtimeLogsCopiedTimer = null
 }
 
-async function scrollRuntimeLogsToBottom() {
+function handleRuntimeLogScroll() {
+  const preview = logPreviewRef.value
+  if (!preview) return
+  const distanceToBottom = preview.scrollHeight - preview.scrollTop - preview.clientHeight
+  runtimeLogFollowTail = distanceToBottom <= RUNTIME_LOG_TAIL_THRESHOLD_PX
+}
+
+async function restoreRuntimeLogScroll(followTail: boolean, preservedScrollTop: number) {
   await nextTick()
   const preview = logPreviewRef.value
   if (!preview) return
-  preview.scrollTop = preview.scrollHeight
+  preview.scrollTop = followTail ? preview.scrollHeight : preservedScrollTop
 }
 
 async function analyzeRuntimeLogs() {

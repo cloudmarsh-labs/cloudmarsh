@@ -152,6 +152,7 @@ func NewRouter(
 		secured.GET("/dags", handler.listDAGs)
 		secured.GET("/dags/page", handler.listDAGsPage)
 		secured.POST("/dags", handler.createDAG)
+		secured.GET("/dags/:id/runtime", handler.getDAGRuntime)
 		secured.GET("/dags/:id", handler.getDAG)
 		secured.PUT("/dags/:id", handler.updateDAG)
 		secured.DELETE("/dags/:id", handler.deleteDAG)

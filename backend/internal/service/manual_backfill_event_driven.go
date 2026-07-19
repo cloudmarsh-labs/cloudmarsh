@@ -2,10 +2,9 @@ package service
 
 import (
 	"context"
-	"errors"
 	"strings"
 
-	"lakehouse-platform/backend/internal/store"
+	"lakehouse-platform/backend/internal/domain"
 )
 
 func (s *ManualBackfillService) ReconcileRuntimeChanged(ctx context.Context, jobID string) error {
@@ -16,21 +15,32 @@ func (s *ManualBackfillService) ReconcileRuntimeChanged(ctx context.Context, job
 	if jobID == "" {
 		return nil
 	}
-	claimToken := store.NewID("mbfevent")
-	instances, err := s.store.ClaimManualBackfillRunningForJob(
-		jobID,
-		claimToken,
-		manualBackfillWorkerBatch,
-		int(manualBackfillClaimLease.Seconds()),
-	)
+	instanceIDs, err := s.store.ListRunningManualBackfillInstanceIDsForJob(jobID)
 	if err != nil {
 		return err
 	}
-	for _, instance := range instances {
-		if err := s.reconcileManualBackfillInstance(ctx, instance, claimToken); err != nil &&
-			!errors.Is(err, store.ErrManualBackfillClaimLost) {
+	for _, instanceID := range instanceIDs {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
+		s.enqueueManualBackfillInstance(instanceID)
+	}
+	return nil
+}
+
+func (s *ManualBackfillService) ReconcileDAGRuntimeChanged(ctx context.Context, run domain.DAGRun) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	instanceIDs, err := s.store.ListRunningManualBackfillInstanceIDsForDAGRun(run.ID)
+	if err != nil {
+		return err
+	}
+	for _, instanceID := range instanceIDs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.enqueueManualBackfillInstance(instanceID)
 	}
 	return nil
 }

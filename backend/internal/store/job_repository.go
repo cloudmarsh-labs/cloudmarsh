@@ -105,7 +105,7 @@ func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filte
 	return jobs, total, nil
 }
 
-func (r *Repository) GetPublishedJobForRunSync(jobID string) (*domain.SyncJob, error) {
+func (r *Repository) GetJobForRunSync(jobID string) (*domain.SyncJob, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
 		return nil, nil
@@ -113,7 +113,27 @@ func (r *Repository) GetPublishedJobForRunSync(jobID string) (*domain.SyncJob, e
 	var job domain.SyncJob
 	err := r.db.Model(&domain.SyncJob{}).
 		Preload("CDCYAMLConfig").
-		Where("id = ? AND status = ?", jobID, domain.JobStatusPublished).
+		Where("id = ?", jobID).
+		First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
+func (r *Repository) FindJobClone(
+	tenantID string,
+	sourceJobID string,
+	cloneKind string,
+	name string,
+) (*domain.SyncJob, error) {
+	var job domain.SyncJob
+	err := applyResourceScope(r.db.Model(&domain.SyncJob{}).Preload("CDCYAMLConfig"), tenantID).
+		Where("clone_source_job_id = ? AND clone_kind = ? AND name = ?", strings.TrimSpace(sourceJobID), strings.TrimSpace(cloneKind), strings.TrimSpace(name)).
+		Order("updated_at DESC, created_at DESC, id DESC").
 		First(&job).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/client-go/util/workqueue"
+
 	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
@@ -20,6 +22,9 @@ type DAGService struct {
 	activeReconciles sync.Map
 	startOnce        sync.Once
 	workers          sync.WaitGroup
+	recoveryQueue    workqueue.RateLimitingInterface
+	eventMu          sync.RWMutex
+	onRunChanged     func(context.Context, domain.DAGRun) error
 }
 
 type CreateDAGInput struct {
@@ -58,9 +63,8 @@ type DAGEdgeInput struct {
 }
 
 const (
-	dagRunReconcileInterval       = 30 * time.Second
-	dagRunReconcileBatchSize      = 50
 	dagNodeRunUnboundGrace        = 2 * time.Minute
+	dagNodeRunUnboundRetry        = 5 * time.Second
 	dagNodeRunMissingRecordReason = "DAG 节点已触发但缺少同步任务运行记录，已停止继续推进"
 )
 
@@ -70,44 +74,6 @@ func NewDAGService(store *store.Repository, jobs *JobService, alerts ...*alert.S
 		alertService = alerts[0]
 	}
 	return &DAGService{store: store, jobs: jobs, alerts: alertService}
-}
-
-func (s *DAGService) StartBackgroundRecovery(ctx context.Context) {
-	if s == nil || s.store == nil || s.jobs == nil {
-		return
-	}
-	s.startOnce.Do(func() {
-		s.workers.Add(1)
-		go func() {
-			defer s.workers.Done()
-			ticker := time.NewTicker(dagRunReconcileInterval)
-			defer ticker.Stop()
-
-			_ = s.RecoverRunningDAGRuns(ctx)
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					_ = s.RecoverRunningDAGRuns(ctx)
-				}
-			}
-		}()
-	})
-}
-
-func (s *DAGService) RecoverRunningDAGRuns(ctx context.Context) error {
-	runs, err := s.store.ListRunningDAGRuns(dagRunReconcileBatchSize)
-	if err != nil {
-		return err
-	}
-	for _, run := range runs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		_ = s.reconcileDAGRun(ctx, run)
-	}
-	return nil
 }
 
 func (s *DAGService) List(auth AuthContext) ([]domain.DAGWorkflow, error) {
@@ -759,7 +725,13 @@ func (s *DAGService) reconcileDAGRunWithAuth(ctx context.Context, auth AuthConte
 	if err != nil {
 		return err
 	}
-	return s.reconcileDAGRunState(ctx, auth, workflow, run, nodeRuns)
+	if err := s.reconcileDAGRunState(ctx, auth, workflow, run, nodeRuns); err != nil {
+		return err
+	}
+	if err := s.notifyDAGRunChanged(ctx, run); err != nil {
+		s.enqueueDAGRecovery(run)
+	}
+	return nil
 }
 
 func (s *DAGService) loadDAGRunWorkflow(run domain.DAGRun) (domain.DAGWorkflow, error) {
@@ -887,26 +859,27 @@ func (s *DAGService) refreshRunningDAGNodes(ctx context.Context, workflow domain
 		if nodeRun.Status != domain.DAGNodeRunStatusRunning {
 			continue
 		}
-		if strings.TrimSpace(nodeRun.JobRunID) == "" {
-			if nodeRun.StartedAt != nil && time.Since(*nodeRun.StartedAt) > dagNodeRunUnboundGrace {
-				if err := s.saveFailedDAGNode(&nodeRun, errors.New(dagNodeRunMissingRecordReason)); err != nil {
-					return err
-				}
-				nodeRuns[nodeID] = nodeRun
+		node := dagNodeByID(workflow.Nodes, nodeID)
+		if node.ID == "" {
+			if err := s.saveFailedDAGNode(&nodeRun, errors.New("DAG 节点定义已不存在，运行终止")); err != nil {
+				return err
 			}
+			nodeRuns[nodeID] = nodeRun
 			continue
 		}
-		node := dagNodeByID(workflow.Nodes, nodeID)
-		if node.ID != "" && s.jobs != nil && s.jobs.runs != nil {
-			if job, err := s.store.GetJob(run.TenantID, node.JobID); err == nil {
-				if job.Status == domain.JobStatusPaused {
-					if err := s.saveFailedDAGNode(&nodeRun, errors.New("同步任务已下线或暂停，DAG 节点终止")); err != nil {
-						return err
-					}
-					nodeRuns[nodeID] = nodeRun
-					continue
-				}
-				s.jobs.runs.SyncJobBestEffort(ctx, job)
+		job, err := s.store.GetJob(run.TenantID, node.JobID)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(nodeRun.JobRunID) == "" {
+			recovered, err := s.recoverUnboundDAGNode(ctx, run, nodeRun, job)
+			if err != nil {
+				return err
+			}
+			nodeRun = recovered
+			nodeRuns[nodeID] = recovered
+			if recovered.Status != domain.DAGNodeRunStatusRunning || strings.TrimSpace(recovered.JobRunID) == "" {
+				continue
 			}
 		}
 		jobRun, err := s.store.GetJobRunByID(run.TenantID, nodeRun.JobRunID)
@@ -914,10 +887,11 @@ func (s *DAGService) refreshRunningDAGNodes(ctx context.Context, workflow domain
 			return err
 		}
 		if jobRun == nil {
-			if err := s.saveFailedDAGNode(&nodeRun, errors.New("同步任务运行记录已不存在，DAG 节点终止")); err != nil {
+			recovered, err := s.resetMissingDAGNodeForRetry(run, nodeRun)
+			if err != nil {
 				return err
 			}
-			nodeRuns[nodeID] = nodeRun
+			nodeRuns[nodeID] = recovered
 			continue
 		}
 		if !isTerminalJobRunStatus(jobRun.Status) {
@@ -931,6 +905,41 @@ func (s *DAGService) refreshRunningDAGNodes(ctx context.Context, workflow domain
 					return err
 				}
 				nodeRuns[nodeID] = saved
+				continue
+			}
+			exists, err := s.jobs.runtimeResourceExists(ctx, job)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				recovered, err := s.resetMissingDAGNodeForRetry(run, nodeRun)
+				if err != nil {
+					return err
+				}
+				nodeRuns[nodeID] = recovered
+				continue
+			}
+			if s.jobs != nil && s.jobs.runs != nil {
+				s.jobs.runs.SyncJobBestEffort(ctx, job)
+				refreshed, loadErr := s.store.GetJobRunByID(run.TenantID, nodeRun.JobRunID)
+				if loadErr != nil {
+					return loadErr
+				}
+				if refreshed == nil {
+					recovered, resetErr := s.resetMissingDAGNodeForRetry(run, nodeRun)
+					if resetErr != nil {
+						return resetErr
+					}
+					nodeRuns[nodeID] = recovered
+					continue
+				}
+				if isTerminalJobRunStatus(refreshed.Status) {
+					saved, applyErr := s.applyTerminalJobRunToDAGNode(nodeRun, *refreshed)
+					if applyErr != nil {
+						return applyErr
+					}
+					nodeRuns[nodeID] = saved
+				}
 			}
 			continue
 		}

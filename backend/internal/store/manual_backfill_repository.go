@@ -151,6 +151,17 @@ func (r *Repository) ListManualBackfillInstances(tenantID, batchID string) ([]do
 	return instances, nil
 }
 
+func (r *Repository) GetManualBackfillInstance(id string) (*domain.ManualBackfillInstance, error) {
+	var instance domain.ManualBackfillInstance
+	if err := r.db.Model(&domain.ManualBackfillInstance{}).First(&instance, "id = ?", strings.TrimSpace(id)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &instance, nil
+}
+
 func (r *Repository) ManualBackfillSinglePartitionValues(
 	tenantID string,
 	batchIDs []string,
@@ -189,6 +200,79 @@ func (r *Repository) ListActiveManualBackfillBatchIDs(limit int) ([]string, erro
 		}).
 		Order("updated_at ASC, id ASC").
 		Limit(limit).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (r *Repository) ListActiveManualBackfillBatchIDsAfterID(afterID string, limit int) ([]string, error) {
+	if limit < 1 {
+		limit = 100
+	}
+	query := r.db.Model(&domain.ManualBackfillBatch{}).
+		Where("status IN ?", []domain.ManualBackfillBatchStatus{
+			domain.ManualBackfillBatchQueued,
+			domain.ManualBackfillBatchRunning,
+		})
+	if strings.TrimSpace(afterID) != "" {
+		query = query.Where("id > ?", afterID)
+	}
+
+	var ids []string
+	if err := query.Order("id ASC").Limit(limit).Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (r *Repository) ListRunningManualBackfillInstanceIDsAfterID(afterID string, limit int) ([]string, error) {
+	if limit < 1 {
+		limit = 100
+	}
+	query := r.db.Model(&domain.ManualBackfillInstance{}).
+		Where("status = ?", domain.ManualBackfillInstanceRunning)
+	if strings.TrimSpace(afterID) != "" {
+		query = query.Where("id > ?", afterID)
+	}
+
+	var ids []string
+	if err := query.Order("id ASC").Limit(limit).Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (r *Repository) ListRunningManualBackfillInstanceIDsForJob(jobID string) ([]string, error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return nil, nil
+	}
+	dagRunsForJob := r.db.Model(&domain.DAGNodeRun{}).
+		Select("dag_run_id").
+		Where("job_id = ?", jobID)
+
+	var ids []string
+	if err := r.db.Model(&domain.ManualBackfillInstance{}).
+		Distinct("id").
+		Where("status = ?", domain.ManualBackfillInstanceRunning).
+		Where("clone_job_id = ? OR dag_run_id IN (?)", jobID, dagRunsForJob).
+		Order("id ASC").
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (r *Repository) ListRunningManualBackfillInstanceIDsForDAGRun(dagRunID string) ([]string, error) {
+	dagRunID = strings.TrimSpace(dagRunID)
+	if dagRunID == "" {
+		return nil, nil
+	}
+	var ids []string
+	if err := r.db.Model(&domain.ManualBackfillInstance{}).
+		Where("status = ? AND dag_run_id = ?", domain.ManualBackfillInstanceRunning, dagRunID).
+		Order("id ASC").
 		Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
@@ -367,16 +451,17 @@ func (r *Repository) BindManualBackfillInstanceRun(
 	result := r.db.Model(&domain.ManualBackfillInstance{}).
 		Where("id = ? AND status = ? AND claim_token = ?", instanceID, domain.ManualBackfillInstanceDispatching, claimToken).
 		Updates(map[string]any{
-			"status":       domain.ManualBackfillInstanceRunning,
-			"clone_job_id": cloneJobID,
-			"clone_dag_id": cloneDAGID,
-			"job_run_id":   jobRunID,
-			"dag_run_id":   dagRunID,
-			"claim_token":  "",
-			"claim_until":  nil,
-			"next_poll_at": gorm.Expr("NOW() + (? * INTERVAL '1 second')", durationSeconds(pollAfter)),
-			"started_at":   gorm.Expr("COALESCE(started_at, NOW())"),
-			"updated_at":   gorm.Expr("NOW()"),
+			"status":        domain.ManualBackfillInstanceRunning,
+			"clone_job_id":  cloneJobID,
+			"clone_dag_id":  cloneDAGID,
+			"job_run_id":    jobRunID,
+			"dag_run_id":    dagRunID,
+			"claim_token":   "",
+			"claim_until":   nil,
+			"next_poll_at":  gorm.Expr("NOW() + (? * INTERVAL '1 second')", durationSeconds(pollAfter)),
+			"error_summary": "",
+			"started_at":    gorm.Expr("COALESCE(started_at, NOW())"),
+			"updated_at":    gorm.Expr("NOW()"),
 		})
 	if result.Error != nil {
 		return result.Error
@@ -473,6 +558,36 @@ func (r *Repository) ClaimManualBackfillRunningForJob(
 	return claimed, err
 }
 
+func (r *Repository) ClaimManualBackfillRunningByID(
+	instanceID string,
+	claimToken string,
+	leaseSeconds int,
+) (domain.ManualBackfillInstance, bool, error) {
+	if leaseSeconds < 1 {
+		leaseSeconds = 60
+	}
+	result := r.db.Model(&domain.ManualBackfillInstance{}).
+		Where("id = ? AND status = ?", strings.TrimSpace(instanceID), domain.ManualBackfillInstanceRunning).
+		Where("claim_until IS NULL OR claim_until < NOW()").
+		Updates(map[string]any{
+			"claim_token": claimToken,
+			"claim_until": gorm.Expr("NOW() + (? * INTERVAL '1 second')", leaseSeconds),
+			"updated_at":  gorm.Expr("NOW()"),
+		})
+	if result.Error != nil {
+		return domain.ManualBackfillInstance{}, false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domain.ManualBackfillInstance{}, false, nil
+	}
+
+	var instance domain.ManualBackfillInstance
+	if err := r.db.First(&instance, "id = ?", strings.TrimSpace(instanceID)).Error; err != nil {
+		return domain.ManualBackfillInstance{}, false, err
+	}
+	return instance, true, nil
+}
+
 func (r *Repository) DeferManualBackfillInstancePoll(instanceID, claimToken string, pollAfter time.Duration) error {
 	result := r.db.Model(&domain.ManualBackfillInstance{}).
 		Where("id = ? AND status = ? AND claim_token = ?", instanceID, domain.ManualBackfillInstanceRunning, claimToken).
@@ -489,6 +604,93 @@ func (r *Repository) DeferManualBackfillInstancePoll(instanceID, claimToken stri
 		return ErrManualBackfillClaimLost
 	}
 	return nil
+}
+
+func (r *Repository) ResetClaimedManualBackfillInstanceForRetry(
+	instanceID string,
+	claimToken string,
+	errorSummary string,
+) (domain.ManualBackfillBatch, bool, error) {
+	var batch domain.ManualBackfillBatch
+	changed := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var instance domain.ManualBackfillInstance
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&instance, "id = ?", strings.TrimSpace(instanceID)).Error; err != nil {
+			return err
+		}
+		if instance.Status != domain.ManualBackfillInstanceRunning || instance.ClaimToken != claimToken {
+			return ErrManualBackfillClaimLost
+		}
+		if err := tx.Model(&domain.ManualBackfillInstance{}).Where("id = ?", instance.ID).Updates(map[string]any{
+			"status":        domain.ManualBackfillInstanceQueued,
+			"claim_token":   "",
+			"claim_until":   nil,
+			"next_poll_at":  nil,
+			"error_summary": strings.TrimSpace(errorSummary),
+			"started_at":    nil,
+			"finished_at":   nil,
+			"updated_at":    gorm.Expr("NOW()"),
+		}).Error; err != nil {
+			return err
+		}
+		changed = true
+		var err error
+		batch, err = rollupManualBackfillBatch(tx, instance.BatchID)
+		return err
+	})
+	return batch, changed, err
+}
+
+func (r *Repository) NextManualBackfillDispatchAt(batchID string, now time.Time) (*time.Time, error) {
+	var batch domain.ManualBackfillBatch
+	if err := r.db.Model(&domain.ManualBackfillBatch{}).First(&batch, "id = ?", strings.TrimSpace(batchID)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if batch.Status != domain.ManualBackfillBatchQueued && batch.Status != domain.ManualBackfillBatchRunning {
+		return nil, nil
+	}
+
+	var instances []domain.ManualBackfillInstance
+	if err := r.db.Model(&domain.ManualBackfillInstance{}).
+		Select("id", "status", "claim_until").
+		Where("batch_id = ? AND status IN ?", batch.ID, []domain.ManualBackfillInstanceStatus{
+			domain.ManualBackfillInstanceQueued,
+			domain.ManualBackfillInstanceDispatching,
+			domain.ManualBackfillInstanceRunning,
+		}).
+		Find(&instances).Error; err != nil {
+		return nil, err
+	}
+
+	active := 0
+	ready := false
+	var earliestLease *time.Time
+	for _, instance := range instances {
+		switch instance.Status {
+		case domain.ManualBackfillInstanceRunning:
+			active++
+		case domain.ManualBackfillInstanceQueued:
+			ready = true
+		case domain.ManualBackfillInstanceDispatching:
+			if instance.ClaimUntil == nil || !instance.ClaimUntil.After(now) {
+				ready = true
+				continue
+			}
+			active++
+			if earliestLease == nil || instance.ClaimUntil.Before(*earliestLease) {
+				value := *instance.ClaimUntil
+				earliestLease = &value
+			}
+		}
+	}
+	if ready && active < batch.Concurrency {
+		value := now
+		return &value, nil
+	}
+	return earliestLease, nil
 }
 
 func (r *Repository) FinishManualBackfillInstance(

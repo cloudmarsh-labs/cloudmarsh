@@ -76,6 +76,7 @@ var serveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		dags.SetRunEventHandler(manualBackfills.ReconcileDAGRuntimeChanged)
 		backfillSensors.SetRuntimeServices(jobs, dags)
 		jobs.SetDAGRunFailer(dags)
 		jobs.SetKubernetesRunEventHandler(func(ctx context.Context, job domain.SyncJob) error {
@@ -89,9 +90,9 @@ var serveCmd = &cobra.Command{
 		}
 		aiTaskConsole := service.NewAITaskConsoleService(repo, jobs, sources, ai)
 		audit := service.NewAuditService(repo)
-		jobs.StartRunTracker(runCtx)
-		dags.StartBackgroundRecovery(runCtx)
 		manualBackfills.StartBackgroundWorker(runCtx)
+		dags.StartBackgroundRecovery(runCtx)
+		jobs.StartRunTracker(runCtx)
 		router := api.NewRouter(auth, admin, sources, lakehouseAssets, jobAcceleration, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)

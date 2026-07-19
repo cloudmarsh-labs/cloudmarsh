@@ -6,6 +6,7 @@ import type {
   ClickHouseProtocol,
   DAGNode,
   DAGNodeRun,
+  DAGRuntimeSnapshot,
   DAGRun,
   DAGWorkflow,
   DashboardSummary,
@@ -1786,6 +1787,11 @@ export const mockApi = {
   async getDAG(id: string) {
     await wait()
     return clone(findScopedDag(id))
+  },
+
+  async getDAGRuntime(id: string) {
+    await wait()
+    return clone(toDAGRuntimeSnapshot(findScopedDag(id)))
   },
 
   async updateDAG(id: string, payload: UpdateDAGPayload) {
@@ -4035,6 +4041,30 @@ function toDagListSummary(dag: DAGWorkflow): DAGWorkflow {
     ...summary
   } = dag
   return clone(summary)
+}
+
+function toDAGRuntimeSnapshot(dag: DAGWorkflow): DAGRuntimeSnapshot {
+  const state = getState()
+  return {
+    dagId: dag.id,
+    dagStatus: dag.status,
+    runStatus: dag.lastRun?.status,
+    nodes: (dag.nodes ?? []).map((node) => {
+      const job = state.jobs.find((item) => item.id === node.jobId && item.tenantId === currentTenantId())
+      const nodeRun = dag.lastNodeRuns?.find((item) => item.dagNodeId === node.id)
+      const latestRun = latestJobRun(node.jobId)
+      let runStatus = nodeRun?.status ?? latestRun?.status ?? job?.status ?? 'idle'
+      if (nodeRun?.status === 'running' && nodeRun.jobRunId && latestRun?.id === nodeRun.jobRunId) {
+        runStatus = latestRun.status
+      }
+      return {
+        dagNodeId: node.id,
+        jobId: node.jobId,
+        jobStatus: job?.status,
+        runStatus
+      }
+    })
+  }
 }
 
 function toJobReleaseListSummary(release: JobRelease): JobRelease {

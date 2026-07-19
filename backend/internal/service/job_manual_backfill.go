@@ -43,11 +43,38 @@ func (s *JobService) StartManualBackfillJobExecution(
 		return ManualBackfillJobRuntime{}, errors.New("补数执行标识不能为空")
 	}
 
-	clone, err := s.createManualBackfillClone(auth, sourceJob, executionKey)
+	cloneName := manualBackfillCloneName(sourceJob.Name, executionKey)
+	existing, err := s.store.FindJobClone(auth.CurrentTenantID, sourceJob.ID, manualBackfillCloneKind, cloneName)
 	if err != nil {
 		return ManualBackfillJobRuntime{}, err
 	}
+	var clone domain.SyncJob
+	if existing != nil {
+		clone = *existing
+	} else {
+		clone, err = s.createManualBackfillClone(auth, sourceJob, executionKey)
+		if err != nil {
+			return ManualBackfillJobRuntime{}, err
+		}
+	}
 	runtime := ManualBackfillJobRuntime{CloneJobID: clone.ID}
+	if latest, lookupErr := s.store.GetLatestJobRunForJob(clone.ID); lookupErr != nil {
+		return runtime, lookupErr
+	} else if latest != nil {
+		runtime.Run = *latest
+		if isTerminalJobRunStatus(latest.Status) {
+			return runtime, nil
+		}
+		checkCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		exists, existsErr := s.runtimeResourceExists(checkCtx, clone)
+		cancel()
+		if existsErr != nil {
+			return runtime, existsErr
+		}
+		if exists {
+			return runtime, nil
+		}
+	}
 	release, err := s.ReleaseSyncWithVariables(auth, clone.ID, variables)
 	if err != nil {
 		if latest, lookupErr := s.store.GetLatestJobRunForJob(clone.ID); lookupErr == nil && latest != nil {

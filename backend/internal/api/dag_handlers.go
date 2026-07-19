@@ -73,6 +73,20 @@ func (h *Handler) getDAG(c *gin.Context) {
 	c.JSON(http.StatusOK, workflow)
 }
 
+func (h *Handler) getDAGRuntime(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+	runtime, err := h.dags.Runtime(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, runtime)
+}
+
 func (h *Handler) updateDAG(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

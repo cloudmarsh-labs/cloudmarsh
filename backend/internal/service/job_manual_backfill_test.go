@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"lakehouse-platform/backend/internal/domain"
+	"lakehouse-platform/backend/internal/store"
 )
 
 func TestManualBackfillCloneNameIsStableDistinctAndBounded(t *testing.T) {
@@ -18,6 +19,47 @@ func TestManualBackfillCloneNameIsStableDistinctAndBounded(t *testing.T) {
 	}
 	if len([]rune(first)) > maxClonedJobNameLength || len([]rune(second)) > maxClonedJobNameLength {
 		t.Fatalf("clone names exceed %d chars: %q %q", maxClonedJobNameLength, first, second)
+	}
+}
+
+func TestStartManualBackfillJobExecutionReusesExistingCompletedClone(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateBackfillSensorTestTables(t, db)
+	repository := store.NewRepository(db)
+	const tenantID = "tenant-backfill-test"
+	seedBackfillSensorTenant(t, repository, tenantID)
+	auth := AuthContext{CurrentTenantID: tenantID}
+	source := seedBackfillSensorJobTarget(t, repository, auth, "job-idempotent-source", "Idempotent Source")
+	executionKey := "manual-backfill:mbfi-idempotent"
+	clone := seedBackfillSensorJobTarget(t, repository, auth, "job-idempotent-clone", manualBackfillCloneName(source.Name, executionKey))
+	clone.CloneSourceJobID = source.ID
+	clone.CloneKind = manualBackfillCloneKind
+	if err := repository.UpdateJob(clone); err != nil {
+		t.Fatal(err)
+	}
+	run := saveEventDrivenTestJobRun(t, repository, clone, "run-idempotent-clone", domain.JobRunStatusSuccess, time.Now())
+
+	service := &JobService{store: repository}
+	runtime, err := service.StartManualBackfillJobExecution(
+		auth,
+		source.ID,
+		executionKey,
+		map[string]string{"backfill_time": "2026-07-01 00:00:00"},
+	)
+	if err != nil {
+		t.Fatalf("StartManualBackfillJobExecution() error = %v", err)
+	}
+	if runtime.CloneJobID != clone.ID || runtime.Run.ID != run.ID {
+		t.Fatalf("reused runtime = %+v, want clone %s run %s", runtime, clone.ID, run.ID)
+	}
+	var cloneCount int64
+	if err := db.Model(&domain.SyncJob{}).
+		Where("clone_source_job_id = ? AND clone_kind = ?", source.ID, manualBackfillCloneKind).
+		Count(&cloneCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if cloneCount != 1 {
+		t.Fatalf("manual backfill clone count = %d, want 1", cloneCount)
 	}
 }
 

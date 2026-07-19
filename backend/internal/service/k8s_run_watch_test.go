@@ -124,6 +124,39 @@ func TestWatchRunResourcesListsExistingObjectsAndWatchesUpdates(t *testing.T) {
 	}
 }
 
+func TestFlinkDeploymentExistsUsesCurrentKubernetesState(t *testing.T) {
+	t.Parallel()
+	const namespace = "lakehouse"
+	deployment := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "flink.apache.org/v1beta1",
+		"kind":       "FlinkDeployment",
+		"metadata": map[string]any{
+			"name":      "sync-present",
+			"namespace": namespace,
+		},
+	}}
+	deployment.SetGroupVersionKind(schema.GroupVersionKind{
+		Group:   flinkDeploymentResource.Group,
+		Version: flinkDeploymentResource.Version,
+		Kind:    "FlinkDeployment",
+	})
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{flinkDeploymentResource: "FlinkDeploymentList"},
+		deployment,
+	)
+	service := &KubernetesReleaseService{client: client, namespace: namespace}
+
+	exists, err := service.FlinkDeploymentExists(context.Background(), namespace, deployment.GetName())
+	if err != nil || !exists {
+		t.Fatalf("FlinkDeploymentExists(present) = %v, %v", exists, err)
+	}
+	exists, err = service.FlinkDeploymentExists(context.Background(), namespace, "sync-missing")
+	if err != nil || exists {
+		t.Fatalf("FlinkDeploymentExists(missing) = %v, %v", exists, err)
+	}
+}
+
 func stringMapToAny(values map[string]string) map[string]any {
 	result := make(map[string]any, len(values))
 	for key, value := range values {

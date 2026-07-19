@@ -47,7 +47,32 @@ func (s *DAGService) StartManualBackfillRun(
 		return ManualBackfillDAGRuntime{}, errors.New("补数批次缺少冻结的 DAG 节点")
 	}
 
+	cloneDAGName := manualBackfillDAGCloneName(source.Name, executionKey)
+	existingDAG, err := s.store.FindDAGClone(auth.CurrentTenantID, source.ID, manualBackfillCloneKind, cloneDAGName)
+	if err != nil {
+		return ManualBackfillDAGRuntime{}, err
+	}
 	runtime := ManualBackfillDAGRuntime{}
+	if existingDAG != nil {
+		runtime.CloneDAGID = existingDAG.ID
+		nodes, loadErr := s.store.ListDAGNodes(auth.CurrentTenantID, existingDAG.ID)
+		if loadErr != nil {
+			return runtime, loadErr
+		}
+		for _, node := range nodes {
+			runtime.CloneJobIDs = append(runtime.CloneJobIDs, node.JobID)
+		}
+		latest, loadErr := s.store.LatestDAGRunsByDAGIDs(auth.CurrentTenantID, []string{existingDAG.ID})
+		if loadErr != nil {
+			return runtime, loadErr
+		}
+		if run, ok := latest[existingDAG.ID]; ok {
+			runtime.Run = run
+			return runtime, nil
+		}
+	}
+
+	runtime.CloneJobIDs = nil
 	cloneNodes := make([]DAGNodeInput, 0, len(snapshot.DAGNodes))
 	nodeIDMap := make(map[string]string, len(snapshot.DAGNodes))
 	for index, node := range snapshot.DAGNodes {
@@ -60,10 +85,22 @@ func (s *DAGService) StartManualBackfillRun(
 			_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
 			return runtime, validateErr
 		}
-		clone, cloneErr := s.jobs.createManualBackfillClone(auth, sourceJob, executionKey+":"+node.ID)
+		cloneExecutionKey := executionKey + ":" + node.ID
+		cloneName := manualBackfillCloneName(sourceJob.Name, cloneExecutionKey)
+		existingClone, cloneErr := s.store.FindJobClone(auth.CurrentTenantID, sourceJob.ID, manualBackfillCloneKind, cloneName)
 		if cloneErr != nil {
 			_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
 			return runtime, cloneErr
+		}
+		var clone domain.SyncJob
+		if existingClone != nil {
+			clone = *existingClone
+		} else {
+			clone, cloneErr = s.jobs.createManualBackfillClone(auth, sourceJob, cloneExecutionKey)
+			if cloneErr != nil {
+				_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
+				return runtime, cloneErr
+			}
 		}
 		runtime.CloneJobIDs = append(runtime.CloneJobIDs, clone.ID)
 		cloneNodeID := store.NewID("dnode")
@@ -76,22 +113,27 @@ func (s *DAGService) StartManualBackfillRun(
 		})
 	}
 
-	cloneDAG, err := s.Create(auth, CreateDAGInput{
-		Name:        manualBackfillDAGCloneName(source.Name, executionKey),
-		Description: source.Description,
-		Schedule:    domain.ScheduleSpec{Enabled: false},
-	})
-	if err != nil {
-		_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
-		return runtime, err
-	}
-	runtime.CloneDAGID = cloneDAG.ID
-	cloneDAG.CloneSourceDAGID = source.ID
-	cloneDAG.CloneKind = manualBackfillCloneKind
-	cloneDAG.UpdatedAt = time.Now()
-	if err := s.store.UpdateDAG(cloneDAG); err != nil {
-		_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
-		return runtime, err
+	var cloneDAG domain.DAGWorkflow
+	if existingDAG != nil {
+		cloneDAG = *existingDAG
+	} else {
+		cloneDAG, err = s.Create(auth, CreateDAGInput{
+			Name:        cloneDAGName,
+			Description: source.Description,
+			Schedule:    domain.ScheduleSpec{Enabled: false},
+		})
+		if err != nil {
+			_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
+			return runtime, err
+		}
+		runtime.CloneDAGID = cloneDAG.ID
+		cloneDAG.CloneSourceDAGID = source.ID
+		cloneDAG.CloneKind = manualBackfillCloneKind
+		cloneDAG.UpdatedAt = time.Now()
+		if err := s.store.UpdateDAG(cloneDAG); err != nil {
+			_ = s.cleanupManualBackfillDAGRuntime(auth, runtime)
+			return runtime, err
+		}
 	}
 
 	cloneEdges := make([]DAGEdgeInput, 0, len(snapshot.DAGEdges))

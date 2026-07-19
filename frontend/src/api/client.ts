@@ -5,6 +5,7 @@ import type {
   MongoDBProtocol,
   DAGEdge,
   DAGNode,
+  DAGRuntimeSnapshot,
   DAGRun,
   DashboardSummary,
   DAGWorkflow,
@@ -1719,6 +1720,12 @@ export const api = {
       return mockApi.getDAG(id)
     }
     return request<DAGWorkflow>(`/dags/${id}`)
+  },
+  getDAGRuntime(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getDAGRuntime(id)
+    }
+    return request<DAGRuntimeSnapshot>(`/dags/${id}/runtime`)
   },
   updateDAG(id: string, payload: UpdateDAGPayload) {
     if (isMockApiEnabled) {

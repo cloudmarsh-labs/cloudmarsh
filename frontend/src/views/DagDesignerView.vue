@@ -149,8 +149,8 @@
             </div>
             <p class="dag-node-target" :title="jobTargetPath(node.jobId)">{{ jobTargetPath(node.jobId) }}</p>
             <div class="dag-node-badges">
-              <a-tag :color="jobStatusColor(jobById(node.jobId)?.status)">
-                {{ jobStatusLabel(jobById(node.jobId)?.status) }}
+              <a-tag :color="jobStatusColor(nodeJobStatus(node))">
+                {{ jobStatusLabel(nodeJobStatus(node)) }}
               </a-tag>
               <a-tag v-if="jobById(node.jobId)?.schedule.enabled" color="orange">需关闭调度</a-tag>
             </div>
@@ -197,7 +197,17 @@ import { ArrowLeftOutlined, CheckOutlined, CloseOutlined, CopyOutlined, PlayCirc
 import { api } from '../api/client'
 import DagJobPalette from '../components/DagJobPalette.vue'
 import ToastStack from '../components/ToastStack.vue'
-import type { DAGEdge, DAGNode, DAGNodeRun, JobRunStatus, JobStatus, DAGWorkflow, SyncJob } from '../types/domain'
+import type {
+  DAGEdge,
+  DAGNode,
+  DAGNodeRun,
+  DAGRunStatus,
+  DAGRuntimeSnapshot,
+  JobRunStatus,
+  JobStatus,
+  DAGWorkflow,
+  SyncJob
+} from '../types/domain'
 
 interface CanvasNode {
   id: string
@@ -230,6 +240,9 @@ const saving = ref(false)
 const runningOnce = ref(false)
 const selectedNodeId = ref('')
 const copiedJobId = ref('')
+const runtimeDAGRunStatus = ref<DAGRunStatus | ''>('')
+const runtimeNodeStatuses = ref<Record<string, NodeTaskStatus>>({})
+const runtimeJobStatuses = ref<Record<string, JobStatus>>({})
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
 const dragging = ref<{
   nodeId: string
@@ -260,10 +273,14 @@ const dragActivationDistance = 6
 const geometryVersion = ref(0)
 let taskSearchTimer: ReturnType<typeof setTimeout> | null = null
 let copiedJobTimer: ReturnType<typeof setTimeout> | null = null
+let dagRuntimeRefreshTimer: number | null = null
+let dagRuntimeRefreshing = false
+
+const DAG_RUNTIME_REFRESH_INTERVAL_MS = 10_000
 
 const addedJobIds = computed(() => nodes.value.map((node) => node.jobId))
 const selectedNode = computed(() => nodes.value.find((node) => node.id === selectedNodeId.value))
-const isDAGRunning = computed(() => dag.value?.lastRun?.status === 'running')
+const isDAGRunning = computed(() => (runtimeDAGRunStatus.value || dag.value?.lastRun?.status) === 'running')
 const runButtonLabel = computed(() => {
   if (isDAGRunning.value) return selectedNode.value ? '重跑当前节点' : '重新运行'
   return selectedNode.value ? '从当前节点运行' : '运行一次'
@@ -330,6 +347,10 @@ function mergeNodeJobs(nextNodes: DAGNode[]) {
 
 function jobById(id: string) {
   return jobs.value.find((job) => job.id === id)
+}
+
+function nodeJobStatus(node: CanvasNode) {
+  return runtimeJobStatuses.value[node.id] ?? jobById(node.jobId)?.status
 }
 
 function jobTargetPath(jobId: string) {
@@ -516,6 +537,8 @@ function nodeRun(node: CanvasNode): DAGNodeRun | undefined {
 }
 
 function nodeTaskStatus(node: CanvasNode): NodeTaskStatus {
+  const refreshedStatus = runtimeNodeStatuses.value[node.id]
+  if (refreshedStatus) return refreshedStatus
   const job = jobById(node.jobId)
   const run = nodeRun(node)
   const latestRun = job?.lastRun
@@ -791,12 +814,64 @@ async function loadData() {
   try {
     const nextDAG = await api.getDAG(dagId())
     dag.value = nextDAG
+    runtimeDAGRunStatus.value = nextDAG.lastRun?.status ?? ''
+    runtimeNodeStatuses.value = {}
+    runtimeJobStatuses.value = {}
     syncGraph(nextDAG)
     await loadJobPalette(1)
     await ensureNodeJobs(nextDAG.nodes ?? [])
   } catch (error) {
     showError(error)
   }
+}
+
+async function refreshDAGRuntime() {
+  if (!dag.value || dagRuntimeRefreshing || document.hidden || saving.value || runningOnce.value) return
+  dagRuntimeRefreshing = true
+  try {
+    const runtime = await api.getDAGRuntime(dagId())
+    if (runtime.dagId !== dagId() || !dag.value) return
+    applyDAGRuntime(runtime)
+  } catch {
+    // Keep the last known card status when a silent refresh fails.
+  } finally {
+    dagRuntimeRefreshing = false
+  }
+}
+
+function applyDAGRuntime(runtime: DAGRuntimeSnapshot) {
+  if (dag.value) {
+    dag.value = { ...dag.value, status: runtime.dagStatus }
+  }
+  runtimeDAGRunStatus.value = runtime.runStatus ?? ''
+  runtimeNodeStatuses.value = Object.fromEntries(
+    runtime.nodes.map((node) => [node.dagNodeId, node.runStatus])
+  )
+  const jobStatuses: Record<string, JobStatus> = {}
+  for (const node of runtime.nodes) {
+    if (node.jobStatus) jobStatuses[node.dagNodeId] = node.jobStatus
+  }
+  runtimeJobStatuses.value = jobStatuses
+}
+
+function startDAGRuntimeRefresh() {
+  stopDAGRuntimeRefresh()
+  dagRuntimeRefreshTimer = window.setInterval(() => {
+    void refreshDAGRuntime()
+  }, DAG_RUNTIME_REFRESH_INTERVAL_MS)
+  document.addEventListener('visibilitychange', handleDAGRuntimeVisibilityChange)
+}
+
+function stopDAGRuntimeRefresh() {
+  if (dagRuntimeRefreshTimer !== null) {
+    window.clearInterval(dagRuntimeRefreshTimer)
+    dagRuntimeRefreshTimer = null
+  }
+  document.removeEventListener('visibilitychange', handleDAGRuntimeVisibilityChange)
+}
+
+function handleDAGRuntimeVisibilityChange() {
+  if (!document.hidden) void refreshDAGRuntime()
 }
 
 async function saveGraph() {
@@ -869,7 +944,10 @@ watch(taskSearch, () => {
   }, 300)
 })
 
-onMounted(loadData)
+onMounted(async () => {
+  await loadData()
+  startDAGRuntimeRefresh()
+})
 
 if (typeof window !== 'undefined') {
   window.addEventListener('resize', refreshGeometry)
@@ -882,6 +960,7 @@ onBeforeUnmount(() => {
   if (copiedJobTimer) {
     clearTimeout(copiedJobTimer)
   }
+  stopDAGRuntimeRefresh()
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', refreshGeometry)
   }

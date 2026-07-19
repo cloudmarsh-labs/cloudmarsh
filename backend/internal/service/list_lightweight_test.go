@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -216,6 +217,131 @@ func TestDAGListOmitsGraphAndKeepsDetailComplete(t *testing.T) {
 	}
 	if len(detail.Nodes) != 1 || len(detail.Edges) != 1 {
 		t.Fatalf("DAGService.Get() graph len = nodes:%d edges:%d, want 1/1", len(detail.Nodes), len(detail.Edges))
+	}
+}
+
+func TestDAGRuntimeSnapshotContainsOnlyCardStatus(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateLightweightListTestTables(t, db)
+
+	repo := store.NewRepository(db)
+	auth := lightweightListAuth()
+	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
+	dags := NewDAGService(repo, nil)
+	now := time.Now()
+
+	job, err := repo.CreateJob(domain.SyncJob{
+		ID:             "job-dag-runtime-lightweight",
+		TenantID:       auth.CurrentTenantID,
+		ResourceScope:  domain.ResourceScopeTenantPrivate,
+		CreatedBy:      auth.User.ID,
+		JobType:        domain.JobTypeSQLSync,
+		Name:           "DAG Runtime Job",
+		RuntimeName:    "dag-runtime-job",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "analytics",
+		TargetTable:    "runtime_target",
+		SyncMode:       domain.SyncModeOverwrite,
+		SQLMode:        domain.SQLModeCustom,
+		Status:         domain.JobStatusPaused,
+		SQLOverride:    strings.Repeat("SELECT 1;", 256),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		t.Fatalf("CreateJob() error = %v", err)
+	}
+	workflow, err := repo.CreateDAG(domain.DAGWorkflow{
+		ID:            "dag-runtime-lightweight",
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		CreatedBy:     auth.User.ID,
+		Name:          "Runtime Lightweight DAG",
+		Status:        domain.DAGStatusActive,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("CreateDAG() error = %v", err)
+	}
+	if err := repo.ReplaceDAGGraph(workflow.ID, []domain.DAGNode{{
+		ID:            "dag-node-runtime-lightweight",
+		DAGID:         workflow.ID,
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		JobID:         job.ID,
+		X:             120,
+		Y:             80,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}}, nil); err != nil {
+		t.Fatalf("ReplaceDAGGraph() error = %v", err)
+	}
+	jobRun, err := repo.SaveJobRun(domain.JobRun{
+		ID:            "job-run-runtime-lightweight",
+		JobID:         job.ID,
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		RunKey:        "manual:runtime-lightweight",
+		Status:        domain.JobRunStatusFailed,
+		TriggeredAt:   now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("SaveJobRun() error = %v", err)
+	}
+	dagRun, err := repo.SaveDAGRun(domain.DAGRun{
+		ID:            "dag-run-runtime-lightweight",
+		DAGID:         workflow.ID,
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		RunKey:        "manual:runtime-lightweight",
+		Status:        domain.DAGRunStatusRunning,
+		RunVariables:  map[string]string{"large": strings.Repeat("x", 1024)},
+		TriggeredAt:   now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
+	if err != nil {
+		t.Fatalf("SaveDAGRun() error = %v", err)
+	}
+	startedAt := now
+	if _, err := repo.SaveDAGNodeRun(domain.DAGNodeRun{
+		ID:            "dag-node-run-runtime-lightweight",
+		DAGRunID:      dagRun.ID,
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		DAGNodeID:     "dag-node-runtime-lightweight",
+		JobID:         job.ID,
+		JobRunID:      jobRun.ID,
+		Status:        domain.DAGNodeRunStatusRunning,
+		StartedAt:     &startedAt,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		t.Fatalf("SaveDAGNodeRun() error = %v", err)
+	}
+
+	runtime, err := dags.Runtime(auth, workflow.ID)
+	if err != nil {
+		t.Fatalf("Runtime() error = %v", err)
+	}
+	if runtime.DAGStatus != domain.DAGStatusActive || runtime.RunStatus != domain.DAGRunStatusRunning {
+		t.Fatalf("Runtime() DAG status = %s/%s, want active/running", runtime.DAGStatus, runtime.RunStatus)
+	}
+	if len(runtime.Nodes) != 1 || runtime.Nodes[0].JobStatus != domain.JobStatusPaused ||
+		runtime.Nodes[0].RunStatus != string(domain.JobRunStatusFailed) {
+		t.Fatalf("Runtime() nodes = %+v, want paused job with failed run", runtime.Nodes)
+	}
+	payload, err := json.Marshal(runtime)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	for _, forbidden := range []string{"sqlOverride", "runVariables", "triggeredAt", "\"x\"", "\"edges\""} {
+		if strings.Contains(string(payload), forbidden) {
+			t.Fatalf("runtime payload contains redundant field %q: %s", forbidden, payload)
+		}
 	}
 }
 
