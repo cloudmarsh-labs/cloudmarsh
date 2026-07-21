@@ -127,14 +127,16 @@ func (s *JobRunTrackerService) syncJob(ctx context.Context, job domain.SyncJob) 
 
 	serviceName := k8sJoinedName(resources.FlinkDeploymentName, "rest", 63)
 	observed, _ := s.releaser.ObserveLatestFlinkJob(ctx, resources.Namespace, serviceName)
-	if deploymentObserved, err := s.releaser.ObserveFlinkDeploymentJob(ctx, resources.Namespace, resources.FlinkDeploymentName); err == nil && deploymentObserved != nil {
-		observed = preferObservedFlinkJob(observed, deploymentObserved)
+	var deploymentObservation *FlinkDeploymentObservation
+	if current, err := s.releaser.ObserveFlinkDeployment(ctx, resources.Namespace, resources.FlinkDeploymentName); err == nil && current != nil {
+		deploymentObservation = current
+		observed = preferObservedFlinkJob(observed, current.Job)
 	}
 
 	manualRunObserved := false
 	if shouldObserveManualRun && observed != nil {
 		manualRun := *latestRun
-		if shouldApplyObservedToRun(manualRun, observed) {
+		if shouldApplyObservedToManualRun(manualRun, observed, deploymentObservation) {
 			manualRunObserved = true
 			applyObservedJobToRun(&manualRun, observed)
 			saved, err := s.store.SaveJobRun(manualRun)

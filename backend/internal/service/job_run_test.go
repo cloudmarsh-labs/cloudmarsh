@@ -115,6 +115,140 @@ func TestShouldApplyObservedToRunRejectsTerminalFinishedBeforeTrigger(t *testing
 	}
 }
 
+func TestShouldApplyObservedToManualRunRejectsPreviousJobDuringRestart(t *testing.T) {
+	triggeredAt := time.Now()
+	previousStartedAt := triggeredAt.Add(-time.Minute)
+	releaseID := "rel-1781760000123456789"
+	run := domain.JobRun{
+		RunKey:      manualRunKey(releaseID),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:     "previous-job",
+		State:     "FINISHED",
+		StartedAt: &previousStartedAt,
+	}
+	deployment := reconciledReleaseObservation(releaseID, 12)
+
+	if shouldApplyObservedToManualRun(run, observed, deployment) {
+		t.Fatal("shouldApplyObservedToManualRun() = true, want false for previous Flink job")
+	}
+}
+
+func TestShouldApplyObservedToManualRunWaitsForCurrentGeneration(t *testing.T) {
+	triggeredAt := time.Now()
+	startedAt := triggeredAt.Add(time.Minute)
+	releaseID := "rel-1781760000123456789"
+	run := domain.JobRun{
+		RunKey:      manualRunKey(releaseID),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:     "current-job",
+		State:     "RUNNING",
+		StartedAt: &startedAt,
+	}
+	deployment := reconciledReleaseObservation(releaseID, 12)
+	deployment.ObservedGeneration = 11
+
+	if shouldApplyObservedToManualRun(run, observed, deployment) {
+		t.Fatal("shouldApplyObservedToManualRun() = true, want false before current generation is observed")
+	}
+}
+
+func TestShouldApplyObservedToManualRunRequiresCurrentReleaseIdentity(t *testing.T) {
+	triggeredAt := time.Now()
+	startedAt := triggeredAt.Add(time.Minute)
+	releaseID := "rel-1781760000123456789"
+	run := domain.JobRun{
+		RunKey:      manualRunKey(releaseID),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:     "current-job",
+		State:     "RUNNING",
+		StartedAt: &startedAt,
+	}
+
+	wrongRelease := reconciledReleaseObservation("rel-previous", 12)
+	if shouldApplyObservedToManualRun(run, observed, wrongRelease) {
+		t.Fatal("shouldApplyObservedToManualRun() = true, want false for previous release marker")
+	}
+
+	wrongNonce := reconciledReleaseObservation(releaseID, 12)
+	wrongNonce.RestartNonce++
+	if shouldApplyObservedToManualRun(run, observed, wrongNonce) {
+		t.Fatal("shouldApplyObservedToManualRun() = true, want false for different restart nonce")
+	}
+}
+
+func TestShouldApplyObservedToManualRunBindsCurrentJob(t *testing.T) {
+	triggeredAt := time.Now()
+	startedAt := triggeredAt.Add(time.Minute)
+	releaseID := "rel-1781760000123456789"
+	run := domain.JobRun{
+		RunKey:      manualRunKey(releaseID),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:     "current-job",
+		State:     "RUNNING",
+		StartedAt: &startedAt,
+	}
+
+	if !shouldApplyObservedToManualRun(run, observed, reconciledReleaseObservation(releaseID, 12)) {
+		t.Fatal("shouldApplyObservedToManualRun() = false, want true for current reconciled Flink job")
+	}
+}
+
+func TestShouldApplyObservedToManualRunAcceptsFastCurrentJobCompletion(t *testing.T) {
+	triggeredAt := time.Now()
+	startedAt := triggeredAt.Add(10 * time.Second)
+	finishedAt := startedAt.Add(time.Second)
+	releaseID := "rel-1781760000123456789"
+	run := domain.JobRun{
+		RunKey:      manualRunKey(releaseID),
+		TriggeredAt: triggeredAt,
+	}
+	observed := &FlinkObservedJob{
+		JobID:      "fast-current-job",
+		State:      "FINISHED",
+		StartedAt:  &startedAt,
+		FinishedAt: &finishedAt,
+	}
+
+	if !shouldApplyObservedToManualRun(run, observed, reconciledReleaseObservation(releaseID, 12)) {
+		t.Fatal("shouldApplyObservedToManualRun() = false, want true for current job that completed before RUNNING was observed")
+	}
+}
+
+func TestShouldApplyObservedToManualRunKeepsBoundJobIdentity(t *testing.T) {
+	triggeredAt := time.Now()
+	releaseID := "rel-1781760000123456789"
+	run := domain.JobRun{
+		RunKey:      manualRunKey(releaseID),
+		TriggeredAt: triggeredAt,
+		FlinkJobID:  "current-job",
+	}
+	deployment := reconciledReleaseObservation(releaseID, 12)
+
+	if !shouldApplyObservedToManualRun(run, &FlinkObservedJob{JobID: "current-job", State: "FINISHED"}, deployment) {
+		t.Fatal("shouldApplyObservedToManualRun() = false, want true for bound Flink job")
+	}
+	if shouldApplyObservedToManualRun(run, &FlinkObservedJob{JobID: "different-job", State: "RUNNING"}, deployment) {
+		t.Fatal("shouldApplyObservedToManualRun() = true, want false for different Flink job")
+	}
+}
+
+func reconciledReleaseObservation(releaseID string, generation int64) *FlinkDeploymentObservation {
+	return &FlinkDeploymentObservation{
+		ReleaseID:          releaseID,
+		RestartNonce:       flinkDeploymentReleaseNonce(releaseID),
+		Generation:         generation,
+		ObservedGeneration: generation,
+	}
+}
+
 func TestShouldContinueObservingManualRunKeepsRecentFailedRun(t *testing.T) {
 	run := &domain.JobRun{
 		RunKey:      manualRunKey("rel-recent-failed"),

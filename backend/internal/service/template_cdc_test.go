@@ -182,6 +182,7 @@ func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
 	}
 
 	for _, want := range []string{
+		`treat-tinyint1-as-boolean.enabled: "false"`,
 		`catalog.properties.catalog-impl: org.apache.iceberg.rest.RESTCatalog`,
 		`catalog.properties.uri: "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest"`,
 		`catalog.properties.rest.auth.basic.username: "admin"`,

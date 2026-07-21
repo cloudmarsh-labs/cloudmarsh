@@ -965,7 +965,7 @@ func (s *JobService) applyRuntime(job domain.SyncJob, releaseID string, configMa
 	}
 
 	runtimePreview := preview
-	flinkDeploymentYAML, err := patchFlinkDeploymentRestartNonce(preview.FlinkDeploymentYAML, time.Now().UnixMilli())
+	flinkDeploymentYAML, err := patchFlinkDeploymentForRelease(preview.FlinkDeploymentYAML, releaseID)
 	if err != nil {
 		if s.runs != nil {
 			_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())

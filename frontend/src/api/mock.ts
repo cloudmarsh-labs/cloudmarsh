@@ -187,7 +187,7 @@ const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const MOCK_MODE_STORAGE_KEY = 'lakehouse-platform:mock-api-enabled'
 const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform:mock-state'
 const MOCK_SESSION_STORAGE_KEY = 'lakehouse-platform:mock-session-user-id'
-const MOCK_STATE_VERSION = 4
+const MOCK_STATE_VERSION = 5
 const DEFAULT_LATENCY_MS = 120
 const BACKFILL_SENSOR_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_PAGE_SIZE_MAX = 100
@@ -5039,6 +5039,7 @@ function buildCdcPipeline(job: SyncJob) {
     'source:',
     '  type: mysql',
     `  tables: "${sourceSelector}"`,
+    '  treat-tinyint1-as-boolean.enabled: "false"',
     `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`,
     'sink:',
     '  type: iceberg',

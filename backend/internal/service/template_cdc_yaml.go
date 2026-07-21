@@ -35,6 +35,7 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 		fmt.Sprintf("  tables: %s", yamlString(sourceTable)),
 		fmt.Sprintf("  server-id: %s", yamlString(config.ServerID)),
 		fmt.Sprintf("  server-time-zone: %s", yamlString(cdc.ServerTimeZone)),
+		fmt.Sprintf("  treat-tinyint1-as-boolean.enabled: %s", yamlString("false")),
 		fmt.Sprintf("  scan.startup.mode: %s", yamlString(string(cdc.StartupMode))),
 	}
 	if cdc.StartupMode == domain.CDCStartupModeTimestamp && cdc.StartupTimestampMillis != "" {

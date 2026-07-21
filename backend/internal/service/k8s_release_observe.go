@@ -38,6 +38,14 @@ type FlinkObservedJob struct {
 	ErrorSummary string
 }
 
+type FlinkDeploymentObservation struct {
+	Job                *FlinkObservedJob
+	ReleaseID          string
+	RestartNonce       int64
+	Generation         int64
+	ObservedGeneration int64
+}
+
 func (s *KubernetesReleaseService) ListCronTriggeredJobs(
 	ctx context.Context,
 	namespace string,
@@ -210,6 +218,18 @@ func (s *KubernetesReleaseService) ObserveFlinkDeploymentJob(
 	namespace string,
 	deploymentName string,
 ) (*FlinkObservedJob, error) {
+	observed, err := s.ObserveFlinkDeployment(ctx, namespace, deploymentName)
+	if err != nil || observed == nil {
+		return nil, err
+	}
+	return observed.Job, nil
+}
+
+func (s *KubernetesReleaseService) ObserveFlinkDeployment(
+	ctx context.Context,
+	namespace string,
+	deploymentName string,
+) (*FlinkDeploymentObservation, error) {
 	if s.initErr != nil {
 		return nil, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
 	}
@@ -234,32 +254,44 @@ func (s *KubernetesReleaseService) ObserveFlinkDeploymentJob(
 		return nil, err
 	}
 
+	observed := &FlinkDeploymentObservation{
+		ReleaseID:  strings.TrimSpace(deployment.GetAnnotations()[managedRunReleaseIDAnnotation]),
+		Generation: deployment.GetGeneration(),
+	}
+	if restartNonce, ok := nestedInt64Value(deployment.Object, "spec", "restartNonce"); ok {
+		observed.RestartNonce = restartNonce
+	}
+	if generation, ok := nestedInt64Value(deployment.Object, "status", "observedGeneration"); ok {
+		observed.ObservedGeneration = generation
+	}
+
 	state, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "state")
 	state = strings.ToUpper(strings.TrimSpace(state))
 	if state == "" {
-		return nil, nil
+		return observed, nil
 	}
 	jobID, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "jobId")
 	jobName, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "jobName")
-	observed := &FlinkObservedJob{
+	job := &FlinkObservedJob{
 		JobID:   strings.TrimSpace(jobID),
 		JobName: strings.TrimSpace(jobName),
 		State:   state,
 	}
 	if startedAt, ok := nestedFlinkStatusTime(deployment.Object, "startTime"); ok {
-		observed.StartedAt = &startedAt
+		job.StartedAt = &startedAt
 	}
 	if isTerminalFlinkState(state) {
 		if finishedAt, ok := nestedFlinkStatusTime(deployment.Object, "updateTime"); ok {
-			observed.FinishedAt = &finishedAt
+			job.FinishedAt = &finishedAt
 		}
 	}
 	if state == "FAILED" || state == "CANCELED" {
-		observed.ErrorSummary = firstNonEmptyString(
+		job.ErrorSummary = firstNonEmptyString(
 			nestedFlinkStatusString(deployment.Object, "error"),
 			nestedFlinkStatusString(deployment.Object, "message"),
 		)
 	}
+	observed.Job = job
 	return observed, nil
 }
 
@@ -336,6 +368,26 @@ func nestedFlinkStatusTime(object map[string]any, field string) (time.Time, bool
 		return time.Time{}, false
 	}
 	return parseFlinkStatusTime(value)
+}
+
+func nestedInt64Value(object map[string]any, fields ...string) (int64, bool) {
+	value, exists, _ := unstructured.NestedFieldNoCopy(object, fields...)
+	if !exists || value == nil {
+		return 0, false
+	}
+	switch typed := value.(type) {
+	case int64:
+		return typed, true
+	case int:
+		return int64(typed), true
+	case float64:
+		return int64(typed), true
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
 }
 
 func parseFlinkStatusTime(value any) (time.Time, bool) {

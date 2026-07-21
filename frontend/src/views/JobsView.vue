@@ -2679,16 +2679,21 @@ function normalizeArtifactForDisplay(
   preview: ArtifactPreview,
   preferredSQL?: string
 ) {
+  const selectedSQL = preferredSQL?.trim()
+    ? preferredSQL
+    : job.sqlOverride?.trim()
+      ? job.sqlOverride
+      : preview.sql
   if (isAccelerationJob(job)) {
     return {
       ...preview,
-      sql: preferredSQL ?? job.sqlOverride ?? preview.sql
+      sql: selectedSQL
     }
   }
   if (isCdcYamlJob(job)) {
     return {
       ...preview,
-      sql: preferredSQL ?? job.sqlOverride ?? preview.sql
+      sql: selectedSQL
     }
   }
   const runtimePreviewSQL = stripManagedBootstrapSQL(preview.sql)

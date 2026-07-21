@@ -414,7 +414,7 @@ function removePartitionExpression(index: number) {
 
 .cdc-yaml-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 @media (max-width: 1100px) {
