@@ -4,6 +4,7 @@ import type {
   LakehouseAssetDetail,
   LakehouseAssetListQuery,
   LakehouseAssetListResult,
+  LakehouseAssetOverview,
   LakehouseAssetQuality,
   LakehouseAssetSummary,
   LakehouseAssetTableRef,
@@ -25,8 +26,8 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
     sizeDisplay: '26.0 GB',
     partitionKeys: ['dt'],
     partitionDisplay: 'dt',
-    quality: 'observing',
-    qualityLabel: '观察中',
+    quality: 'healthy',
+    qualityLabel: '正常',
     relatedTasks: [
       {
         id: 'job-collector-cdc',
@@ -35,6 +36,14 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
         statusLabel: 'published',
         statusTone: 'healthy',
         updatedAt: shiftNow(2 * 60 * 1000)
+      },
+      {
+        id: 'job-collector-hourly-backfill',
+        name: 'collector-hourly-backfill',
+        modeLabel: '批量入湖',
+        statusLabel: 'failed',
+        statusTone: 'error',
+        updatedAt: shiftNow(18 * 60 * 1000)
       }
     ],
     owner: '数据平台',
@@ -42,7 +51,7 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
     description: '围绕湖仓表的生产状态、来源任务和基础质量信息。',
     checks: [
       { key: 'freshness', label: '写入新鲜度', value: '刚刚', level: 'healthy', updatedAt: shiftNow(2 * 60 * 1000) },
-      { key: 'task', label: '任务状态', value: '观察中', level: 'observing', updatedAt: shiftNow(2 * 60 * 1000) },
+      { key: 'task', label: '任务状态', value: '正常', level: 'healthy', updatedAt: shiftNow(2 * 60 * 1000) },
       { key: 'partition', label: '分区配置', value: 'dt', level: 'healthy', updatedAt: shiftNow(2 * 60 * 1000) }
     ],
     fields: [
@@ -107,15 +116,15 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
     sizeDisplay: '917 MB',
     partitionKeys: [],
     partitionDisplay: '未分区',
-    quality: 'observing',
-    qualityLabel: '观察中',
+    quality: 'healthy',
+    qualityLabel: '正常',
     relatedTasks: [
       {
         id: 'job-aggcollector-real-isp',
         name: 'ods-mysql-sample-sync-aggcollector_real_isp-cdc',
         modeLabel: 'CDC YAML 入湖',
         statusLabel: 'running',
-        statusTone: 'observing',
+        statusTone: 'healthy',
         updatedAt: shiftNow(5 * 60 * 1000)
       }
     ],
@@ -124,7 +133,7 @@ const LOCAL_MOCK_LAKEHOUSE_ASSETS: LakehouseAssetDetail[] = [
     description: '围绕湖仓表的生产状态、来源任务和基础质量信息。',
     checks: [
       { key: 'freshness', label: '写入新鲜度', value: '5分钟前', level: 'healthy', updatedAt: shiftNow(5 * 60 * 1000) },
-      { key: 'task', label: '任务状态', value: '观察中', level: 'observing', updatedAt: shiftNow(5 * 60 * 1000) },
+      { key: 'task', label: '任务状态', value: '正常', level: 'healthy', updatedAt: shiftNow(5 * 60 * 1000) },
       { key: 'partition', label: '分区配置', value: '未分区', level: 'observing', updatedAt: shiftNow(5 * 60 * 1000) }
     ],
     fields: [
@@ -207,6 +216,19 @@ export function listMockLakehouseAssetPage(
     total: items.length,
     page,
     pageSize
+  }
+}
+
+export function getMockLakehouseAssetOverview(
+  tables: LakehouseAssetTableRef[] = [],
+  jobs: SyncJob[] = []
+): LakehouseAssetOverview {
+  const assets = listMockLakehouseAssets({}, tables, jobs)
+  return {
+    totalRows: 869_060_000,
+    tableCount: assets.length,
+    todayIncrement: 32_800_000,
+    errorTableCount: assets.filter((asset) => asset.quality === 'error').length
   }
 }
 
@@ -340,16 +362,20 @@ function toRelatedTask(job: SyncJob): LakehouseAssetTask {
 
 function deriveQuality(jobs: SyncJob[]): LakehouseAssetQuality {
   if (!jobs.length) return 'unknown'
-  if (jobs.some((job) => ['failed', 'offline', 'canceled'].includes(job.lastRun?.status ?? ''))) return 'error'
-  if (jobs.some((job) => ['running', 'deploying'].includes(job.lastRun?.status ?? ''))) return 'observing'
-  if (jobs.some((job) => job.status === 'paused')) return 'observing'
-  if (jobs.some((job) => job.status === 'published')) return 'healthy'
+  const tones = jobs.map(deriveTaskTone)
+  if (tones.includes('healthy')) return 'healthy'
+  if (tones.includes('observing')) return 'observing'
+  if (tones.includes('error')) return 'error'
   return 'unknown'
 }
 
 function deriveTaskTone(job: SyncJob): LakehouseAssetQuality {
   if (['failed', 'offline', 'canceled'].includes(job.lastRun?.status ?? '')) return 'error'
-  if (['running', 'deploying'].includes(job.lastRun?.status ?? '')) return 'observing'
+  if (job.lastRun?.status === 'running') {
+    return job.jobType === 'cdc_yaml' || job.syncMode === 'cdc' ? 'healthy' : 'observing'
+  }
+  if (job.lastRun?.status === 'deploying') return 'observing'
+  if (job.lastRun?.status === 'success') return 'healthy'
   if (job.status === 'published') return 'healthy'
   if (job.status === 'paused') return 'observing'
   return 'unknown'

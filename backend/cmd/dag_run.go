@@ -40,9 +40,6 @@ var dagRunCmd = &cobra.Command{
 			return err
 		}
 		defer sqlDB.Close()
-		if err := database.Migrate(db); err != nil {
-			return err
-		}
 
 		repo := store.NewRepository(db)
 		templates := service.NewArtifactTemplateService(cfg)

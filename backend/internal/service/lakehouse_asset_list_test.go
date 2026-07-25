@@ -102,6 +102,69 @@ func TestLakehouseAssetServiceListPrefersSuccessfulWriteForSameTable(t *testing.
 	if list.Items[0].SourceName != successJob.Name {
 		t.Fatalf("source name = %q, want successful job %q", list.Items[0].SourceName, successJob.Name)
 	}
+	if list.Items[0].Quality != LakehouseAssetQualityHealthy {
+		t.Fatalf("asset quality = %q, want healthy when one writer succeeds", list.Items[0].Quality)
+	}
+
+	detail, err := fixture.lakehouseAssets.GetByTable(fixture.auth, "lakehouse", "analytics", "orders")
+	if err != nil {
+		t.Fatalf("GetByTable() error = %v", err)
+	}
+	if detail.Quality != LakehouseAssetQualityHealthy {
+		t.Fatalf("asset detail quality = %q, want healthy when one writer succeeds", detail.Quality)
+	}
+}
+
+func TestLakehouseAssetOverviewCountsHealthyAndErrorTables(t *testing.T) {
+	fixture := newJobAccelerationTestFixture(t)
+	fixture.lakehouseAssets.cfg.AmoroRestURI = ""
+	fixture.lakehouseAssets.cfg.AmoroWarehouse = ""
+
+	base := time.Date(2026, 7, 4, 8, 0, 0, 0, time.UTC)
+	ordersSuccess := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-overview-orders-success", "analytics", "orders", base)
+	ordersFailed := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-overview-orders-failed", "analytics", "orders", base.Add(time.Minute))
+	paymentsFailed := seedLakehouseAssetListJob(t, fixture.repo, fixture.auth, "job-overview-payments-failed", "analytics", "payments", base.Add(2*time.Minute))
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, ordersSuccess.ID, "run-overview-orders-success", domain.JobRunStatusSuccess, base, nil, &base)
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, ordersFailed.ID, "run-overview-orders-failed", domain.JobRunStatusFailed, base.Add(time.Minute), nil, timePointer(base.Add(time.Minute)))
+	seedLakehouseAssetRun(t, fixture.repo, fixture.auth, paymentsFailed.ID, "run-overview-payments-failed", domain.JobRunStatusFailed, base.Add(2*time.Minute), nil, timePointer(base.Add(2*time.Minute)))
+
+	overview, err := fixture.lakehouseAssets.Overview(fixture.auth, true)
+	if err != nil {
+		t.Fatalf("Overview() error = %v", err)
+	}
+	if overview.TableCount != 2 {
+		t.Fatalf("overview.TableCount = %d, want 2", overview.TableCount)
+	}
+	if overview.ErrorTableCount != 1 {
+		t.Fatalf("overview.ErrorTableCount = %d, want 1", overview.ErrorTableCount)
+	}
+}
+
+func TestLakehouseAssetTodayIncrementUsesStartOfDayBaseline(t *testing.T) {
+	location := time.FixedZone("Asia/Shanghai", 8*60*60)
+	beforeToday := time.Date(2026, 7, 21, 23, 50, 0, 0, location)
+	today := time.Date(2026, 7, 22, 9, 30, 0, 0, location)
+	metadata := map[string]any{
+		"current-snapshot-id": int64(2),
+		"snapshots": []any{
+			map[string]any{
+				"snapshot-id":  int64(1),
+				"timestamp-ms": beforeToday.UnixMilli(),
+				"summary":      map[string]any{"total-records": "100"},
+			},
+			map[string]any{
+				"snapshot-id":        int64(2),
+				"parent-snapshot-id": int64(1),
+				"timestamp-ms":       today.UnixMilli(),
+				"summary":            map[string]any{"total-records": "135", "added-records": "40", "deleted-records": "5"},
+			},
+		},
+	}
+
+	got := lakehouseAssetTodayIncrement(metadata, today.Add(time.Hour), "Asia/Shanghai")
+	if got == nil || *got != 35 {
+		t.Fatalf("lakehouseAssetTodayIncrement() = %v, want 35", got)
+	}
 }
 
 func TestLakehouseAssetServiceListOmitsDetailOnlyAccelerationPayload(t *testing.T) {

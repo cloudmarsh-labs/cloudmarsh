@@ -368,16 +368,20 @@ function toRelatedTask(job: SyncJob): LakehouseAssetTask {
 
 function deriveQuality(jobs: SyncJob[]): LakehouseAssetQuality {
   if (!jobs.length) return 'unknown'
-  if (jobs.some((job) => ['failed', 'offline', 'canceled'].includes(job.lastRun?.status ?? ''))) return 'error'
-  if (jobs.some((job) => ['running', 'deploying'].includes(job.lastRun?.status ?? ''))) return 'observing'
-  if (jobs.some((job) => job.status === 'paused')) return 'observing'
-  if (jobs.some((job) => job.status === 'published')) return 'healthy'
+  const tones = jobs.map(deriveTaskTone)
+  if (tones.includes('healthy')) return 'healthy'
+  if (tones.includes('observing')) return 'observing'
+  if (tones.includes('error')) return 'error'
   return 'unknown'
 }
 
 function deriveTaskTone(job: SyncJob): LakehouseAssetQuality {
   if (['failed', 'offline', 'canceled'].includes(job.lastRun?.status ?? '')) return 'error'
-  if (['running', 'deploying'].includes(job.lastRun?.status ?? '')) return 'observing'
+  if (job.lastRun?.status === 'running') {
+    return job.jobType === 'cdc_yaml' || job.syncMode === 'cdc' ? 'healthy' : 'observing'
+  }
+  if (job.lastRun?.status === 'deploying') return 'observing'
+  if (job.lastRun?.status === 'success') return 'healthy'
   if (job.status === 'published') return 'healthy'
   if (job.status === 'paused') return 'observing'
   return 'unknown'

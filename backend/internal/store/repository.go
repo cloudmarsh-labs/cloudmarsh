@@ -522,6 +522,10 @@ func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 		case err != nil:
 			return err
 		default:
+			if isTerminalJobRunStatus(existing.Status) && isActiveJobRunStatus(run.Status) {
+				run = existing
+				return nil
+			}
 			previousStatus := existing.Status
 			existing.Status = run.Status
 			existing.TriggeredAt = earliestNonZeroTime(existing.TriggeredAt, run.TriggeredAt)
@@ -563,6 +567,17 @@ func (r *Repository) SaveJobRun(run domain.JobRun) (domain.JobRun, error) {
 		return domain.JobRun{}, err
 	}
 	return run, nil
+}
+
+func isTerminalJobRunStatus(status domain.JobRunStatus) bool {
+	return status == domain.JobRunStatusSuccess ||
+		status == domain.JobRunStatusFailed ||
+		status == domain.JobRunStatusCanceled ||
+		status == domain.JobRunStatusOffline
+}
+
+func isActiveJobRunStatus(status domain.JobRunStatus) bool {
+	return status == domain.JobRunStatusDeploying || status == domain.JobRunStatusRunning
 }
 
 func earliestNonZeroTime(left, right time.Time) time.Time {

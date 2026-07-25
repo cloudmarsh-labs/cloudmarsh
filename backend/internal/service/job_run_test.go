@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"lakehouse-platform/backend/internal/domain"
+	"lakehouse-platform/backend/internal/store"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,6 +20,49 @@ func TestKubernetesEventSyncContextStaysUsableDuringShutdownDrain(t *testing.T) 
 	defer cancelDrain()
 	if err := drainCtx.Err(); err != nil {
 		t.Fatalf("kubernetesEventSyncContext() is already canceled: %v", err)
+	}
+}
+
+func TestSaveJobRunRejectsLateRunningAfterSuccess(t *testing.T) {
+	db := openBackfillSensorTestDB(t)
+	truncateBackfillSensorTestTables(t, db)
+	repository := store.NewRepository(db)
+	triggeredAt := time.Now().Add(-time.Minute)
+	finishedAt := time.Now()
+	runKey := manualRunKey("rel-terminal-guard")
+
+	succeeded, err := repository.SaveJobRun(domain.JobRun{
+		ID:          "run-terminal-guard",
+		JobID:       "job-terminal-guard",
+		TenantID:    "tenant-backfill-test",
+		RunKey:      runKey,
+		Status:      domain.JobRunStatusSuccess,
+		TriggeredAt: triggeredAt,
+		FinishedAt:  &finishedAt,
+		CreatedAt:   triggeredAt,
+		UpdatedAt:   finishedAt,
+	})
+	if err != nil {
+		t.Fatalf("SaveJobRun(success) error = %v", err)
+	}
+
+	lateAt := finishedAt.Add(time.Second)
+	saved, err := repository.SaveJobRun(domain.JobRun{
+		ID:          "run-terminal-guard-late",
+		JobID:       succeeded.JobID,
+		TenantID:    succeeded.TenantID,
+		RunKey:      runKey,
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: lateAt,
+		StartedAt:   &lateAt,
+		CreatedAt:   lateAt,
+		UpdatedAt:   lateAt,
+	})
+	if err != nil {
+		t.Fatalf("SaveJobRun(late running) error = %v", err)
+	}
+	if saved.Status != domain.JobRunStatusSuccess || saved.FinishedAt == nil {
+		t.Fatalf("late running regressed terminal JobRun: %+v", saved)
 	}
 }
 

@@ -108,6 +108,7 @@ func NewRouter(
 		secured.POST("/sources/:id/discover", handler.discoverSource)
 		secured.GET("/sources/:id/tables", handler.listSourceTables)
 		secured.GET("/lakehouse/assets", handler.listLakehouseAssets)
+		secured.GET("/lakehouse/assets/overview", handler.getLakehouseAssetOverview)
 		secured.GET("/lakehouse/assets/:id", handler.getLakehouseAsset)
 		secured.PUT("/lakehouse/assets/:id/acceleration", handler.updateLakehouseAssetAcceleration)
 

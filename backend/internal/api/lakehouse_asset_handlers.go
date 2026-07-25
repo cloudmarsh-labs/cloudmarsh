@@ -34,6 +34,21 @@ func (h *Handler) listLakehouseAssets(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) getLakehouseAssetOverview(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	result, err := h.lakehouseAssets.Overview(authContext, queryBool(c.Query("refresh")))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *Handler) getLakehouseAsset(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

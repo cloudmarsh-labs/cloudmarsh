@@ -52,10 +52,14 @@ type LakehouseAssetService struct {
 	store *store.Repository
 	cfg   config.Config
 
-	listMu      sync.RWMutex
-	listCache   map[string]lakehouseAssetListCacheEntry
-	detailMu    sync.RWMutex
-	detailCache map[string]lakehouseAssetDetailCacheEntry
+	listMu        sync.RWMutex
+	listCache     map[string]lakehouseAssetListCacheEntry
+	detailMu      sync.RWMutex
+	detailCache   map[string]lakehouseAssetDetailCacheEntry
+	overviewMu    sync.RWMutex
+	overviewCache map[string]lakehouseAssetOverviewCacheEntry
+	metadataMu    sync.RWMutex
+	metadataCache map[string]lakehouseAssetMetadataCacheEntry
 }
 
 type lakehouseAssetListCacheEntry struct {
@@ -229,6 +233,7 @@ type LakehouseAssetRunBrief struct {
 type lakehouseAssetLiveMetadata struct {
 	LatestWriteAt    *time.Time
 	RowCount         *int64
+	TodayIncrement   *int64
 	RowCountDisplay  string
 	SizeBytes        *int64
 	SizeDisplay      string
@@ -239,10 +244,12 @@ type lakehouseAssetLiveMetadata struct {
 
 func NewLakehouseAssetService(repo *store.Repository, cfg config.Config) *LakehouseAssetService {
 	return &LakehouseAssetService{
-		store:       repo,
-		cfg:         cfg,
-		listCache:   make(map[string]lakehouseAssetListCacheEntry),
-		detailCache: make(map[string]lakehouseAssetDetailCacheEntry),
+		store:         repo,
+		cfg:           cfg,
+		listCache:     make(map[string]lakehouseAssetListCacheEntry),
+		detailCache:   make(map[string]lakehouseAssetDetailCacheEntry),
+		overviewCache: make(map[string]lakehouseAssetOverviewCacheEntry),
+		metadataCache: make(map[string]lakehouseAssetMetadataCacheEntry),
 	}
 }
 
@@ -518,19 +525,26 @@ func (s *LakehouseAssetService) buildLakehouseAssetListItems(auth AuthContext, r
 	if err != nil {
 		return nil, err
 	}
-	writeRows, err := s.store.ListLakehouseAssetLatestWrites(auth.CurrentTenantID, keys)
-	if err != nil {
-		return nil, err
-	}
 	jobIDs := make([]string, 0, len(jobRows))
 	for _, row := range jobRows {
 		jobIDs = append(jobIDs, row.JobID)
+	}
+	latestJobRuns, err := s.store.ListLakehouseAssetLatestJobRuns(auth.CurrentTenantID, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	latestRunByJobID := make(map[string]store.LakehouseAssetLatestWriteRow, len(latestJobRuns))
+	for _, row := range latestJobRuns {
+		latestRunByJobID[row.JobID] = row
+	}
+	writeRows, err := s.store.ListLakehouseAssetLatestWrites(auth.CurrentTenantID, keys)
+	if err != nil {
+		return nil, err
 	}
 	accelerationConfigsByJobID, accelerationStatusesByJobID := s.loadLakehouseAssetAccelerationRecords(auth.CurrentTenantID, jobIDs)
 	accelerationConfigsByAsset, accelerationStatusesByAsset := s.loadLakehouseAssetAccelerationTableRecords(auth.CurrentTenantID, keys)
 
 	jobsByAsset := make(map[string][]store.LakehouseAssetJobRow, len(rows))
-	writesByJob := make(map[string]store.LakehouseAssetLatestWriteRow, len(writeRows))
 	for _, row := range jobRows {
 		jobsByAsset[composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)] = append(
 			jobsByAsset[composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)],
@@ -540,30 +554,14 @@ func (s *LakehouseAssetService) buildLakehouseAssetListItems(auth AuthContext, r
 	writesByAsset := make(map[string]store.LakehouseAssetLatestWriteRow, len(writeRows))
 	for _, row := range writeRows {
 		writesByAsset[composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)] = row
-		if strings.TrimSpace(row.JobID) != "" {
-			writesByJob[row.JobID] = row
-		}
 	}
 
 	metadataByAsset := s.loadLakehouseAssetLiveMetadataBatch(keys)
 	items := make([]LakehouseAssetListItem, 0, len(rows))
 	for _, row := range rows {
 		mapKey := composeLakehouseAssetMapKey(row.Catalog, row.Database, row.Table)
-		tasks := buildLakehouseAssetTasks(jobsByAsset[mapKey], map[string]store.LakehouseAssetLatestWriteRow{})
+		tasks := buildLakehouseAssetTasks(jobsByAsset[mapKey], latestRunByJobID)
 		write := writesByAsset[mapKey]
-		for index := range tasks {
-			if latest, ok := writesByJob[tasks[index].ID]; ok {
-				tasks[index].StatusLabel = lakehouseAssetTaskStatusLabel(latest.Status, latest.Status != "")
-				tasks[index].StatusTone = lakehouseAssetTaskTone(latest.Status, domain.JobStatus(""), tasks[index].SyncMode)
-				tasks[index].UpdatedAt = latest.FinishedAt
-				if tasks[index].UpdatedAt == nil {
-					tasks[index].UpdatedAt = latest.StartedAt
-				}
-				if tasks[index].UpdatedAt == nil {
-					tasks[index].UpdatedAt = &latest.TriggeredAt
-				}
-			}
-		}
 		names, taskCount := summarizeLakehouseAssetTaskNames(tasks)
 		sourceName, sourceMode := summarizeLakehouseAssetSource(tasks)
 		quality := deriveLakehouseAssetQuality(tasks)
@@ -667,6 +665,9 @@ func (s *LakehouseAssetService) invalidateTenantCache(tenantID string) {
 	s.listMu.Lock()
 	delete(s.listCache, tenantID)
 	s.listMu.Unlock()
+	s.overviewMu.Lock()
+	delete(s.overviewCache, tenantID)
+	s.overviewMu.Unlock()
 
 	prefix := tenantID + ":"
 	s.detailMu.Lock()
@@ -884,8 +885,8 @@ func deriveLakehouseAssetQuality(tasks []LakehouseAssetTask) LakehouseAssetQuali
 		return LakehouseAssetQualityUnknown
 	}
 	for _, task := range tasks {
-		if task.StatusTone == LakehouseAssetQualityError {
-			return LakehouseAssetQualityError
+		if task.StatusTone == LakehouseAssetQualityHealthy {
+			return LakehouseAssetQualityHealthy
 		}
 	}
 	for _, task := range tasks {
@@ -894,8 +895,8 @@ func deriveLakehouseAssetQuality(tasks []LakehouseAssetTask) LakehouseAssetQuali
 		}
 	}
 	for _, task := range tasks {
-		if task.StatusTone == LakehouseAssetQualityHealthy {
-			return LakehouseAssetQualityHealthy
+		if task.StatusTone == LakehouseAssetQualityError {
+			return LakehouseAssetQualityError
 		}
 	}
 	return LakehouseAssetQualityUnknown

@@ -150,6 +150,13 @@ export interface LakehouseAssetListResult {
   pageSize: number
 }
 
+export interface LakehouseAssetOverview {
+  totalRows: number
+  tableCount: number
+  todayIncrement: number
+  errorTableCount: number
+}
+
 export interface LakehouseAssetTableRef {
   catalog: string
   database: string

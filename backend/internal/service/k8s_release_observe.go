@@ -265,8 +265,23 @@ func (s *KubernetesReleaseService) ObserveFlinkDeployment(
 		observed.ObservedGeneration = generation
 	}
 
+	jobManagerDeploymentStatus, _, _ := unstructured.NestedString(
+		deployment.Object,
+		"status",
+		"jobManagerDeploymentStatus",
+	)
+	operatorError, _, _ := unstructured.NestedString(deployment.Object, "status", "error")
+	operatorError = strings.TrimSpace(operatorError)
+	jobManagerFailed := isTerminalJobManagerCrashLoop(jobManagerDeploymentStatus, operatorError)
+	if !jobManagerFailed {
+		operatorError = ""
+	}
+
 	state, _, _ := unstructured.NestedString(deployment.Object, "status", "jobStatus", "state")
 	state = strings.ToUpper(strings.TrimSpace(state))
+	if jobManagerFailed {
+		state = "FAILED"
+	}
 	if state == "" {
 		return observed, nil
 	}
@@ -280,19 +295,41 @@ func (s *KubernetesReleaseService) ObserveFlinkDeployment(
 	if startedAt, ok := nestedFlinkStatusTime(deployment.Object, "startTime"); ok {
 		job.StartedAt = &startedAt
 	}
-	if isTerminalFlinkState(state) {
+	if jobManagerFailed {
+		finishedAt := time.Now()
+		job.FinishedAt = &finishedAt
+	} else if isTerminalFlinkState(state) {
 		if finishedAt, ok := nestedFlinkStatusTime(deployment.Object, "updateTime"); ok {
 			job.FinishedAt = &finishedAt
 		}
 	}
 	if state == "FAILED" || state == "CANCELED" {
 		job.ErrorSummary = firstNonEmptyString(
+			operatorError,
 			nestedFlinkStatusString(deployment.Object, "error"),
 			nestedFlinkStatusString(deployment.Object, "message"),
 		)
 	}
 	observed.Job = job
 	return observed, nil
+}
+
+func isTerminalJobManagerCrashLoop(jobManagerDeploymentStatus string, operatorError string) bool {
+	if !strings.EqualFold(strings.TrimSpace(jobManagerDeploymentStatus), "ERROR") {
+		return false
+	}
+
+	var statusError struct {
+		Message            string `json:"message"`
+		AdditionalMetadata struct {
+			Reason string `json:"reason"`
+		} `json:"additionalMetadata"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(operatorError)), &statusError); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(statusError.AdditionalMetadata.Reason), "CrashLoopBackOff") &&
+		strings.Contains(strings.ToLower(statusError.Message), "back-off 5m0s")
 }
 
 func ownedByCronJob(references []metav1.OwnerReference, cronJobName string) bool {

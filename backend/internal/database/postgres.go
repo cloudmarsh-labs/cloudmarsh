@@ -11,6 +11,8 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
+const migrationAdvisoryLockKey int64 = 0x4c414b45484f5553
+
 func Connect(cfg config.Config) (*gorm.DB, error) {
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseDSN), &gorm.Config{})
 	if err != nil {
@@ -29,6 +31,15 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 }
 
 func Migrate(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", migrationAdvisoryLockKey).Error; err != nil {
+			return fmt.Errorf("acquire postgres migration lock: %w", err)
+		}
+		return migrate(tx)
+	})
+}
+
+func migrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(
 		&domain.AppUser{},
 		&domain.Tenant{},

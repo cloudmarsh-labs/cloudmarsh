@@ -162,7 +162,6 @@ const navItems = computed(() => {
       to: '/backfill-sensors',
       title: '回溯与补数',
       note: '手动补数与自动感知',
-      badge: 'Beta',
       icon: FieldTimeOutlined
     }
   )

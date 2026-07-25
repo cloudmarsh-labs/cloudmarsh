@@ -24,7 +24,12 @@ import type {
   SyncJob
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
-import type { LakehouseAssetDetail, LakehouseAssetField, LakehouseAssetListQuery, LakehouseAssetSummary } from '../types/lakehouse-assets'
+import type {
+  LakehouseAssetDetail,
+  LakehouseAssetField,
+  LakehouseAssetListQuery,
+  LakehouseAssetSummary
+} from '../types/lakehouse-assets'
 import type {
   JobAccelerationConfig,
   JobAccelerationDetail,
@@ -74,6 +79,7 @@ import {
 } from '../components/backfill-sensors/backfillSensorPresentation'
 import {
   getMockLakehouseAsset,
+  getMockLakehouseAssetOverview,
   listMockLakehouseAssetPage,
   listMockLakehouseAssets
 } from '../mocks/lakehouseAssets'
@@ -925,6 +931,11 @@ export const mockApi = {
   async listLakehouseAssets(query: LakehouseAssetListQuery = {}) {
     await wait()
     return clone(listMockLakehouseAssetPage(query, buildLakehouseCatalogTables(), listScopedJobs()))
+  },
+
+  async getLakehouseAssetOverview() {
+    await wait()
+    return clone(getMockLakehouseAssetOverview(buildLakehouseCatalogTables(), listScopedJobs()))
   },
 
   async getLakehouseAsset(id: string) {

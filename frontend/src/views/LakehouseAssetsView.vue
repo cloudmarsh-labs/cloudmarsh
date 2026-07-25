@@ -8,6 +8,8 @@
       <span class="muted">详情与字段信息按需加载</span>
     </div>
 
+    <LakehouseAssetOverview :overview="overview" :loading="overviewLoading" />
+
     <div v-if="errorText" class="notice-banner error">{{ errorText }}</div>
 
     <LakehouseAssetTable
@@ -23,7 +25,7 @@
       :page-size="assetPageSize"
       :total="assetTotal"
       :page-count="assetPageCount"
-      @refresh="() => void loadAssets(true, assetPage)"
+      @refresh="refreshAssets"
       @page="goAssetPage"
       @view="openAsset"
       @configure-acceleration="openAcceleration"
@@ -55,6 +57,7 @@ import { useRoute } from 'vue-router'
 import { api, type UsableSource } from '../api/client'
 import LakehouseAccelerationConfigModal from '../components/lakehouse-assets/LakehouseAccelerationConfigModal.vue'
 import LakehouseAssetDetailDrawer from '../components/lakehouse-assets/LakehouseAssetDetailDrawer.vue'
+import LakehouseAssetOverview from '../components/lakehouse-assets/LakehouseAssetOverview.vue'
 import LakehouseAssetTable from '../components/lakehouse-assets/LakehouseAssetTable.vue'
 import {
   buildFallbackLakehouseAssetDetail,
@@ -67,11 +70,13 @@ import {
   type LakehouseAssetSummary
 } from '../components/lakehouse-assets/lakehouseAssetPresentation'
 import type { LakehouseAccelerationConfig } from '../components/lakehouse-assets/lakehouseAssetAcceleration'
+import type { LakehouseAssetOverview as LakehouseAssetOverviewData } from '../types/lakehouse-assets'
 import ToastStack from '../components/ToastStack.vue'
 
 const route = useRoute()
 
 const loading = ref(false)
+const overviewLoading = ref(false)
 const detailLoading = ref(false)
 const detailOpen = ref(false)
 const keyword = ref('')
@@ -81,6 +86,7 @@ const partitionFilter = ref('')
 const sortBy = ref<'latest_write_desc' | 'latest_write_asc' | 'table_asc' | 'table_desc'>('latest_write_desc')
 const errorText = ref('')
 const assets = ref<LakehouseAssetSummary[]>([])
+const overview = ref<LakehouseAssetOverviewData | null>(null)
 const assetPage = ref(1)
 const assetPageSize = ref(20)
 const assetTotal = ref(0)
@@ -100,11 +106,13 @@ const LAKEHOUSE_ASSET_REFRESH_INTERVAL_MS = 30000
 let assetSearchTimer: number | null = null
 let assetRefreshTimer: number | null = null
 let assetsRequestId = 0
+let overviewRequestId = 0
 
 const assetPageCount = computed(() => Math.max(1, Math.ceil(assetTotal.value / assetPageSize.value)))
 
 onMounted(() => {
   void loadAssets()
+  void loadOverview()
   void loadSources()
   startAssetRefresh()
 })
@@ -162,6 +170,34 @@ async function loadAssets(forceRefresh = false, page = assetPage.value, options:
       loading.value = false
     }
   }
+}
+
+async function loadOverview(forceRefresh = false, options: { silent?: boolean } = {}) {
+  const requestId = ++overviewRequestId
+  if (!options.silent) {
+    overviewLoading.value = true
+  }
+  try {
+    const result = await api.getLakehouseAssetOverview(forceRefresh)
+    if (requestId === overviewRequestId) {
+      overview.value = result
+    }
+  } catch {
+    if (requestId === overviewRequestId && !overview.value) {
+      overview.value = null
+    }
+  } finally {
+    if (requestId === overviewRequestId && !options.silent) {
+      overviewLoading.value = false
+    }
+  }
+}
+
+function refreshAssets() {
+  void Promise.all([
+    loadAssets(true, assetPage.value),
+    loadOverview(true)
+  ])
 }
 
 async function goAssetPage(page: number, pageSize = assetPageSize.value) {
@@ -330,6 +366,7 @@ function startAssetRefresh() {
       return
     }
     void loadAssets(false, assetPage.value, { silent: true })
+    void loadOverview(false, { silent: true })
   }, LAKEHOUSE_ASSET_REFRESH_INTERVAL_MS)
   document.addEventListener('visibilitychange', handleAssetVisibilityChange)
 }
@@ -348,6 +385,7 @@ function handleAssetVisibilityChange() {
     return
   }
   void loadAssets(false, assetPage.value, { silent: true })
+  void loadOverview(false, { silent: true })
 }
 
 function errorMessage(error: unknown, fallback: string) {

@@ -21,7 +21,12 @@ import type {
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
 import type { OperationAudit, OperationAuditPage, OperationAuditQuery } from '../types/audit'
-import type { LakehouseAssetDetail, LakehouseAssetListQuery, LakehouseAssetListResult } from '../types/lakehouse-assets'
+import type {
+  LakehouseAssetDetail,
+  LakehouseAssetListQuery,
+  LakehouseAssetListResult,
+  LakehouseAssetOverview
+} from '../types/lakehouse-assets'
 import type {
   JobAccelerationArtifact,
   JobAccelerationConfig,
@@ -1340,6 +1345,12 @@ export const api = {
     }
     const suffix = params.toString()
     return request<LakehouseAssetListResult>(suffix ? `/lakehouse/assets?${suffix}` : '/lakehouse/assets')
+  },
+  getLakehouseAssetOverview(refresh = false) {
+    if (isMockApiEnabled) {
+      return mockApi.getLakehouseAssetOverview()
+    }
+    return request<LakehouseAssetOverview>(`/lakehouse/assets/overview${refresh ? '?refresh=1' : ''}`)
   },
   getLakehouseAsset(id: string) {
     if (isMockApiEnabled) {
