@@ -956,16 +956,14 @@ func (s *DAGService) latestTerminalJobRunForDAGNode(tenantID string, nodeRun dom
 	if s == nil || s.store == nil {
 		return nil, nil
 	}
-	runs, err := s.store.ListJobRuns(tenantID, nodeRun.JobID, 20)
+	latest, err := s.store.GetLatestJobRunForJob(nodeRun.JobID)
 	if err != nil {
 		return nil, err
 	}
-	for i := range runs {
-		if shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, runs[i]) {
-			return &runs[i], nil
-		}
+	if latest == nil || latest.TenantID != tenantID || !shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, *latest) {
+		return nil, nil
 	}
-	return nil, nil
+	return latest, nil
 }
 
 func shouldApplyLatestJobRunToDAGNode(nodeRun domain.DAGNodeRun, boundRun domain.JobRun, latest domain.JobRun) bool {
@@ -974,6 +972,9 @@ func shouldApplyLatestJobRunToDAGNode(nodeRun domain.DAGNodeRun, boundRun domain
 	}
 	if strings.TrimSpace(nodeRun.JobRunID) != "" && strings.TrimSpace(nodeRun.JobRunID) == strings.TrimSpace(latest.ID) {
 		return true
+	}
+	if !boundRun.TriggeredAt.IsZero() && latest.TriggeredAt.Before(boundRun.TriggeredAt) {
+		return false
 	}
 	if latest.Status == domain.JobRunStatusSuccess && !shouldReplaceBoundManualJobRun(boundRun, latest) {
 		return false

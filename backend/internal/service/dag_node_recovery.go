@@ -58,18 +58,14 @@ func (s *DAGService) latestJobRunForUnboundDAGNode(
 	tenantID string,
 	nodeRun domain.DAGNodeRun,
 ) (*domain.JobRun, error) {
-	runs, err := s.store.ListJobRuns(tenantID, nodeRun.JobID, 20)
+	latest, err := s.store.GetLatestJobRunForJob(nodeRun.JobID)
 	if err != nil {
 		return nil, err
 	}
-	for index := range runs {
-		candidate := runs[index]
-		if !isManualRun(candidate) || !jobRunTriggeredAfterDAGNodeStart(nodeRun, candidate) {
-			continue
-		}
-		return &candidate, nil
+	if latest == nil || latest.TenantID != tenantID || !isManualRun(*latest) || !jobRunTriggeredAfterDAGNodeStart(nodeRun, *latest) {
+		return nil, nil
 	}
-	return nil, nil
+	return latest, nil
 }
 
 func (s *DAGService) resetMissingDAGNodeForRetry(

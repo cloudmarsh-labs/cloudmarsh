@@ -450,6 +450,56 @@ func TestShouldApplyLatestJobRunToDAGNodeRejectsOlderFailure(t *testing.T) {
 	}
 }
 
+func TestShouldApplyLatestJobRunToDAGNodeRejectsOlderOfflineWithinMatchLeeway(t *testing.T) {
+	startedAt := time.Date(2026, 7, 26, 18, 4, 37, 741000000, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-current",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt.Add(-time.Second),
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-current",
+		RunKey:      manualRunKey("rel-current"),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt.Add(76 * time.Millisecond),
+	}
+	latest := domain.JobRun{
+		ID:          "run-old-offline",
+		RunKey:      offlineRunKey(startedAt.Add(-78 * time.Second)),
+		Status:      domain.JobRunStatusOffline,
+		TriggeredAt: startedAt.Add(-78 * time.Second),
+	}
+
+	if shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should reject an offline run older than the bound run")
+	}
+}
+
+func TestShouldApplyLatestJobRunToDAGNodeAcceptsNewerOffline(t *testing.T) {
+	startedAt := time.Date(2026, 7, 26, 18, 4, 37, 0, time.UTC)
+	nodeRun := domain.DAGNodeRun{
+		JobRunID:  "run-current",
+		StartedAt: &startedAt,
+		CreatedAt: startedAt.Add(-time.Second),
+	}
+	boundRun := domain.JobRun{
+		ID:          "run-current",
+		RunKey:      manualRunKey("rel-current"),
+		Status:      domain.JobRunStatusRunning,
+		TriggeredAt: startedAt,
+	}
+	latest := domain.JobRun{
+		ID:          "run-new-offline",
+		RunKey:      offlineRunKey(startedAt.Add(time.Minute)),
+		Status:      domain.JobRunStatusOffline,
+		TriggeredAt: startedAt.Add(time.Minute),
+	}
+
+	if !shouldApplyLatestJobRunToDAGNode(nodeRun, boundRun, latest) {
+		t.Fatal("shouldApplyLatestJobRunToDAGNode() should accept an offline run newer than the bound run")
+	}
+}
+
 func TestShouldApplyLatestJobRunToDAGNodeRejectsUnrelatedSuccess(t *testing.T) {
 	startedAt := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
 	nodeRun := domain.DAGNodeRun{
