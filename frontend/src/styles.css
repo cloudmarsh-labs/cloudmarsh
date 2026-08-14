@@ -2294,6 +2294,10 @@ textarea:not([class*="ant-"]):focus {
   padding: 22px 24px 24px;
 }
 
+.job-config-drawer .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
 .job-config-drawer .ant-drawer-header {
   border-bottom-color: #e2e8f0;
 }

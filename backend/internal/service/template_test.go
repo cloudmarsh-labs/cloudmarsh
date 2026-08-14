@@ -1073,6 +1073,142 @@ func TestDefaultFlinkDeploymentDoesNotUseAccelerationRunner(t *testing.T) {
 	}
 }
 
+func TestAccelerationJobUsesDefaultSQLRunner(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:           "lakehouse",
+		KubernetesFlinkImage:          "flink:1.20",
+		KubernetesFlinkSA:             "flink-sa",
+		FetchDepsImage:                "busybox:latest",
+		FlinkJarsPVC:                  "flink-jars",
+		FlinkStateRoot:                "s3://flink-state/flink",
+		S3Endpoint:                    "http://minio:9000",
+		S3PathStyleAccess:             "true",
+		S3AccessKey:                   "ak",
+		S3SecretKey:                   "sk",
+		FlinkRunnerJarURL:             "flink-sql-runner-example-1.2.0.jar",
+		FlinkAccelerationRunnerJarURL: "lakehouse-acceleration-runner-ci.jar",
+		IcebergRuntimeJarURL:          "iceberg-runtime.jar",
+		IcebergAWSBundleJarURL:        "iceberg-aws.jar",
+		MySQLDriverJarURL:             "mysql.jar",
+		ClickHouseDriverJarURL:        "clickhouse.jar",
+		ClickHouseFlinkJarURL:         "clickhouse-flink.jar",
+		HadoopClientAPIJarURL:         "hadoop-api.jar",
+		HadoopClientRuntimeJarURL:     "hadoop-runtime.jar",
+		S3PrestoPluginJarURL:          "s3-presto.jar",
+		FlinkParquetJarURL:            "flink-parquet.jar",
+		FlinkJDBCConnectorJarURL:      "flink-jdbc.jar",
+		HTTPCore5JarURL:               "httpcore5.jar",
+		HTTPClient5JarURL:             "httpclient5.jar",
+		HTTPCore5H2JarURL:             "httpcore5-h2.jar",
+	}}
+	job := domain.SyncJob{
+		ID:             "job-acceleration-default-runner",
+		JobType:        domain.JobTypeAcceleration,
+		Name:           "orders-acceleration",
+		SourceID:       domain.LakehouseSourceID,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "analytics",
+		SourceTable:    "orders",
+		TargetSourceID: "src-clickhouse",
+		TargetDatabase: "analytics",
+		TargetTable:    "orders",
+		SQLOverride: `version: v1
+sqlFile: statements.sql
+iceberg: {}
+clickhouse: {}
+sync: {}`,
+		FlinkDeploymentOverride: `apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: legacy-acceleration
+spec:
+  job:
+    jarURI: local:///opt/flink/usrlib/lakehouse-acceleration-runner.jar
+    entryClass: com.lakehouse.flink.acceleration.AccelerationSqlRunner
+    args:
+      - /rendered-sql/config.yaml`,
+		Resources: domain.ResourceSpec{
+			TaskManagerReplicas: 1,
+			Parallelism:         2,
+		},
+	}
+
+	target := domain.SourceInstance{Type: domain.SourceTypeClickHouse, Protocol: string(domain.ClickHouseProtocolHTTP)}
+	table := domain.SourceTable{Columns: []domain.SourceColumn{{Name: "order_id", DataType: "long", IsPrimaryKey: true}}}
+	preview, err := service.Build(job, target, table)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	got := preview.FlinkDeploymentYAML
+	required := []string{
+		"download_if_missing \"${USRLIB_DIR}/flink-sql-runner-example.jar\"",
+		"entryClass: org.apache.flink.examples.SqlRunner",
+		"args:\n      - /rendered-sql/statements.sql",
+	}
+	for _, part := range required {
+		if !strings.Contains(got, part) {
+			t.Fatalf("acceleration FlinkDeployment missing %q:\n%s", part, got)
+		}
+	}
+	forbidden := []string{
+		"lakehouse-acceleration-runner",
+		"com.lakehouse.flink.acceleration.AccelerationSqlRunner",
+		"/rendered-sql/config.yaml",
+	}
+	for _, part := range forbidden {
+		if strings.Contains(got, part) {
+			t.Fatalf("acceleration FlinkDeployment should not contain %q:\n%s", part, got)
+		}
+	}
+	if !strings.Contains(preview.SQL, "INSERT INTO default_catalog.default_database.ck_orders_sink") || strings.Contains(preview.SQL, "sqlFile: statements.sql") {
+		t.Fatalf("acceleration SQL should ignore legacy runner config:\n%s", preview.SQL)
+	}
+}
+
+func TestAccelerationJobDisablesIndependentCronJob(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{KubernetesNamespace: "lakehouse"}}
+	job := domain.SyncJob{
+		ID:             "job-acceleration-no-cron",
+		JobType:        domain.JobTypeAcceleration,
+		SourceCatalog:  "lakehouse",
+		SourceDatabase: "analytics",
+		SourceTable:    "orders",
+		TargetDatabase: "analytics",
+		TargetTable:    "orders",
+		Schedule: domain.ScheduleSpec{
+			Enabled: true,
+			Cron:    "*/5 * * * *",
+		},
+	}
+	target := domain.SourceInstance{Type: domain.SourceTypeClickHouse, Protocol: string(domain.ClickHouseProtocolHTTP)}
+	table := domain.SourceTable{Columns: []domain.SourceColumn{{Name: "order_id", DataType: "long", IsPrimaryKey: true}}}
+
+	preview, err := service.Build(job, target, table)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if strings.Contains(preview.CronJobYAML, "kind: CronJob") || !strings.Contains(preview.CronJobYAML, "CronJob disabled") {
+		t.Fatalf("acceleration CronJob should be disabled:\n%s", preview.CronJobYAML)
+	}
+}
+
+func TestLegacyAccelerationArtifactDetection(t *testing.T) {
+	legacySQL := `version: v1
+sqlFile: statements.sql
+iceberg: {}
+clickhouse: {}
+sync: {}`
+	if !shouldApplyJobAccelerationRunnerOverride(legacySQL) {
+		t.Fatal("legacy acceleration runner config should be detected")
+	}
+	if !isLegacyAccelerationFlinkDeployment("entryClass: com.lakehouse.flink.acceleration.AccelerationSqlRunner") {
+		t.Fatal("legacy acceleration FlinkDeployment should be detected")
+	}
+	if isLegacyAccelerationFlinkDeployment("entryClass: org.apache.flink.examples.SqlRunner\nargs:\n  - /rendered-sql/statements.sql") {
+		t.Fatal("default SQL Runner deployment should not be treated as legacy acceleration")
+	}
+}
+
 func TestDeprecatedLakehouseFlinkDeploymentTemplateDetection(t *testing.T) {
 	if isDeprecatedLakehouseFlinkDeploymentTemplate(defaultFlinkDeploymentTemplate()) {
 		t.Fatal("default FlinkDeployment template should not be treated as deprecated")

@@ -72,6 +72,10 @@
               <strong>CDC YAML 入湖</strong>
               <span>适用于 CDC 入湖</span>
             </button>
+            <button class="create-kind-card create-kind-card-acceleration" type="button" @click="selectCreateTaskKind('acceleration')">
+              <strong>数据加速任务</strong>
+              <span>湖仓表同步到 ClickHouse 集群</span>
+            </button>
           </div>
         </div>
       </div>
@@ -116,15 +120,34 @@
         @clear-incremental="clearCreateIncremental"
       />
 
+      <AntAccelerationJobForm
+        v-else-if="createTaskKind === 'acceleration'"
+        :form="accelerationForm"
+        :target-options="accelerationTargetOptions"
+        :source-lakehouse-options="createAccelerationLakehouseOptions"
+        :field-options="createAccelerationFieldOptions"
+        :inherited-partition-fields="createAccelerationTableStructure?.partitionFields ?? []"
+        :lakehouse-catalog-loading="lakehouseCatalogLoading"
+        :lakehouse-catalog-error="lakehouseCatalogError"
+        :table-structure-loading="createAccelerationStructureLoading"
+        :saving="createSaving"
+        show-back
+        @back="resetCreateTaskKind"
+        @cancel="closeCreateDrawer"
+        @submit="submitAccelerationJob"
+        @submit-failed="handleCreateSubmitFailed"
+      />
+
       <AntCdcYamlCreateForm
         v-else
         :form="cdcYamlForm"
         :source-options="cdcYamlSourceOptions"
         :source-database-options="cdcYamlDatabaseOptions"
         :table-options="cdcYamlTableOptions"
-        :field-options="cdcYamlFieldOptions"
-        :partition-key-options="cdcYamlPartitionKeyOptions"
         :table-loading="cdcYamlTablesLoading"
+        :selected-tables="selectedCdcYamlTables"
+        :table-details="cdcYamlTableRuleDetails"
+        :table-rule-loading-ids="cdcYamlTableRuleLoadingIds"
         :saving="createSaving"
         :show-back="true"
         @back="resetCreateTaskKind"
@@ -132,6 +155,7 @@
         @submit="submitCdcYamlJob"
         @source-change="handleCdcYamlSourceChange"
         @source-database-change="handleCdcYamlDatabaseChange"
+        @load-table-rule="loadCreateCdcYamlTableRuleDetail"
       />
     </a-drawer>
 
@@ -147,7 +171,7 @@
     >
       <div v-if="activeJob" class="stack">
         <AntJobConfigForm
-          v-if="!isCdcYamlJob(activeJob)"
+          v-if="!isCdcYamlJob(activeJob) && !isAccelerationJob(activeJob)"
           mode="detail"
           :form="detailForm"
           :source-options="syncSourceOptions"
@@ -180,15 +204,32 @@
           @clear-incremental="clearDetailIncremental"
         >
         </AntJobConfigForm>
+        <AntAccelerationJobForm
+          v-else-if="isAccelerationJob(activeJob)"
+          :form="detailAccelerationForm"
+          :target-options="accelerationTargetOptions"
+          :source-lakehouse-options="detailAccelerationLakehouseOptions"
+          :field-options="detailAccelerationFieldOptions"
+          :inherited-partition-fields="detailAccelerationTableStructure?.partitionFields ?? []"
+          :lakehouse-catalog-loading="lakehouseCatalogLoading"
+          :lakehouse-catalog-error="lakehouseCatalogError"
+          :table-structure-loading="detailAccelerationStructureLoading"
+          :saving="jobSaving"
+          submit-label="保存任务"
+          @cancel="closeDetailDrawer"
+          @submit="saveJobConfig"
+          @submit-failed="handleDetailSubmitFailed"
+        />
         <AntCdcYamlCreateForm
           v-else
           :form="detailCdcYamlForm"
           :source-options="cdcYamlSourceOptions"
           :source-database-options="detailCdcYamlDatabaseOptions"
           :table-options="detailCdcYamlTableOptions"
-          :field-options="detailCdcYamlFieldOptions"
-          :partition-key-options="detailCdcYamlPartitionKeyOptions"
           :table-loading="detailCdcYamlTablesLoading"
+          :selected-tables="selectedDetailCdcYamlTables"
+          :table-details="detailCdcYamlTableRuleDetails"
+          :table-rule-loading-ids="detailCdcYamlTableRuleLoadingIds"
           :saving="jobSaving"
           :show-back="false"
           submit-label="保存任务"
@@ -196,10 +237,11 @@
           @submit="saveJobConfig"
           @source-change="handleDetailCdcYamlSourceChange"
           @source-database-change="handleDetailCdcYamlDatabaseChange"
+          @load-table-rule="loadDetailCdcYamlTableRuleDetail"
         >
         </AntCdcYamlCreateForm>
 
-        <div v-if="!isAccelerationJob(activeJob)" class="job-release-panel stack">
+        <div class="job-release-panel stack">
           <div class="detail-grid">
             <div>
               <span class="detail-label">任务名</span>
@@ -215,7 +257,7 @@
             </div>
             <div>
               <span class="detail-label">调度</span>
-              <strong>{{ isCdcYamlJob(activeJob) ? '常驻运行' : activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
+              <strong>{{ isCdcYamlJob(activeJob) ? '常驻运行' : isAccelerationJob(activeJob) ? '单次执行' : activeJob.schedule.enabled ? activeJob.schedule.cron : '单次执行' }}</strong>
             </div>
           </div>
 
@@ -245,7 +287,7 @@
               </div>
               <div>
                 <span class="detail-label">CronJob</span>
-                <strong>{{ isCdcYamlJob(activeJob) ? '不使用' : activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
+                <strong>{{ isCdcYamlJob(activeJob) || isAccelerationJob(activeJob) ? '不使用' : activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
               </div>
               <div>
                 <span class="detail-label">Pod 前缀</span>
@@ -255,7 +297,7 @@
           </section>
 
           <a-space wrap>
-            <a-button v-if="!isCdcYamlJob(activeJob)" :loading="aiGenerating" @click="openAIPrompt">
+            <a-button v-if="!isCdcYamlJob(activeJob) && !isAccelerationJob(activeJob)" :loading="aiGenerating" @click="openAIPrompt">
               {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
             </a-button>
             <a-button @click="previewArtifacts">重新生成预览</a-button>
@@ -270,7 +312,7 @@
           <ArtifactViewer
             v-if="artifact"
             :artifact="artifact"
-            :editable="true"
+            :editable="!isAccelerationJob(activeJob) || activeJob.syncMode !== 'incremental'"
             :saving="artifactSaving"
             :primary-label="artifactPrimaryLabel"
             :show-cron="showArtifactCron"
@@ -462,28 +504,6 @@
       @close="closeJobDashboard"
     />
 
-    <LakehouseAccelerationConfigModal
-      :open="accelerationConfigOpen"
-      presentation="drawer"
-      :loading="accelerationConfigLoading"
-      :asset="accelerationConfigAsset"
-      :config="accelerationJobDetail?.config ?? null"
-      :preview="accelerationJobDetail?.preview ?? null"
-      :recommended-config="accelerationJobDetail?.recommendedConfig ?? null"
-      :status="accelerationJobDetail?.status ?? null"
-      :artifact="accelerationArtifact"
-      :show-preview-summary="false"
-      :show-artifact-editor="true"
-      :show-restore-recommended="false"
-      :submitting="accelerationConfigSubmitting"
-      :target-source-options="accelerationTargetOptions"
-      title="配置加速任务"
-      submit-label="保存配置"
-      @close="closeAccelerationConfigModal"
-      @submit="submitAccelerationConfig"
-      @change-artifact="handleAccelerationArtifactChange"
-    />
-
     <ConfirmDialog
       :open="confirmDialog.open"
       :title="confirmDialog.title"
@@ -499,6 +519,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons-vue'
 import { api } from '../api/client'
+import AntAccelerationJobForm from '../components/AntAccelerationJobForm.vue'
 import AntCdcYamlCreateForm from '../components/AntCdcYamlCreateForm.vue'
 import AntJobCloneModal from '../components/AntJobCloneModal.vue'
 import AntJobConfigForm from '../components/AntJobConfigForm.vue'
@@ -507,15 +528,14 @@ import AntJobRunsModal from '../components/AntJobRunsModal.vue'
 import AntJobsTable from '../components/AntJobsTable.vue'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
-import LakehouseAccelerationConfigModal from '../components/lakehouse-assets/LakehouseAccelerationConfigModal.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
-import { buildAssetDetailFromJobAcceleration } from '../components/lakehouse-assets/jobAccelerationAsset'
 import { deleteYamlPath, patchYamlScalarPath } from '../utils/yamlScalarPatch'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
   CDCConfig,
+  CdcYamlTableTransform,
   IncrementalConfig,
   IncrementalLogic,
   JobRunOverview,
@@ -531,15 +551,11 @@ import type {
 import type {
   CloneJobPayload,
   LakehouseCatalogTable,
+  LakehouseTableStructureDetail,
   UsableSource,
   UsableSourceTable,
   UsableSourceTableDetail
 } from '../api/client'
-import type {
-  JobAccelerationArtifact,
-  JobAccelerationDetail,
-  JobAccelerationConfig as LakehouseJobAccelerationConfig
-} from '../types/job-acceleration'
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 import { syncModeLabel } from '../utils/syncMode'
 
@@ -563,7 +579,27 @@ interface JobForm {
   sqlOverride: string
 }
 
-type CreateTaskKind = '' | 'sql' | 'cdc-yaml'
+type CreateTaskKind = '' | 'sql' | 'cdc-yaml' | 'acceleration'
+
+interface AccelerationJobForm {
+  name: string
+  sourceCatalog: string
+  sourceDatabase: string
+  sourceTable: string
+  targetSourceId: string
+  resources: ResourceSpec
+  transferMode: 'full' | 'incremental'
+  cursorFields: string[]
+}
+
+interface AccelerationFieldOption {
+  label: string
+  value: string
+  keywords: string[]
+  disabled?: boolean
+  isPrimaryKey?: boolean
+  isPartitionKey?: boolean
+}
 
 interface CdcYamlCreateForm {
   name: string
@@ -585,15 +621,7 @@ interface CdcYamlCreateForm {
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
   taskManagerReplicas: number
-  transformFilterEnabled: boolean
-  transformFilter: string
-  transformPrimaryKeysEnabled: boolean
-  transformPrimaryKeys: string[]
-  transformPartitionKeysEnabled: boolean
-  transformPartitionKeys: string[]
-  transformPartitionExpressions: Array<{ field: string; expression: string }>
-  transformPartitionField: string
-  transformPartitionSourceField: string
+  tableTransforms: CdcYamlTableTransform[]
 }
 
 interface DiffLine {
@@ -610,6 +638,10 @@ const selectedDetailTableDetail = ref<UsableSourceTableDetail | null>(null)
 const lakehouseCatalogTables = ref<LakehouseCatalogTable[]>([])
 const lakehouseCatalogLoading = ref(false)
 const lakehouseCatalogError = ref('')
+const createAccelerationTableStructure = ref<LakehouseTableStructureDetail | null>(null)
+const detailAccelerationTableStructure = ref<LakehouseTableStructureDetail | null>(null)
+const createAccelerationStructureLoading = ref(false)
+const detailAccelerationStructureLoading = ref(false)
 const releases = ref<JobRelease[]>([])
 const artifact = ref<ArtifactPreview | null>(null)
 const activeJob = ref<SyncJob | null>(null)
@@ -618,7 +650,6 @@ const createOpen = ref(false)
 const createTaskKind = ref<CreateTaskKind>('')
 const detailOpen = ref(false)
 const cloneOpen = ref(false)
-const accelerationConfigOpen = ref(false)
 const logOpen = ref(false)
 const jobRunsOpen = ref(false)
 const jobDashboardOpen = ref(false)
@@ -626,13 +657,13 @@ const artifactSaving = ref(false)
 const createSaving = ref(false)
 const jobSaving = ref(false)
 const cloneSaving = ref(false)
-const accelerationConfigLoading = ref(false)
-const accelerationConfigSubmitting = ref(false)
 const jobsLoading = ref(false)
 const cdcYamlTables = ref<UsableSourceTable[]>([])
 const detailCdcYamlTables = ref<UsableSourceTable[]>([])
-const selectedCdcYamlTableDetail = ref<UsableSourceTableDetail | null>(null)
-const selectedDetailCdcYamlTableDetail = ref<UsableSourceTableDetail | null>(null)
+const cdcYamlTableRuleDetails = ref<Record<string, UsableSourceTableDetail>>({})
+const detailCdcYamlTableRuleDetails = ref<Record<string, UsableSourceTableDetail>>({})
+const cdcYamlTableRuleLoadingIds = ref<string[]>([])
+const detailCdcYamlTableRuleLoadingIds = ref<string[]>([])
 const cdcYamlTablesLoading = ref(false)
 const detailCdcYamlTablesLoading = ref(false)
 const releaseSubmitting = ref(false)
@@ -650,8 +681,6 @@ const jobRunsLoading = ref(false)
 const jobRunsOverview = ref<JobRunOverview | null>(null)
 const jobRunsJob = ref<SyncJob | null>(null)
 const jobDashboardJob = ref<SyncJob | null>(null)
-const accelerationJobDetail = ref<JobAccelerationDetail | null>(null)
-const accelerationArtifact = ref<ArtifactPreview | null>(null)
 const jobRunsError = ref('')
 const runtimeLogs = ref<RuntimeLogSnapshot | null>(null)
 const runtimeLogsCopied = ref(false)
@@ -669,7 +698,6 @@ const selectedJobIds = ref<string[]>([])
 const batchAction = ref<'release' | 'offline' | ''>('')
 const batchMode = ref(false)
 const toasts = ref<Array<{ id: string; type: 'success' | 'error' | 'info'; title: string; text: string }>>([])
-const accelerationConfigJob = ref<SyncJob | null>(null)
 const confirmDialog = reactive({
   open: false,
   title: '确认操作',
@@ -761,15 +789,7 @@ const cdcYamlForm = reactive<CdcYamlCreateForm>({
   checkpointInterval: '60s',
   parallelism: 1,
   taskManagerReplicas: 1,
-  transformFilterEnabled: false,
-  transformFilter: '',
-  transformPrimaryKeysEnabled: false,
-  transformPrimaryKeys: [],
-  transformPartitionKeysEnabled: false,
-  transformPartitionKeys: [],
-  transformPartitionExpressions: [],
-  transformPartitionField: '',
-  transformPartitionSourceField: ''
+  tableTransforms: []
 })
 
 const detailCdcYamlForm = reactive<CdcYamlCreateForm>({
@@ -792,15 +812,7 @@ const detailCdcYamlForm = reactive<CdcYamlCreateForm>({
   checkpointInterval: '60s',
   parallelism: 1,
   taskManagerReplicas: 1,
-  transformFilterEnabled: false,
-  transformFilter: '',
-  transformPrimaryKeysEnabled: false,
-  transformPrimaryKeys: [],
-  transformPartitionKeysEnabled: false,
-  transformPartitionKeys: [],
-  transformPartitionExpressions: [],
-  transformPartitionField: '',
-  transformPartitionSourceField: ''
+  tableTransforms: []
 })
 
 const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
@@ -833,6 +845,37 @@ const detailForm = reactive<Omit<JobForm, 'sqlMode' | 'sqlOverride'>>({
   },
   cdc: defaultCDCConfig()
 })
+
+function defaultAccelerationForm(): AccelerationJobForm {
+  return {
+    name: '',
+    sourceCatalog: 'lakehouse',
+    sourceDatabase: '',
+    sourceTable: '',
+    targetSourceId: '',
+    transferMode: 'incremental',
+    cursorFields: [],
+    resources: {
+      jobManagerCpu: '',
+      jobManagerMemory: '1024m',
+      taskManagerCpu: '',
+      taskManagerMemory: '1024m',
+      taskManagerReplicas: 1,
+      parallelism: 1
+    }
+  }
+}
+
+const accelerationForm = reactive<AccelerationJobForm>(defaultAccelerationForm())
+const detailAccelerationForm = reactive<AccelerationJobForm>(defaultAccelerationForm())
+
+const createAccelerationFieldOptions = computed(() =>
+  buildAccelerationFieldOptions(createAccelerationTableStructure.value)
+)
+
+const detailAccelerationFieldOptions = computed(() =>
+  buildAccelerationFieldOptions(detailAccelerationTableStructure.value)
+)
 
 const aiDiffLines = computed<DiffLine[]>(() => {
   if (!aiSuggestion.value) {
@@ -908,6 +951,12 @@ const detailCdcYamlTableOptions = computed(() =>
   }))
 )
 
+const selectedCdcYamlTables = computed(() => selectCdcYamlTables(cdcYamlTables.value, cdcYamlForm.sourceTableIds))
+
+const selectedDetailCdcYamlTables = computed(() =>
+  selectCdcYamlTables(detailCdcYamlTables.value, detailCdcYamlForm.sourceTableIds)
+)
+
 const detailSourceDatabaseOptions = computed(() => buildSourceDatabaseOptions(detailTables.value))
 
 const detailTableOptions = computed(() =>
@@ -924,6 +973,22 @@ const createSourceLakehouseOptions = computed(() =>
 
 const detailSourceLakehouseOptions = computed(() =>
   buildLakehouseFieldOptions(lakehouseCatalogTables.value, detailForm.sourceCatalog, detailForm.sourceDatabase)
+)
+
+const createAccelerationLakehouseOptions = computed(() =>
+  buildLakehouseFieldOptions(
+    lakehouseCatalogTables.value,
+    accelerationForm.sourceCatalog,
+    accelerationForm.sourceDatabase
+  )
+)
+
+const detailAccelerationLakehouseOptions = computed(() =>
+  buildLakehouseFieldOptions(
+    lakehouseCatalogTables.value,
+    detailAccelerationForm.sourceCatalog,
+    detailAccelerationForm.sourceDatabase
+  )
 )
 
 const showCreateIncrementalConfig = computed(
@@ -955,18 +1020,6 @@ const detailCDCStartupModeOptions = computed(() => cdcStartupModeOptionsFor(deta
 const incrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedCreateTableDetail.value))
 
 const detailIncrementalFieldOptions = computed(() => buildIncrementalFieldOptions(selectedDetailTableDetail.value))
-
-const cdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedCdcYamlTableDetail.value))
-
-const detailCdcYamlFieldOptions = computed(() => buildCdcYamlFieldOptions(selectedDetailCdcYamlTableDetail.value))
-
-const cdcYamlPartitionKeyOptions = computed(() =>
-  buildCdcYamlPartitionKeyOptions(selectedCdcYamlTableDetail.value, cdcYamlForm.transformPartitionExpressions)
-)
-
-const detailCdcYamlPartitionKeyOptions = computed(() =>
-  buildCdcYamlPartitionKeyOptions(selectedDetailCdcYamlTableDetail.value, detailCdcYamlForm.transformPartitionExpressions)
-)
 
 const baseSyncModeOptions: Array<{ label: string; value: SyncMode }> = [
   { label: '全量覆盖', value: 'overwrite' },
@@ -1049,17 +1102,12 @@ const accelerationTargetOptions = computed(() =>
     }))
 )
 
-const accelerationConfigAsset = computed(() =>
-  accelerationJobDetail.value ? buildAssetDetailFromJobAcceleration(accelerationJobDetail.value) : null
-)
-
 const logAnalysisVisible = computed(
   () => logAnalysisLoading.value || logAnalysisStreamingText.value.trim().length > 0
 )
 
 const artifactPrimaryLabel = computed(() => {
   if (isCdcYamlJob(activeJob.value)) return 'pipeline.yaml'
-  if (isAccelerationJob(activeJob.value)) return 'config.yaml'
   return 'Flink SQL'
 })
 
@@ -1213,6 +1261,38 @@ function resetCreateForm() {
   form.sqlOverride = ''
 }
 
+function resetAccelerationForm(target: AccelerationJobForm) {
+  Object.assign(target, defaultAccelerationForm())
+  target.targetSourceId = sources.value.find((source) => source.type === 'clickhouse')?.id ?? ''
+  if (target === accelerationForm) {
+    createAccelerationTableStructure.value = null
+  } else {
+    detailAccelerationTableStructure.value = null
+  }
+}
+
+function buildAccelerationFieldOptions(structure: LakehouseTableStructureDetail | null): AccelerationFieldOption[] {
+  return (structure?.fields ?? []).map((field) => {
+    const roles = [field.isPrimaryKey ? '主键' : '', field.isPartitionKey ? '源分区' : ''].filter(Boolean)
+    const suffix = roles.length > 0 ? ` · ${roles.join(' / ')}` : ''
+    return {
+      label: `${field.name} · ${field.dataType}${field.nullable ? ' · 可空' : ''}${suffix}`,
+      value: field.name,
+      keywords: [field.name, field.dataType, ...roles],
+      disabled: field.nullable || !isAccelerationCursorType(field.dataType),
+      isPrimaryKey: field.isPrimaryKey,
+      isPartitionKey: field.isPartitionKey
+    }
+  })
+}
+
+function isAccelerationCursorType(dataType: string) {
+  const type = dataType.trim().toLowerCase().replace(/\s+/g, '')
+  return ['int', 'integer', 'int32', 'long', 'bigint', 'int64', 'date', 'time', 'string', 'uuid', 'datetime'].includes(type) ||
+    type.startsWith('decimal(') || type.startsWith('numeric(') || type.startsWith('time(') || type.startsWith('timestamp') ||
+    type.startsWith('timestamptz') || type.startsWith('varchar') || type.startsWith('char')
+}
+
 function resetCdcYamlForm() {
   const defaultSource = sources.value.find((source) => source.type === 'mysql')
   cdcYamlForm.name = ''
@@ -1236,23 +1316,18 @@ function resetCdcYamlForm() {
   cdcYamlForm.taskManagerReplicas = 1
   resetCdcYamlTransform(cdcYamlForm)
   cdcYamlTables.value = []
+  cdcYamlTableRuleDetails.value = {}
+  cdcYamlTableRuleLoadingIds.value = []
 }
 
 function resetCdcYamlTransform(target: CdcYamlCreateForm) {
-  target.transformFilterEnabled = false
-  target.transformFilter = ''
-  target.transformPrimaryKeysEnabled = false
-  target.transformPrimaryKeys = []
-  target.transformPartitionKeysEnabled = false
-  target.transformPartitionKeys = []
-  target.transformPartitionExpressions = []
-  target.transformPartitionField = ''
-  target.transformPartitionSourceField = ''
+  target.tableTransforms = []
 }
 
 function openCreateDrawer() {
   resetCreateForm()
   resetCdcYamlForm()
+  resetAccelerationForm(accelerationForm)
   createTaskKind.value = ''
   createOpen.value = true
 }
@@ -1268,6 +1343,11 @@ function selectCreateTaskKind(kind: Exclude<CreateTaskKind, ''>) {
     form.targetCatalog = 'lakehouse'
     alignCDCMode(form)
     void loadTables()
+    return
+  }
+  if (kind === 'acceleration') {
+    resetAccelerationForm(accelerationForm)
+    void ensureLakehouseCatalogTables()
     return
   }
   void loadCdcYamlTables()
@@ -1294,15 +1374,26 @@ async function openDetailDrawer(id: string) {
   try {
     const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
     activeJob.value = job
-    syncDetailForm(job)
-    syncDetailCdcYamlForm(job)
-    if (isLakehouseId(detailForm.sourceId)) {
+    if (isAccelerationJob(job)) {
+      syncDetailAccelerationForm(job)
       void ensureLakehouseCatalogTables()
-    }
-    if (isCdcYamlJob(job)) {
-      await loadDetailCdcYamlTables()
+      await loadAccelerationTableStructure(
+        'detail',
+        detailAccelerationForm.sourceCatalog,
+        detailAccelerationForm.sourceDatabase,
+        detailAccelerationForm.sourceTable
+      )
     } else {
-      await loadDetailTables()
+      syncDetailForm(job)
+      syncDetailCdcYamlForm(job)
+      if (isLakehouseId(detailForm.sourceId)) {
+        void ensureLakehouseCatalogTables()
+      }
+      if (isCdcYamlJob(job)) {
+        await loadDetailCdcYamlTables()
+      } else {
+        await loadDetailTables()
+      }
     }
     releases.value = jobReleases
     await previewArtifacts()
@@ -1318,113 +1409,7 @@ function closeDetailDrawer() {
 }
 
 function openConfigDrawer(id: string) {
-  const targetJob = jobs.value.find((job) => job.id === id)
-  if (isAccelerationJob(targetJob)) {
-    void openAccelerationConfigModal(id)
-    return
-  }
   void openDetailDrawer(id)
-}
-
-async function openAccelerationConfigModal(id: string) {
-  accelerationConfigOpen.value = true
-  accelerationConfigLoading.value = true
-  accelerationConfigSubmitting.value = false
-  accelerationJobDetail.value = null
-  accelerationArtifact.value = null
-  accelerationConfigJob.value = jobs.value.find((job) => job.id === id) ?? null
-  try {
-    const detail = await api.getJobAcceleration(id)
-    accelerationJobDetail.value = detail
-    accelerationArtifact.value = buildAccelerationArtifactPreview(detail)
-  } catch (error) {
-    pushToast('error', '加载加速任务失败', error instanceof Error ? error.message : '加载加速任务失败')
-    accelerationConfigOpen.value = false
-  } finally {
-    accelerationConfigLoading.value = false
-  }
-}
-
-function closeAccelerationConfigModal() {
-  if (accelerationConfigSubmitting.value) {
-    return
-  }
-  accelerationConfigOpen.value = false
-  accelerationConfigLoading.value = false
-}
-
-async function submitAccelerationConfig(config: LakehouseJobAccelerationConfig) {
-  if (!accelerationConfigJob.value || accelerationConfigSubmitting.value) {
-    return
-  }
-  if (config.enabled && !config.targetSourceId?.trim()) {
-    pushToast('error', '配置未完成', '请选择 ClickHouse 数据源。')
-    return
-  }
-  accelerationConfigSubmitting.value = true
-  try {
-    if (accelerationArtifact.value) {
-      accelerationArtifact.value = await api.updateJobAccelerationArtifacts(accelerationConfigJob.value.id, {
-        sql: accelerationArtifact.value.sql,
-        flinkDeploymentYaml: accelerationArtifact.value.flinkDeploymentYaml,
-        cronJobYaml: accelerationArtifact.value.cronJobYaml
-      })
-    }
-
-    const detail = await api.updateJobAcceleration(accelerationConfigJob.value.id, config)
-
-    accelerationJobDetail.value = detail
-    accelerationArtifact.value = buildAccelerationArtifactPreview(detail, accelerationArtifact.value)
-    pushToast('success', '加速配置已保存', `${accelerationConfigJob.value.name} 的加速配置已更新，发布将在后台继续执行。`)
-    accelerationConfigOpen.value = false
-    await loadJobs()
-  } catch (error) {
-    pushToast('error', '保存加速任务失败', error instanceof Error ? error.message : '保存加速任务失败')
-  } finally {
-    accelerationConfigSubmitting.value = false
-  }
-}
-
-function handleAccelerationArtifactChange(nextArtifact: ArtifactPreview) {
-  accelerationArtifact.value = nextArtifact
-}
-
-function buildAccelerationArtifactPreview(detail: JobAccelerationDetail, fallback?: ArtifactPreview | null): ArtifactPreview {
-  const resources = detail.preview.resources ?? {}
-  const sameRuntimeAsFallback =
-    !fallback?.resources?.flinkDeploymentName ||
-    !resources.flinkDeploymentName ||
-    fallback.resources.flinkDeploymentName === resources.flinkDeploymentName
-  return {
-    sql:
-      detail.preview.runnerConfigYaml ||
-      readAccelerationArtifactContent(detail.preview.artifacts, 'runner-config') ||
-      (sameRuntimeAsFallback ? fallback?.sql : '') ||
-      '',
-    flinkDeploymentYaml:
-      detail.preview.flinkDeploymentYaml ||
-      readAccelerationArtifactContent(detail.preview.artifacts, 'flink-deployment') ||
-      (sameRuntimeAsFallback ? fallback?.flinkDeploymentYaml : '') ||
-      '',
-    cronJobYaml: fallback?.cronJobYaml || '# acceleration runtime runs as a long-lived FlinkDeployment; CronJob disabled.',
-    resources: {
-      namespace: resources.namespace ?? fallback?.resources?.namespace ?? '',
-      baseName: resources.baseName ?? fallback?.resources?.baseName ?? '',
-      configMapName: resources.configMapName ?? fallback?.resources?.configMapName ?? '',
-      flinkDeploymentName: resources.flinkDeploymentName ?? fallback?.resources?.flinkDeploymentName ?? '',
-      cronJobName: resources.cronJobName ?? fallback?.resources?.cronJobName ?? '',
-      jobManagerPodPrefix: resources.jobManagerPodPrefix ?? fallback?.resources?.jobManagerPodPrefix ?? '',
-      taskManagerPodPrefix: resources.taskManagerPodPrefix ?? fallback?.resources?.taskManagerPodPrefix ?? '',
-      labelSelector: resources.labelSelector ?? fallback?.resources?.labelSelector ?? ''
-    }
-  }
-}
-
-function readAccelerationArtifactContent(
-  artifacts: JobAccelerationDetail['preview']['artifacts'],
-  key: JobAccelerationArtifact['key']
-) {
-  return artifacts?.find((item) => item.key === key)?.content?.trim() || ''
 }
 
 async function loadJobRunsModal(id: string) {
@@ -1528,6 +1513,51 @@ async function ensureLakehouseCatalogTables() {
   return loadLakehouseCatalogTables({ notify: true })
 }
 
+let createAccelerationStructureRequest = 0
+let detailAccelerationStructureRequest = 0
+
+async function loadAccelerationTableStructure(
+  target: 'create' | 'detail',
+  catalog: string,
+  database: string,
+  table: string
+) {
+  const normalizedCatalog = catalog.trim() || 'lakehouse'
+  const normalizedDatabase = database.trim()
+  const normalizedTable = table.trim()
+  const requestID = target === 'create'
+    ? ++createAccelerationStructureRequest
+    : ++detailAccelerationStructureRequest
+  const structureRef = target === 'create' ? createAccelerationTableStructure : detailAccelerationTableStructure
+  const loadingRef = target === 'create' ? createAccelerationStructureLoading : detailAccelerationStructureLoading
+
+  if (!normalizedDatabase || !normalizedTable) {
+    structureRef.value = null
+    loadingRef.value = false
+    return
+  }
+  structureRef.value = null
+  loadingRef.value = true
+  try {
+    const structure = await api.getLakehouseTableStructure(normalizedCatalog, normalizedDatabase, normalizedTable)
+    const latestRequest = target === 'create' ? createAccelerationStructureRequest : detailAccelerationStructureRequest
+    if (requestID === latestRequest) {
+      structureRef.value = structure
+    }
+  } catch (error) {
+    const latestRequest = target === 'create' ? createAccelerationStructureRequest : detailAccelerationStructureRequest
+    if (requestID === latestRequest) {
+      structureRef.value = null
+      pushToast('error', '湖仓表结构加载失败', error instanceof Error ? error.message : '读取湖仓表结构失败')
+    }
+  } finally {
+    const latestRequest = target === 'create' ? createAccelerationStructureRequest : detailAccelerationStructureRequest
+    if (requestID === latestRequest) {
+      loadingRef.value = false
+    }
+  }
+}
+
 function usableSourceTableDetailCacheKey(sourceId: string, tableId: string) {
   return `${sourceId}:${tableId}`
 }
@@ -1607,7 +1637,8 @@ async function loadCdcYamlTables() {
     cdcYamlForm.sourceDatabase = ''
     cdcYamlForm.sourceTableId = ''
     cdcYamlForm.sourceTableIds = []
-    selectedCdcYamlTableDetail.value = null
+    cdcYamlTableRuleDetails.value = {}
+    cdcYamlTableRuleLoadingIds.value = []
     return
   }
   cdcYamlTablesLoading.value = true
@@ -1626,7 +1657,6 @@ async function loadCdcYamlTables() {
         cdcYamlForm.targetTable = firstTable.tableName
       }
     }
-    void ensureCreateCdcYamlTableDetail()
   } finally {
     cdcYamlTablesLoading.value = false
   }
@@ -1638,7 +1668,8 @@ async function loadDetailCdcYamlTables() {
     detailCdcYamlForm.sourceDatabase = ''
     detailCdcYamlForm.sourceTableId = ''
     detailCdcYamlForm.sourceTableIds = []
-    selectedDetailCdcYamlTableDetail.value = null
+    detailCdcYamlTableRuleDetails.value = {}
+    detailCdcYamlTableRuleLoadingIds.value = []
     return
   }
   detailCdcYamlTablesLoading.value = true
@@ -1657,7 +1688,6 @@ async function loadDetailCdcYamlTables() {
         detailCdcYamlForm.targetTable = firstTable.tableName
       }
     }
-    void ensureDetailCdcYamlTableDetail()
   } finally {
     detailCdcYamlTablesLoading.value = false
   }
@@ -1701,28 +1731,44 @@ async function ensureDetailTableDetail(options: { notify?: boolean } = {}) {
   )
 }
 
-async function ensureCreateCdcYamlTableDetail(options: { notify?: boolean } = {}) {
-  const sourceId = cdcYamlForm.sourceId
-  const tableId = getCdcYamlAnchorTableId(cdcYamlForm)
-  return syncUsableSourceTableDetail(
-    sourceId,
+async function loadCreateCdcYamlTableRuleDetail(tableId: string) {
+  await loadCdcYamlTableRuleDetail(
+    cdcYamlForm.sourceId,
     tableId,
-    selectedCdcYamlTableDetail,
-    () => cdcYamlForm.sourceId === sourceId && getCdcYamlAnchorTableId(cdcYamlForm) === tableId,
-    options
+    cdcYamlTableRuleDetails,
+    cdcYamlTableRuleLoadingIds
   )
 }
 
-async function ensureDetailCdcYamlTableDetail(options: { notify?: boolean } = {}) {
-  const sourceId = detailCdcYamlForm.sourceId
-  const tableId = getCdcYamlAnchorTableId(detailCdcYamlForm)
-  return syncUsableSourceTableDetail(
-    sourceId,
+async function loadDetailCdcYamlTableRuleDetail(tableId: string) {
+  await loadCdcYamlTableRuleDetail(
+    detailCdcYamlForm.sourceId,
     tableId,
-    selectedDetailCdcYamlTableDetail,
-    () => detailCdcYamlForm.sourceId === sourceId && getCdcYamlAnchorTableId(detailCdcYamlForm) === tableId,
-    options
+    detailCdcYamlTableRuleDetails,
+    detailCdcYamlTableRuleLoadingIds
   )
+}
+
+async function loadCdcYamlTableRuleDetail(
+  sourceId: string,
+  tableId: string,
+  details: Ref<Record<string, UsableSourceTableDetail>>,
+  loadingIds: Ref<string[]>
+) {
+  if (!sourceId || !tableId || details.value[tableId] || loadingIds.value.includes(tableId)) {
+    return
+  }
+  loadingIds.value = [...loadingIds.value, tableId]
+  try {
+    const detail = await loadUsableSourceTableDetail(sourceId, tableId)
+    if (detail) {
+      details.value = { ...details.value, [tableId]: detail }
+    }
+  } catch (error) {
+    pushToast('error', '源表字段加载失败', error instanceof Error ? error.message : '源表字段加载失败')
+  } finally {
+    loadingIds.value = loadingIds.value.filter((id) => id !== tableId)
+  }
 }
 
 function buildSourceDatabaseOptions(sourceTables: UsableSourceTable[]) {
@@ -1739,6 +1785,13 @@ function filterTablesByDatabase(sourceTables: UsableSourceTable[], database: str
     return sourceTables
   }
   return sourceTables.filter((table) => table.databaseName === database)
+}
+
+function selectCdcYamlTables(sourceTables: UsableSourceTable[], tableIds: string[]) {
+  const tableById = new Map(sourceTables.map((table) => [table.id, table]))
+  return tableIds
+    .map((tableId) => tableById.get(tableId))
+    .filter((table): table is UsableSourceTable => Boolean(table))
 }
 
 function getCdcYamlAnchorTableId(targetForm: Pick<CdcYamlCreateForm, 'sourceTableId' | 'sourceTableIds'>) {
@@ -1848,10 +1901,6 @@ function defaultIncrementalField(options: ReturnType<typeof buildIncrementalFiel
   return String(options[0]?.value ?? '')
 }
 
-function buildCdcYamlFieldOptions(table?: UsableSourceTableDetail | null) {
-  return buildIncrementalFieldOptions(table)
-}
-
 function normalizeGeneratedFieldName(value: string) {
   const field = value.trim()
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(field) ? field : ''
@@ -1873,58 +1922,9 @@ function normalizeCdcYamlPartitionExpressions(values: Array<{ field: string; exp
   return result
 }
 
-function buildCdcYamlPartitionKeyOptions(table: UsableSourceTableDetail | null | undefined, expressions: Array<{ field: string; expression: string }>) {
-  const options = buildCdcYamlFieldOptions(table)
-  const seen = new Set(options.map((option) => String(option.value).toLowerCase()))
-  const expressionOptions = normalizeCdcYamlPartitionExpressions(expressions)
-    .filter((expression) => !seen.has(expression.field.toLowerCase()))
-    .map((expression) => {
-      seen.add(expression.field.toLowerCase())
-      return {
-        label: `${expression.field} · 表达式`,
-        value: expression.field,
-        description: expression.expression,
-        keywords: [expression.field, expression.expression, 'partition']
-      }
-    })
-  return [...options, ...expressionOptions]
-}
-
-function legacyCdcYamlPartitionExpressions(targetForm: CdcYamlCreateForm) {
-  const field = normalizeGeneratedFieldName(targetForm.transformPartitionField)
-  const sourceField = targetForm.transformPartitionSourceField.trim()
-  if (!field || !sourceField || targetForm.transformPartitionExpressions.length > 0) {
-    return []
-  }
-  return [{ field, expression: `DATE_FORMAT(${sourceField}, 'yyyy-MM-dd')` }]
-}
-
-function normalizeCdcYamlFieldList(values: string[], options: ReturnType<typeof buildCdcYamlFieldOptions>) {
-  const allowed = new Map(options.map((option) => [String(option.value).toLowerCase(), String(option.value)]))
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const value of values) {
-    const field = allowed.get(String(value).trim().toLowerCase())
-    if (!field || seen.has(field.toLowerCase())) {
-      continue
-    }
-    seen.add(field.toLowerCase())
-    result.push(field)
-  }
-  return result
-}
-
-function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, table: UsableSourceTableDetail): NonNullable<SyncJob['cdcYaml']> {
-  const partitionExpressions = normalizeCdcYamlPartitionExpressions([
-    ...targetForm.transformPartitionExpressions,
-    ...legacyCdcYamlPartitionExpressions(targetForm)
-  ])
-  const primaryOptions = buildCdcYamlPartitionKeyOptions(table, partitionExpressions)
-  const partitionOptions = buildCdcYamlPartitionKeyOptions(table, partitionExpressions)
-  const primaryKeys = normalizeCdcYamlFieldList(targetForm.transformPrimaryKeys, primaryOptions)
-  const partitionKeys = normalizeCdcYamlFieldList(targetForm.transformPartitionKeys, partitionOptions)
-  const filter = targetForm.transformFilter.trim()
-  const sourceTableIds = targetForm.sourceTableIds.length > 0 ? [...targetForm.sourceTableIds] : [table.id]
+function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, fallbackTableId: string): NonNullable<SyncJob['cdcYaml']> {
+  const sourceTableIds = targetForm.sourceTableIds.length > 0 ? [...targetForm.sourceTableIds] : [fallbackTableId]
+  const tableTransforms = normalizeCdcYamlTableTransforms(targetForm.tableTransforms, sourceTableIds)
 
   return {
     sourceTableIds,
@@ -1933,16 +1933,68 @@ function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, table: U
     icebergFormatVersion: targetForm.icebergFormatVersion,
     checkpointInterval: targetForm.checkpointInterval,
     startupTimestampMillis: targetForm.startupTimestampMillis,
-    transformFilterEnabled: targetForm.transformFilterEnabled && filter.length > 0,
-    transformFilter: targetForm.transformFilterEnabled ? filter : '',
-    transformPrimaryKeysEnabled: targetForm.transformPrimaryKeysEnabled && primaryKeys.length > 0,
-    transformPrimaryKeys: targetForm.transformPrimaryKeysEnabled ? primaryKeys : [],
-    transformPartitionKeysEnabled: targetForm.transformPartitionKeysEnabled && partitionKeys.length > 0,
-    transformPartitionKeys: targetForm.transformPartitionKeysEnabled ? partitionKeys : [],
-    transformPartitionExpressions: targetForm.transformPartitionKeysEnabled ? partitionExpressions : [],
-    transformPartitionField: '',
-    transformPartitionSourceField: ''
+    tableTransforms
   }
+}
+
+function normalizeCdcYamlTableTransforms(values: CdcYamlTableTransform[], sourceTableIds: string[]) {
+  const selected = new Set(sourceTableIds)
+  const result: CdcYamlTableTransform[] = []
+  for (const value of values) {
+    if (!selected.has(value.sourceTableId)) continue
+    const primaryKeys = normalizeCdcYamlRuleFields(value.primaryKeys)
+    const partitionExpressions = normalizeCdcYamlPartitionExpressions(value.partitionExpressions ?? [])
+    const partitionKeys = normalizeCdcYamlRuleFields(value.partitionKeys)
+    const filter = value.filter?.trim() ?? ''
+    const next: CdcYamlTableTransform = { sourceTableId: value.sourceTableId }
+    if (value.primaryKeys !== undefined) next.primaryKeys = primaryKeys
+    if (value.partitionKeys !== undefined) next.partitionKeys = partitionKeys
+    if (partitionExpressions.length > 0) next.partitionExpressions = partitionExpressions
+    if (filter) next.filter = filter
+    if (
+      next.primaryKeys !== undefined ||
+      next.partitionKeys !== undefined ||
+      next.partitionExpressions !== undefined ||
+      next.filter !== undefined
+    ) {
+      result.push(next)
+    }
+  }
+  return result
+}
+
+function normalizeCdcYamlRuleFields(values: string[] | undefined) {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const value of values ?? []) {
+    const field = normalizeGeneratedFieldName(value)
+    const key = field.toLowerCase()
+    if (!field || seen.has(key)) continue
+    seen.add(key)
+    result.push(field)
+  }
+  return result
+}
+
+function validateCdcYamlTableRules(targetForm: CdcYamlCreateForm, sourceTables: UsableSourceTable[]) {
+  const tableNames = new Map(sourceTables.map((table) => [table.id, table.tableName]))
+  for (const rule of targetForm.tableTransforms) {
+    const tableName = tableNames.get(rule.sourceTableId) ?? rule.sourceTableId
+    if (rule.primaryKeys !== undefined && normalizeCdcYamlRuleFields(rule.primaryKeys).length === 0) {
+      return `源表 ${tableName} 已选择自定义唯一键，请至少选择一个字段。`
+    }
+    if (rule.partitionKeys !== undefined && normalizeCdcYamlRuleFields(rule.partitionKeys).length === 0) {
+      return `源表 ${tableName} 已启用分区，请至少选择一个分区字段。`
+    }
+    for (const expression of rule.partitionExpressions ?? []) {
+      const field = normalizeGeneratedFieldName(expression.field)
+      const value = expression.expression.trim()
+      if (!field || !value) {
+        return `源表 ${tableName} 的分区表达式需要同时填写输出字段和表达式。`
+      }
+    }
+  }
+  return ''
 }
 
 function normalizeIncrementalForSubmit(
@@ -2125,21 +2177,6 @@ function alignIncrementalConditions(
   }
 }
 
-function alignCdcYamlTransformFields(
-  targetForm: CdcYamlCreateForm,
-  fieldOptions: ReturnType<typeof buildCdcYamlFieldOptions>,
-  partitionOptions: ReturnType<typeof buildCdcYamlPartitionKeyOptions>
-) {
-  targetForm.transformPrimaryKeys = normalizeCdcYamlFieldList(targetForm.transformPrimaryKeys, partitionOptions)
-
-  targetForm.transformPartitionKeys = normalizeCdcYamlFieldList(targetForm.transformPartitionKeys, partitionOptions)
-  targetForm.transformPartitionSourceField = normalizeCdcYamlFieldList([targetForm.transformPartitionSourceField], fieldOptions)[0] ?? ''
-
-  if (!targetForm.transformFilterEnabled) {
-    targetForm.transformFilter = ''
-  }
-}
-
 async function handleSourceChange() {
   form.sourceTableId = ''
   form.sourceDatabase = ''
@@ -2177,6 +2214,8 @@ async function handleCdcYamlSourceChange() {
   cdcYamlForm.sourceTableIds = []
   cdcYamlForm.targetTable = ''
   resetCdcYamlTransform(cdcYamlForm)
+  cdcYamlTableRuleDetails.value = {}
+  cdcYamlTableRuleLoadingIds.value = []
   await loadCdcYamlTables()
 }
 
@@ -2195,6 +2234,8 @@ function handleCdcYamlDatabaseChange() {
     cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
   }
   resetCdcYamlTransform(cdcYamlForm)
+  cdcYamlTableRuleDetails.value = {}
+  cdcYamlTableRuleLoadingIds.value = []
 }
 
 async function handleDetailCdcYamlSourceChange() {
@@ -2203,6 +2244,8 @@ async function handleDetailCdcYamlSourceChange() {
   detailCdcYamlForm.sourceTableIds = []
   detailCdcYamlForm.targetTable = ''
   resetCdcYamlTransform(detailCdcYamlForm)
+  detailCdcYamlTableRuleDetails.value = {}
+  detailCdcYamlTableRuleLoadingIds.value = []
   await loadDetailCdcYamlTables()
 }
 
@@ -2221,6 +2264,8 @@ function handleDetailCdcYamlDatabaseChange() {
     detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
   }
   resetCdcYamlTransform(detailCdcYamlForm)
+  detailCdcYamlTableRuleDetails.value = {}
+  detailCdcYamlTableRuleLoadingIds.value = []
 }
 
 async function submitCdcYamlJob() {
@@ -2240,11 +2285,11 @@ async function submitCdcYamlJob() {
     pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
     return
   }
-  const tableDetail = await ensureCreateCdcYamlTableDetail({ notify: true })
-  if (!tableDetail) {
+  const tableRuleError = validateCdcYamlTableRules(cdcYamlForm, selectedCdcYamlTables.value)
+  if (tableRuleError) {
+    pushToast('error', '按表入湖规则未完成', tableRuleError)
     return
   }
-
   createSaving.value = true
   try {
     const cdc = normalizeCDCForSubmit(
@@ -2284,7 +2329,7 @@ async function submitCdcYamlJob() {
       },
       incremental: { enabled: false, conditions: [] },
       cdc,
-      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, tableDetail)
+      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table.id)
     })
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
     closeCreateDrawer()
@@ -2590,6 +2635,53 @@ async function submitJob() {
   }
 }
 
+async function submitAccelerationJob() {
+  if (createSaving.value) return
+  if (!createAccelerationTableStructure.value) {
+    pushToast('error', '湖仓表结构未就绪', '请先选择有效的湖仓表并等待字段加载完成。')
+    return
+  }
+  if (accelerationForm.transferMode === 'incremental' && accelerationForm.cursorFields.length === 0) {
+    pushToast('error', '增量字段未选择', '字段增量模式至少需要一个增量判断字段。')
+    return
+  }
+  createSaving.value = true
+  try {
+    const sourceCatalog = accelerationForm.sourceCatalog.trim() || 'lakehouse'
+    const sourceDatabase = accelerationForm.sourceDatabase.trim()
+    const sourceTable = accelerationForm.sourceTable.trim()
+    const job = await api.createJob({
+      jobType: 'acceleration',
+      name: accelerationForm.name.trim() || `${sourceTable}-acceleration`,
+      sourceId: LAKEHOUSE_SOURCE_ID,
+      sourceTableId: '',
+      sourceCatalog,
+      sourceDatabase,
+      sourceTable,
+      targetSourceId: accelerationForm.targetSourceId,
+      targetCatalog: '',
+      targetDatabase: sourceDatabase,
+      targetTable: sourceTable,
+      syncMode: accelerationForm.transferMode === 'incremental' ? 'incremental' : 'overwrite',
+      sqlMode: 'template',
+      schedule: { enabled: false, cron: '' },
+      resources: { ...accelerationForm.resources },
+      incremental: accelerationForm.transferMode === 'incremental'
+        ? { enabled: true, conditions: accelerationForm.cursorFields.map((field) => ({ field })) }
+        : { enabled: false, conditions: [] },
+      cdc: defaultCDCConfig()
+    })
+    pushToast('success', '任务已创建', `已创建数据加速任务 ${job.name}。`)
+    closeCreateDrawer()
+    await loadJobs()
+    await openDetailDrawer(job.id)
+  } catch (error) {
+    pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
+  } finally {
+    createSaving.value = false
+  }
+}
+
 function buildCreateJobPayload(createTableDetail: UsableSourceTableDetail | null) {
   return {
     ...form,
@@ -2637,6 +2729,17 @@ function syncDetailForm(job: SyncJob) {
   })
 }
 
+function syncDetailAccelerationForm(job: SyncJob) {
+  detailAccelerationForm.name = job.name
+  detailAccelerationForm.sourceCatalog = job.sourceCatalog || 'lakehouse'
+  detailAccelerationForm.sourceDatabase = job.sourceDatabase || ''
+  detailAccelerationForm.sourceTable = job.sourceTable || ''
+  detailAccelerationForm.targetSourceId = job.targetSourceId || ''
+  Object.assign(detailAccelerationForm.resources, job.resources)
+  detailAccelerationForm.transferMode = job.syncMode === 'incremental' ? 'incremental' : 'full'
+  detailAccelerationForm.cursorFields = (job.incremental?.conditions ?? []).map((condition) => condition.field)
+}
+
 function syncDetailCdcYamlForm(job: SyncJob) {
   const config = job.cdcYaml
   const sourceTableIds = config?.sourceTableIds?.length
@@ -2663,15 +2766,14 @@ function syncDetailCdcYamlForm(job: SyncJob) {
   detailCdcYamlForm.checkpointInterval = config?.checkpointInterval ?? '60s'
   detailCdcYamlForm.parallelism = job.resources.parallelism || 1
   detailCdcYamlForm.taskManagerReplicas = job.resources.taskManagerReplicas || 1
-  detailCdcYamlForm.transformFilterEnabled = config?.transformFilterEnabled ?? false
-  detailCdcYamlForm.transformFilter = config?.transformFilter ?? ''
-  detailCdcYamlForm.transformPrimaryKeysEnabled = config?.transformPrimaryKeysEnabled ?? false
-  detailCdcYamlForm.transformPrimaryKeys = [...(config?.transformPrimaryKeys ?? [])]
-  detailCdcYamlForm.transformPartitionKeysEnabled = config?.transformPartitionKeysEnabled ?? false
-  detailCdcYamlForm.transformPartitionKeys = [...(config?.transformPartitionKeys ?? [])]
-  detailCdcYamlForm.transformPartitionExpressions = [...(config?.transformPartitionExpressions ?? [])]
-  detailCdcYamlForm.transformPartitionField = config?.transformPartitionField ?? ''
-  detailCdcYamlForm.transformPartitionSourceField = config?.transformPartitionSourceField ?? ''
+  detailCdcYamlForm.tableTransforms = (config?.tableTransforms ?? []).map((rule) => ({
+    ...rule,
+    primaryKeys: rule.primaryKeys ? [...rule.primaryKeys] : undefined,
+    partitionKeys: rule.partitionKeys ? [...rule.partitionKeys] : undefined,
+    partitionExpressions: rule.partitionExpressions?.map((expression) => ({ ...expression }))
+  }))
+  detailCdcYamlTableRuleDetails.value = {}
+  detailCdcYamlTableRuleLoadingIds.value = []
 }
 
 function normalizeArtifactForDisplay(
@@ -2879,11 +2981,11 @@ async function saveCdcYamlJobConfig() {
     pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
     return
   }
-  const tableDetail = await ensureDetailCdcYamlTableDetail({ notify: true })
-  if (!tableDetail) {
+  const tableRuleError = validateCdcYamlTableRules(detailCdcYamlForm, selectedDetailCdcYamlTables.value)
+  if (tableRuleError) {
+    pushToast('error', '按表入湖规则未完成', tableRuleError)
     return
   }
-
   jobSaving.value = true
   try {
     const cdc = normalizeCDCForSubmit(
@@ -2919,8 +3021,7 @@ async function saveCdcYamlJobConfig() {
       incremental: { enabled: false, conditions: [] },
       cdc,
       cdcYaml: {
-        ...(activeJob.value.cdcYaml ?? {}),
-        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, tableDetail),
+        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table.id),
         serverId: activeJob.value.cdcYaml?.serverId
       }
     })
@@ -2941,6 +3042,10 @@ async function saveJobConfig() {
   if (!activeJob.value) return
   if (isCdcYamlJob(activeJob.value)) {
     await saveCdcYamlJobConfig()
+    return
+  }
+  if (isAccelerationJob(activeJob.value)) {
+    await saveAccelerationJobConfig()
     return
   }
   const detailTable = showDetailIncrementalConfig.value && detailForm.incremental.enabled
@@ -3010,6 +3115,51 @@ async function saveJobConfig() {
       await previewArtifacts()
     }
 
+    await loadJobs()
+  } catch (error) {
+    pushToast('error', '保存配置失败', error instanceof Error ? error.message : '保存任务失败')
+  } finally {
+    jobSaving.value = false
+  }
+}
+
+async function saveAccelerationJobConfig() {
+  if (!activeJob.value || !isAccelerationJob(activeJob.value)) return
+  if (!detailAccelerationTableStructure.value) {
+    pushToast('error', '湖仓表结构未就绪', '请先选择有效的湖仓表并等待字段加载完成。')
+    return
+  }
+  if (detailAccelerationForm.transferMode === 'incremental' && detailAccelerationForm.cursorFields.length === 0) {
+    pushToast('error', '增量字段未选择', '字段增量模式至少需要一个增量判断字段。')
+    return
+  }
+  jobSaving.value = true
+  try {
+    const sourceDatabase = detailAccelerationForm.sourceDatabase.trim()
+    const sourceTable = detailAccelerationForm.sourceTable.trim()
+    const job = await api.updateJob(activeJob.value.id, {
+      name: detailAccelerationForm.name.trim(),
+      sourceId: isDraftJob(activeJob.value) ? LAKEHOUSE_SOURCE_ID : undefined,
+      sourceTableId: isDraftJob(activeJob.value) ? '' : undefined,
+      sourceCatalog: detailAccelerationForm.sourceCatalog.trim() || 'lakehouse',
+      sourceDatabase,
+      sourceTable,
+      targetSourceId: detailAccelerationForm.targetSourceId,
+      targetCatalog: '',
+      targetDatabase: sourceDatabase,
+      targetTable: sourceTable,
+      syncMode: detailAccelerationForm.transferMode === 'incremental' ? 'incremental' : 'overwrite',
+      schedule: { enabled: false, cron: '' },
+      resources: { ...detailAccelerationForm.resources },
+      incremental: detailAccelerationForm.transferMode === 'incremental'
+        ? { enabled: true, conditions: detailAccelerationForm.cursorFields.map((field) => ({ field })) }
+        : { enabled: false, conditions: [] },
+      cdc: defaultCDCConfig()
+    })
+    activeJob.value = job
+    syncDetailAccelerationForm(job)
+    await previewArtifacts()
+    pushToast('success', '配置已保存', '数据加速任务配置已更新。')
     await loadJobs()
   } catch (error) {
     pushToast('error', '保存配置失败', error instanceof Error ? error.message : '保存任务失败')
@@ -3417,12 +3567,10 @@ watch(
     }
     const table = cdcYamlTables.value.find((item) => item.id === tableID)
     if (!table) {
-      selectedCdcYamlTableDetail.value = null
+      cdcYamlForm.tableTransforms = cdcYamlForm.tableTransforms.filter((rule) => tableIDs.includes(rule.sourceTableId))
       return
     }
-    if (selectedCdcYamlTableDetail.value?.id !== tableID) {
-      selectedCdcYamlTableDetail.value = null
-    }
+    cdcYamlForm.tableTransforms = cdcYamlForm.tableTransforms.filter((rule) => tableIDs.includes(rule.sourceTableId))
     const previousTable = cdcYamlTables.value.find((item) => item.id === previousTableID)
     cdcYamlForm.sourceDatabase = table.databaseName
     if (!cdcYamlForm.name || (previousTable && cdcYamlForm.name === `${previousTable.tableName}-cdc-yaml`)) {
@@ -3434,7 +3582,6 @@ watch(
     if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database' || (previousTable && cdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
       cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
-    void ensureCreateCdcYamlTableDetail()
   }
 )
 
@@ -3450,12 +3597,10 @@ watch(
     }
     const table = detailCdcYamlTables.value.find((item) => item.id === tableID)
     if (!table) {
-      selectedDetailCdcYamlTableDetail.value = null
+      detailCdcYamlForm.tableTransforms = detailCdcYamlForm.tableTransforms.filter((rule) => tableIDs.includes(rule.sourceTableId))
       return
     }
-    if (selectedDetailCdcYamlTableDetail.value?.id !== tableID) {
-      selectedDetailCdcYamlTableDetail.value = null
-    }
+    detailCdcYamlForm.tableTransforms = detailCdcYamlForm.tableTransforms.filter((rule) => tableIDs.includes(rule.sourceTableId))
     const previousTable = detailCdcYamlTables.value.find((item) => item.id === previousTableID)
     detailCdcYamlForm.sourceDatabase = table.databaseName
     if (!detailCdcYamlForm.name || (previousTable && detailCdcYamlForm.name === `${previousTable.tableName}-cdc-yaml`)) {
@@ -3467,7 +3612,6 @@ watch(
     if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database' || (previousTable && detailCdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
       detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
     }
-    void ensureDetailCdcYamlTableDetail()
   }
 )
 
@@ -3493,15 +3637,21 @@ watch(detailIncrementalFieldOptions, (options) => {
   alignIncrementalConditions(detailForm.incremental, options)
 })
 
-watch(cdcYamlFieldOptions, (fieldOptions) => {
-  if (!selectedCdcYamlTableDetail.value) return
-  alignCdcYamlTransformFields(cdcYamlForm, fieldOptions, cdcYamlPartitionKeyOptions.value)
-})
+watch(
+  () => [accelerationForm.sourceCatalog, accelerationForm.sourceDatabase, accelerationForm.sourceTable],
+  ([catalog, database, table]) => {
+    if (!createOpen.value || createTaskKind.value !== 'acceleration') return
+    void loadAccelerationTableStructure('create', catalog, database, table)
+  }
+)
 
-watch(detailCdcYamlFieldOptions, (fieldOptions) => {
-  if (!selectedDetailCdcYamlTableDetail.value) return
-  alignCdcYamlTransformFields(detailCdcYamlForm, fieldOptions, detailCdcYamlPartitionKeyOptions.value)
-})
+watch(
+  () => [detailAccelerationForm.sourceCatalog, detailAccelerationForm.sourceDatabase, detailAccelerationForm.sourceTable],
+  ([catalog, database, table]) => {
+    if (!detailOpen.value || !isAccelerationJob(activeJob.value)) return
+    void loadAccelerationTableStructure('detail', catalog, database, table)
+  }
+)
 
 watch(jobSearchTerm, () => {
   if (typeof window === 'undefined') return
@@ -3642,6 +3792,12 @@ function handleJobRunsKeydown(event: KeyboardEvent) {
   --create-kind-accent: #2563eb;
   --create-kind-bg: #f8fbff;
   border-color: #dbeafe;
+}
+
+.create-kind-card-acceleration {
+  --create-kind-accent: #b45309;
+  --create-kind-bg: #fffdf7;
+  border-color: #fde68a;
 }
 
 .create-kind-card-kicker {

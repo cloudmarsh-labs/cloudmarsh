@@ -38,10 +38,5 @@ func (s *JobService) runtimeLogsForJob(ctx context.Context, job domain.SyncJob) 
 }
 
 func (s *JobService) runtimeResourcesForJob(job domain.SyncJob) domain.ArtifactResources {
-	if isAccelerationJob(job) && s.accel != nil {
-		if resources, err := s.accel.RuntimeResources(job); err == nil && resources.FlinkDeploymentName != "" {
-			return resources
-		}
-	}
 	return s.templates.ResourceRefs(job)
 }

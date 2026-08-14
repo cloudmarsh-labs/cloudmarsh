@@ -168,6 +168,59 @@ func TestListLakehouseCatalogTablesFallsBackToNoPrefix(t *testing.T) {
 	}
 }
 
+func TestGetLakehouseTableStructureReturnsInheritedKeysAndPartitions(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/config":
+			writeJSON(t, w, map[string]any{
+				"overrides": map[string]any{"prefix": "catalog-amoro"},
+			})
+		case "/v1/catalog-amoro/namespaces/analytics/tables/orders":
+			writeJSON(t, w, map[string]any{"metadata": map[string]any{
+				"current-schema-id": 1,
+				"default-spec-id":   1,
+				"schemas": []any{map[string]any{
+					"schema-id":            1,
+					"identifier-field-ids": []any{1},
+					"fields": []any{
+						map[string]any{"id": 1, "name": "id", "type": "long", "required": true},
+						map[string]any{"id": 2, "name": "created_at", "type": "timestamp", "required": true},
+						map[string]any{"id": 3, "name": "note", "type": "string", "required": false},
+					},
+				}},
+				"partition-specs": []any{map[string]any{
+					"spec-id": 1,
+					"fields": []any{
+						map[string]any{"name": "created_day", "source-id": 2, "transform": "day"},
+					},
+				}},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	svc := &SourceService{cfg: config.Config{
+		AmoroRestURI:   server.URL,
+		AmoroWarehouse: "catalog-amoro",
+	}}
+	detail, err := svc.GetLakehouseTableStructure(AuthContext{}, "lakehouse", "analytics", "orders")
+	if err != nil {
+		t.Fatalf("GetLakehouseTableStructure() error = %v", err)
+	}
+	if strings.Join(detail.IdentifierKeys, ",") != "id" {
+		t.Fatalf("identifier keys = %#v", detail.IdentifierKeys)
+	}
+	if strings.Join(detail.PartitionFields, ",") != "created_day (day)" {
+		t.Fatalf("partition fields = %#v", detail.PartitionFields)
+	}
+	if len(detail.Fields) != 3 || !detail.Fields[0].IsPrimaryKey || !detail.Fields[1].IsPartitionKey || detail.Fields[1].PartitionSpec != "day" {
+		t.Fatalf("fields = %#v", detail.Fields)
+	}
+}
+
 func writeJSON(t *testing.T, w http.ResponseWriter, body any) {
 	t.Helper()
 	if err := json.NewEncoder(w).Encode(body); err != nil {

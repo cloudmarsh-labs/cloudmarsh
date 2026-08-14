@@ -99,18 +99,8 @@
           <a-tag class="asset-quality-tag" :color="qualityColor(record.quality)">{{ record.qualityLabel }}</a-tag>
         </template>
 
-        <template v-else-if="column.key === 'acceleration'">
-          <div class="asset-table-stack">
-            <a-tag :color="record.acceleration?.enabled ? qualityColor('healthy') : 'default'">
-              {{ record.acceleration?.enabled ? '已开启' : '未开启' }}
-            </a-tag>
-            <span v-if="record.acceleration?.enabled">{{ record.acceleration?.onlineVersion || record.acceleration?.modeLabel }}</span>
-          </div>
-        </template>
-
         <template v-else-if="column.key === 'action'">
           <a-space :size="2" class="ant-row-actions">
-            <a-button type="link" size="small" @click="$emit('configureAcceleration', record)">配置加速</a-button>
             <a-button type="link" size="small" @click="$emit('view', record)">查看</a-button>
           </a-space>
         </template>
@@ -164,7 +154,6 @@ const emit = defineEmits<{
   (event: 'refresh'): void
   (event: 'page', page: number, pageSize: number): void
   (event: 'view', asset: LakehouseAssetSummary): void
-  (event: 'configureAcceleration', asset: LakehouseAssetSummary): void
 }>()
 
 const columns: TableColumnsType<LakehouseAssetSummary> = [
@@ -175,7 +164,6 @@ const columns: TableColumnsType<LakehouseAssetSummary> = [
   { title: '大小', key: 'size', width: 140 },
   { title: '分区', key: 'partition', width: 140 },
   { title: '质量', key: 'quality', width: 128 },
-  { title: '加速', key: 'acceleration', width: 112 },
   { title: '操作', key: 'action', width: 154, fixed: 'right' }
 ]
 

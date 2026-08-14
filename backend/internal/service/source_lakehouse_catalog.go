@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"sort"
 	"strings"
 )
@@ -15,6 +16,75 @@ func (s *SourceService) ListLakehouseCatalogTables(auth AuthContext) ([]Lakehous
 		return nil, err
 	}
 	return normalizeLakehouseCatalogTables(tables), nil
+}
+
+func (s *SourceService) GetLakehouseTableStructure(auth AuthContext, catalog, database, table string) (LakehouseTableStructureDetail, error) {
+	_ = auth
+	catalog = strings.TrimSpace(catalog)
+	database = strings.TrimSpace(database)
+	table = strings.TrimSpace(table)
+	if catalog == "" || database == "" || table == "" {
+		return LakehouseTableStructureDetail{}, errors.New("湖仓 Catalog、库和表不能为空")
+	}
+	if !strings.EqualFold(catalog, lakehouseFlinkCatalogName) {
+		return LakehouseTableStructureDetail{}, errors.New("湖仓 Catalog 不存在")
+	}
+
+	client, err := newIcebergRESTCatalogClient(s.cfg)
+	if err != nil {
+		return LakehouseTableStructureDetail{}, err
+	}
+	structure, err := client.LoadTableStructure(database, table)
+	if err != nil {
+		return LakehouseTableStructureDetail{}, err
+	}
+
+	partitionByField := make(map[string]lakehousePartitionField, len(structure.PartitionFields))
+	partitionFields := make([]string, 0, len(structure.PartitionFields))
+	for _, field := range structure.PartitionFields {
+		key := normalizedColumnKey(field.Name)
+		if _, exists := partitionByField[key]; !exists {
+			partitionByField[key] = field
+		}
+		label := strings.TrimSpace(field.SpecName)
+		if label == "" {
+			label = field.Name
+		}
+		if transform := strings.TrimSpace(field.Transform); transform != "" && transform != "identity" {
+			label += " (" + transform + ")"
+		}
+		partitionFields = append(partitionFields, label)
+	}
+
+	identifierKeys := make([]string, 0)
+	fields := make([]LakehouseTableStructureField, 0, len(structure.Columns))
+	for _, column := range structure.Columns {
+		if column.IsPrimaryKey {
+			identifierKeys = append(identifierKeys, column.Name)
+		}
+		partition, isPartition := partitionByField[normalizedColumnKey(column.Name)]
+		partitionSpec := ""
+		if isPartition {
+			partitionSpec = strings.TrimSpace(partition.Transform)
+		}
+		fields = append(fields, LakehouseTableStructureField{
+			Name:           column.Name,
+			DataType:       column.DataType,
+			Nullable:       column.Nullable,
+			IsPrimaryKey:   column.IsPrimaryKey,
+			IsPartitionKey: isPartition,
+			PartitionSpec:  partitionSpec,
+		})
+	}
+
+	return LakehouseTableStructureDetail{
+		Catalog:         catalog,
+		Database:        database,
+		Table:           table,
+		Fields:          fields,
+		IdentifierKeys:  identifierKeys,
+		PartitionFields: partitionFields,
+	}, nil
 }
 
 func normalizeLakehouseCatalogTables(tables []LakehouseCatalogTable) []LakehouseCatalogTable {

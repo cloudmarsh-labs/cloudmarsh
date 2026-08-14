@@ -454,6 +454,12 @@ func (r *Repository) DeleteJob(jobID string) error {
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.CDCYAMLJobConfig{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobAccelerationStatus{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("job_id = ?", jobID).Delete(&domain.JobAccelerationConfig{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("job_id = ?", jobID).Delete(&domain.LineageEdgeRecord{}).Error; err != nil {
 			return err
 		}

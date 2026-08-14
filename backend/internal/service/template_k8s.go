@@ -13,9 +13,6 @@ func (s *ArtifactTemplateService) BuildConfigMapYAML(job domain.SyncJob, preview
 	if isCDCYAMLJob(job) {
 		artifactName = "pipeline.yaml"
 	}
-	if isAccelerationJob(job) {
-		return s.buildAccelerationConfigMapYAML(job, preview)
-	}
 	return fmt.Sprintf(`apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -35,57 +32,12 @@ data:
 	)
 }
 
-func (s *ArtifactTemplateService) buildAccelerationConfigMapYAML(job domain.SyncJob, preview domain.ArtifactPreview) string {
-	statementsSQL := strings.TrimSpace(preview.SQL)
-	if statementsSQL == "" {
-		statementsSQL = preview.AdditionalFiles["statements.sql"]
-	}
-	if strings.TrimSpace(statementsSQL) == "" {
-		statementsSQL = "-- acceleration sql is empty"
-	}
-	configYAML := strings.TrimSpace(preview.AdditionalFiles["config.yaml"])
-	if configYAML == "" {
-		return fmt.Sprintf(`apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: %s
-  namespace: %s
-  labels:
-%s
-data:
-  statements.sql: |
-%s
-`,
-			preview.Resources.ConfigMapName,
-			s.cfg.KubernetesNamespace,
-			s.resourceLabelsYAML(job, 4),
-			indentYAML(statementsSQL, 4),
-		)
-	}
-	return fmt.Sprintf(`apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: %s
-  namespace: %s
-  labels:
-%s
-data:
-  config.yaml: |
-%s
-  statements.sql: |
-%s
-`,
-		preview.Resources.ConfigMapName,
-		s.cfg.KubernetesNamespace,
-		s.resourceLabelsYAML(job, 4),
-		indentYAML(configYAML, 4),
-		indentYAML(statementsSQL, 4),
-	)
-}
-
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
 	if isCDCYAMLJob(job) {
 		return s.buildGeneratedCDCYAMLFlinkDeployment(job)
+	}
+	if isAccelerationJob(job) {
+		return s.buildGeneratedDefaultFlinkDeployment(job)
 	}
 	if isCDCJob(job) {
 		return s.patchCDCDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))

@@ -30,6 +30,7 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 	}
 
 	config := normalizeCDCConfig(input)
+	config.TableTransforms = nil
 	if source.Type == domain.SourceTypeMySQL && config.ServerID == "" {
 		config.ServerID = defaultCDCServerIDRange(sourceID, sourceTableID)
 	}

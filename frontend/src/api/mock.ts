@@ -112,6 +112,7 @@ import type {
   JobPageQuery,
   JobPageResponse,
   LakehouseCatalogTable,
+  LakehouseTableStructureDetail,
   LineageMapQuery,
   LoginPayload,
   LoginResponse,
@@ -193,7 +194,7 @@ const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const MOCK_MODE_STORAGE_KEY = 'lakehouse-platform:mock-api-enabled'
 const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform:mock-state'
 const MOCK_SESSION_STORAGE_KEY = 'lakehouse-platform:mock-session-user-id'
-const MOCK_STATE_VERSION = 5
+const MOCK_STATE_VERSION = 8
 const DEFAULT_LATENCY_MS = 120
 const BACKFILL_SENSOR_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_PAGE_SIZE_MAX = 100
@@ -926,6 +927,11 @@ export const mockApi = {
   async listLakehouseCatalogTables() {
     await wait()
     return clone(buildLakehouseCatalogTables())
+  },
+
+  async getLakehouseTableStructure(catalog: string, database: string, table: string) {
+    await wait()
+    return clone(buildMockLakehouseTableStructure(catalog, database, table))
   },
 
   async listLakehouseAssets(query: LakehouseAssetListQuery = {}) {
@@ -3388,6 +3394,52 @@ function createSeedState(): MockState {
       updatedAt: ts(8)
     },
     {
+      id: 'job-growth-order-metrics-acceleration',
+      tenantId: 'tenant-growth',
+      jobType: 'acceleration',
+      name: '增长订单指标加速',
+      runtimeName: 'growth-order-metrics-acceleration',
+      sourceId: LAKEHOUSE_SOURCE_ID,
+      sourceTableId: '',
+      sourceCatalog: 'lakehouse',
+      sourceDatabase: 'ads',
+      sourceTable: 'order_metrics',
+      targetSourceId: 'source-growth-clickhouse',
+      targetCatalog: '',
+      targetDatabase: 'ads',
+      targetTable: 'order_metrics',
+      syncMode: 'overwrite',
+      sqlMode: 'template',
+      status: 'published',
+      schedule: { enabled: false, cron: '' },
+      resources: {
+        jobManagerCpu: '500m',
+        jobManagerMemory: '1024m',
+        taskManagerCpu: '500m',
+        taskManagerMemory: '1024m',
+        taskManagerReplicas: 1,
+        parallelism: 2
+      },
+      clickHouseSink: { columnsSql: '' },
+      incremental: { enabled: false, conditions: [] },
+      sqlOverride: '',
+      lastRun: {
+        id: 'run-growth-order-metrics-acceleration',
+        jobId: 'job-growth-order-metrics-acceleration',
+        runKey: 'release:mock-acceleration',
+        status: 'success',
+        triggeredAt: ts(2),
+        startedAt: ts(2),
+        finishedAt: ts(1.9),
+        flinkJobId: 'mock-acceleration-flink-job',
+        flinkJobName: 'growth-order-metrics-acceleration',
+        createdAt: ts(2),
+        updatedAt: ts(1.9)
+      },
+      createdAt: ts(96),
+      updatedAt: ts(1.9)
+    },
+    {
       id: 'job-growth-orders-cdc',
       tenantId: 'tenant-growth',
       jobType: 'cdc_yaml',
@@ -3534,7 +3586,23 @@ function createSeedState(): MockState {
         transformPrimaryKeys: [],
         transformPartitionKeysEnabled: false,
         transformPartitionKeys: [],
-        transformPartitionExpressions: []
+        transformPartitionExpressions: [],
+        tableTransforms: [
+          {
+            sourceTableId: 'table-retail-trade-order',
+            primaryKeys: ['store_id', 'id'],
+            partitionKeys: ['dt'],
+            partitionExpressions: [
+              { field: 'dt', expression: "DATE_FORMAT(updated_at, 'yyyy-MM-dd')" }
+            ],
+            filter: 'pay_amount > 0'
+          },
+          {
+            sourceTableId: 'table-retail-trade-order-item',
+            primaryKeys: ['order_id', 'sku_id'],
+            partitionKeys: ['updated_at']
+          }
+        ]
       },
       sqlOverride: '',
       lastRun: retailCdcRun,
@@ -4138,6 +4206,41 @@ function buildLakehouseCatalogTables() {
   return [...tables.values()].sort((left, right) =>
     [left.catalog, left.database, left.table].join('.').localeCompare([right.catalog, right.database, right.table].join('.'))
   )
+}
+
+function buildMockLakehouseTableStructure(catalog: string, database: string, table: string): LakehouseTableStructureDetail {
+  const key = `${database.trim().toLowerCase()}.${table.trim().toLowerCase()}`
+  const fields = key === 'ads.order_metrics'
+    ? [
+        { name: 'order_date', dataType: 'date', nullable: false, isPrimaryKey: true, isPartitionKey: true, partitionSpec: 'days' },
+        { name: 'channel', dataType: 'string', nullable: false, isPrimaryKey: true, isPartitionKey: false },
+        { name: 'order_count', dataType: 'long', nullable: false, isPrimaryKey: false, isPartitionKey: false },
+        { name: 'total_amount', dataType: 'decimal(18,2)', nullable: true, isPrimaryKey: false, isPartitionKey: false },
+        { name: 'updated_at', dataType: 'timestamp', nullable: false, isPrimaryKey: false, isPartitionKey: false }
+      ]
+    : key.endsWith('.collector')
+      ? [
+          { name: 'server', dataType: 'string', nullable: false, isPrimaryKey: true, isPartitionKey: false },
+          { name: 'timestmp', dataType: 'timestamp', nullable: false, isPrimaryKey: true, isPartitionKey: true, partitionSpec: 'days' },
+          { name: 'netsentspeed', dataType: 'double', nullable: true, isPrimaryKey: false, isPartitionKey: false },
+          { name: 'netrecvspeed', dataType: 'double', nullable: true, isPrimaryKey: false, isPartitionKey: false }
+        ]
+      : [
+          { name: 'id', dataType: 'long', nullable: false, isPrimaryKey: true, isPartitionKey: false },
+          { name: 'name', dataType: 'string', nullable: true, isPrimaryKey: false, isPartitionKey: false },
+          { name: 'updated_at', dataType: 'timestamp', nullable: false, isPrimaryKey: false, isPartitionKey: false },
+          { name: 'dt', dataType: 'date', nullable: false, isPrimaryKey: false, isPartitionKey: true, partitionSpec: 'identity' }
+        ]
+  return {
+    catalog: catalog.trim() || 'lakehouse',
+    database: database.trim(),
+    table: table.trim(),
+    fields,
+    identifierKeys: fields.filter((field) => field.isPrimaryKey).map((field) => field.name),
+    partitionFields: fields
+      .filter((field) => field.isPartitionKey)
+      .map((field) => field.partitionSpec && field.partitionSpec !== 'identity' ? `${field.name} (${field.partitionSpec})` : field.name)
+  }
 }
 
 function buildMockJobAccelerationDetail(
@@ -5019,6 +5122,29 @@ function buildDefaultSql(job: SyncJob) {
   if (job.sqlOverride?.trim()) {
     return job.sqlOverride.trim()
   }
+  if (job.jobType === 'acceleration') {
+    const sinkName = `ck_${slugify(job.targetTable).replace(/-/g, '_')}_sink`
+    return [
+      '-- lakehouse-platform bootstrap:start',
+      'CREATE CATALOG lakehouse WITH (',
+      "  'type' = 'iceberg'",
+      ');',
+      '',
+      `CREATE TABLE default_catalog.default_database.${sinkName} (`,
+      '  order_date STRING,',
+      '  order_count BIGINT,',
+      '  total_amount DECIMAL(18, 2)',
+      ') WITH (',
+      "  'connector' = 'jdbc',",
+      `  'table-name' = '${job.targetTable}'`,
+      ');',
+      '-- lakehouse-platform bootstrap:end',
+      '',
+      `INSERT INTO default_catalog.default_database.${sinkName}`,
+      'SELECT *',
+      `FROM ${job.sourceCatalog || 'lakehouse'}.${job.sourceDatabase}.${job.sourceTable};`
+    ].join('\n')
+  }
   const sourceName = job.sourceId === LAKEHOUSE_SOURCE_ID
     ? `${job.sourceCatalog || 'lakehouse'}.${job.sourceDatabase}.${job.sourceTable}`
     : `${job.sourceDatabase}.${job.sourceTable}`
@@ -5045,6 +5171,7 @@ function buildCdcPipeline(job: SyncJob) {
   const sinkSelector = sourceNames.length > 1
     ? `${job.targetDatabase}.<>`
     : `${job.targetDatabase}.${job.targetTable}`
+  const transformLines = buildMockCdcTransforms(job, sourceTables, sourceSelector)
 
   return [
     'source:',
@@ -5056,6 +5183,7 @@ function buildCdcPipeline(job: SyncJob) {
     '  type: iceberg',
     `  catalog: ${job.targetCatalog || 'lakehouse'}`,
     `  database: ${job.targetDatabase}`,
+    ...(transformLines.length > 0 ? ['transform:', ...transformLines] : []),
     'route:',
     `  - source-table: "${sourceSelector}"`,
     `    sink-table: "${sinkSelector}"`,
@@ -5064,6 +5192,114 @@ function buildCdcPipeline(job: SyncJob) {
     `  name: "${job.name || job.id}"`,
     `  parallelism: ${job.resources.parallelism || 1}`
   ].join('\n')
+}
+
+function buildMockCdcTransforms(job: SyncJob, sourceTables: MockTable[], sourceSelector: string) {
+  const configuredRules = job.cdcYaml?.tableTransforms ?? []
+  if (configuredRules.length === 0) {
+    return buildMockLegacyCdcTransform(job, sourceTables, sourceSelector)
+  }
+
+  const rules = new Map(configuredRules.map((rule) => [rule.sourceTableId, rule]))
+  const lines: string[] = []
+  for (const table of sourceTables) {
+    const rule = rules.get(table.id)
+    const primaryKeys = normalizeMockCdcFields(rule?.primaryKeys)
+    const partitionKeys = normalizeMockCdcFields(rule?.partitionKeys)
+    const expressions = normalizeMockCdcPartitionExpressions(rule?.partitionExpressions)
+    const filter = rule?.filter?.trim() ?? ''
+
+    lines.push(`  - source-table: "${table.databaseName}.${table.tableName}"`)
+    lines.push(`    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, false))}"`)
+    if (filter) {
+      lines.push(`    filter: "${escapeMockYamlDoubleQuoted(filter)}"`)
+    }
+    if (primaryKeys.length > 0) {
+      lines.push(`    primary-keys: "${primaryKeys.join(', ')}"`)
+    }
+    if (partitionKeys.length > 0) {
+      lines.push(`    partition-keys: "${partitionKeys.join(', ')}"`)
+    }
+  }
+  return lines
+}
+
+function buildMockLegacyCdcTransform(job: SyncJob, sourceTables: MockTable[], sourceSelector: string) {
+  const table = sourceTables[0]
+  if (!table) return []
+  const config = job.cdcYaml
+  const expressions = config?.transformPartitionKeysEnabled
+    ? normalizeMockCdcPartitionExpressions(config.transformPartitionExpressions)
+    : []
+  const lines = [
+    `  - source-table: "${sourceSelector}"`,
+    `    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, sourceTables.length > 1))}"`
+  ]
+  const filter = config?.transformFilterEnabled ? config.transformFilter?.trim() ?? '' : ''
+  const primaryKeys = config?.transformPrimaryKeysEnabled ? normalizeMockCdcFields(config.transformPrimaryKeys) : []
+  const partitionKeys = config?.transformPartitionKeysEnabled ? normalizeMockCdcFields(config.transformPartitionKeys) : []
+  if (filter) lines.push(`    filter: "${escapeMockYamlDoubleQuoted(filter)}"`)
+  if (primaryKeys.length > 0) lines.push(`    primary-keys: "${primaryKeys.join(', ')}"`)
+  if (partitionKeys.length > 0) lines.push(`    partition-keys: "${partitionKeys.join(', ')}"`)
+  return lines
+}
+
+function buildMockCdcProjection(
+  table: MockTable,
+  expressions: Array<{ field: string; expression: string }>,
+  dynamicTable: boolean
+) {
+  const dataSource = dynamicTable
+    ? "'mysql.' || __namespace_name__ || '.' || __table_name__ AS data_source"
+    : `'${escapeMockSqlString(`mysql.${table.databaseName}.${table.tableName}`)}' AS data_source`
+  return [
+    '*',
+    dataSource,
+    'localtimestamp AS ingest_ts',
+    "'CDC' AS cdc_op",
+    'CAST(localtimestamp AS TIMESTAMP) AS cdc_op_ts',
+    'CAST(NULL AS TIMESTAMP) AS window_start',
+    'CAST(NULL AS TIMESTAMP) AS window_end',
+    "DATE_FORMAT(localtimestamp, 'yyyyMMddHHmmss') AS batch_id",
+    ...expressions.map((item) => `${item.expression} AS ${item.field}`)
+  ].join(', ')
+}
+
+function normalizeMockCdcFields(values: string[] | undefined) {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const value of values ?? []) {
+    const field = value.trim()
+    const key = field.toLowerCase()
+    if (!field || seen.has(key)) continue
+    seen.add(key)
+    result.push(field)
+  }
+  return result
+}
+
+function normalizeMockCdcPartitionExpressions(
+  values: Array<{ field: string; expression: string }> | undefined
+) {
+  const seen = new Set<string>()
+  const result: Array<{ field: string; expression: string }> = []
+  for (const value of values ?? []) {
+    const field = value.field.trim()
+    const expression = value.expression.trim()
+    const key = field.toLowerCase()
+    if (!field || !expression || seen.has(key)) continue
+    seen.add(key)
+    result.push({ field, expression })
+  }
+  return result
+}
+
+function escapeMockYamlDoubleQuoted(value: string) {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+function escapeMockSqlString(value: string) {
+  return value.split("'").join("''")
 }
 
 function resolveMockCdcYamlSourceTables(job: SyncJob) {
@@ -5084,6 +5320,34 @@ function resolveMockCdcYamlSourceTables(job: SyncJob) {
 }
 
 function buildFlinkDeploymentYaml(job: SyncJob, resources: ArtifactPreview['resources']) {
+  if (job.jobType === 'acceleration') {
+    return [
+      'apiVersion: flink.apache.org/v1beta1',
+      'kind: FlinkDeployment',
+      'metadata:',
+      `  name: ${resources.flinkDeploymentName}`,
+      `  namespace: ${resources.namespace}`,
+      'spec:',
+      '  image: mock/flink-sync:latest',
+      '  serviceAccount: lakehouse-platform',
+      '  flinkVersion: v1_20',
+      '  flinkConfiguration:',
+      `    parallelism.default: "${job.resources.parallelism}"`,
+      `    table.exec.resource.default-parallelism: "${job.resources.parallelism}"`,
+      '  jobManager:',
+      `    resource: { cpu: "${job.resources.jobManagerCpu || '500m'}", memory: "${job.resources.jobManagerMemory}" }`,
+      '  taskManager:',
+      `    replicas: ${job.resources.taskManagerReplicas}`,
+      `    resource: { cpu: "${job.resources.taskManagerCpu || '500m'}", memory: "${job.resources.taskManagerMemory}" }`,
+      '  job:',
+      `    parallelism: ${job.resources.parallelism}`,
+      '    upgradeMode: savepoint',
+      '    jarURI: local:///opt/flink/usrlib/flink-sql-runner-example.jar',
+      '    entryClass: org.apache.flink.examples.SqlRunner',
+      '    args:',
+      '      - /rendered-sql/statements.sql'
+    ].join('\n')
+  }
   return [
     'apiVersion: flink.apache.org/v1beta1',
     'kind: FlinkDeployment',
@@ -5111,7 +5375,7 @@ function buildFlinkDeploymentYaml(job: SyncJob, resources: ArtifactPreview['reso
 }
 
 function buildCronJobYaml(job: SyncJob, resources: ArtifactPreview['resources']) {
-  if (job.jobType === 'cdc_yaml' || !job.schedule.enabled) {
+  if (job.jobType === 'cdc_yaml' || job.jobType === 'acceleration' || !job.schedule.enabled) {
     return [
       'apiVersion: batch/v1',
       'kind: CronJob',
@@ -5577,7 +5841,11 @@ function isoNow() {
 
 function clone<T>(value: T): T {
   if (typeof structuredClone === 'function') {
-    return structuredClone(value)
+    try {
+      return structuredClone(value)
+    } catch {
+      // Vue reactive proxies are JSON-serializable but cannot be structured-cloned.
+    }
   }
   return JSON.parse(JSON.stringify(value)) as T
 }

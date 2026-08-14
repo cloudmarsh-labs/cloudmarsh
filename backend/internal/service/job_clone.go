@@ -51,6 +51,9 @@ func cloneJobCreateInput(job domain.SyncJob, name string, input CloneJobInput) C
 		sqlOverride = clonePrimaryArtifactOverride(job)
 	}
 
+	cdcYAML := cloneCDCYAMLConfig(job.CDCYAMLConfig)
+	cdcYAML.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
+
 	return CreateJobInput{
 		JobType:             normalizeJobType(job.JobType),
 		Name:                name,
@@ -70,7 +73,7 @@ func cloneJobCreateInput(job domain.SyncJob, name string, input CloneJobInput) C
 		ClickHouseSink:      job.ClickHouseSink,
 		Incremental:         job.Incremental,
 		CDC:                 cloneCDCConfig(job.CDC),
-		CDCYAML:             cloneCDCYAMLConfig(job.CDCYAMLConfig),
+		CDCYAML:             cdcYAML,
 		SQLOverride:         sqlOverride,
 		allocateCDCServerID: job.SyncMode == domain.SyncModeCDC && !isCDCYAMLJob(job),
 	}
@@ -95,6 +98,7 @@ func (s *JobService) applyClonedArtifactOverrides(auth AuthContext, sourceJob do
 		created.CronJobOverride = s.rewriteClonedRuntimeYAML(sourceJob, *created, sourceJob.CronJobOverride)
 	}
 	created.UpdatedAt = time.Now()
+	restoreCDCYAMLTableTransformsForPersistence(created)
 
 	if err := s.templates.ValidateRuntimeArtifactNames(*created, created.FlinkDeploymentOverride, created.CronJobOverride); err != nil {
 		return err
@@ -102,6 +106,7 @@ func (s *JobService) applyClonedArtifactOverrides(auth AuthContext, sourceJob do
 	if err := s.store.UpdateJob(*created); err != nil {
 		return err
 	}
+	attachCDCYAMLTableTransforms(created)
 	rebuildLineageBestEffort(s.lineage, auth, *created, created.SQLOverride)
 	return nil
 }
@@ -150,6 +155,7 @@ func clonePrimaryArtifactOverride(job domain.SyncJob) string {
 
 func cloneCDCConfig(config domain.CDCConfig) domain.CDCConfig {
 	config.ServerID = ""
+	config.TableTransforms = cloneCDCYAMLTableTransforms(config.TableTransforms)
 	return config
 }
 
@@ -167,6 +173,7 @@ func cloneCDCYAMLConfig(config *domain.CDCYAMLJobConfig) domain.CDCYAMLJobConfig
 	clone.TransformPrimaryKeys = append([]string(nil), config.TransformPrimaryKeys...)
 	clone.TransformPartitionKeys = append([]string(nil), config.TransformPartitionKeys...)
 	clone.TransformPartitionExpressions = append([]domain.CDCYAMLPartitionExpr(nil), config.TransformPartitionExpressions...)
+	clone.TableTransforms = cloneCDCYAMLTableTransforms(config.TableTransforms)
 	clone.CreatedAt = time.Time{}
 	clone.UpdatedAt = time.Time{}
 	return clone

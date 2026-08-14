@@ -14,3 +14,21 @@ type LakehouseTableStructure struct {
 	PartitionFields       []lakehousePartitionField
 	DefaultDataFileFormat string
 }
+
+type LakehouseTableStructureField struct {
+	Name           string `json:"name"`
+	DataType       string `json:"dataType"`
+	Nullable       bool   `json:"nullable"`
+	IsPrimaryKey   bool   `json:"isPrimaryKey"`
+	IsPartitionKey bool   `json:"isPartitionKey"`
+	PartitionSpec  string `json:"partitionSpec,omitempty"`
+}
+
+type LakehouseTableStructureDetail struct {
+	Catalog         string                         `json:"catalog"`
+	Database        string                         `json:"database"`
+	Table           string                         `json:"table"`
+	Fields          []LakehouseTableStructureField `json:"fields"`
+	IdentifierKeys  []string                       `json:"identifierKeys"`
+	PartitionFields []string                       `json:"partitionFields"`
+}

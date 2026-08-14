@@ -9,18 +9,32 @@ import (
 )
 
 func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	return s.buildCDCYAMLForTables(job, source, []domain.SourceTable{table})
+}
+
+func (s *ArtifactTemplateService) buildCDCYAMLForTables(
+	job domain.SyncJob,
+	source domain.SourceInstance,
+	tables []domain.SourceTable,
+) (string, error) {
 	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
 		return strings.TrimSpace(job.SQLOverride), nil
 	}
 	if source.Type != domain.SourceTypeMySQL {
 		return "", fmt.Errorf("CDC YAML 入湖当前仅支持 MySQL 数据源")
 	}
-	if len(primaryKeyColumns(table)) == 0 {
-		return "", fmt.Errorf("CDC YAML 入湖需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
+	if len(tables) == 0 {
+		return "", fmt.Errorf("CDC YAML 入湖至少需要一张源表")
 	}
 
+	table := tables[0]
 	config := normalizeCDCYAMLConfig(job)
-	normalizeCDCYAMLTransformConfig(&config, table)
+	if len(config.TableTransforms) == 0 {
+		normalizeCDCYAMLTransformConfig(&config, table)
+	}
+	if err := validateCDCYAMLSourceWithTransforms(source, tables, config.TableTransforms); err != nil {
+		return "", err
+	}
 	cdc := normalizeCDCConfig(job.CDC)
 	sourceTable := cdcYAMLSourceSelector(source, table, config)
 	targetTable := cdcYAMLTargetSelector(job, table, config)
@@ -68,7 +82,7 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 		fmt.Sprintf("  table.properties.write.upsert.enabled: %s", yamlString("true")),
 	)
 
-	lines = appendCDCYAMLTransform(lines, source, table, config)
+	lines = appendCDCYAMLTransforms(lines, source, tables, config)
 	lines = append(lines,
 		"",
 		"route:",
@@ -114,6 +128,11 @@ func normalizeCDCYAMLConfig(job domain.SyncJob) domain.CDCYAMLJobConfig {
 	}
 	if strings.TrimSpace(config.ServerID) == "" {
 		config.ServerID = job.CDC.ServerID
+	}
+	if len(job.CDC.TableTransforms) > 0 {
+		config.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
+	} else {
+		config.TableTransforms = cloneCDCYAMLTableTransforms(config.TableTransforms)
 	}
 	return config
 }

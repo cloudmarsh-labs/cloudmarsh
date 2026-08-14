@@ -63,12 +63,9 @@ var serveCmd = &cobra.Command{
 		defer alerts.CloseIdleConnections()
 		sources := service.NewSourceService(repo, cfg)
 		lakehouseAssets := service.NewLakehouseAssetService(repo, cfg)
-		jobAcceleration := service.NewJobAccelerationService(repo, lakehouseAssets, templates)
 		lineage := service.NewLineageService(repo, templates)
 		backfillSensors := service.NewBackfillSensorService(repo, cfg)
 		jobs := service.NewJobService(repo, templates, releaser, ai, alerts)
-		jobAcceleration.SetRunTrackerService(jobs.RunTracker())
-		jobs.SetJobAccelerationHook(jobAcceleration)
 		jobs.SetRuntimeLogArchiveService(service.NewRuntimeLogArchiveService(repo, releaser))
 		jobs.SetLineageService(lineage)
 		dags := service.NewDAGService(repo, jobs, alerts)
@@ -83,7 +80,10 @@ var serveCmd = &cobra.Command{
 			if err := dags.ReconcileRunningDAGRunsForJob(ctx, job); err != nil {
 				return err
 			}
-			return manualBackfills.ReconcileRuntimeChanged(ctx, job.ID)
+			if err := manualBackfills.ReconcileRuntimeChanged(ctx, job.ID); err != nil {
+				return err
+			}
+			return jobs.ReconcileAccelerationRunEvent(ctx, job)
 		})
 		if err := backfillSensors.ReconcileSchedules(runCtx); err != nil {
 			return err
@@ -93,7 +93,7 @@ var serveCmd = &cobra.Command{
 		manualBackfills.StartBackgroundWorker(runCtx)
 		dags.StartBackgroundRecovery(runCtx)
 		jobs.StartRunTracker(runCtx)
-		router := api.NewRouter(auth, admin, sources, lakehouseAssets, jobAcceleration, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, repo)
+		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		listener, err := net.Listen("tcp", address)
@@ -111,7 +111,6 @@ var serveCmd = &cobra.Command{
 		cancel()
 
 		jobs.BeginShutdown()
-		jobAcceleration.BeginShutdown()
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
 		defer shutdownCancel()
 		waitErr := waitForShutdown(
@@ -119,7 +118,6 @@ var serveCmd = &cobra.Command{
 			jobs.WaitForBackground,
 			dags.WaitForBackground,
 			manualBackfills.WaitForBackground,
-			jobAcceleration.WaitForBackground,
 		)
 		return errors.Join(serveErr, waitErr)
 	},

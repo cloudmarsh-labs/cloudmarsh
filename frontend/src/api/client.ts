@@ -81,6 +81,8 @@ import {
 } from '../components/backfill-sensors/backfillSensorPresentation'
 import { isMockApiEnabled, mockApi } from './mock'
 
+export { isMockApiEnabled }
+
 export type {
   JobAccelerationConfig,
   JobAccelerationDetail,
@@ -149,6 +151,24 @@ export interface LakehouseCatalogTable {
   catalog: string
   database: string
   table: string
+}
+
+export interface LakehouseTableStructureField {
+  name: string
+  dataType: string
+  nullable: boolean
+  isPrimaryKey: boolean
+  isPartitionKey: boolean
+  partitionSpec?: string
+}
+
+export interface LakehouseTableStructureDetail {
+  catalog: string
+  database: string
+  table: string
+  fields: LakehouseTableStructureField[]
+  identifierKeys: string[]
+  partitionFields: string[]
 }
 
 export interface CreateSourcePayload {
@@ -1320,6 +1340,13 @@ export const api = {
       return mockApi.listLakehouseCatalogTables()
     }
     return request<LakehouseCatalogTable[]>('/jobs/catalog/lakehouse/tables')
+  },
+  getLakehouseTableStructure(catalog: string, database: string, table: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getLakehouseTableStructure(catalog, database, table)
+    }
+    const params = new URLSearchParams({ catalog, database, table })
+    return request<LakehouseTableStructureDetail>(`/jobs/catalog/lakehouse/table-structure?${params.toString()}`)
   },
   listLakehouseAssets(query: LakehouseAssetListQuery = {}) {
     if (isMockApiEnabled) {

@@ -89,6 +89,12 @@ func TestCloneJobCreateInputDeepCopiesCDCYAMLConfig(t *testing.T) {
 		},
 		SQLOverride: "source:\n  type: mysql",
 	}
+	source.CDC.TableTransforms = []domain.CDCYAMLTableTransform{{
+		SourceTableID: "tbl-collector",
+		PrimaryKeys:   []string{"server", "timestmp"},
+		PartitionKeys: []string{"dt"},
+		Filter:        "server IS NOT NULL",
+	}}
 
 	input := cloneJobCreateInput(source, "collector_copy", CloneJobInput{CopySQLOverride: true})
 
@@ -106,6 +112,13 @@ func TestCloneJobCreateInputDeepCopiesCDCYAMLConfig(t *testing.T) {
 	}
 	if len(input.CDCYAML.SourceTableIDs) != 1 || input.CDCYAML.SourceTableIDs[0] != "tbl-collector" {
 		t.Fatalf("source table ids = %+v, want copied", input.CDCYAML.SourceTableIDs)
+	}
+	if len(input.CDCYAML.TableTransforms) != 1 || len(input.CDC.TableTransforms) != 1 {
+		t.Fatalf("table transforms were not copied: cdcYaml=%+v cdc=%+v", input.CDCYAML.TableTransforms, input.CDC.TableTransforms)
+	}
+	input.CDCYAML.TableTransforms[0].PrimaryKeys[0] = "changed"
+	if source.CDC.TableTransforms[0].PrimaryKeys[0] != "server" {
+		t.Fatalf("clone mutated source table transforms: %+v", source.CDC.TableTransforms)
 	}
 	if input.SQLMode != domain.SQLModeCustom || input.SQLOverride != source.SQLOverride {
 		t.Fatalf("pipeline override not preserved: mode=%q sql=%q", input.SQLMode, input.SQLOverride)

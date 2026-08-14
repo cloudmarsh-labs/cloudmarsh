@@ -20,9 +20,6 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 	if err != nil {
 		return input, err
 	}
-	if err := validateCDCYAMLSource(source, tables); err != nil {
-		return input, err
-	}
 	table := tables[0]
 
 	input.SourceTableID = table.ID
@@ -33,6 +30,14 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 	input.TargetDatabase = valueOrDefault(input.TargetDatabase, "mysql_sync_"+table.DatabaseName)
 	input.TargetTable = valueOrDefault(input.TargetTable, table.TableName)
 	input.CDC = normalizeCDCYAMLCDCConfig(input.CDC)
+	tableTransforms, err := normalizeCDCYAMLTableTransforms(input.CDCYAML.TableTransforms, tables)
+	if err != nil {
+		return input, err
+	}
+	if err := validateCDCYAMLSourceWithTransforms(source, tables, tableTransforms); err != nil {
+		return input, err
+	}
+	input.CDC.TableTransforms = tableTransforms
 	if err := validateCDCStartupConfig(domain.SourceTypeMySQL, input.CDC); err != nil {
 		return input, err
 	}
@@ -60,12 +65,24 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	if err := validateCDCYAMLSource(source, tables); err != nil {
-		return domain.SyncJob{}, err
-	}
 	table := tables[0]
 
 	cdc := normalizeCDCYAMLCDCConfig(input.CDC)
+	requestedTransforms := input.CDCYAML.TableTransforms
+	if requestedTransforms == nil {
+		requestedTransforms = job.CDC.TableTransforms
+		if requestedTransforms == nil && job.CDCYAMLConfig != nil {
+			requestedTransforms = legacyCDCYAMLTableTransforms(*job.CDCYAMLConfig)
+		}
+	}
+	tableTransforms, err := normalizeCDCYAMLTableTransforms(requestedTransforms, tables)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if err := validateCDCYAMLSourceWithTransforms(source, tables, tableTransforms); err != nil {
+		return domain.SyncJob{}, err
+	}
+	cdc.TableTransforms = tableTransforms
 	cdc.ServerID = job.CDC.ServerID
 	if cdc.ServerID == "" && job.CDCYAMLConfig != nil {
 		cdc.ServerID = job.CDCYAMLConfig.ServerID
@@ -91,6 +108,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 	job.CDC = cdc
 	job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, table, tables, now)
+	job.CDCYAMLConfig.TableTransforms = cloneCDCYAMLTableTransforms(tableTransforms)
 	job.CDCYAMLConfig.ServerID = cdc.ServerID
 	job.UpdatedAt = now
 
@@ -104,10 +122,12 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 		return domain.SyncJob{}, err
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, "")
+	attachCDCYAMLTableTransforms(&job)
 	return job, nil
 }
 
 func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
+	tableTransforms := cloneCDCYAMLTableTransforms(input.TableTransforms)
 	if input.StartupMode == "" {
 		input.StartupMode = domain.CDCStartupModeInitial
 	}
@@ -120,6 +140,7 @@ func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 		input.StartupOffsetFile = ""
 		input.StartupOffsetPos = ""
 	}
+	input.TableTransforms = tableTransforms
 	return input
 }
 
@@ -148,6 +169,7 @@ func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJ
 	config.IcebergFormatVersion = "2"
 	config.CheckpointInterval = normalizeCDCYAMLCheckpointInterval(config.CheckpointInterval)
 	normalizeCDCYAMLTransformConfig(&config, table)
+	config.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
 	config.UpdatedAt = now
 	return &config
 }
@@ -221,6 +243,32 @@ func normalizeCDCYAMLCheckpointInterval(value string) string {
 	default:
 		return "60s"
 	}
+}
+
+func (s *JobService) buildCDCYAMLPreview(auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
+	selectedTableIDs := []string(nil)
+	if job.CDCYAMLConfig != nil {
+		selectedTableIDs = job.CDCYAMLConfig.SourceTableIDs
+	}
+	source, tables, err := s.loadCDCYAMLSourceTables(auth, job.SourceID, job.SourceTableID, selectedTableIDs)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
+		return s.templates.BuildCDCYAML(job, source, tables)
+	}
+	tableTransforms, err := normalizeCDCYAMLTableTransforms(job.CDC.TableTransforms, tables)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	if err := validateCDCYAMLSourceWithTransforms(source, tables, tableTransforms); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	job.CDC.TableTransforms = tableTransforms
+	if job.CDCYAMLConfig != nil {
+		job.CDCYAMLConfig.TableTransforms = cloneCDCYAMLTableTransforms(tableTransforms)
+	}
+	return s.templates.BuildCDCYAML(job, source, tables)
 }
 
 func normalizeResourceSpec(resources domain.ResourceSpec) domain.ResourceSpec {

@@ -23,7 +23,6 @@ type JobService struct {
 	runs       *JobRunTrackerService
 	lineage    *LineageService
 	dagRuns    dagRunFailer
-	accel      jobAccelerationHook
 	logArchive *RuntimeLogArchiveService
 	asyncMu    sync.Mutex
 	asyncWG    sync.WaitGroup
@@ -32,16 +31,6 @@ type JobService struct {
 
 type dagRunFailer interface {
 	FailRunningDAGRunsForJob(ctx context.Context, auth AuthContext, job domain.SyncJob, reason string) error
-}
-
-type jobAccelerationHook interface {
-	Get(auth AuthContext, jobID string) (JobAccelerationDetail, error)
-	Apply(auth AuthContext, jobID string) (JobAccelerationDetail, error)
-	UpdateArtifacts(auth AuthContext, jobID string, input UpdateJobArtifactsInput) (domain.ArtifactPreview, error)
-	ValidateArtifacts(auth AuthContext, jobID string, preview domain.ArtifactPreview) error
-	RuntimeResources(job domain.SyncJob) (domain.ArtifactResources, error)
-	SyncForJob(ctx context.Context, job domain.SyncJob) error
-	DeleteForJob(ctx context.Context, job domain.SyncJob) error
 }
 
 type JobPage struct {
@@ -142,10 +131,6 @@ func (s *JobService) SetDAGRunFailer(failer dagRunFailer) {
 	s.dagRuns = failer
 }
 
-func (s *JobService) SetJobAccelerationHook(hook jobAccelerationHook) {
-	s.accel = hook
-}
-
 func (s *JobService) SetRuntimeLogArchiveService(archive *RuntimeLogArchiveService) {
 	s.logArchive = archive
 	if s.runs != nil {
@@ -173,9 +158,13 @@ func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
 		return nil, err
 	}
 	if s.runs == nil {
-		return jobs, nil
+		return omitCDCYAMLTableTransforms(jobs), nil
 	}
-	return s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
+	jobs, err = s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
+	if err != nil {
+		return nil, err
+	}
+	return omitCDCYAMLTableTransforms(jobs), nil
 }
 
 func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter JobPageFilter) (JobPage, error) {
@@ -213,6 +202,7 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 			return JobPage{}, err
 		}
 	}
+	jobs = omitCDCYAMLTableTransforms(jobs)
 	return JobPage{
 		Items:    jobs,
 		Total:    total,
@@ -224,6 +214,18 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
 	input = normalizeCreateJobInput(input)
 	jobType := normalizeJobType(input.JobType)
+	if jobType == domain.JobTypeAcceleration {
+		input.SourceID = domain.LakehouseSourceID
+		input.SourceTableID = ""
+		input.TargetDatabase = input.SourceDatabase
+		input.TargetTable = input.SourceTable
+		if input.SyncMode == "" {
+			input.SyncMode = domain.SyncModeOverwrite
+		}
+		input.SQLMode = domain.SQLModeTemplate
+		input.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
+		input.CDC = domain.CDCConfig{}
+	}
 	if jobType == domain.JobTypeCDCYAML {
 		var err error
 		input, err = s.normalizeCDCYAMLCreateInput(auth, input)
@@ -253,7 +255,16 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 			return domain.SyncJob{}, err
 		}
 	}
-	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.Incremental)
+	var incremental domain.IncrementalConfig
+	if jobType == domain.JobTypeAcceleration {
+		incremental, err = s.normalizeAccelerationIncrementalConfig(domain.SyncJob{
+			SourceCatalog:  input.SourceCatalog,
+			SourceDatabase: input.SourceDatabase,
+			SourceTable:    input.SourceTable,
+		}, input.SyncMode, input.Incremental)
+	} else {
+		incremental, err = s.normalizeIncrementalConfigForJob(auth, input.SyncMode, input.SourceID, input.SourceTableID, input.TargetSourceID, input.Incremental)
+	}
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
@@ -307,6 +318,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 			return domain.SyncJob{}, err
 		}
 		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, tables[0], tables, now)
+		job.CDCYAMLConfig.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
 	}
 	var created domain.SyncJob
 	if jobType == domain.JobTypeCDCYAML {
@@ -321,6 +333,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		return domain.SyncJob{}, err
 	}
 	rebuildLineageBestEffort(s.lineage, auth, created, "")
+	attachCDCYAMLTableTransforms(&created)
 	return created, nil
 }
 
@@ -331,6 +344,17 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	}
 	if isCDCYAMLJob(job) {
 		return s.updateCDCYAMLJob(auth, job, input)
+	}
+	if isAccelerationJob(job) {
+		input.SourceID = domain.LakehouseSourceID
+		input.SourceTableID = ""
+		input.TargetDatabase = strings.TrimSpace(input.SourceDatabase)
+		input.TargetTable = strings.TrimSpace(input.SourceTable)
+		if input.SyncMode == "" {
+			input.SyncMode = job.SyncMode
+		}
+		input.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
+		input.CDC = domain.CDCConfig{}
 	}
 
 	nextSchedule := normalizeSchedule(input.Schedule)
@@ -363,6 +387,10 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 			sourceTable = job.SourceTable
 		}
 	}
+	if isAccelerationJob(job) {
+		input.TargetDatabase = sourceDatabase
+		input.TargetTable = sourceTable
+	}
 	if table, ok, err := s.resolveExternalSourceTable(auth, sourceID, sourceTableID, targetSourceID); err != nil {
 		return domain.SyncJob{}, err
 	} else if ok {
@@ -380,7 +408,22 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	incremental, err := s.normalizeIncrementalConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.Incremental)
+	var incremental domain.IncrementalConfig
+	accelerationSourceChanged := false
+	if isAccelerationJob(job) {
+		candidate := job
+		candidate.SourceCatalog = sourceCatalog
+		candidate.SourceDatabase = sourceDatabase
+		candidate.SourceTable = sourceTable
+		candidate.TargetSourceID = targetSourceID
+		accelerationSourceChanged = !sameAccelerationSource(job, candidate)
+		if accelerationSourceChanged {
+			candidate.Incremental = emptyIncrementalConfig()
+		}
+		incremental, err = s.normalizeAccelerationIncrementalConfig(candidate, input.SyncMode, input.Incremental)
+	} else {
+		incremental, err = s.normalizeIncrementalConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.Incremental)
+	}
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
@@ -400,6 +443,12 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	job.TargetDatabase = input.TargetDatabase
 	job.TargetTable = input.TargetTable
 	job.SyncMode = input.SyncMode
+	if isAccelerationJob(job) {
+		if accelerationSourceChanged || job.SyncMode == domain.SyncModeIncremental {
+			job.SQLMode = domain.SQLModeTemplate
+			job.SQLOverride = ""
+		}
+	}
 	job.Schedule = nextSchedule
 	job.Resources = input.Resources
 	job.ClickHouseSink = clickHouseSink
@@ -416,7 +465,6 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.SyncJob{}, err
 	}
-	s.syncAccelerationBestEffort(job)
 	rebuildLineageBestEffort(s.lineage, auth, job, "")
 	return job, nil
 }
@@ -435,6 +483,7 @@ func (s *JobService) Get(auth AuthContext, id string) (domain.SyncJob, error) {
 			job = jobs[0]
 		}
 	}
+	attachCDCYAMLTableTransforms(&job)
 	return job, nil
 }
 
@@ -447,15 +496,15 @@ func (s *JobService) Preview(auth AuthContext, id string) (domain.ArtifactPrevie
 }
 
 func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
+	if isCDCYAMLJob(job) {
+		return s.buildCDCYAMLPreview(auth, job)
+	}
 	if isAccelerationJob(job) {
-		if s.accel == nil {
-			return domain.ArtifactPreview{}, errors.New("数据加速服务未初始化")
-		}
-		detail, err := s.accel.Get(auth, job.ID)
+		target, sourceTable, _, err := s.loadAccelerationTemplateInputs(auth.CurrentTenantID, job)
 		if err != nil {
 			return domain.ArtifactPreview{}, err
 		}
-		return jobAccelerationArtifactPreview(detail.Preview), nil
+		return s.templates.Build(job, target, sourceTable)
 	}
 	if isLakehouseEndpoint(job.TargetSourceID) {
 		if isLakehouseEndpoint(job.SourceID) {
@@ -483,15 +532,11 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	if isAccelerationJob(job) {
-		if s.accel == nil {
-			return domain.ArtifactPreview{}, errors.New("数据加速服务未初始化")
-		}
-		return s.accel.UpdateArtifacts(auth, id, input)
+	if isAccelerationJob(job) && job.SyncMode == domain.SyncModeIncremental {
+		return domain.ArtifactPreview{}, errors.New("字段增量加速任务的 SQL 由平台根据已提交游标生成，不能手动覆盖")
 	}
-
 	cleanSQL := stripManagedBootstrapSQL(input.SQL)
-	if isCDCYAMLJob(job) || isAccelerationJob(job) {
+	if isCDCYAMLJob(job) {
 		cleanSQL = strings.TrimSpace(input.SQL)
 	}
 	job.SQLMode = domain.SQLModeCustom
@@ -564,10 +609,27 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	if isAccelerationJob(job) {
-		return s.releaseAcceleration(auth, job, applySync)
+	if isAccelerationJob(job) && job.SyncMode == domain.SyncModeIncremental {
+		if err := s.commitAccelerationCursor(context.Background(), job); err != nil {
+			return domain.JobRelease{}, err
+		}
+		job, err = s.store.GetJob(auth.CurrentTenantID, id)
+		if err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
-	preview, err := s.Preview(auth, id)
+	if isAccelerationJob(job) {
+		job, err = s.prepareAccelerationJobForRelease(context.Background(), job)
+	}
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	var preview domain.ArtifactPreview
+	if isAccelerationJob(job) {
+		preview, err = s.buildPreview(auth, job)
+	} else {
+		preview, err = s.Preview(auth, id)
+	}
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -609,7 +671,6 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 		if err := s.applyRuntime(job, savedRelease.ID, configMapYAML, preview); err != nil {
 			return domain.JobRelease{}, err
 		}
-		s.syncAccelerationBestEffort(job)
 	} else {
 		s.applyRuntimeAsync(job, savedRelease.ID, configMapYAML, preview)
 	}
@@ -621,14 +682,31 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	if isAccelerationJob(job) {
-		return domain.JobRelease{}, errors.New("加速任务暂不支持回溯变量触发")
+	if isAccelerationJob(job) && job.SyncMode == domain.SyncModeIncremental {
+		if err := s.commitAccelerationCursor(context.Background(), job); err != nil {
+			return domain.JobRelease{}, err
+		}
+		job, err = s.store.GetJob(auth.CurrentTenantID, id)
+		if err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
-	if job.Schedule.Enabled {
+	if isAccelerationJob(job) {
+		job, err = s.prepareAccelerationJobForRelease(context.Background(), job)
+	}
+	if job.Schedule.Enabled && !isAccelerationJob(job) {
 		return domain.JobRelease{}, errors.New("启用独立调度的任务不能直接作为回溯感知触发对象，请关闭任务调度或通过 DAG 触发")
 	}
 
-	preview, err := s.Preview(auth, id)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	var preview domain.ArtifactPreview
+	if isAccelerationJob(job) {
+		preview, err = s.buildPreview(auth, job)
+	} else {
+		preview, err = s.Preview(auth, id)
+	}
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -661,57 +739,6 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 		return domain.JobRelease{}, err
 	}
 	return release, nil
-}
-
-func (s *JobService) releaseAcceleration(auth AuthContext, job domain.SyncJob, applySync bool) (domain.JobRelease, error) {
-	if s.accel == nil {
-		return domain.JobRelease{}, errors.New("数据加速服务未初始化")
-	}
-	preview, err := s.buildPreview(auth, job)
-	if err != nil {
-		return domain.JobRelease{}, err
-	}
-	if err := s.accel.ValidateArtifacts(auth, job.ID, preview); err != nil {
-		return domain.JobRelease{}, err
-	}
-	version, err := s.store.NextReleaseVersion(job.ID)
-	if err != nil {
-		return domain.JobRelease{}, err
-	}
-	release := domain.JobRelease{
-		ID:                  store.NewID("rel"),
-		JobID:               job.ID,
-		TenantID:            job.TenantID,
-		ResourceScope:       job.ResourceScope,
-		CreatedBy:           auth.User.ID,
-		Version:             version,
-		SQL:                 preview.SQL,
-		FlinkDeploymentYAML: preview.FlinkDeploymentYAML,
-		CronJobYAML:         jobAccelerationCronJobDisabledYAML,
-		CreatedAt:           time.Now(),
-	}
-	job.Status = domain.JobStatusPublished
-	job.UpdatedAt = time.Now()
-	savedRelease, err := s.store.RecordRelease(job, release)
-	if err != nil {
-		return domain.JobRelease{}, err
-	}
-	if s.runs != nil {
-		if err := s.runs.RecordManualRelease(job, savedRelease.ID); err != nil {
-			return domain.JobRelease{}, err
-		}
-	}
-	apply := func() {
-		_, _ = s.accel.Apply(auth, job.ID)
-	}
-	if applySync {
-		if _, err := s.accel.Apply(auth, job.ID); err != nil {
-			return domain.JobRelease{}, err
-		}
-	} else {
-		s.startAsync(apply)
-	}
-	return savedRelease, nil
 }
 
 func (s *JobService) SyncSchedule(auth AuthContext, id string) (domain.ArtifactPreview, error) {
@@ -892,6 +919,14 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
+	if isAccelerationJob(job) &&
+		(job.SyncMode == domain.SyncModeIncremental || strings.Contains(release.SQL, managedAccelerationIncrementalMarker)) {
+		return domain.JobRelease{}, errors.New("字段增量加速任务的历史 SQL 包含当时游标，不能直接回滚发布；请使用当前配置重新发布")
+	}
+	if isAccelerationJob(job) &&
+		(shouldApplyJobAccelerationRunnerOverride(release.SQL) || isLegacyAccelerationFlinkDeployment(release.FlinkDeploymentYAML)) {
+		return domain.JobRelease{}, errors.New("旧版数据加速发布使用了已下线的专用 Runner，不能直接回滚；请重新生成预览后发布")
+	}
 
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = release.SQL
@@ -906,14 +941,7 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 		CronJobYAML:         release.CronJobYAML,
 		Resources:           s.templates.ResourceRefs(job),
 	}
-	if isAccelerationJob(job) {
-		if s.accel == nil {
-			return domain.JobRelease{}, errors.New("数据加速服务未初始化")
-		}
-		if err := s.accel.ValidateArtifacts(auth, job.ID, preview); err != nil {
-			return domain.JobRelease{}, err
-		}
-	} else if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
+	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
 	}
 	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
@@ -952,10 +980,7 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 
 func (s *JobService) applyRuntimeAsync(job domain.SyncJob, releaseID string, configMapYAML string, preview domain.ArtifactPreview) {
 	s.startAsync(func() {
-		if err := s.applyRuntime(job, releaseID, configMapYAML, preview); err != nil {
-			return
-		}
-		s.syncAcceleration(job)
+		_ = s.applyRuntime(job, releaseID, configMapYAML, preview)
 	})
 }
 
@@ -973,6 +998,14 @@ func (s *JobService) applyRuntime(job domain.SyncJob, releaseID string, configMa
 		return err
 	}
 	runtimePreview.FlinkDeploymentYAML = flinkDeploymentYAML
+	if isAccelerationJob(job) {
+		if err := s.prepareAccelerationTarget(context.Background(), job); err != nil {
+			if s.runs != nil {
+				_ = s.runs.RecordManualReleaseFailure(job, releaseID, err.Error())
+			}
+			return err
+		}
+	}
 
 	if err := s.releaser.Apply(context.Background(), configMapYAML, runtimePreview); err != nil {
 		if s.runs != nil {
@@ -1016,33 +1049,8 @@ func (s *JobService) Delete(auth AuthContext, id string) error {
 	if err := normalizeStoreNotFound(s.store.DeleteJob(id), "job"); err != nil {
 		return err
 	}
-	s.deleteAccelerationBestEffort(job)
 	deleteLineageBestEffort(s.lineage, id)
 	return nil
-}
-
-func (s *JobService) syncAccelerationBestEffort(job domain.SyncJob) {
-	if s.accel == nil {
-		return
-	}
-	s.startAsync(func() {
-		s.syncAcceleration(job)
-	})
-}
-
-func (s *JobService) syncAcceleration(job domain.SyncJob) {
-	if s.accel != nil {
-		_ = s.accel.SyncForJob(context.Background(), job)
-	}
-}
-
-func (s *JobService) deleteAccelerationBestEffort(job domain.SyncJob) {
-	if s.accel == nil {
-		return
-	}
-	s.startAsync(func() {
-		_ = s.accel.DeleteForJob(context.Background(), job)
-	})
 }
 
 func (s *JobService) Monitors(auth AuthContext) ([]domain.JobMonitor, error) {
@@ -1320,8 +1328,11 @@ func (s *JobService) validateJobEndpoints(auth AuthContext, jobType domain.JobTy
 		if sourceCatalog == "" || sourceDatabase == "" || sourceTable == "" {
 			return errors.New("数据加速任务请选择湖仓 Catalog、库和表")
 		}
-		if targetDatabase == "" || targetTable == "" {
-			return errors.New("数据加速任务请填写目标库和目标表")
+		if !strings.EqualFold(sourceCatalog, lakehouseFlinkCatalogName) {
+			return fmt.Errorf("数据加速任务当前仅支持湖仓 Catalog %q", lakehouseFlinkCatalogName)
+		}
+		if targetDatabase != sourceDatabase || targetTable != sourceTable {
+			return errors.New("数据加速任务的 ClickHouse 目标库表必须与湖仓源库表同名")
 		}
 		target, err := s.store.GetUsableSource(auth.CurrentTenantID, targetSourceID)
 		if err != nil {

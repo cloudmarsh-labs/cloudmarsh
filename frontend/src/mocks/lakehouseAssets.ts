@@ -338,6 +338,7 @@ function inferPartitionDisplay(tableName: string) {
 
 function matchTarget(job: SyncJob, table: LakehouseAssetTableRef) {
   return (
+    job.jobType !== 'acceleration' &&
     normalize(job.targetCatalog || 'lakehouse') === normalize(table.catalog) &&
     normalize(job.targetDatabase) === normalize(table.database) &&
     normalize(job.targetTable) === normalize(table.table)

@@ -68,6 +68,8 @@ export interface IncrementalCondition {
 export interface IncrementalConfig {
   enabled: boolean
   conditions: IncrementalCondition[]
+  cursor?: string[]
+  cursorRunId?: string
 }
 
 export interface ResourceSpec {
@@ -98,6 +100,14 @@ export interface CDCConfig {
 export type CdcYamlRouteMode = 'same-name' | 'database-prefix' | 'custom'
 export type CdcYamlSchemaEvolution = 'lenient' | 'evolve' | 'try_evolve' | 'exception' | 'ignore'
 
+export interface CdcYamlTableTransform {
+  sourceTableId: string
+  primaryKeys?: string[]
+  partitionKeys?: string[]
+  partitionExpressions?: Array<{ field: string; expression: string }>
+  filter?: string
+}
+
 export interface CdcYamlJobConfig {
   id?: string
   jobId?: string
@@ -117,6 +127,7 @@ export interface CdcYamlJobConfig {
   transformPartitionExpressions?: Array<{ field: string; expression: string }>
   transformPartitionField?: string
   transformPartitionSourceField?: string
+  tableTransforms?: CdcYamlTableTransform[]
 }
 
 export interface SyncJob {

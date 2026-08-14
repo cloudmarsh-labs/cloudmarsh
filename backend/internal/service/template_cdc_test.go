@@ -413,6 +413,175 @@ func TestBuildCDCYAMLUsesSameNamePatternRouteForMultipleSourceTables(t *testing.
 	}
 }
 
+func TestBuildCDCYAMLUsesPerTableTransformsForMultipleSourceTables(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		AmoroRestURI:      "http://amoro-rest",
+		AmoroWarehouse:    "catalog-amoro",
+		AmoroUsername:     "admin",
+		AmoroPassword:     "amoro-secret",
+		S3Endpoint:        "http://minio:9000",
+		S3PathStyleAccess: "true",
+		S3AccessKey:       "ak",
+		S3SecretKey:       "sk",
+	}}
+	tables := []domain.SourceTable{
+		{
+			ID:           "tbl-order",
+			DatabaseName: "retail_core",
+			TableName:    "trade_order",
+			PrimaryKey:   "id",
+			Columns: []domain.SourceColumn{
+				{Name: "id", DataType: "bigint", IsPrimaryKey: true},
+				{Name: "store_id", DataType: "bigint"},
+				{Name: "updated_at", DataType: "datetime"},
+				{Name: "pay_amount", DataType: "decimal(18,2)"},
+			},
+		},
+		{
+			ID:           "tbl-order-item",
+			DatabaseName: "retail_core",
+			TableName:    "trade_order_item",
+			PrimaryKey:   "item_id",
+			Columns: []domain.SourceColumn{
+				{Name: "item_id", DataType: "bigint", IsPrimaryKey: true},
+				{Name: "order_id", DataType: "bigint"},
+				{Name: "sku_id", DataType: "bigint"},
+				{Name: "updated_at", DataType: "datetime"},
+			},
+		},
+	}
+	job := domain.SyncJob{
+		ID:             "job-cdc-yaml-per-table",
+		Name:           "retail-trade-cdc",
+		JobType:        domain.JobTypeCDCYAML,
+		SourceTableID:  tables[0].ID,
+		TargetDatabase: "ods",
+		TargetTable:    "trade_order",
+		CDC: domain.CDCConfig{
+			StartupMode:    domain.CDCStartupModeLatestOffset,
+			ServerTimeZone: "Asia/Shanghai",
+			TableTransforms: []domain.CDCYAMLTableTransform{
+				{
+					SourceTableID: tables[0].ID,
+					PrimaryKeys:   []string{"store_id", "id"},
+					PartitionKeys: []string{"dt"},
+					PartitionExpressions: []domain.CDCYAMLPartitionExpr{
+						{Field: "dt", Expression: "DATE_FORMAT(updated_at, 'yyyy-MM-dd')"},
+					},
+					Filter: "pay_amount > 0",
+				},
+				{
+					SourceTableID: tables[1].ID,
+					PrimaryKeys:   []string{"order_id", "sku_id"},
+					PartitionKeys: []string{"updated_at"},
+				},
+			},
+		},
+		CDCYAMLConfig: &domain.CDCYAMLJobConfig{
+			ServerID:           "6101-6200",
+			RouteMode:          domain.CDCYAMLRouteSameName,
+			SourceTableIDs:     []string{tables[0].ID, tables[1].ID},
+			SourceTablePattern: "trade_order|trade_order_item",
+		},
+		Resources: domain.ResourceSpec{Parallelism: 2},
+	}
+	source := domain.SourceInstance{
+		Type:         domain.SourceTypeMySQL,
+		Host:         "mysql.example",
+		Port:         3306,
+		DatabaseName: "retail_core",
+		Username:     "readonly",
+		Password:     "mysql-secret",
+	}
+
+	yaml, err := service.buildCDCYAMLForTables(job, source, tables)
+	if err != nil {
+		t.Fatalf("buildCDCYAMLForTables() error = %v", err)
+	}
+
+	for _, want := range []string{
+		`  - source-table: "retail_core.trade_order"`,
+		`filter: "pay_amount > 0"`,
+		`primary-keys: "store_id, id"`,
+		`partition-keys: "dt"`,
+		"DATE_FORMAT(updated_at, 'yyyy-MM-dd') AS dt",
+		`  - source-table: "retail_core.trade_order_item"`,
+		`primary-keys: "order_id, sku_id"`,
+		`partition-keys: "updated_at"`,
+		`sink-table: "ods.<>"`,
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("generated CDC YAML missing %q:\n%s", want, yaml)
+		}
+	}
+	if strings.Contains(yaml, `source-table: "retail_core.(trade_order|trade_order_item)"\n    projection:`) {
+		t.Fatalf("per-table transforms must not use one shared pattern transform:\n%s", yaml)
+	}
+}
+
+func TestNormalizeCDCYAMLTableTransformsValidatesEachSourceTable(t *testing.T) {
+	tables := []domain.SourceTable{
+		{
+			ID:        "tbl-order",
+			TableName: "trade_order",
+			Columns: []domain.SourceColumn{
+				{Name: "id"},
+				{Name: "updated_at"},
+			},
+		},
+	}
+
+	transforms, err := normalizeCDCYAMLTableTransforms([]domain.CDCYAMLTableTransform{
+		{
+			SourceTableID: tables[0].ID,
+			PrimaryKeys:   []string{"id", "ID"},
+			PartitionKeys: []string{"dt"},
+			PartitionExpressions: []domain.CDCYAMLPartitionExpr{
+				{Field: "dt", Expression: "DATE_FORMAT(updated_at, 'yyyy-MM-dd')"},
+			},
+		},
+	}, tables)
+	if err != nil {
+		t.Fatalf("normalizeCDCYAMLTableTransforms() error = %v", err)
+	}
+	if len(transforms) != 1 || strings.Join(transforms[0].PrimaryKeys, ",") != "id" {
+		t.Fatalf("normalized transforms = %#v", transforms)
+	}
+
+	_, err = normalizeCDCYAMLTableTransforms([]domain.CDCYAMLTableTransform{
+		{SourceTableID: tables[0].ID, PrimaryKeys: []string{"missing"}},
+	}, tables)
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("invalid field error = %v", err)
+	}
+}
+
+func TestLegacyCDCYAMLTableTransformsRespectEnabledFlags(t *testing.T) {
+	config := domain.CDCYAMLJobConfig{
+		SourceTableIDs:                []string{"tbl-order"},
+		TransformFilterEnabled:        true,
+		TransformFilter:               "  status = 'PAID'  ",
+		TransformPrimaryKeysEnabled:   false,
+		TransformPrimaryKeys:          []string{"stale_id"},
+		TransformPartitionKeysEnabled: false,
+		TransformPartitionKeys:        []string{"stale_dt"},
+		TransformPartitionExpressions: []domain.CDCYAMLPartitionExpr{{Field: "stale_dt", Expression: "updated_at"}},
+		TransformPartitionField:       "stale_dt",
+		TransformPartitionSourceField: "updated_at",
+	}
+
+	transforms := legacyCDCYAMLTableTransforms(config)
+	if len(transforms) != 1 {
+		t.Fatalf("legacy transforms count = %d, want 1", len(transforms))
+	}
+	if len(transforms[0].PrimaryKeys) != 0 || len(transforms[0].PartitionKeys) != 0 || len(transforms[0].PartitionExpressions) != 0 {
+		t.Fatalf("disabled legacy rules must not be migrated: %+v", transforms[0])
+	}
+	if transforms[0].Filter != "status = 'PAID'" {
+		t.Fatalf("legacy filter = %q, want trimmed filter", transforms[0].Filter)
+	}
+}
+
 func TestNormalizeCDCYAMLTransformDropsInvalidFields(t *testing.T) {
 	now := time.Now()
 	job := domain.SyncJob{

@@ -45,16 +45,29 @@ func (s *JobService) loadCDCYAMLSourceTables(
 	return source, tables, nil
 }
 
-func validateCDCYAMLSource(source domain.SourceInstance, tables []domain.SourceTable) error {
+func validateCDCYAMLSourceWithTransforms(
+	source domain.SourceInstance,
+	tables []domain.SourceTable,
+	transforms []domain.CDCYAMLTableTransform,
+) error {
 	if source.Type != domain.SourceTypeMySQL {
 		return errors.New("CDC YAML 入湖第一版仅支持 MySQL 数据源")
 	}
 	for _, table := range tables {
-		if len(primaryKeyColumns(table)) == 0 {
-			return fmt.Errorf("CDC YAML 入湖需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
+		if len(primaryKeyColumns(table)) == 0 && !cdcYAMLTableHasCustomPrimaryKeys(table.ID, transforms) {
+			return fmt.Errorf("CDC YAML 入湖需要源表 %s 存在主键或配置自定义唯一键，用于 Iceberg upsert", table.TableName)
 		}
 	}
 	return nil
+}
+
+func cdcYAMLTableHasCustomPrimaryKeys(tableID string, transforms []domain.CDCYAMLTableTransform) bool {
+	for _, transform := range transforms {
+		if transform.SourceTableID == tableID && len(transform.PrimaryKeys) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func buildCDCYAMLSourceTablePattern(tables []domain.SourceTable) string {

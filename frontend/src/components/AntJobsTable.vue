@@ -93,7 +93,6 @@
           <div class="ant-job-name">
             <div class="ant-job-name-head">
               <strong>{{ record.name }}</strong>
-              <a-tag v-if="record.jobType === 'acceleration'" color="gold">加速</a-tag>
             </div>
             <span class="ant-job-id" :title="record.id">{{ record.id }}</span>
           </div>

@@ -29,19 +29,37 @@ func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.Source
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	return s.buildArtifactPreview(job, sql), nil
+}
 
+func (s *ArtifactTemplateService) BuildCDCYAML(
+	job domain.SyncJob,
+	source domain.SourceInstance,
+	tables []domain.SourceTable,
+) (domain.ArtifactPreview, error) {
+	sql, err := s.buildCDCYAMLForTables(job, source, tables)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	return s.buildArtifactPreview(job, sql), nil
+}
+
+func (s *ArtifactTemplateService) buildArtifactPreview(job domain.SyncJob, sql string) domain.ArtifactPreview {
 	resources := s.ResourceRefs(job)
 
 	flinkDeploymentYAML := s.buildGeneratedFlinkDeployment(job)
-	if strings.TrimSpace(job.FlinkDeploymentOverride) != "" {
-		flinkDeploymentYAML = job.FlinkDeploymentOverride
+	if override := strings.TrimSpace(job.FlinkDeploymentOverride); override != "" &&
+		(!isAccelerationJob(job) || !isLegacyAccelerationFlinkDeployment(override)) {
+		flinkDeploymentYAML = override
 	}
 
 	cronJobYAML := s.buildGeneratedCronJob(job)
 	if isCDCYAMLJob(job) {
 		cronJobYAML = "# CDC YAML tasks run as a long-lived FlinkDeployment; CronJob disabled."
+	} else if isAccelerationJob(job) {
+		cronJobYAML = "# Acceleration tasks require ClickHouse preparation before each run; CronJob disabled."
 	}
-	if job.Schedule.Enabled && shouldUseCronJobOverride(job.CronJobOverride) {
+	if !isAccelerationJob(job) && job.Schedule.Enabled && shouldUseCronJobOverride(job.CronJobOverride) {
 		cronJobYAML = job.CronJobOverride
 	}
 
@@ -50,12 +68,21 @@ func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.Source
 		FlinkDeploymentYAML: flinkDeploymentYAML,
 		CronJobYAML:         cronJobYAML,
 		Resources:           resources,
-	}, nil
+	}
+}
+
+func isLegacyAccelerationFlinkDeployment(value string) bool {
+	return strings.Contains(value, "lakehouse-acceleration-runner") ||
+		strings.Contains(value, "com.lakehouse.flink.acceleration.AccelerationSqlRunner") ||
+		strings.Contains(value, "/rendered-sql/config.yaml")
 }
 
 func (s *ArtifactTemplateService) buildPrimaryArtifact(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
 	if isCDCYAMLJob(job) {
 		return s.buildCDCYAML(job, source, table)
+	}
+	if isAccelerationJob(job) {
+		return s.buildAccelerationSQL(job, source, table)
 	}
 	return s.buildSQL(job, source, table)
 }
