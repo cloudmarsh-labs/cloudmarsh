@@ -99,6 +99,7 @@ export interface CDCConfig {
 
 export type CdcYamlRouteMode = 'same-name' | 'database-prefix' | 'custom'
 export type CdcYamlSchemaEvolution = 'lenient' | 'evolve' | 'try_evolve' | 'exception' | 'ignore'
+export type CdcYamlCaptureScope = 'table' | 'database'
 
 export interface CdcYamlTableTransform {
   sourceTableId: string
@@ -112,6 +113,7 @@ export interface CdcYamlJobConfig {
   id?: string
   jobId?: string
   sourceTableIds: string[]
+  captureScope?: CdcYamlCaptureScope
   routeMode: CdcYamlRouteMode
   schemaEvolution: CdcYamlSchemaEvolution
   icebergFormatVersion: '2'

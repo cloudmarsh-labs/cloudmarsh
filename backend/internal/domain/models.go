@@ -292,12 +292,20 @@ const (
 	CDCYAMLSchemaEvolutionIgnore    CDCYAMLSchemaEvolution = "ignore"
 )
 
+type CDCYAMLCaptureScope string
+
+const (
+	CDCYAMLCaptureScopeTable    CDCYAMLCaptureScope = "table"
+	CDCYAMLCaptureScopeDatabase CDCYAMLCaptureScope = "database"
+)
+
 type CDCYAMLJobConfig struct {
 	ID                            string                  `gorm:"primaryKey;type:varchar(64)" json:"id"`
 	JobID                         string                  `gorm:"type:varchar(64);uniqueIndex;not null" json:"jobId"`
 	TenantID                      string                  `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
 	ResourceScope                 ResourceScope           `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
 	SourceTableIDs                []string                `gorm:"type:jsonb;serializer:json" json:"sourceTableIds"`
+	CaptureScope                  CDCYAMLCaptureScope     `gorm:"type:varchar(16);not null;default:table" json:"captureScope"`
 	SourceTablePattern            string                  `gorm:"type:text" json:"sourceTablePattern,omitempty"`
 	RouteMode                     CDCYAMLRouteMode        `gorm:"type:varchar(32);not null;default:same-name" json:"routeMode"`
 	SchemaEvolution               CDCYAMLSchemaEvolution  `gorm:"type:varchar(32);not null;default:lenient" json:"schemaEvolution"`

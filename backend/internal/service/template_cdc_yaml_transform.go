@@ -11,8 +11,17 @@ func appendCDCYAMLTransforms(
 	lines []string,
 	source domain.SourceInstance,
 	tables []domain.SourceTable,
+	sourceTable string,
 	config domain.CDCYAMLJobConfig,
 ) []string {
+	if isCDCYAMLDatabaseScope(config) {
+		return append(lines,
+			"",
+			"transform:",
+			"  - source-table: "+yamlString(sourceTable),
+			"    projection: "+yamlString(cdcYAMLTransformProjection(source, domain.SourceTable{}, nil, true)),
+		)
+	}
 	if len(config.TableTransforms) == 0 {
 		return appendLegacyCDCYAMLTransform(lines, source, tables[0], config)
 	}
@@ -71,7 +80,7 @@ func cdcYAMLTransformProjection(
 ) string {
 	dataSourceExpr := fmt.Sprintf("'%s' AS data_source", escapeSQLString(sourceDataSourceLabel(source, table)))
 	if dynamicTable {
-		dataSourceExpr = "'mysql.' || __namespace_name__ || '.' || __table_name__ AS data_source"
+		dataSourceExpr = fmt.Sprintf("'%s.' || __namespace_name__ || '.' || __table_name__ AS data_source", escapeSQLString(string(source.Type)))
 	}
 	parts := []string{
 		"*",

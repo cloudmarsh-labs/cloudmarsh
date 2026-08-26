@@ -262,7 +262,7 @@ func (r *Repository) UpdateSource(source domain.SourceInstance) error {
 func (r *Repository) SourceJobCount(tenantID, sourceID string) (int64, error) {
 	var count int64
 	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
-		Where("source_id = ?", sourceID).
+		Where("(source_id = ? OR target_source_id = ?)", sourceID, sourceID).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}

@@ -194,7 +194,7 @@ const LAKEHOUSE_SOURCE_ID = '__lakehouse__'
 const MOCK_MODE_STORAGE_KEY = 'lakehouse-platform:mock-api-enabled'
 const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform:mock-state'
 const MOCK_SESSION_STORAGE_KEY = 'lakehouse-platform:mock-session-user-id'
-const MOCK_STATE_VERSION = 8
+const MOCK_STATE_VERSION = 11
 const DEFAULT_LATENCY_MS = 120
 const BACKFILL_SENSOR_PAGE_SIZE_DEFAULT = 20
 const BACKFILL_SENSOR_PAGE_SIZE_MAX = 100
@@ -3091,6 +3091,42 @@ function createSeedState(): MockState {
       createdAt: ts(420)
     },
     {
+      id: 'source-growth-mongodb',
+      tenantId: 'tenant-growth',
+      name: '增长 MongoDB 行为库',
+      type: 'mongodb',
+      protocol: 'mongodb',
+      host: 'mongo-growth.internal',
+      port: 27017,
+      databaseName: 'growth_events',
+      databases: ['growth_events'],
+      username: 'growth_events',
+      password: 'secret',
+      connectionUri: 'mongodb://mongo-growth.internal:27017',
+      connectionOptions: 'replicaSet=rs0',
+      status: 'ready',
+      lastTestedAt: ts(2.5),
+      createdAt: ts(400)
+    },
+    {
+      id: 'source-growth-mongodb-replica',
+      tenantId: 'tenant-growth',
+      name: '增长 MongoDB 实时副本',
+      type: 'mongodb',
+      protocol: 'mongodb',
+      host: 'mongo-analytics.internal',
+      port: 27017,
+      databaseName: 'growth_events_cdc',
+      databases: ['growth_events_cdc'],
+      username: 'growth_events_cdc',
+      password: 'secret',
+      connectionUri: 'mongodb://mongo-analytics.internal:27017',
+      connectionOptions: 'replicaSet=rs0',
+      status: 'ready',
+      lastTestedAt: ts(1.5),
+      createdAt: ts(360)
+    },
+    {
       id: 'source-retail-mysql',
       tenantId: 'tenant-retail',
       name: '零售 MySQL 交易库',
@@ -3122,6 +3158,24 @@ function createSeedState(): MockState {
       status: 'ready',
       lastTestedAt: ts(6),
       createdAt: ts(456)
+    },
+    {
+      id: 'source-retail-mongodb-replica',
+      tenantId: 'tenant-retail',
+      name: '零售 MongoDB 实时副本',
+      type: 'mongodb',
+      protocol: 'mongodb',
+      host: 'mongo-retail-analytics.internal',
+      port: 27017,
+      databaseName: 'retail_events_cdc',
+      databases: ['retail_events_cdc'],
+      username: 'retail_events_cdc',
+      password: 'secret',
+      connectionUri: 'mongodb://mongo-retail-analytics.internal:27017',
+      connectionOptions: 'replicaSet=rs0',
+      status: 'ready',
+      lastTestedAt: ts(4),
+      createdAt: ts(430)
     }
   ]
 
@@ -3155,6 +3209,38 @@ function createSeedState(): MockState {
         column('mobile', 'varchar(32)'),
         column('level', 'varchar(16)'),
         column('updated_at', 'timestamp')
+      ]
+    }),
+    buildTable({
+      id: 'table-growth-user-events',
+      sourceId: 'source-growth-mongodb',
+      tenantId: 'tenant-growth',
+      databaseName: 'growth_events',
+      tableName: 'user_events',
+      primaryKey: '_id',
+      updateColumn: 'event_time',
+      columns: [
+        column('_id', 'objectId', true, false),
+        column('user_id', 'string'),
+        column('event_name', 'string'),
+        column('event_time', 'timestamp'),
+        column('payload', 'json')
+      ]
+    }),
+    buildTable({
+      id: 'table-growth-campaign-touchpoints',
+      sourceId: 'source-growth-mongodb',
+      tenantId: 'tenant-growth',
+      databaseName: 'growth_events',
+      tableName: 'campaign_touchpoints',
+      primaryKey: '_id',
+      updateColumn: 'occurred_at',
+      columns: [
+        column('_id', 'objectId', true, false),
+        column('campaign_id', 'string'),
+        column('user_id', 'string'),
+        column('channel', 'string'),
+        column('occurred_at', 'timestamp')
       ]
     }),
     buildTable({
@@ -3203,6 +3289,22 @@ function createSeedState(): MockState {
         column('event_name', 'string'),
         column('event_time', 'timestamp'),
         column('payload', 'json')
+      ]
+    }),
+    buildTable({
+      id: 'table-retail-user-sessions',
+      sourceId: 'source-retail-mongodb',
+      tenantId: 'tenant-retail',
+      databaseName: 'retail_events',
+      tableName: 'user_sessions',
+      primaryKey: '_id',
+      updateColumn: 'updated_at',
+      columns: [
+        column('_id', 'objectId', true, false),
+        column('user_id', 'string'),
+        column('device_id', 'string'),
+        column('started_at', 'timestamp'),
+        column('updated_at', 'timestamp')
       ]
     })
   ]
@@ -4370,7 +4472,7 @@ function buildFallbackMockJobAccelerationAsset(job: SyncJob): LakehouseAssetDeta
     table,
     path: `${database}.${table}`,
     sourceName: job.name,
-    sourceModeLabel: job.jobType === 'cdc_yaml' ? 'CDC YAML 入湖' : job.syncMode === 'incremental' ? '增量同步' : job.syncMode === 'cdc' ? 'CDC 同步' : '批量入湖',
+    sourceModeLabel: job.jobType === 'cdc_yaml' ? 'CDC YAML' : job.syncMode === 'incremental' ? '增量同步' : job.syncMode === 'cdc' ? 'CDC 同步' : '批量入湖',
     latestWriteAt: now,
     latestWriteDisplay: '刚刚',
     rowCountDisplay: '未知',
@@ -4383,7 +4485,7 @@ function buildFallbackMockJobAccelerationAsset(job: SyncJob): LakehouseAssetDeta
       {
         id: job.id,
         name: job.name,
-        modeLabel: job.jobType === 'cdc_yaml' ? 'CDC YAML 入湖' : job.syncMode === 'incremental' ? '增量同步' : job.syncMode === 'cdc' ? 'CDC 同步' : '批量入湖',
+        modeLabel: job.jobType === 'cdc_yaml' ? 'CDC YAML' : job.syncMode === 'incremental' ? '增量同步' : job.syncMode === 'cdc' ? 'CDC 同步' : '批量入湖',
         statusLabel: job.status,
         statusTone: 'unknown',
         updatedAt: now
@@ -5162,42 +5264,73 @@ function buildCdcPipeline(job: SyncJob) {
   if (job.sqlOverride?.trim()) {
     return job.sqlOverride.trim()
   }
+  const source = getState().sources.find((item) => item.id === job.sourceId)
+  const target = getState().sources.find((item) => item.id === job.targetSourceId)
+  const sourceType = source?.type === 'mongodb' ? 'mongodb' : 'mysql'
+  const targetType = job.targetSourceId === LAKEHOUSE_SOURCE_ID ? 'iceberg' : target?.type ?? 'mongodb'
   const sourceTables = resolveMockCdcYamlSourceTables(job)
   const sourceDatabase = sourceTables[0]?.databaseName || job.sourceDatabase
   const sourceNames = sourceTables.map((table) => table.tableName).filter(Boolean)
-  const sourceSelector = sourceNames.length > 1
+  const captureScope = job.cdcYaml?.captureScope === 'database' ? 'database' : 'table'
+  const sourceSelector = captureScope === 'database'
+    ? `${sourceDatabase}.*`
+    : sourceNames.length > 1
     ? `${sourceDatabase}.(${sourceNames.join('|')})`
     : `${sourceDatabase}.${sourceNames[0] || job.sourceTable}`
-  const sinkSelector = sourceNames.length > 1
+  const sinkSelector = captureScope === 'database' || sourceNames.length > 1
     ? `${job.targetDatabase}.<>`
     : `${job.targetDatabase}.${job.targetTable}`
-  const transformLines = buildMockCdcTransforms(job, sourceTables, sourceSelector)
+  const transformLines = targetType === 'iceberg'
+    ? buildMockCdcTransforms(job, sourceTables, sourceSelector, sourceType)
+    : []
+  const sourceLines = sourceType === 'mongodb'
+    ? [
+        'source:',
+        '  type: mongodb',
+        `  hosts: "${source?.host || 'mongodb.internal'}:${source?.port || 27017}"`,
+        `  database: "${sourceDatabase}"`,
+        `  collections: "${sourceSelector}"`,
+        `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`
+      ]
+    : [
+        'source:',
+        '  type: mysql',
+        `  tables: "${sourceSelector}"`,
+        '  treat-tinyint1-as-boolean.enabled: "false"',
+        `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`
+      ]
+  const sinkLines = targetType === 'iceberg'
+    ? [
+        'sink:',
+        '  type: iceberg',
+        `  catalog: ${job.targetCatalog || 'lakehouse'}`,
+        `  database: ${job.targetDatabase}`
+      ]
+    : [
+        'sink:',
+        '  type: mongodb',
+        `  hosts: "${target?.host || 'mongodb.internal'}:${target?.port || 27017}"`,
+        `  database: "${job.targetDatabase}"`
+      ]
 
   return [
-    'source:',
-    '  type: mysql',
-    `  tables: "${sourceSelector}"`,
-    '  treat-tinyint1-as-boolean.enabled: "false"',
-    `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`,
-    'sink:',
-    '  type: iceberg',
-    `  catalog: ${job.targetCatalog || 'lakehouse'}`,
-    `  database: ${job.targetDatabase}`,
+    ...sourceLines,
+    ...sinkLines,
     ...(transformLines.length > 0 ? ['transform:', ...transformLines] : []),
     'route:',
     `  - source-table: "${sourceSelector}"`,
     `    sink-table: "${sinkSelector}"`,
-    ...(sourceNames.length > 1 ? ['    replace-symbol: "<>"'] : []),
+    ...(captureScope === 'database' || sourceNames.length > 1 ? ['    replace-symbol: "<>"'] : []),
     'pipeline:',
     `  name: "${job.name || job.id}"`,
     `  parallelism: ${job.resources.parallelism || 1}`
   ].join('\n')
 }
 
-function buildMockCdcTransforms(job: SyncJob, sourceTables: MockTable[], sourceSelector: string) {
+function buildMockCdcTransforms(job: SyncJob, sourceTables: MockTable[], sourceSelector: string, sourceType: string) {
   const configuredRules = job.cdcYaml?.tableTransforms ?? []
   if (configuredRules.length === 0) {
-    return buildMockLegacyCdcTransform(job, sourceTables, sourceSelector)
+    return buildMockLegacyCdcTransform(job, sourceTables, sourceSelector, sourceType)
   }
 
   const rules = new Map(configuredRules.map((rule) => [rule.sourceTableId, rule]))
@@ -5210,7 +5343,7 @@ function buildMockCdcTransforms(job: SyncJob, sourceTables: MockTable[], sourceS
     const filter = rule?.filter?.trim() ?? ''
 
     lines.push(`  - source-table: "${table.databaseName}.${table.tableName}"`)
-    lines.push(`    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, false))}"`)
+    lines.push(`    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, false, sourceType))}"`)
     if (filter) {
       lines.push(`    filter: "${escapeMockYamlDoubleQuoted(filter)}"`)
     }
@@ -5224,7 +5357,7 @@ function buildMockCdcTransforms(job: SyncJob, sourceTables: MockTable[], sourceS
   return lines
 }
 
-function buildMockLegacyCdcTransform(job: SyncJob, sourceTables: MockTable[], sourceSelector: string) {
+function buildMockLegacyCdcTransform(job: SyncJob, sourceTables: MockTable[], sourceSelector: string, sourceType: string) {
   const table = sourceTables[0]
   if (!table) return []
   const config = job.cdcYaml
@@ -5233,7 +5366,7 @@ function buildMockLegacyCdcTransform(job: SyncJob, sourceTables: MockTable[], so
     : []
   const lines = [
     `  - source-table: "${sourceSelector}"`,
-    `    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, sourceTables.length > 1))}"`
+    `    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, sourceTables.length > 1, sourceType))}"`
   ]
   const filter = config?.transformFilterEnabled ? config.transformFilter?.trim() ?? '' : ''
   const primaryKeys = config?.transformPrimaryKeysEnabled ? normalizeMockCdcFields(config.transformPrimaryKeys) : []
@@ -5247,11 +5380,12 @@ function buildMockLegacyCdcTransform(job: SyncJob, sourceTables: MockTable[], so
 function buildMockCdcProjection(
   table: MockTable,
   expressions: Array<{ field: string; expression: string }>,
-  dynamicTable: boolean
+  dynamicTable: boolean,
+  sourceType: string
 ) {
   const dataSource = dynamicTable
-    ? "'mysql.' || __namespace_name__ || '.' || __table_name__ AS data_source"
-    : `'${escapeMockSqlString(`mysql.${table.databaseName}.${table.tableName}`)}' AS data_source`
+    ? `'${escapeMockSqlString(sourceType)}.' || __namespace_name__ || '.' || __table_name__ AS data_source`
+    : `'${escapeMockSqlString(`${sourceType}.${table.databaseName}.${table.tableName}`)}' AS data_source`
   return [
     '*',
     dataSource,
@@ -5309,6 +5443,9 @@ function resolveMockCdcYamlSourceTables(job: SyncJob) {
       ? [job.sourceTableId]
       : []
   const allowed = getState().tables.filter((table) => table.sourceId === job.sourceId)
+  if (job.cdcYaml?.captureScope === 'database') {
+    return allowed.filter((table) => !job.sourceDatabase || table.databaseName === job.sourceDatabase)
+  }
   const selected = selectedIds
     .map((id) => allowed.find((table) => table.id === id))
     .filter((table): table is MockTable => Boolean(table))

@@ -57,6 +57,18 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
 
 	snapshotTableName := sourceSnapshotTableName(job, table)
 	incrementalWhere := buildIncrementalWhereClause(job, source, table)
+	excelOverwrite := source.Type == domain.SourceTypeExcel && job.SyncMode == domain.SyncModeOverwrite
+	tableProperties := []string{
+		"  'format-version' = '2'",
+		"  'write.target-file-size-bytes' = '268435456'",
+		"  'write.distribution-mode' = 'hash'",
+	}
+	overwritePreparation := ""
+	if excelOverwrite {
+		overwritePreparation = fmt.Sprintf("ALTER TABLE %s SET ('write.upsert.enabled' = 'false');", job.TargetTable)
+	} else {
+		tableProperties = append(tableProperties, "  'write.upsert.enabled' = 'true'")
+	}
 
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 %s,
@@ -69,11 +81,10 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
   batch_id STRING,
   dt STRING
 ) WITH (
-  'format-version' = '2',
-  'write.target-file-size-bytes' = '268435456',
-  'write.distribution-mode' = 'hash',
-  'write.upsert.enabled' = 'true'
+%s
 );
+
+	%s
 
 	%s %s
 	WITH snap AS (
@@ -97,6 +108,8 @@ FROM snap;
 `,
 		job.TargetTable,
 		strings.Join(sinkColumnDefs(table), ",\n"),
+		strings.Join(tableProperties, ",\n"),
+		overwritePreparation,
 		modeVerb,
 		job.TargetTable,
 		strings.Join(sourceSelects(table, source), ",\n"),

@@ -35,9 +35,10 @@ func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.Source
 func (s *ArtifactTemplateService) BuildCDCYAML(
 	job domain.SyncJob,
 	source domain.SourceInstance,
+	target domain.SourceInstance,
 	tables []domain.SourceTable,
 ) (domain.ArtifactPreview, error) {
-	sql, err := s.buildCDCYAMLForTables(job, source, tables)
+	sql, err := s.buildCDCYAMLForEndpoints(job, source, target, tables)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}

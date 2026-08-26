@@ -12,6 +12,21 @@ func (s *ArtifactTemplateService) buildCDCYAML(job domain.SyncJob, source domain
 	return s.buildCDCYAMLForTables(job, source, []domain.SourceTable{table})
 }
 
+func (s *ArtifactTemplateService) buildCDCYAMLForEndpoints(
+	job domain.SyncJob,
+	source domain.SourceInstance,
+	target domain.SourceInstance,
+	tables []domain.SourceTable,
+) (string, error) {
+	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
+		return strings.TrimSpace(job.SQLOverride), nil
+	}
+	if isLakehouseEndpoint(job.TargetSourceID) {
+		return s.buildCDCYAMLForTables(job, source, tables)
+	}
+	return s.buildMongoDBTargetCDCYAML(job, source, target, tables)
+}
+
 func (s *ArtifactTemplateService) buildCDCYAMLForTables(
 	job domain.SyncJob,
 	source domain.SourceInstance,
@@ -20,46 +35,34 @@ func (s *ArtifactTemplateService) buildCDCYAMLForTables(
 	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
 		return strings.TrimSpace(job.SQLOverride), nil
 	}
-	if source.Type != domain.SourceTypeMySQL {
-		return "", fmt.Errorf("CDC YAML 入湖当前仅支持 MySQL 数据源")
-	}
-	if len(tables) == 0 {
-		return "", fmt.Errorf("CDC YAML 入湖至少需要一张源表")
+	if err := validateCDCYAMLSourceType(source); err != nil {
+		return "", err
 	}
 
-	table := tables[0]
 	config := normalizeCDCYAMLConfig(job)
-	if len(config.TableTransforms) == 0 {
+	if !isCDCYAMLDatabaseScope(config) && len(tables) == 0 {
+		return "", fmt.Errorf("CDC YAML 表级入湖至少需要一张源表或集合")
+	}
+
+	table := domain.SourceTable{}
+	if len(tables) > 0 {
+		table = tables[0]
+	}
+	if !isCDCYAMLDatabaseScope(config) && len(config.TableTransforms) == 0 {
 		normalizeCDCYAMLTransformConfig(&config, table)
 	}
 	if err := validateCDCYAMLSourceWithTransforms(source, tables, config.TableTransforms); err != nil {
 		return "", err
 	}
 	cdc := normalizeCDCConfig(job.CDC)
-	sourceTable := cdcYAMLSourceSelector(source, table, config)
-	targetTable := cdcYAMLTargetSelector(job, table, config)
-	lines := []string{
-		"source:",
-		"  type: mysql",
-		fmt.Sprintf("  name: %s", yamlString("mysql-source")),
-		fmt.Sprintf("  hostname: %s", yamlString(source.Host)),
-		fmt.Sprintf("  port: %d", source.Port),
-		fmt.Sprintf("  username: %s", yamlString(source.Username)),
-		fmt.Sprintf("  password: %s", yamlString(source.Password)),
-		fmt.Sprintf("  tables: %s", yamlString(sourceTable)),
-		fmt.Sprintf("  server-id: %s", yamlString(config.ServerID)),
-		fmt.Sprintf("  server-time-zone: %s", yamlString(cdc.ServerTimeZone)),
-		fmt.Sprintf("  treat-tinyint1-as-boolean.enabled: %s", yamlString("false")),
-		fmt.Sprintf("  scan.startup.mode: %s", yamlString(string(cdc.StartupMode))),
+	sourceTable := cdcYAMLSourceSelectorForTables(job, source, tables, config)
+	targetTable := cdcYAMLTargetSelectorForTables(job, tables, config)
+	if sourceTable == "" || targetTable == "" {
+		return "", fmt.Errorf("CDC YAML 缺少有效的源或目标对象")
 	}
-	if cdc.StartupMode == domain.CDCStartupModeTimestamp && cdc.StartupTimestampMillis != "" {
-		lines = append(lines, fmt.Sprintf("  scan.startup.timestamp-millis: %s", yamlString(cdc.StartupTimestampMillis)))
-	}
-	if cdc.StartupMode == domain.CDCStartupModeSpecificOffset {
-		lines = append(lines,
-			fmt.Sprintf("  scan.startup.specific-offset.file: %s", yamlString(cdc.StartupOffsetFile)),
-			fmt.Sprintf("  scan.startup.specific-offset.pos: %s", yamlString(cdc.StartupOffsetPos)),
-		)
+	lines, err := buildCDCYAMLSourceLines(source, job.SourceDatabase, sourceTable, config, cdc)
+	if err != nil {
+		return "", err
 	}
 
 	lines = append(lines,
@@ -82,14 +85,14 @@ func (s *ArtifactTemplateService) buildCDCYAMLForTables(
 		fmt.Sprintf("  table.properties.write.upsert.enabled: %s", yamlString("true")),
 	)
 
-	lines = appendCDCYAMLTransforms(lines, source, tables, config)
+	lines = appendCDCYAMLTransforms(lines, source, tables, sourceTable, config)
 	lines = append(lines,
 		"",
 		"route:",
 		"  - source-table: "+yamlString(sourceTable),
 		"    sink-table: "+yamlString(targetTable),
 	)
-	if isCDCYAMLPatternMode(config) {
+	if cdcYAMLUsesSameNameExpansion(config) {
 		lines = append(lines, "    replace-symbol: "+yamlString(cdcYAMLSameNameReplaceSymbol))
 	}
 	lines = append(lines,
@@ -107,14 +110,20 @@ func normalizeCDCYAMLConfig(job domain.SyncJob) domain.CDCYAMLJobConfig {
 	if job.CDCYAMLConfig != nil {
 		config = *job.CDCYAMLConfig
 	}
-	config.SourceTableIDs = normalizeCDCYAMLSourceTableIDs(config.SourceTableIDs, job.SourceTableID)
-	if len(config.SourceTableIDs) <= 1 {
+	config.CaptureScope = normalizeCDCYAMLCaptureScope(config.CaptureScope)
+	if config.CaptureScope == domain.CDCYAMLCaptureScopeDatabase {
+		config.SourceTableIDs = nil
 		config.SourceTablePattern = ""
+	} else {
+		config.SourceTableIDs = normalizeCDCYAMLSourceTableIDs(config.SourceTableIDs, job.SourceTableID)
+		if len(config.SourceTableIDs) <= 1 {
+			config.SourceTablePattern = ""
+		}
 	}
 	if config.RouteMode == "" {
 		config.RouteMode = domain.CDCYAMLRouteSameName
 	}
-	if len(config.SourceTableIDs) > 1 {
+	if len(config.SourceTableIDs) > 1 || config.CaptureScope == domain.CDCYAMLCaptureScopeDatabase {
 		config.RouteMode = domain.CDCYAMLRouteSameName
 	}
 	if config.SchemaEvolution == "" {

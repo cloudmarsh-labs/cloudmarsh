@@ -233,11 +233,13 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 			return domain.SyncJob{}, err
 		}
 	}
-	if table, ok, err := s.resolveExternalSourceTable(auth, input.SourceID, input.SourceTableID, input.TargetSourceID); err != nil {
-		return domain.SyncJob{}, err
-	} else if ok {
-		input.SourceDatabase = table.DatabaseName
-		input.SourceTable = table.TableName
+	if jobType != domain.JobTypeCDCYAML {
+		if table, ok, err := s.resolveExternalSourceTable(auth, input.SourceID, input.SourceTableID, input.TargetSourceID); err != nil {
+			return domain.SyncJob{}, err
+		} else if ok {
+			input.SourceDatabase = table.DatabaseName
+			input.SourceTable = table.TableName
+		}
 	}
 	if err := s.validateJobEndpoints(auth, jobType, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
@@ -313,16 +315,26 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if jobType == domain.JobTypeCDCYAML {
 		job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 		job.SQLOverride = strings.TrimSpace(input.SQLOverride)
-		_, tables, err := s.loadCDCYAMLSourceTables(auth, input.SourceID, input.SourceTableID, input.CDCYAML.SourceTableIDs)
+		selection, err := s.loadCDCYAMLSourceSelection(
+			auth,
+			input.SourceID,
+			input.SourceTableID,
+			input.SourceDatabase,
+			input.CDCYAML,
+		)
 		if err != nil {
 			return domain.SyncJob{}, err
 		}
-		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, tables[0], tables, now)
+		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, selection.anchorTable(), selection.Tables, now)
 		job.CDCYAMLConfig.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
 	}
 	var created domain.SyncJob
 	if jobType == domain.JobTypeCDCYAML {
-		created, err = s.store.CreateCDCYAMLJob(job)
+		if input.allocateCDCServerID {
+			created, err = s.store.CreateCDCYAMLJob(job)
+		} else {
+			created, err = s.store.CreateJob(job)
+		}
 	} else if input.allocateCDCServerID && job.SyncMode == domain.SyncModeCDC && job.CDC.ServerID != "" {
 		job.CDC.ServerID = ""
 		created, err = s.store.CreateJobWithAllocatedCDCServerID(job)
@@ -1318,6 +1330,25 @@ func (s *JobService) normalizeIncrementalConfigForJob(auth AuthContext, syncMode
 func (s *JobService) validateJobEndpoints(auth AuthContext, jobType domain.JobType, sourceID string, sourceTableID string, targetSourceID string, sourceCatalog string, sourceDatabase string, sourceTable string, targetDatabase string, targetTable string) error {
 	sourceIsLakehouse := isLakehouseEndpoint(sourceID)
 	targetIsLakehouse := isLakehouseEndpoint(targetSourceID)
+	if normalizeJobType(jobType) == domain.JobTypeCDCYAML {
+		if sourceIsLakehouse {
+			return errors.New("CDC YAML 的同步源必须是外部数据库")
+		}
+		if sourceDatabase == "" || sourceTable == "" {
+			return errors.New("CDC YAML 请选择源库和同步范围")
+		}
+		if _, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID); err != nil {
+			return err
+		}
+		if targetDatabase == "" || targetTable == "" {
+			return errors.New("CDC YAML 请填写目标库和目标表或集合")
+		}
+		if targetIsLakehouse {
+			return nil
+		}
+		_, err := s.store.GetUsableSource(auth.CurrentTenantID, targetSourceID)
+		return err
+	}
 	if normalizeJobType(jobType) == domain.JobTypeAcceleration {
 		if !sourceIsLakehouse {
 			return errors.New("数据加速任务的同步源必须是湖仓表")

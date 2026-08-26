@@ -315,12 +315,14 @@ function jobModeTagColor(job: SyncJob) {
 function targetEndpointLabel(job: SyncJob) {
   if (!job.targetSourceId || job.targetSourceId === '__lakehouse__') return '湖仓'
   if (job.targetSourceId.includes('clickhouse') || job.targetSourceId.includes('ck')) return 'ClickHouse'
+  if (job.targetSourceId.includes('mongodb') || job.targetSourceId.includes('mongo')) return 'MongoDB'
   return '外部目标'
 }
 
 function targetEndpointColor(job: SyncJob) {
   if (!job.targetSourceId || job.targetSourceId === '__lakehouse__') return 'cyan'
   if (job.targetSourceId.includes('clickhouse') || job.targetSourceId.includes('ck')) return 'gold'
+  if (job.targetSourceId.includes('mongodb') || job.targetSourceId.includes('mongo')) return 'green'
   return 'default'
 }
 

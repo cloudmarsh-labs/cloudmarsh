@@ -69,8 +69,8 @@
               <span>适用于批入湖、跑批、建模</span>
             </button>
             <button class="create-kind-card create-kind-card-cdc" type="button" @click="selectCreateTaskKind('cdc-yaml')">
-              <strong>CDC YAML 入湖</strong>
-              <span>适用于 CDC 入湖</span>
+              <strong>CDC YAML 任务</strong>
+              <span>数据库间实时同步与入湖</span>
             </button>
             <button class="create-kind-card create-kind-card-acceleration" type="button" @click="selectCreateTaskKind('acceleration')">
               <strong>数据加速任务</strong>
@@ -142,8 +142,12 @@
         v-else
         :form="cdcYamlForm"
         :source-options="cdcYamlSourceOptions"
+        :target-options="cdcYamlTargetOptions"
         :source-database-options="cdcYamlDatabaseOptions"
+        :target-database-options="cdcYamlTargetDatabaseOptions"
         :table-options="cdcYamlTableOptions"
+        :source-type="cdcYamlSourceType"
+        :target-type="cdcYamlTargetType"
         :table-loading="cdcYamlTablesLoading"
         :selected-tables="selectedCdcYamlTables"
         :table-details="cdcYamlTableRuleDetails"
@@ -155,6 +159,8 @@
         @submit="submitCdcYamlJob"
         @source-change="handleCdcYamlSourceChange"
         @source-database-change="handleCdcYamlDatabaseChange"
+        @target-change="handleCdcYamlTargetChange"
+        @scope-change="handleCdcYamlScopeChange"
         @load-table-rule="loadCreateCdcYamlTableRuleDetail"
       />
     </a-drawer>
@@ -224,8 +230,12 @@
           v-else
           :form="detailCdcYamlForm"
           :source-options="cdcYamlSourceOptions"
+          :target-options="detailCdcYamlTargetOptions"
           :source-database-options="detailCdcYamlDatabaseOptions"
+          :target-database-options="detailCdcYamlTargetDatabaseOptions"
           :table-options="detailCdcYamlTableOptions"
+          :source-type="detailCdcYamlSourceType"
+          :target-type="detailCdcYamlTargetType"
           :table-loading="detailCdcYamlTablesLoading"
           :selected-tables="selectedDetailCdcYamlTables"
           :table-details="detailCdcYamlTableRuleDetails"
@@ -237,6 +247,8 @@
           @submit="saveJobConfig"
           @source-change="handleDetailCdcYamlSourceChange"
           @source-database-change="handleDetailCdcYamlDatabaseChange"
+          @target-change="handleDetailCdcYamlTargetChange"
+          @scope-change="handleDetailCdcYamlScopeChange"
           @load-table-rule="loadDetailCdcYamlTableRuleDetail"
         >
         </AntCdcYamlCreateForm>
@@ -535,6 +547,7 @@ import type {
   AISQLSuggestion,
   ArtifactPreview,
   CDCConfig,
+  CdcYamlCaptureScope,
   CdcYamlTableTransform,
   IncrementalConfig,
   IncrementalLogic,
@@ -604,6 +617,8 @@ interface AccelerationFieldOption {
 interface CdcYamlCreateForm {
   name: string
   sourceId: string
+  targetSourceId: string
+  captureScope: CdcYamlCaptureScope
   sourceDatabase: string
   sourceTableId: string
   sourceTableIds: string[]
@@ -772,6 +787,8 @@ const form = reactive<JobForm>({
 const cdcYamlForm = reactive<CdcYamlCreateForm>({
   name: '',
   sourceId: '',
+  targetSourceId: LAKEHOUSE_SOURCE_ID,
+  captureScope: 'table',
   sourceDatabase: '',
   sourceTableId: '',
   sourceTableIds: [],
@@ -795,6 +812,8 @@ const cdcYamlForm = reactive<CdcYamlCreateForm>({
 const detailCdcYamlForm = reactive<CdcYamlCreateForm>({
   name: '',
   sourceId: '',
+  targetSourceId: LAKEHOUSE_SOURCE_ID,
+  captureScope: 'table',
   sourceDatabase: '',
   sourceTableId: '',
   sourceTableIds: [],
@@ -913,12 +932,23 @@ const syncTargetOptions = computed(() =>
 
 const cdcYamlSourceOptions = computed(() =>
   sources.value
-    .filter((source) => source.type === 'mysql')
+    .filter((source) => source.type === 'mysql' || source.type === 'mongodb')
     .map((source) => ({
-      label: formatSourceOption(source),
+      label: `${formatSourceOption(source)} · ${cdcEndpointTypeLabel(source.type)}`,
       value: source.id,
       keywords: [source.name, source.databaseName, ...(source.databases ?? [])]
     }))
+)
+
+const cdcYamlTargetOptions = computed(() => buildCdcYamlTargetOptions())
+const detailCdcYamlTargetOptions = computed(() => buildCdcYamlTargetOptions())
+const cdcYamlSourceType = computed(() => cdcYamlEndpointType(cdcYamlForm.sourceId))
+const cdcYamlTargetType = computed(() => cdcYamlEndpointType(cdcYamlForm.targetSourceId))
+const detailCdcYamlSourceType = computed(() => cdcYamlEndpointType(detailCdcYamlForm.sourceId))
+const detailCdcYamlTargetType = computed(() => cdcYamlEndpointType(detailCdcYamlForm.targetSourceId))
+const cdcYamlTargetDatabaseOptions = computed(() => buildCdcYamlTargetDatabaseOptions(cdcYamlForm.targetSourceId))
+const detailCdcYamlTargetDatabaseOptions = computed(() =>
+  buildCdcYamlTargetDatabaseOptions(detailCdcYamlForm.targetSourceId)
 )
 
 const sourceDatabaseOptions = computed(() => buildSourceDatabaseOptions(tables.value))
@@ -1155,13 +1185,55 @@ function jobModeLabel(job: SyncJob) {
     return '数据加速'
   }
   if (isCdcYamlJob(job)) {
-    return 'CDC YAML 入湖'
+    return 'CDC YAML'
   }
   return syncModeLabel(job.syncMode)
 }
 
 function sourceById(id?: string) {
   return sources.value.find((source) => source.id === id)
+}
+
+type CdcYamlEndpointType = 'mysql' | 'mongodb' | 'lakehouse' | 'unknown'
+
+function cdcYamlEndpointType(id?: string | null): CdcYamlEndpointType {
+  if (isLakehouseId(id)) return 'lakehouse'
+  const type = sourceById(id ?? '')?.type
+  if (type === 'mysql' || type === 'mongodb') return type
+  return 'unknown'
+}
+
+function cdcEndpointTypeLabel(type?: string) {
+  if (type === 'mysql') return 'MySQL'
+  if (type === 'mongodb') return 'MongoDB'
+  if (type === 'lakehouse') return 'Iceberg'
+  return '数据库'
+}
+
+function buildCdcYamlTargetOptions() {
+  return [
+    { ...lakehouseOption, label: '平台湖仓 lakehouse · Iceberg' },
+    ...sources.value
+      .filter((source) => source.type === 'mongodb')
+      .map((source) => ({
+        label: `${formatSourceOption(source)} · MongoDB`,
+        value: source.id,
+        keywords: [source.name, source.databaseName, ...(source.databases ?? [])]
+      }))
+  ]
+}
+
+function buildCdcYamlTargetDatabaseOptions(targetSourceId: string) {
+  if (isLakehouseId(targetSourceId)) return []
+  const source = sourceById(targetSourceId)
+  const databases = Array.from(new Set(
+    [source?.databaseName, ...(source?.databases ?? [])].filter((database): database is string => Boolean(database))
+  ))
+  return databases.map((database) => ({
+    label: database,
+    value: database,
+    keywords: [database]
+  }))
 }
 
 function isClickHouseTarget(id?: string | null) {
@@ -1294,9 +1366,11 @@ function isAccelerationCursorType(dataType: string) {
 }
 
 function resetCdcYamlForm() {
-  const defaultSource = sources.value.find((source) => source.type === 'mysql')
+  const defaultSource = sources.value.find((source) => source.type === 'mysql' || source.type === 'mongodb')
   cdcYamlForm.name = ''
   cdcYamlForm.sourceId = defaultSource?.id ?? ''
+  cdcYamlForm.targetSourceId = LAKEHOUSE_SOURCE_ID
+  cdcYamlForm.captureScope = 'table'
   cdcYamlForm.sourceDatabase = ''
   cdcYamlForm.sourceTableId = ''
   cdcYamlForm.sourceTableIds = []
@@ -1646,17 +1720,7 @@ async function loadCdcYamlTables() {
     const nextTables = await api.listUsableSourceTables(cdcYamlForm.sourceId)
     cdcYamlTables.value = nextTables
     const firstTable = syncCdcYamlTableSelection(cdcYamlForm, nextTables)
-    if (firstTable) {
-      if (!cdcYamlForm.name) {
-        cdcYamlForm.name = `${firstTable.tableName}-cdc-yaml`
-      }
-      if (cdcYamlForm.targetDatabase === 'default_database') {
-        cdcYamlForm.targetDatabase = `mysql_sync_${firstTable.databaseName}`
-      }
-      if (!cdcYamlForm.targetTable) {
-        cdcYamlForm.targetTable = firstTable.tableName
-      }
-    }
+    applyCdcYamlSelectionDefaults(cdcYamlForm, firstTable)
   } finally {
     cdcYamlTablesLoading.value = false
   }
@@ -1677,17 +1741,7 @@ async function loadDetailCdcYamlTables() {
     const nextTables = await api.listUsableSourceTables(detailCdcYamlForm.sourceId)
     detailCdcYamlTables.value = nextTables
     const firstTable = syncCdcYamlTableSelection(detailCdcYamlForm, nextTables)
-    if (firstTable) {
-      if (!detailCdcYamlForm.name) {
-        detailCdcYamlForm.name = `${firstTable.tableName}-cdc-yaml`
-      }
-      if (detailCdcYamlForm.targetDatabase === 'default_database') {
-        detailCdcYamlForm.targetDatabase = `mysql_sync_${firstTable.databaseName}`
-      }
-      if (!detailCdcYamlForm.targetTable) {
-        detailCdcYamlForm.targetTable = firstTable.tableName
-      }
-    }
+    applyCdcYamlSelectionDefaults(detailCdcYamlForm, firstTable)
   } finally {
     detailCdcYamlTablesLoading.value = false
   }
@@ -1818,7 +1872,7 @@ function normalizeCdcYamlSelectedTableIds(
 }
 
 function syncCdcYamlTableSelection(
-  targetForm: Pick<CdcYamlCreateForm, 'sourceDatabase' | 'sourceTableId' | 'sourceTableIds'>,
+  targetForm: Pick<CdcYamlCreateForm, 'captureScope' | 'sourceDatabase' | 'sourceTableId' | 'sourceTableIds'>,
   sourceTables: UsableSourceTable[],
   options: { fallbackToFirstTable?: boolean } = {}
 ) {
@@ -1837,6 +1891,13 @@ function syncCdcYamlTableSelection(
     sourceDatabase = anchorTable?.databaseName ?? sourceTables[0].databaseName
   }
 
+  if (targetForm.captureScope === 'database') {
+    targetForm.sourceDatabase = sourceDatabase
+    targetForm.sourceTableIds = []
+    targetForm.sourceTableId = ''
+    return filterTablesByDatabase(sourceTables, sourceDatabase)[0] ?? null
+  }
+
   let selectedTableIds = normalizeCdcYamlSelectedTableIds(sourceTables, targetForm.sourceTableIds, sourceDatabase)
   if (!selectedTableIds.length && anchorTable && anchorTable.databaseName === sourceDatabase) {
     selectedTableIds = [anchorTable.id]
@@ -1853,6 +1914,33 @@ function syncCdcYamlTableSelection(
   targetForm.sourceTableId = selectedTableIds[0] ?? ''
 
   return sourceTables.find((table) => table.id === targetForm.sourceTableId) ?? null
+}
+
+function applyCdcYamlSelectionDefaults(targetForm: CdcYamlCreateForm, table: UsableSourceTable | null) {
+  const sourceObject = targetForm.captureScope === 'database' ? targetForm.sourceDatabase : table?.tableName ?? ''
+  if (!targetForm.name && sourceObject) {
+    targetForm.name = `${sourceObject}-cdc-yaml`
+  }
+  const defaultTargetDatabase = defaultCdcYamlTargetDatabase(targetForm)
+  if (!targetForm.targetDatabase || targetForm.targetDatabase === 'default_database') {
+    targetForm.targetDatabase = defaultTargetDatabase
+  }
+  if (targetForm.captureScope === 'table' && targetForm.sourceTableIds.length === 1) {
+    if (!targetForm.targetTable && table) {
+      targetForm.targetTable = table.tableName
+    }
+    return
+  }
+  targetForm.targetTable = ''
+  targetForm.routeMode = 'same-name'
+}
+
+function defaultCdcYamlTargetDatabase(targetForm: Pick<CdcYamlCreateForm, 'sourceId' | 'sourceDatabase' | 'targetSourceId'>) {
+  if (!isLakehouseId(targetForm.targetSourceId)) {
+    return sourceById(targetForm.targetSourceId)?.databaseName ?? ''
+  }
+  const prefix = isMongoDBSource(targetForm.sourceId) ? 'mongodb_sync' : 'mysql_sync'
+  return targetForm.sourceDatabase ? `${prefix}_${targetForm.sourceDatabase}` : 'default_database'
 }
 
 function selectFirstTableInDatabase(
@@ -1923,12 +2011,21 @@ function normalizeCdcYamlPartitionExpressions(values: Array<{ field: string; exp
 }
 
 function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, fallbackTableId: string): NonNullable<SyncJob['cdcYaml']> {
-  const sourceTableIds = targetForm.sourceTableIds.length > 0 ? [...targetForm.sourceTableIds] : [fallbackTableId]
-  const tableTransforms = normalizeCdcYamlTableTransforms(targetForm.tableTransforms, sourceTableIds)
+  const sourceTableIds = targetForm.captureScope === 'database'
+    ? []
+    : targetForm.sourceTableIds.length > 0
+      ? [...targetForm.sourceTableIds]
+      : fallbackTableId
+        ? [fallbackTableId]
+        : []
+  const tableTransforms = isLakehouseId(targetForm.targetSourceId)
+    ? normalizeCdcYamlTableTransforms(targetForm.tableTransforms, sourceTableIds)
+    : []
 
   return {
     sourceTableIds,
-    routeMode: sourceTableIds.length > 1 ? 'same-name' : targetForm.routeMode,
+    captureScope: targetForm.captureScope,
+    routeMode: targetForm.captureScope === 'table' && sourceTableIds.length === 1 ? targetForm.routeMode : 'same-name',
     schemaEvolution: targetForm.schemaEvolution,
     icebergFormatVersion: targetForm.icebergFormatVersion,
     checkpointInterval: targetForm.checkpointInterval,
@@ -2209,10 +2306,13 @@ function handleSourceDatabaseChange() {
 }
 
 async function handleCdcYamlSourceChange() {
+  cdcYamlForm.name = ''
   cdcYamlForm.sourceDatabase = ''
   cdcYamlForm.sourceTableId = ''
   cdcYamlForm.sourceTableIds = []
   cdcYamlForm.targetTable = ''
+  cdcYamlForm.targetDatabase = defaultCdcYamlTargetDatabase(cdcYamlForm)
+  normalizeCdcYamlStartupModeForSource(cdcYamlForm)
   resetCdcYamlTransform(cdcYamlForm)
   cdcYamlTableRuleDetails.value = {}
   cdcYamlTableRuleLoadingIds.value = []
@@ -2223,16 +2323,26 @@ function handleCdcYamlDatabaseChange() {
   cdcYamlForm.sourceTableId = ''
   cdcYamlForm.sourceTableIds = []
   const table = syncCdcYamlTableSelection(cdcYamlForm, cdcYamlTables.value)
-  if (!table) return
-  if (!cdcYamlForm.name) {
-    cdcYamlForm.name = `${table.tableName}-cdc-yaml`
+  applyCdcYamlSelectionDefaults(cdcYamlForm, table)
+  resetCdcYamlTransform(cdcYamlForm)
+  cdcYamlTableRuleDetails.value = {}
+  cdcYamlTableRuleLoadingIds.value = []
+}
+
+function handleCdcYamlTargetChange() {
+  alignCdcYamlTarget(cdcYamlForm, cdcYamlTables.value)
+}
+
+function handleCdcYamlScopeChange() {
+  const generatedNames = new Set([
+    `${cdcYamlForm.sourceDatabase}-cdc-yaml`,
+    ...cdcYamlTables.value.map((table) => `${table.tableName}-cdc-yaml`)
+  ])
+  if (generatedNames.has(cdcYamlForm.name)) {
+    cdcYamlForm.name = ''
   }
-  if (!cdcYamlForm.targetTable) {
-    cdcYamlForm.targetTable = table.tableName
-  }
-  if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database') {
-    cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
-  }
+  const table = syncCdcYamlTableSelection(cdcYamlForm, cdcYamlTables.value)
+  applyCdcYamlSelectionDefaults(cdcYamlForm, table)
   resetCdcYamlTransform(cdcYamlForm)
   cdcYamlTableRuleDetails.value = {}
   cdcYamlTableRuleLoadingIds.value = []
@@ -2243,6 +2353,8 @@ async function handleDetailCdcYamlSourceChange() {
   detailCdcYamlForm.sourceTableId = ''
   detailCdcYamlForm.sourceTableIds = []
   detailCdcYamlForm.targetTable = ''
+  detailCdcYamlForm.targetDatabase = defaultCdcYamlTargetDatabase(detailCdcYamlForm)
+  normalizeCdcYamlStartupModeForSource(detailCdcYamlForm)
   resetCdcYamlTransform(detailCdcYamlForm)
   detailCdcYamlTableRuleDetails.value = {}
   detailCdcYamlTableRuleLoadingIds.value = []
@@ -2253,19 +2365,43 @@ function handleDetailCdcYamlDatabaseChange() {
   detailCdcYamlForm.sourceTableId = ''
   detailCdcYamlForm.sourceTableIds = []
   const table = syncCdcYamlTableSelection(detailCdcYamlForm, detailCdcYamlTables.value)
-  if (!table) return
-  if (!detailCdcYamlForm.name) {
-    detailCdcYamlForm.name = `${table.tableName}-cdc-yaml`
-  }
-  if (!detailCdcYamlForm.targetTable) {
-    detailCdcYamlForm.targetTable = table.tableName
-  }
-  if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database') {
-    detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
-  }
+  applyCdcYamlSelectionDefaults(detailCdcYamlForm, table)
   resetCdcYamlTransform(detailCdcYamlForm)
   detailCdcYamlTableRuleDetails.value = {}
   detailCdcYamlTableRuleLoadingIds.value = []
+}
+
+function handleDetailCdcYamlTargetChange() {
+  alignCdcYamlTarget(detailCdcYamlForm, detailCdcYamlTables.value)
+}
+
+function handleDetailCdcYamlScopeChange() {
+  const table = syncCdcYamlTableSelection(detailCdcYamlForm, detailCdcYamlTables.value)
+  applyCdcYamlSelectionDefaults(detailCdcYamlForm, table)
+  resetCdcYamlTransform(detailCdcYamlForm)
+  detailCdcYamlTableRuleDetails.value = {}
+  detailCdcYamlTableRuleLoadingIds.value = []
+}
+
+function alignCdcYamlTarget(targetForm: CdcYamlCreateForm, sourceTables: UsableSourceTable[]) {
+  targetForm.targetCatalog = isLakehouseId(targetForm.targetSourceId) ? 'lakehouse' : ''
+  targetForm.targetDatabase = defaultCdcYamlTargetDatabase(targetForm)
+  const table = sourceTables.find((item) => item.id === getCdcYamlAnchorTableId(targetForm)) ?? null
+  targetForm.targetTable = targetForm.captureScope === 'table' && targetForm.sourceTableIds.length === 1
+    ? table?.tableName ?? ''
+    : ''
+  if (!isLakehouseId(targetForm.targetSourceId)) {
+    targetForm.routeMode = 'same-name'
+  }
+}
+
+function normalizeCdcYamlStartupModeForSource(targetForm: CdcYamlCreateForm) {
+  if (!isMongoDBSource(targetForm.sourceId)) return
+  if (!['initial', 'latest-offset', 'timestamp'].includes(targetForm.startupMode)) {
+    targetForm.startupMode = 'initial'
+  }
+  targetForm.startupOffsetFile = ''
+  targetForm.startupOffsetPos = ''
 }
 
 async function submitCdcYamlJob() {
@@ -2273,19 +2409,29 @@ async function submitCdcYamlJob() {
     return
   }
   const table = cdcYamlTables.value.find((item) => item.id === getCdcYamlAnchorTableId(cdcYamlForm))
-  if (!cdcYamlForm.sourceId || !table) {
-    pushToast('error', '任务配置未完成', '请选择 MySQL 数据源和至少一张源表。')
+  if (!cdcYamlForm.sourceId || !cdcYamlForm.targetSourceId || !cdcYamlForm.sourceDatabase) {
+    pushToast('error', '任务配置未完成', '请选择同步源、同步目标和源库。')
+    return
+  }
+  if (cdcYamlForm.captureScope !== 'database' && !table) {
+    pushToast('error', '任务配置未完成', '请选择需要同步的源对象。')
+    return
+  }
+  if (!cdcYamlForm.targetDatabase || (cdcYamlForm.captureScope === 'table' && cdcYamlForm.sourceTableIds.length === 1 && !cdcYamlForm.targetTable.trim())) {
+    pushToast('error', '任务配置未完成', '请填写目标库和目标对象。')
     return
   }
   if (cdcYamlForm.startupMode === 'timestamp' && !cdcYamlForm.startupTimestampMillis) {
     pushToast('error', '任务配置未完成', '请选择开始消费时间。')
     return
   }
-  if (cdcYamlForm.startupMode === 'specific-offset' && (!cdcYamlForm.startupOffsetFile.trim() || !cdcYamlForm.startupOffsetPos.trim())) {
+  if (isMySQLSource(cdcYamlForm.sourceId) && cdcYamlForm.startupMode === 'specific-offset' && (!cdcYamlForm.startupOffsetFile.trim() || !cdcYamlForm.startupOffsetPos.trim())) {
     pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
     return
   }
-  const tableRuleError = validateCdcYamlTableRules(cdcYamlForm, selectedCdcYamlTables.value)
+  const tableRuleError = isLakehouseId(cdcYamlForm.targetSourceId) && cdcYamlForm.captureScope !== 'database'
+    ? validateCdcYamlTableRules(cdcYamlForm, selectedCdcYamlTables.value)
+    : ''
   if (tableRuleError) {
     pushToast('error', '按表入湖规则未完成', tableRuleError)
     return
@@ -2304,18 +2450,23 @@ async function submitCdcYamlJob() {
       },
       'cdc'
     )
+    const sourceObject = cdcYamlForm.captureScope === 'database'
+      ? cdcYamlForm.sourceDatabase
+      : table?.tableName ?? cdcYamlForm.sourceDatabase
     const job = await api.createJob({
       jobType: 'cdc_yaml',
-      name: cdcYamlForm.name.trim() || `${table.tableName}-cdc-yaml`,
+      name: cdcYamlForm.name.trim() || `${sourceObject}-cdc-yaml`,
       sourceId: cdcYamlForm.sourceId,
-      sourceTableId: table.id,
+      sourceTableId: table?.id ?? '',
       sourceCatalog: '',
-      sourceDatabase: cdcYamlForm.sourceDatabase || table.databaseName,
-      sourceTable: table.tableName,
-      targetSourceId: LAKEHOUSE_SOURCE_ID,
-      targetCatalog: cdcYamlForm.targetCatalog || 'lakehouse',
-      targetDatabase: cdcYamlForm.targetDatabase || `mysql_sync_${table.databaseName}`,
-      targetTable: cdcYamlForm.targetTable || table.tableName,
+      sourceDatabase: cdcYamlForm.sourceDatabase || table?.databaseName || '',
+      sourceTable: cdcYamlForm.captureScope === 'database' ? '*' : table?.tableName ?? '',
+      targetSourceId: cdcYamlForm.targetSourceId,
+      targetCatalog: isLakehouseId(cdcYamlForm.targetSourceId) ? cdcYamlForm.targetCatalog || 'lakehouse' : '',
+      targetDatabase: cdcYamlForm.targetDatabase || defaultCdcYamlTargetDatabase(cdcYamlForm),
+      targetTable: cdcYamlForm.captureScope === 'table' && cdcYamlForm.sourceTableIds.length === 1
+        ? cdcYamlForm.targetTable
+        : '*',
       syncMode: 'cdc',
       sqlMode: 'template',
       schedule: { enabled: false, cron: '' },
@@ -2329,7 +2480,7 @@ async function submitCdcYamlJob() {
       },
       incremental: { enabled: false, conditions: [] },
       cdc,
-      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table.id)
+      cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table?.id ?? '')
     })
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
     closeCreateDrawer()
@@ -2749,6 +2900,10 @@ function syncDetailCdcYamlForm(job: SyncJob) {
       : []
   detailCdcYamlForm.name = job.name
   detailCdcYamlForm.sourceId = job.sourceId || ''
+  detailCdcYamlForm.targetSourceId = job.targetSourceId || LAKEHOUSE_SOURCE_ID
+  detailCdcYamlForm.captureScope = config?.captureScope === 'database' || job.sourceTable === '*'
+    ? 'database'
+    : 'table'
   detailCdcYamlForm.sourceDatabase = job.sourceDatabase || ''
   detailCdcYamlForm.sourceTableIds = sourceTableIds
   detailCdcYamlForm.sourceTableId = sourceTableIds[0] ?? job.sourceTableId ?? ''
@@ -2969,19 +3124,29 @@ async function releaseJob() {
 async function saveCdcYamlJobConfig() {
   if (!activeJob.value) return
   const table = detailCdcYamlTables.value.find((item) => item.id === getCdcYamlAnchorTableId(detailCdcYamlForm))
-  if (!detailCdcYamlForm.sourceId || !table) {
-    pushToast('error', '任务配置未完成', '请选择 MySQL 数据源和至少一张源表。')
+  if (!detailCdcYamlForm.sourceId || !detailCdcYamlForm.targetSourceId || !detailCdcYamlForm.sourceDatabase) {
+    pushToast('error', '任务配置未完成', '请选择同步源、同步目标和源库。')
+    return
+  }
+  if (detailCdcYamlForm.captureScope !== 'database' && !table) {
+    pushToast('error', '任务配置未完成', '请选择需要同步的源对象。')
+    return
+  }
+  if (!detailCdcYamlForm.targetDatabase || (detailCdcYamlForm.captureScope === 'table' && detailCdcYamlForm.sourceTableIds.length === 1 && !detailCdcYamlForm.targetTable.trim())) {
+    pushToast('error', '任务配置未完成', '请填写目标库和目标对象。')
     return
   }
   if (detailCdcYamlForm.startupMode === 'timestamp' && !detailCdcYamlForm.startupTimestampMillis) {
     pushToast('error', '任务配置未完成', '请选择开始消费时间。')
     return
   }
-  if (detailCdcYamlForm.startupMode === 'specific-offset' && (!detailCdcYamlForm.startupOffsetFile.trim() || !detailCdcYamlForm.startupOffsetPos.trim())) {
+  if (isMySQLSource(detailCdcYamlForm.sourceId) && detailCdcYamlForm.startupMode === 'specific-offset' && (!detailCdcYamlForm.startupOffsetFile.trim() || !detailCdcYamlForm.startupOffsetPos.trim())) {
     pushToast('error', '任务配置未完成', '请填写 binlog 文件和 pos。')
     return
   }
-  const tableRuleError = validateCdcYamlTableRules(detailCdcYamlForm, selectedDetailCdcYamlTables.value)
+  const tableRuleError = isLakehouseId(detailCdcYamlForm.targetSourceId) && detailCdcYamlForm.captureScope !== 'database'
+    ? validateCdcYamlTableRules(detailCdcYamlForm, selectedDetailCdcYamlTables.value)
+    : ''
   if (tableRuleError) {
     pushToast('error', '按表入湖规则未完成', tableRuleError)
     return
@@ -3000,17 +3165,22 @@ async function saveCdcYamlJobConfig() {
       },
       'cdc'
     )
+    const sourceObject = detailCdcYamlForm.captureScope === 'database'
+      ? detailCdcYamlForm.sourceDatabase
+      : table?.tableName ?? detailCdcYamlForm.sourceDatabase
     const job = await api.updateJob(activeJob.value.id, {
-      name: detailCdcYamlForm.name.trim() || `${table.tableName}-cdc-yaml`,
+      name: detailCdcYamlForm.name.trim() || `${sourceObject}-cdc-yaml`,
       sourceId: isDraftJob(activeJob.value) ? detailCdcYamlForm.sourceId : undefined,
-      sourceTableId: isDraftJob(activeJob.value) ? table.id : undefined,
+      sourceTableId: isDraftJob(activeJob.value) ? table?.id ?? '' : undefined,
       sourceCatalog: '',
-      sourceDatabase: detailCdcYamlForm.sourceDatabase || table.databaseName,
-      sourceTable: table.tableName,
-      targetSourceId: LAKEHOUSE_SOURCE_ID,
-      targetCatalog: detailCdcYamlForm.targetCatalog || 'lakehouse',
-      targetDatabase: detailCdcYamlForm.targetDatabase || `mysql_sync_${table.databaseName}`,
-      targetTable: detailCdcYamlForm.targetTable || table.tableName,
+      sourceDatabase: detailCdcYamlForm.sourceDatabase || table?.databaseName || '',
+      sourceTable: detailCdcYamlForm.captureScope === 'database' ? '*' : table?.tableName ?? '',
+      targetSourceId: detailCdcYamlForm.targetSourceId,
+      targetCatalog: isLakehouseId(detailCdcYamlForm.targetSourceId) ? detailCdcYamlForm.targetCatalog || 'lakehouse' : '',
+      targetDatabase: detailCdcYamlForm.targetDatabase || defaultCdcYamlTargetDatabase(detailCdcYamlForm),
+      targetTable: detailCdcYamlForm.captureScope === 'table' && detailCdcYamlForm.sourceTableIds.length === 1
+        ? detailCdcYamlForm.targetTable
+        : '*',
       syncMode: 'cdc',
       schedule: { enabled: false, cron: '' },
       resources: {
@@ -3021,7 +3191,7 @@ async function saveCdcYamlJobConfig() {
       incremental: { enabled: false, conditions: [] },
       cdc,
       cdcYaml: {
-        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table.id),
+        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table?.id ?? ''),
         serverId: activeJob.value.cdcYaml?.serverId
       }
     })
@@ -3561,7 +3731,7 @@ watch(
     const tableID = tableIDs[0] ?? ''
     const previousTableID = previousTableIDs[0] ?? cdcYamlForm.sourceTableId
     cdcYamlForm.sourceTableId = tableID
-    if (tableIDs.length > 1) {
+    if (cdcYamlForm.captureScope === 'database' || tableIDs.length > 1) {
       cdcYamlForm.routeMode = 'same-name'
       cdcYamlForm.targetTable = ''
     }
@@ -3576,11 +3746,14 @@ watch(
     if (!cdcYamlForm.name || (previousTable && cdcYamlForm.name === `${previousTable.tableName}-cdc-yaml`)) {
       cdcYamlForm.name = `${table.tableName}-cdc-yaml`
     }
-    if (!cdcYamlForm.targetTable || (previousTable && cdcYamlForm.targetTable === previousTable.tableName)) {
+    if (cdcYamlForm.captureScope === 'table' && tableIDs.length === 1 && (!cdcYamlForm.targetTable || (previousTable && cdcYamlForm.targetTable === previousTable.tableName))) {
       cdcYamlForm.targetTable = table.tableName
     }
-    if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database' || (previousTable && cdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
-      cdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
+    const previousDefaultTargetDatabase = previousTable
+      ? defaultCdcYamlTargetDatabase({ ...cdcYamlForm, sourceDatabase: previousTable.databaseName })
+      : ''
+    if (!cdcYamlForm.targetDatabase || cdcYamlForm.targetDatabase === 'default_database' || cdcYamlForm.targetDatabase === previousDefaultTargetDatabase) {
+      cdcYamlForm.targetDatabase = defaultCdcYamlTargetDatabase(cdcYamlForm)
     }
   }
 )
@@ -3591,7 +3764,7 @@ watch(
     const tableID = tableIDs[0] ?? ''
     const previousTableID = previousTableIDs[0] ?? detailCdcYamlForm.sourceTableId
     detailCdcYamlForm.sourceTableId = tableID
-    if (tableIDs.length > 1) {
+    if (detailCdcYamlForm.captureScope === 'database' || tableIDs.length > 1) {
       detailCdcYamlForm.routeMode = 'same-name'
       detailCdcYamlForm.targetTable = ''
     }
@@ -3606,11 +3779,14 @@ watch(
     if (!detailCdcYamlForm.name || (previousTable && detailCdcYamlForm.name === `${previousTable.tableName}-cdc-yaml`)) {
       detailCdcYamlForm.name = `${table.tableName}-cdc-yaml`
     }
-    if (!detailCdcYamlForm.targetTable || (previousTable && detailCdcYamlForm.targetTable === previousTable.tableName)) {
+    if (detailCdcYamlForm.captureScope === 'table' && tableIDs.length === 1 && (!detailCdcYamlForm.targetTable || (previousTable && detailCdcYamlForm.targetTable === previousTable.tableName))) {
       detailCdcYamlForm.targetTable = table.tableName
     }
-    if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database' || (previousTable && detailCdcYamlForm.targetDatabase === `mysql_sync_${previousTable.databaseName}`)) {
-      detailCdcYamlForm.targetDatabase = `mysql_sync_${table.databaseName}`
+    const previousDefaultTargetDatabase = previousTable
+      ? defaultCdcYamlTargetDatabase({ ...detailCdcYamlForm, sourceDatabase: previousTable.databaseName })
+      : ''
+    if (!detailCdcYamlForm.targetDatabase || detailCdcYamlForm.targetDatabase === 'default_database' || detailCdcYamlForm.targetDatabase === previousDefaultTargetDatabase) {
+      detailCdcYamlForm.targetDatabase = defaultCdcYamlTargetDatabase(detailCdcYamlForm)
     }
   }
 )

@@ -52,6 +52,8 @@ func TestBuildSQLForExcelSourceReadsStagedParquetWithoutTimestampLTZ(t *testing.
 		"CAST(NULLIF(TRIM(CAST(`created_at` AS STRING)), '') AS TIMESTAMP(3)) AS `created_at`",
 		"CAST(NULLIF(TRIM(CAST(`score` AS STRING)), '') AS DOUBLE) AS `score`",
 		"FROM default_catalog.default_database.job_excel_sheet1_snapshot",
+		"ALTER TABLE users_sheet SET ('write.upsert.enabled' = 'false')",
+		"INSERT OVERWRITE users_sheet",
 	}
 	for _, part := range expectedParts {
 		if !strings.Contains(sql, part) {
@@ -66,5 +68,8 @@ func TestBuildSQLForExcelSourceReadsStagedParquetWithoutTimestampLTZ(t *testing.
 	}
 	if strings.Contains(sql, "VALUES") || strings.Contains(sql, "CREATE TEMPORARY VIEW") {
 		t.Fatalf("generated Excel source should not inline rows:\n%s", sql)
+	}
+	if strings.Contains(sql, "'write.upsert.enabled' = 'true'") {
+		t.Fatalf("generated Excel overwrite SQL must not enable upsert:\n%s", sql)
 	}
 }

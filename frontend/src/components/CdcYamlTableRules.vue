@@ -1,7 +1,7 @@
 <template>
   <div class="cdc-table-rules">
     <div v-if="tables.length === 0" class="cdc-table-rules-empty">
-      选择源表后可按表配置入湖规则
+      选择源{{ sourceEntityLabel }}后可配置湖仓规则
     </div>
 
     <div v-else class="cdc-table-rules-list">
@@ -122,7 +122,10 @@ const props = defineProps<{
   rules: ReadonlyArray<CdcYamlTableTransform>
   tableDetails: Readonly<Record<string, UsableSourceTableDetail>>
   loadingTableIds?: ReadonlyArray<string>
+  sourceEntityLabel?: string
 }>()
+
+const sourceEntityLabel = computed(() => props.sourceEntityLabel ?? '表')
 
 const emit = defineEmits<{
   (event: 'update:rules', value: CdcYamlTableTransform[]): void
