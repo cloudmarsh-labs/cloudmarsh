@@ -101,6 +101,7 @@ func (s *ArtifactTemplateService) buildCDCYAMLForTables(
 		fmt.Sprintf("  name: %s", yamlString(valueOrDefault(job.Name, job.ID))),
 		fmt.Sprintf("  parallelism: %d", maxInt(job.Resources.Parallelism, 1)),
 		fmt.Sprintf("  schema.change.behavior: %s", yamlString(string(config.SchemaEvolution))),
+		"  transform.decimal.precision.mode: UP_TO_38",
 	)
 	return strings.Join(lines, "\n") + "\n", nil
 }

@@ -189,6 +189,7 @@ func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
 		`catalog.properties.s3.path-style-access: "true"`,
 		`table.properties.format-version: "2"`,
 		`table.properties.write.upsert.enabled: "true"`,
+		`transform.decimal.precision.mode: UP_TO_38`,
 		`sink-table: "test_database.test_tables_11"`,
 	} {
 		if !strings.Contains(yaml, want) {

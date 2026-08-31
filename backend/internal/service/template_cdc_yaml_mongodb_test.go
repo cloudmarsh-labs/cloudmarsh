@@ -55,6 +55,7 @@ func TestBuildMongoDBToLakehouseCDCYAMLKeepsManagedTransforms(t *testing.T) {
 		`'CDC' AS cdc_op`,
 		`DATE_FORMAT(localtimestamp, 'yyyyMMddHHmmss') AS batch_id`,
 		`sink-table: "mongodb_sync_events.user_events"`,
+		`transform.decimal.precision.mode: UP_TO_38`,
 	} {
 		if !strings.Contains(yaml, want) {
 			t.Fatalf("generated MongoDB ingress YAML missing %q:\n%s", want, yaml)
