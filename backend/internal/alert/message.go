@@ -71,7 +71,7 @@ func formatAlertTime(value time.Time) string {
 	if value.IsZero() {
 		value = time.Now()
 	}
-	return value.Local().Format("2006-01-02 15:04:05")
+	return value.Format("2006-01-02 15:04:05")
 }
 
 func safeText(value string, fallback string) string {

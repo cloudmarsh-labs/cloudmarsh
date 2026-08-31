@@ -11,6 +11,7 @@ import (
 
 type JobListFilter struct {
 	Query                 string
+	SyncMode              domain.SyncMode
 	LastRunStatus         domain.JobRunStatus
 	IncludeBackfillClones bool
 }
@@ -244,6 +245,10 @@ func applyJobListFilter(db *gorm.DB, filter JobListFilter) *gorm.DB {
 			)`,
 			filter.LastRunStatus,
 		)
+	}
+
+	if filter.SyncMode != "" {
+		db = db.Where("sync_mode = ?", filter.SyncMode)
 	}
 
 	return db

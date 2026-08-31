@@ -391,6 +391,24 @@ func TestIsActiveRunStatusIncludesDeployingAndRunning(t *testing.T) {
 	}
 }
 
+func TestShouldNotifyScheduledFailureOnlyForLatestRun(t *testing.T) {
+	failed := domain.JobRun{Status: domain.JobRunStatusFailed}
+	running := domain.JobRun{Status: domain.JobRunStatusRunning}
+
+	if !shouldNotifyScheduledFailure(0, failed, nil) {
+		t.Fatal("latest newly failed run should notify")
+	}
+	if shouldNotifyScheduledFailure(1, failed, nil) {
+		t.Fatal("historical failed run must not notify")
+	}
+	if shouldNotifyScheduledFailure(0, failed, &failed) {
+		t.Fatal("already failed latest run must not notify again")
+	}
+	if shouldNotifyScheduledFailure(0, running, nil) {
+		t.Fatal("latest non-failed run must not notify")
+	}
+}
+
 func TestFormatPodEventProducesCompactDiagnosisLine(t *testing.T) {
 	at := metav1.NewTime(time.Date(2026, 4, 30, 10, 11, 12, 0, time.UTC))
 	line := formatPodEvent(corev1.Event{

@@ -83,6 +83,26 @@ func TestJobListOmitsLargeFieldsAndKeepsDetailComplete(t *testing.T) {
 	}
 	assertLightweightJobListItem(t, pageJobs[0], created)
 
+	filteredPageJobs, filteredTotal, err := repo.ListJobsPage(auth.CurrentTenantID, 1, 20, store.JobListFilter{
+		SyncMode: domain.SyncModeCDC,
+	})
+	if err != nil {
+		t.Fatalf("ListJobsPage(sync mode) error = %v", err)
+	}
+	if filteredTotal != 1 || len(filteredPageJobs) != 1 || filteredPageJobs[0].ID != created.ID {
+		t.Fatalf("ListJobsPage(sync mode) total/len = %d/%d, want CDC job", filteredTotal, len(filteredPageJobs))
+	}
+
+	filteredPageJobs, filteredTotal, err = repo.ListJobsPage(auth.CurrentTenantID, 1, 20, store.JobListFilter{
+		SyncMode: domain.SyncModeOverwrite,
+	})
+	if err != nil {
+		t.Fatalf("ListJobsPage(other sync mode) error = %v", err)
+	}
+	if filteredTotal != 0 || len(filteredPageJobs) != 0 {
+		t.Fatalf("ListJobsPage(other sync mode) total/len = %d/%d, want empty", filteredTotal, len(filteredPageJobs))
+	}
+
 	detail, err := repo.GetJob(auth.CurrentTenantID, created.ID)
 	if err != nil {
 		t.Fatalf("GetJob() error = %v", err)
@@ -658,22 +678,23 @@ func TestSourceListOmitsConnectionDetailAndKeepsDetailComplete(t *testing.T) {
 	seedBackfillSensorTenant(t, repo, auth.CurrentTenantID)
 	now := time.Now()
 	source, err := repo.CreateSource(domain.SourceInstance{
-		ID:                "source-list-lightweight",
-		TenantID:          auth.CurrentTenantID,
-		ResourceScope:     domain.ResourceScopeTenantPrivate,
-		CreatedBy:         auth.User.ID,
-		Name:              "List Lightweight Source",
-		Type:              domain.SourceTypeClickHouse,
-		Protocol:          string(domain.ClickHouseProtocolHTTP),
-		Host:              "clickhouse.example",
-		Port:              8123,
-		DatabaseName:      "analytics",
-		Username:          "admin",
-		Password:          "secret",
-		ConnectionOptions: "socket_timeout=1800000",
-		Status:            "ready",
-		CreatedAt:         now,
-		UpdatedAt:         now,
+		ID:                  "source-list-lightweight",
+		TenantID:            auth.CurrentTenantID,
+		ResourceScope:       domain.ResourceScopeTenantPrivate,
+		CreatedBy:           auth.User.ID,
+		Name:                "List Lightweight Source",
+		Type:                domain.SourceTypeClickHouse,
+		Protocol:            string(domain.ClickHouseProtocolHTTP),
+		Host:                "clickhouse.example",
+		Port:                8123,
+		DatabaseName:        "analytics",
+		DiscoveredDatabases: []string{"analytics", "reporting"},
+		Username:            "admin",
+		Password:            "secret",
+		ConnectionOptions:   "socket_timeout=1800000",
+		Status:              "ready",
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	})
 	if err != nil {
 		t.Fatalf("CreateSource() error = %v", err)
@@ -688,6 +709,9 @@ func TestSourceListOmitsConnectionDetailAndKeepsDetailComplete(t *testing.T) {
 	}
 	if sources[0].Name != source.Name || sources[0].Host != source.Host || sources[0].DatabaseName != source.DatabaseName {
 		t.Fatalf("ListSources() should keep visible list fields: got %+v", sources[0])
+	}
+	if len(sources[0].DiscoveredDatabases) != 2 || sources[0].DiscoveredDatabases[1] != "reporting" {
+		t.Fatalf("ListSources() should keep discovered databases: got %+v", sources[0].DiscoveredDatabases)
 	}
 	if sources[0].Username != "" || sources[0].ConnectionOptions != "" {
 		t.Fatalf("ListSources() should omit connection detail: username=%q options=%q", sources[0].Username, sources[0].ConnectionOptions)

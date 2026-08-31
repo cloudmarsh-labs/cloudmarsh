@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -129,5 +130,31 @@ func TestTruncateRunesKeepsMultibyteNamesValid(t *testing.T) {
 	got := truncateRunes("任务任务_copy", 4)
 	if got != "任务任务" {
 		t.Fatalf("truncateRunes() = %q, want four runes", got)
+	}
+}
+
+func TestRewriteClonedSnapshotTableReferenceUsesCloneJobID(t *testing.T) {
+	source := domain.SyncJob{
+		ID:          "job-1787913597416124383",
+		SourceTable: "alembic_version",
+	}
+	clone := domain.SyncJob{
+		ID:          "job-1787920000000000000",
+		SourceTable: "alembic_version",
+	}
+	sql := `INSERT INTO target_table
+SELECT *
+FROM default_catalog.default_database.job_1787913597416124383_alembic_version_snapshot
+WHERE note = 'job-1787913597416124383';`
+
+	got := rewriteClonedSnapshotTableReference(source, clone, sql)
+	if !strings.Contains(got, "FROM default_catalog.default_database.job_1787920000000000000_alembic_version_snapshot") {
+		t.Fatalf("clone SQL did not use cloned snapshot table:\n%s", got)
+	}
+	if strings.Contains(got, "default_catalog.default_database.job_1787913597416124383_alembic_version_snapshot") {
+		t.Fatalf("clone SQL still references source snapshot table:\n%s", got)
+	}
+	if !strings.Contains(got, "WHERE note = 'job-1787913597416124383'") {
+		t.Fatalf("clone SQL changed unrelated source job id text:\n%s", got)
 	}
 }

@@ -898,6 +898,9 @@ export const mockApi = {
           .some((value) => value.toLowerCase().includes(keyword))
       )
     }
+    if (query.syncMode) {
+      items = items.filter((job) => job.syncMode === query.syncMode)
+    }
     if (query.lastRunStatus) {
       items = items.filter((job) => job.lastRun?.status === query.lastRunStatus)
     }

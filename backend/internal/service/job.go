@@ -42,6 +42,7 @@ type JobPage struct {
 
 type JobPageFilter struct {
 	Query                 string
+	SyncMode              domain.SyncMode
 	LastRunStatus         domain.JobRunStatus
 	IncludeBackfillClones bool
 }
@@ -179,6 +180,7 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 	}
 	jobs, total, err := s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize, store.JobListFilter{
 		Query:                 filter.Query,
+		SyncMode:              filter.SyncMode,
 		LastRunStatus:         filter.LastRunStatus,
 		IncludeBackfillClones: filter.IncludeBackfillClones,
 	})
@@ -189,6 +191,7 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 		page = int((total + int64(pageSize) - 1) / int64(pageSize))
 		jobs, total, err = s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize, store.JobListFilter{
 			Query:                 filter.Query,
+			SyncMode:              filter.SyncMode,
 			LastRunStatus:         filter.LastRunStatus,
 			IncludeBackfillClones: filter.IncludeBackfillClones,
 		})

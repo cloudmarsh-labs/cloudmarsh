@@ -9,6 +9,7 @@
 
     <AntJobsTable
       v-model:search-term="jobSearchTerm"
+      v-model:sync-mode-filter="jobSyncModeFilter"
       v-model:run-status-filter="jobRunStatusFilter"
       v-model:selected-job-ids="selectedJobIds"
       :jobs="filteredJobs"
@@ -542,7 +543,7 @@ import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
-import { deleteYamlPath, patchYamlScalarPath } from '../utils/yamlScalarPatch'
+import { patchCdcYamlPreview } from '../utils/cdcYamlPreview'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -632,6 +633,7 @@ interface CdcYamlCreateForm {
   startupTimestampMillis: string
   startupOffsetFile: string
   startupOffsetPos: string
+  serverId: string
   serverTimeZone: string
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
@@ -705,6 +707,7 @@ const runtimeLogJob = ref<SyncJob | null>(null)
 const logPreviewRef = ref<HTMLElement | null>(null)
 const aiUserPrompt = ref('')
 const jobSearchTerm = ref('')
+const jobSyncModeFilter = ref<SyncMode | ''>('')
 const jobRunStatusFilter = ref<JobRunStatus | ''>('')
 const jobPage = ref(1)
 const jobPageSize = ref(20)
@@ -802,6 +805,7 @@ const cdcYamlForm = reactive<CdcYamlCreateForm>({
   startupTimestampMillis: '',
   startupOffsetFile: '',
   startupOffsetPos: '',
+  serverId: '',
   serverTimeZone: 'Asia/Shanghai',
   checkpointInterval: '60s',
   parallelism: 1,
@@ -827,6 +831,7 @@ const detailCdcYamlForm = reactive<CdcYamlCreateForm>({
   startupTimestampMillis: '',
   startupOffsetFile: '',
   startupOffsetPos: '',
+  serverId: '',
   serverTimeZone: 'Asia/Shanghai',
   checkpointInterval: '60s',
   parallelism: 1,
@@ -1094,12 +1099,16 @@ const aiDiffSummary = computed(() => {
 
 const filteredJobs = computed(() => {
   const keyword = jobSearchTerm.value.trim().toLowerCase()
+  const syncMode = jobSyncModeFilter.value
   const runStatus = jobRunStatusFilter.value
-  if (!keyword && !runStatus) {
+  if (!keyword && !syncMode && !runStatus) {
     return jobs.value
   }
 
   return jobs.value.filter((job) => {
+    if (syncMode && job.syncMode !== syncMode) {
+      return false
+    }
     if (runStatus && job.lastRun?.status !== runStatus) {
       return false
     }
@@ -1384,6 +1393,7 @@ function resetCdcYamlForm() {
   cdcYamlForm.startupTimestampMillis = ''
   cdcYamlForm.startupOffsetFile = ''
   cdcYamlForm.startupOffsetPos = ''
+  cdcYamlForm.serverId = ''
   cdcYamlForm.serverTimeZone = 'Asia/Shanghai'
   cdcYamlForm.checkpointInterval = '60s'
   cdcYamlForm.parallelism = 1
@@ -2029,6 +2039,7 @@ function normalizeCdcYamlConfigForSubmit(targetForm: CdcYamlCreateForm, fallback
     schemaEvolution: targetForm.schemaEvolution,
     icebergFormatVersion: targetForm.icebergFormatVersion,
     checkpointInterval: targetForm.checkpointInterval,
+    serverId: targetForm.serverId.trim(),
     startupTimestampMillis: targetForm.startupTimestampMillis,
     tableTransforms
   }
@@ -2397,6 +2408,7 @@ function alignCdcYamlTarget(targetForm: CdcYamlCreateForm, sourceTables: UsableS
 
 function normalizeCdcYamlStartupModeForSource(targetForm: CdcYamlCreateForm) {
   if (!isMongoDBSource(targetForm.sourceId)) return
+  targetForm.serverId = ''
   if (!['initial', 'latest-offset', 'timestamp'].includes(targetForm.startupMode)) {
     targetForm.startupMode = 'initial'
   }
@@ -2445,7 +2457,7 @@ async function submitCdcYamlJob() {
         startupTimestampMillis: cdcYamlForm.startupTimestampMillis,
         startupOffsetFile: cdcYamlForm.startupOffsetFile,
         startupOffsetPos: cdcYamlForm.startupOffsetPos,
-        serverId: '',
+        serverId: cdcYamlForm.serverId,
         serverTimeZone: cdcYamlForm.serverTimeZone
       },
       'cdc'
@@ -2563,6 +2575,7 @@ async function loadJobs(page = jobPage.value, options: { silent?: boolean } = {}
     const keyword = jobSearchTerm.value.trim()
     const result = await api.listJobsPage(page, jobPageSize.value, {
       query: keyword || undefined,
+      syncMode: jobSyncModeFilter.value || undefined,
       lastRunStatus: jobRunStatusFilter.value || undefined,
       includeBackfillClones: true
     })
@@ -2917,6 +2930,7 @@ function syncDetailCdcYamlForm(job: SyncJob) {
   detailCdcYamlForm.startupTimestampMillis = job.cdc?.startupTimestampMillis ?? config?.startupTimestampMillis ?? ''
   detailCdcYamlForm.startupOffsetFile = job.cdc?.startupOffsetFile ?? ''
   detailCdcYamlForm.startupOffsetPos = job.cdc?.startupOffsetPos ?? ''
+  detailCdcYamlForm.serverId = job.cdc?.serverId ?? config?.serverId ?? ''
   detailCdcYamlForm.serverTimeZone = job.cdc?.serverTimeZone ?? 'Asia/Shanghai'
   detailCdcYamlForm.checkpointInterval = config?.checkpointInterval ?? '60s'
   detailCdcYamlForm.parallelism = job.resources.parallelism || 1
@@ -2975,73 +2989,29 @@ function stripManagedBootstrapSQL(sql: string) {
     .trim()
 }
 
-function syncActiveCdcYamlArtifactRuntimeOptions() {
+function syncActiveCdcYamlArtifactFromForm() {
   if (!activeJob.value || !isCdcYamlJob(activeJob.value) || !artifact.value) return
-  const parallelism = normalizePositiveInteger(detailCdcYamlForm.parallelism, 1)
-  let nextSQL = patchYamlScalarPath(artifact.value.sql ?? '', ['pipeline', 'parallelism'], parallelism)
-  nextSQL = patchYamlScalarPath(nextSQL, ['source', 'scan.startup.mode'], detailCdcYamlForm.startupMode)
-  if (detailCdcYamlForm.startupMode === 'timestamp' && detailCdcYamlForm.startupTimestampMillis) {
-    nextSQL = patchYamlScalarPath(
-      nextSQL,
-      ['source', 'scan.startup.timestamp-millis'],
-      detailCdcYamlForm.startupTimestampMillis
-    )
-  } else {
-    nextSQL = deleteYamlPath(nextSQL, ['source', 'scan.startup.timestamp-millis'])
-  }
-  if (detailCdcYamlForm.startupMode === 'specific-offset') {
-    if (detailCdcYamlForm.startupOffsetFile.trim()) {
-      nextSQL = patchYamlScalarPath(
-        nextSQL,
-        ['source', 'scan.startup.specific-offset.file'],
-        detailCdcYamlForm.startupOffsetFile.trim()
-      )
+  const next = patchCdcYamlPreview(
+    {
+      sql: artifact.value.sql ?? '',
+      flinkDeploymentYaml: artifact.value.flinkDeploymentYaml ?? ''
+    },
+    {
+      form: detailCdcYamlForm,
+      sourceType: detailCdcYamlSourceType.value,
+      targetType: detailCdcYamlTargetType.value,
+      sourceTables: detailCdcYamlTables.value
     }
-    if (detailCdcYamlForm.startupOffsetPos.trim()) {
-      nextSQL = patchYamlScalarPath(
-        nextSQL,
-        ['source', 'scan.startup.specific-offset.pos'],
-        detailCdcYamlForm.startupOffsetPos.trim()
-      )
-    }
-  } else {
-    nextSQL = deleteYamlPath(nextSQL, ['source', 'scan.startup.specific-offset.file'])
-    nextSQL = deleteYamlPath(nextSQL, ['source', 'scan.startup.specific-offset.pos'])
-  }
-  let nextFlinkDeployment = patchYamlScalarPath(
-    artifact.value.flinkDeploymentYaml ?? '',
-    ['spec', 'job', 'parallelism'],
-    parallelism
-  )
-  nextFlinkDeployment = patchYamlScalarPath(
-    nextFlinkDeployment,
-    ['spec', 'flinkConfiguration', 'parallelism.default'],
-    String(parallelism)
-  )
-  nextFlinkDeployment = patchYamlScalarPath(
-    nextFlinkDeployment,
-    ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'],
-    String(parallelism)
-  )
-  nextFlinkDeployment = patchYamlScalarPath(
-    nextFlinkDeployment,
-    ['spec', 'flinkConfiguration', 'execution.checkpointing.interval'],
-    detailCdcYamlForm.checkpointInterval
   )
 
-  if (nextSQL === artifact.value.sql && nextFlinkDeployment === artifact.value.flinkDeploymentYaml) {
+  if (next.sql === artifact.value.sql && next.flinkDeploymentYaml === artifact.value.flinkDeploymentYaml) {
     return
   }
   artifact.value = {
     ...artifact.value,
-    sql: nextSQL,
-    flinkDeploymentYaml: nextFlinkDeployment
+    sql: next.sql,
+    flinkDeploymentYaml: next.flinkDeploymentYaml
   }
-}
-
-function normalizePositiveInteger(value: number, fallback: number) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
 }
 
 async function previewArtifacts() {
@@ -3049,7 +3019,7 @@ async function previewArtifacts() {
   try {
     const preview = await api.previewJob(activeJob.value.id)
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
-    syncActiveCdcYamlArtifactRuntimeOptions()
+    syncActiveCdcYamlArtifactFromForm()
   } catch (error) {
     pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
   }
@@ -3057,7 +3027,7 @@ async function previewArtifacts() {
 
 function handleArtifactChange(nextArtifact: ArtifactPreview) {
   artifact.value = nextArtifact
-  syncActiveCdcYamlArtifactRuntimeOptions()
+  syncActiveCdcYamlArtifactFromForm()
 }
 
 async function saveArtifacts(nextArtifact: ArtifactPreview) {
@@ -3160,7 +3130,7 @@ async function saveCdcYamlJobConfig() {
         startupTimestampMillis: detailCdcYamlForm.startupTimestampMillis,
         startupOffsetFile: detailCdcYamlForm.startupOffsetFile,
         startupOffsetPos: detailCdcYamlForm.startupOffsetPos,
-        serverId: activeJob.value.cdc?.serverId ?? activeJob.value.cdcYaml?.serverId ?? '',
+        serverId: detailCdcYamlForm.serverId,
         serverTimeZone: detailCdcYamlForm.serverTimeZone
       },
       'cdc'
@@ -3190,10 +3160,7 @@ async function saveCdcYamlJobConfig() {
       },
       incremental: { enabled: false, conditions: [] },
       cdc,
-      cdcYaml: {
-        ...normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table?.id ?? ''),
-        serverId: activeJob.value.cdcYaml?.serverId
-      }
+      cdcYaml: normalizeCdcYamlConfigForSubmit(detailCdcYamlForm, table?.id ?? '')
     })
     activeJob.value = job
     syncDetailForm(job)
@@ -3791,19 +3758,8 @@ watch(
   }
 )
 
-watch(
-  () => [
-    detailCdcYamlForm.parallelism,
-    detailCdcYamlForm.startupMode,
-    detailCdcYamlForm.startupTimestampMillis,
-    detailCdcYamlForm.startupOffsetFile,
-    detailCdcYamlForm.startupOffsetPos,
-    detailCdcYamlForm.checkpointInterval
-  ],
-  () => {
-    syncActiveCdcYamlArtifactRuntimeOptions()
-  }
-)
+watch(detailCdcYamlForm, syncActiveCdcYamlArtifactFromForm, { deep: true })
+watch(selectedDetailCdcYamlTables, syncActiveCdcYamlArtifactFromForm, { deep: true })
 
 watch(incrementalFieldOptions, (options) => {
   alignIncrementalConditions(form.incremental, options)
@@ -3840,6 +3796,10 @@ watch(jobSearchTerm, () => {
 })
 
 watch(jobRunStatusFilter, () => {
+  void loadJobs(1)
+})
+
+watch(jobSyncModeFilter, () => {
   void loadJobs(1)
 })
 

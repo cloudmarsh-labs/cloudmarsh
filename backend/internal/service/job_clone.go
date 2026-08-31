@@ -89,7 +89,11 @@ func (s *JobService) applyClonedArtifactOverrides(auth AuthContext, sourceJob do
 
 	if copySQL {
 		created.SQLMode = domain.SQLModeCustom
-		created.SQLOverride = clonePrimaryArtifactOverride(sourceJob)
+		created.SQLOverride = rewriteClonedSnapshotTableReference(
+			sourceJob,
+			*created,
+			clonePrimaryArtifactOverride(sourceJob),
+		)
 	}
 	if copyFlinkDeployment {
 		created.FlinkDeploymentOverride = s.rewriteClonedRuntimeYAML(sourceJob, *created, sourceJob.FlinkDeploymentOverride)
@@ -151,6 +155,21 @@ func clonePrimaryArtifactOverride(job domain.SyncJob) string {
 		return strings.TrimSpace(job.SQLOverride)
 	}
 	return stripManagedBootstrapSQL(job.SQLOverride)
+}
+
+func rewriteClonedSnapshotTableReference(sourceJob, clonedJob domain.SyncJob, sql string) string {
+	tableName := strings.TrimSpace(sourceJob.SourceTable)
+	if strings.TrimSpace(sql) == "" || tableName == "" {
+		return sql
+	}
+
+	table := domain.SourceTable{TableName: tableName}
+	oldPath := "default_catalog.default_database." + sourceSnapshotTableName(sourceJob, table)
+	newPath := "default_catalog.default_database." + sourceSnapshotTableName(clonedJob, table)
+	if oldPath == newPath {
+		return sql
+	}
+	return strings.ReplaceAll(sql, oldPath, newPath)
 }
 
 func cloneCDCConfig(config domain.CDCConfig) domain.CDCConfig {

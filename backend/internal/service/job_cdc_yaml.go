@@ -133,9 +133,11 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	}
 	cdc.TableTransforms = tableTransforms
 	if selection.Source.Type == domain.SourceTypeMySQL {
-		cdc.ServerID = job.CDC.ServerID
-		if cdc.ServerID == "" && job.CDCYAMLConfig != nil {
-			cdc.ServerID = job.CDCYAMLConfig.ServerID
+		if cdc.ServerID == "" {
+			cdc.ServerID = job.CDC.ServerID
+			if cdc.ServerID == "" && job.CDCYAMLConfig != nil {
+				cdc.ServerID = job.CDCYAMLConfig.ServerID
+			}
 		}
 	} else {
 		cdc.ServerID = ""
@@ -183,7 +185,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
-	if err := s.store.UpdateJob(job); err != nil {
+	if err := s.store.UpdateCDCYAMLJob(job, selection.Source.Type == domain.SourceTypeMySQL); err != nil {
 		return domain.SyncJob{}, err
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, "")
@@ -197,7 +199,6 @@ func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 		input.StartupMode = domain.CDCStartupModeInitial
 	}
 	input = normalizeCDCConfig(input)
-	input.ServerID = ""
 	if input.StartupMode != domain.CDCStartupModeTimestamp {
 		input.StartupTimestampMillis = ""
 	}

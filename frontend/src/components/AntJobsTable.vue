@@ -18,6 +18,17 @@
           @update:value="handleSearch"
         />
         <div class="ant-jobs-status-field">
+          <span class="ant-jobs-filter-label">模式</span>
+          <a-select
+            :value="syncModeFilter || undefined"
+            allow-clear
+            class="ant-jobs-status-filter"
+            :options="syncModeFilterOptions"
+            placeholder="全部"
+            @change="handleSyncModeChange"
+          />
+        </div>
+        <div class="ant-jobs-status-field">
           <span class="ant-jobs-filter-label">最近状态</span>
           <a-select
             :value="runStatusFilter || undefined"
@@ -73,7 +84,7 @@
       </template>
     </a-alert>
 
-    <p v-if="searchTerm || runStatusFilter" class="ant-jobs-hint">
+    <p v-if="searchTerm || syncModeFilter || runStatusFilter" class="ant-jobs-hint">
       当前页匹配 {{ jobs.length }} 个任务
     </p>
 
@@ -189,12 +200,13 @@
 import { computed } from 'vue'
 import { BarsOutlined, CloudUploadOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 
-import type { JobRun, JobRunStatus, JobStatus, SyncJob } from '../types/domain'
+import type { JobRun, JobRunStatus, JobStatus, SyncJob, SyncMode } from '../types/domain'
 import { syncModeLabel, syncModeTagColor } from '../utils/syncMode'
 
 const props = defineProps<{
   jobs: SyncJob[]
   searchTerm: string
+  syncModeFilter: SyncMode | ''
   runStatusFilter: JobRunStatus | ''
   batchMode: boolean
   selectedJobIds: string[]
@@ -212,6 +224,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'update:searchTerm', value: string): void
+  (event: 'update:syncModeFilter', value: SyncMode | ''): void
   (event: 'update:runStatusFilter', value: JobRunStatus | ''): void
   (event: 'update:selectedJobIds', value: string[]): void
   (event: 'create'): void
@@ -250,6 +263,12 @@ const runStatusFilterOptions: Array<{ label: string; value: JobRunStatus }> = [
   { label: '已下线', value: 'offline' }
 ]
 
+const syncModeFilterOptions: Array<{ label: string; value: SyncMode }> = [
+  { label: '全量', value: 'overwrite' },
+  { label: '增量', value: 'incremental' },
+  { label: 'CDC', value: 'cdc' }
+]
+
 const rowSelection = computed(() => {
   if (!props.batchMode) {
     return undefined
@@ -270,6 +289,10 @@ function handleSearch(value: string) {
 
 function handleRunStatusChange(value: JobRunStatus | undefined) {
   emit('update:runStatusFilter', value ?? '')
+}
+
+function handleSyncModeChange(value: SyncMode | undefined) {
+  emit('update:syncModeFilter', value ?? '')
 }
 
 function handlePageChange(page: number, pageSize: number) {

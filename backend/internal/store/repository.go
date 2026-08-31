@@ -55,6 +55,7 @@ var sourceListColumns = []string{
 	"host",
 	"port",
 	"database_name",
+	"discovered_databases",
 	"status",
 	"last_tested_at",
 	"created_at",

@@ -199,12 +199,18 @@ func (s *JobRunTrackerService) syncJob(ctx context.Context, job domain.SyncJob) 
 			return err
 		}
 		s.updateLineageStatus(job, saved)
-		if saved.Status == domain.JobRunStatusFailed && (existing == nil || existing.Status != domain.JobRunStatusFailed) {
+		if shouldNotifyScheduledFailure(index, saved, existing) {
 			s.notifyJobFailure(job, saved)
 		}
 	}
 
 	return nil
+}
+
+func shouldNotifyScheduledFailure(index int, saved domain.JobRun, existing *domain.JobRun) bool {
+	return index == 0 &&
+		saved.Status == domain.JobRunStatusFailed &&
+		(existing == nil || existing.Status != domain.JobRunStatusFailed)
 }
 
 func (s *JobRunTrackerService) SyncJobBestEffort(ctx context.Context, job domain.SyncJob) {

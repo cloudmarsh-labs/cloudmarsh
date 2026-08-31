@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 
 	"lakehouse-platform/backend/internal/config"
 )
@@ -12,15 +13,23 @@ import (
 type Service struct {
 	webhookURL string
 	publicURL  string
+	location   *time.Location
 	sender     *weComSender
 	inflight   sync.Map
 }
 
 func NewService(cfg config.Config) *Service {
 	webhookURL := strings.TrimSpace(cfg.WeComAlertWebhookURL)
+	location := time.Local
+	if zone := strings.TrimSpace(cfg.AppTimeZone); zone != "" {
+		if configured, err := time.LoadLocation(zone); err == nil {
+			location = configured
+		}
+	}
 	return &Service{
 		webhookURL: webhookURL,
 		publicURL:  strings.TrimRight(strings.TrimSpace(cfg.LakehousePublicURL), "/"),
+		location:   location,
 		sender:     newWeComSender(webhookURL),
 	}
 }
@@ -49,7 +58,7 @@ func (s *Service) NotifySyncJobFailure(ctx context.Context, input SyncJobFailure
 		RunKey:     input.Run.RunKey,
 		Reason:     reason,
 		Link:       s.jobLink(input.Job.ID),
-		OccurredAt: failureTime(input.Run.FinishedAt, input.Run.UpdatedAt),
+		OccurredAt: s.alertTime(failureTime(input.Run.FinishedAt, input.Run.UpdatedAt)),
 	}, input)
 	err := s.sender.SendMarkdown(ctx, message)
 	sent = err == nil
@@ -76,11 +85,18 @@ func (s *Service) NotifyDAGFailure(ctx context.Context, input DAGFailure) error 
 		RunKey:     input.Run.RunKey,
 		Reason:     reason,
 		Link:       s.dagLink(input.Workflow.ID),
-		OccurredAt: failureTime(input.Run.FinishedAt, input.Run.UpdatedAt),
+		OccurredAt: s.alertTime(failureTime(input.Run.FinishedAt, input.Run.UpdatedAt)),
 	}, input)
 	err := s.sender.SendMarkdown(ctx, message)
 	sent = err == nil
 	return err
+}
+
+func (s *Service) alertTime(value time.Time) time.Time {
+	if s == nil || s.location == nil {
+		return value
+	}
+	return value.In(s.location)
 }
 
 func (s *Service) begin(key string) bool {

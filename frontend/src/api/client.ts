@@ -337,6 +337,7 @@ export interface JobPageResponse {
 
 export interface JobPageQuery {
   query?: string
+  syncMode?: SyncJob['syncMode']
   lastRunStatus?: JobRun['status']
   includeBackfillClones?: boolean
 }
@@ -1320,6 +1321,9 @@ export const api = {
     })
     if (query.query?.trim()) {
       params.set('query', query.query.trim())
+    }
+    if (query.syncMode) {
+      params.set('syncMode', query.syncMode)
     }
     if (query.lastRunStatus) {
       params.set('lastRunStatus', query.lastRunStatus)

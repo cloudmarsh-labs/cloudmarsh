@@ -161,7 +161,7 @@
             </a-form-item>
           </template>
           <a-form-item v-if="sourceType === 'mysql'" label="server-id">
-            <a-input value="平台自动分配，全租户唯一" disabled />
+            <a-input v-model:value="form.serverId" placeholder="留空则平台自动分配，例如 5400-5499" />
           </a-form-item>
           <a-form-item v-if="sourceType === 'mysql'" label="时区">
             <a-input v-model:value="form.serverTimeZone" placeholder="Asia/Shanghai" />
@@ -227,6 +227,7 @@ interface CdcYamlCreateFormModel {
   startupTimestampMillis: string
   startupOffsetFile: string
   startupOffsetPos: string
+  serverId: string
   serverTimeZone: string
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
