@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -132,7 +132,7 @@ func (s *BackfillSensorService) StartBackgroundScan(ctx context.Context) {
 		defer ticker.Stop()
 
 		if err := s.ScanDueSensors(ctx); err != nil {
-			log.Printf("backfill sensor initial scan failed: %v", err)
+			slog.Error("backfill sensor initial scan failed", "error", err)
 		}
 		for {
 			select {
@@ -140,7 +140,7 @@ func (s *BackfillSensorService) StartBackgroundScan(ctx context.Context) {
 				return
 			case <-ticker.C:
 				if err := s.ScanDueSensors(ctx); err != nil {
-					log.Printf("backfill sensor background scan failed: %v", err)
+					slog.Error("backfill sensor background scan failed", "error", err)
 				}
 			}
 		}
@@ -157,7 +157,7 @@ func (s *BackfillSensorService) ScanDueSensors(ctx context.Context) error {
 			return err
 		}
 		if _, err := s.scanRule(ctx, rule, false); err != nil {
-			log.Printf("backfill sensor %s scan failed: %v", rule.ID, err)
+			slog.Error("backfill sensor scan failed", "sensor_id", rule.ID, "error", err)
 		}
 	}
 	return nil
@@ -844,7 +844,7 @@ func (s *BackfillSensorService) releaseBackfillSensorScan(rule domain.BackfillSe
 	sensorID := strings.TrimSpace(rule.ID)
 	if s.store != nil {
 		if err := s.store.ReleaseBackfillSensorScan(rule.TenantID, sensorID, token); err != nil {
-			log.Printf("backfill sensor %s advisory unlock failed: %v", sensorID, err)
+			slog.Error("backfill sensor advisory unlock failed", "sensor_id", sensorID, "error", err)
 		}
 	}
 	s.scanClaims.Delete(sensorID)
@@ -877,9 +877,9 @@ func (s *BackfillSensorService) startBackfillSensorScanClaimRenewal(
 					claimState.MarkLost(normalizeBackfillSensorClaimError(err))
 					if errors.Is(err, store.ErrBackfillSensorClaimLost) {
 						s.scanClaims.Delete(strings.TrimSpace(rule.ID))
-						log.Printf("backfill sensor %s claim lost during renewal", rule.ID)
+						slog.Error("backfill sensor claim lost during renewal", "sensor_id", rule.ID, "error", err)
 					} else {
-						log.Printf("backfill sensor %s claim renew failed: %v", rule.ID, err)
+						slog.Error("backfill sensor claim renew failed", "sensor_id", rule.ID, "error", err)
 					}
 					return
 				}
@@ -887,7 +887,7 @@ func (s *BackfillSensorService) startBackfillSensorScanClaimRenewal(
 					err = normalizeBackfillSensorClaimError(store.ErrBackfillSensorClaimLost)
 					claimState.MarkLost(err)
 					s.scanClaims.Delete(strings.TrimSpace(rule.ID))
-					log.Printf("backfill sensor %s claim lost during renewal", rule.ID)
+					slog.Error("backfill sensor claim lost during renewal", "sensor_id", rule.ID, "error", err)
 					return
 				}
 			}
@@ -1145,7 +1145,7 @@ func configureBackfillTimeLocation(zone string) {
 	}
 	location, err := time.LoadLocation(zone)
 	if err != nil {
-		log.Printf("backfill sensor timezone %q is invalid, fallback to local: %v", zone, err)
+		slog.Warn("backfill sensor timezone is invalid, fallback to local", "timezone", zone, "error", err)
 		return
 	}
 	backfillTimeLocationMu.Lock()

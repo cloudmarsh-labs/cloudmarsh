@@ -57,7 +57,7 @@ func NewRouter(
 	}
 
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery(), cors())
+	router.Use(requestIDMiddleware(), structuredRequestLogger(), structuredRecovery(), cors())
 
 	v1 := router.Group("/api/v1")
 	{
@@ -172,6 +172,7 @@ func cors() gin.HandlerFunc {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
 		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tenant-ID, Idempotency-Key")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		c.Writer.Header().Set("Access-Control-Expose-Headers", requestIDHeader)
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
 			return

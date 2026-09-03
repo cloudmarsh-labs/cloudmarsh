@@ -1,7 +1,7 @@
 package api
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -74,7 +74,7 @@ func auditMiddleware(audit *service.AuditService) gin.HandlerFunc {
 		}
 
 		if err := audit.Record(record); err != nil {
-			log.Printf("write operation audit failed: %v", err)
+			slog.Error("write operation audit failed", "error", err)
 		}
 	}
 }

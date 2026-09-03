@@ -2,7 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -63,7 +63,7 @@ var backfillSensorRunCmd = &cobra.Command{
 		if err := backfillSensors.RunScheduledWithContext(cmd.Context(), tenantID, sensorID); err != nil {
 			return err
 		}
-		log.Printf("backfill sensor %s scheduled scan finished", sensorID)
+		slog.Info("backfill sensor scheduled scan finished", "sensor_id", sensorID)
 		return nil
 	},
 }

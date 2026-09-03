@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -35,7 +35,7 @@ func (s *JobRunTrackerService) startKubernetesWatch(ctx context.Context) {
 			s.events.Add(event.JobID)
 		})
 		if err != nil && ctx.Err() == nil {
-			log.Printf("kubernetes run resource watch stopped: %v", err)
+			slog.Error("Kubernetes run resource watch stopped", "error", err)
 		}
 	}()
 }

@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -227,7 +227,7 @@ func (s *ManualBackfillService) runManualBackfillStartup(ctx context.Context) {
 		if err := s.seedManualBackfillQueues(ctx); err == nil {
 			return
 		} else if ctx.Err() == nil {
-			log.Printf("seed manual backfill queues failed: %v", err)
+			slog.Error("seed manual backfill queues failed", "error", err)
 		}
 		timer := time.NewTimer(delay)
 		select {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -39,7 +39,7 @@ var serveCmd = &cobra.Command{
 		}
 		defer func() {
 			if closeErr := sqlDB.Close(); closeErr != nil {
-				log.Printf("close postgres connection pool failed: %v", closeErr)
+				slog.Error("close postgres connection pool failed", "error", closeErr)
 			}
 		}()
 		if err := database.Migrate(db); err != nil {
@@ -106,7 +106,7 @@ var serveCmd = &cobra.Command{
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		}
-		log.Printf("lakehouse-platform backend listening on %s", address)
+		slog.Info("lakehouse-platform backend listening", "address", address)
 		serveErr := serveHTTPUntilShutdown(runCtx, server, listener, gracefulShutdownTimeout)
 		cancel()
 

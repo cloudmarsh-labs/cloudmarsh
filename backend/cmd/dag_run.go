@@ -2,7 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -73,7 +73,7 @@ var dagRunCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		log.Printf("dag %s submitted run %s status %s", dagID, run.ID, run.Status)
+		slog.Info("DAG run submitted", "dag_id", dagID, "run_id", run.ID, "status", run.Status)
 		return nil
 	},
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -115,9 +115,9 @@ func (s *JobAccelerationService) applyAccelerationAsync(auth AuthContext, jobID 
 	s.startAsync(func() {
 		if _, err := s.Apply(auth, jobID); err != nil {
 			if markErr := s.markAccelerationApplyFailed(auth, jobID, err); markErr != nil {
-				log.Printf("job acceleration async apply %s failed and status update failed: %v", jobID, markErr)
+				slog.Error("job acceleration async apply failed and status update failed", "job_id", jobID, "error", err, "status_error", markErr)
 			}
-			log.Printf("job acceleration async apply %s failed: %v", jobID, err)
+			slog.Error("job acceleration async apply failed", "job_id", jobID, "error", err)
 		}
 	})
 }

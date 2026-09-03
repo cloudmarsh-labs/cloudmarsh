@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -84,7 +84,7 @@ func (s *DAGService) runDAGRecoveryStartup(ctx context.Context) {
 		if err := s.seedRunningDAGRuns(ctx); err == nil {
 			return
 		} else if ctx.Err() == nil {
-			log.Printf("seed running DAG recovery queue failed: %v", err)
+			slog.Error("seed running DAG recovery queue failed", "error", err)
 		}
 		timer := time.NewTimer(delay)
 		select {
