@@ -1763,7 +1763,8 @@ export const mockApi = {
     if (keyword) {
       items = items.filter((dag) =>
         [dag.id, dag.name, dag.description, dag.status, dag.schedule.cron]
-          .some((value) => value?.toLowerCase().includes(keyword))
+          .some((value) => value?.toLowerCase().includes(keyword)) ||
+        (dag.nodes ?? []).some((node) => node.jobId.toLowerCase().includes(keyword))
       )
     }
     items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

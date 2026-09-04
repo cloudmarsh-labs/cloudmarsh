@@ -411,6 +411,39 @@ func TestDAGListPageUsesDatabasePaging(t *testing.T) {
 	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Name != "Gamma Manual" {
 		t.Fatalf("filtered page = total:%d items:%v, want Gamma Manual only", filtered.Total, filtered.Items)
 	}
+
+	if _, err := repo.CreateDAG(domain.DAGWorkflow{
+		ID:            "dag-job-search",
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		CreatedBy:     auth.User.ID,
+		Name:          "Job ID 搜索 DAG",
+		Description:   "contains a searchable job",
+		Status:        domain.DAGStatusActive,
+		Schedule:      domain.ScheduleSpec{Enabled: false},
+		CreatedAt:     baseTime.Add(10 * time.Minute),
+		UpdatedAt:     baseTime.Add(10 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateDAG(job search) error = %v", err)
+	}
+	if err := repo.ReplaceDAGGraph("dag-job-search", []domain.DAGNode{{
+		ID:            "dag-node-job-search",
+		DAGID:         "dag-job-search",
+		TenantID:      auth.CurrentTenantID,
+		ResourceScope: domain.ResourceScopeTenantPrivate,
+		JobID:         "job-searchable-123",
+		CreatedAt:     baseTime,
+		UpdatedAt:     baseTime,
+	}}, nil); err != nil {
+		t.Fatalf("ReplaceDAGGraph(job search) error = %v", err)
+	}
+	byJobID, err := dags.ListPage(auth, 1, 20, DAGPageFilter{Query: "searchable-123"})
+	if err != nil {
+		t.Fatalf("ListPage(job ID query) error = %v", err)
+	}
+	if byJobID.Total != 1 || len(byJobID.Items) != 1 || byJobID.Items[0].ID != "dag-job-search" {
+		t.Fatalf("job ID filtered page = total:%d items:%v, want dag-job-search only", byJobID.Total, byJobID.Items)
+	}
 }
 
 func TestTemporaryBackfillClonesAppearOnlyInJobManagementList(t *testing.T) {

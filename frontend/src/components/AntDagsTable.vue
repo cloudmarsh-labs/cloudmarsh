@@ -12,7 +12,7 @@
         :value="searchTerm"
         allow-clear
         class="ant-admin-search"
-        placeholder="搜索 DAG 名称 / 调度"
+        placeholder="搜索 DAG 名称 / Job ID / 调度"
         @search="handleSearch"
         @update:value="handleSearch"
       />

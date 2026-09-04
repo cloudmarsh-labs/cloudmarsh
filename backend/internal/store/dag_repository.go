@@ -108,7 +108,19 @@ func applyDAGListFilter(db *gorm.DB, query string) *gorm.DB {
 		return db
 	}
 	like := "%" + keyword + "%"
-	return db.Where("(id ILIKE ? OR name ILIKE ? OR description ILIKE ? OR status ILIKE ? OR schedule::text ILIKE ?)", like, like, like, like, like)
+	return db.Where(`(
+		id ILIKE ? OR
+		name ILIKE ? OR
+		description ILIKE ? OR
+		status ILIKE ? OR
+		schedule::text ILIKE ? OR
+		EXISTS (
+			SELECT 1
+			FROM dag_nodes
+			WHERE dag_nodes.dag_id = dag_workflows.id
+			  AND dag_nodes.job_id ILIKE ?
+		)
+	)`, like, like, like, like, like, like)
 }
 
 func (r *Repository) CreateDAG(workflow domain.DAGWorkflow) (domain.DAGWorkflow, error) {
