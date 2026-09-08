@@ -80,6 +80,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if configInput.CaptureScope == "" {
 		configInput.CaptureScope = captureScope
 	}
+	captureScope = normalizeCDCYAMLCaptureScope(configInput.CaptureScope)
 	if job.Status == domain.JobStatusDraft {
 		if strings.TrimSpace(input.SourceID) != "" {
 			sourceID = normalizeEndpointID(input.SourceID)
@@ -90,7 +91,6 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 		if strings.TrimSpace(input.SourceDatabase) != "" {
 			sourceDatabase = strings.TrimSpace(input.SourceDatabase)
 		}
-		captureScope = normalizeCDCYAMLCaptureScope(configInput.CaptureScope)
 		if captureScope == domain.CDCYAMLCaptureScopeDatabase {
 			sourceTableID = ""
 			sourceTableIDs = nil
@@ -100,6 +100,12 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 			}
 			sourceTableIDs = resolveCDCYAMLSelectedTableIDs(sourceTableIDs, input.SourceTableID, configInput.SourceTableIDs)
 		}
+	} else if captureScope == domain.CDCYAMLCaptureScopeDatabase {
+		sourceTableID = ""
+		sourceTableIDs = nil
+	} else if submittedTableIDs := normalizeCDCYAMLSourceTableIDs(configInput.SourceTableIDs, ""); len(submittedTableIDs) > 0 {
+		sourceTableIDs = submittedTableIDs
+		sourceTableID = submittedTableIDs[0]
 	}
 	configInput.CaptureScope = captureScope
 	configInput.SourceTableIDs = sourceTableIDs

@@ -234,7 +234,7 @@ function selectedSourceTables(form: CdcYamlPreviewForm, tables: ReadonlyArray<Us
 }
 
 function sourceSelector(database: string, tables: ReadonlyArray<UsableSourceTable>, scope: CdcYamlCaptureScope) {
-  if (scope === 'database') return `${database}.*`
+  if (scope === 'database') return `${database}.\\.*`
   if (tables.length > 1) {
     const names = tables.map((table) => escapeRegex(table.tableName)).join('|')
     return `${database}.(${names})`

@@ -5277,7 +5277,7 @@ function buildCdcPipeline(job: SyncJob) {
   const sourceNames = sourceTables.map((table) => table.tableName).filter(Boolean)
   const captureScope = job.cdcYaml?.captureScope === 'database' ? 'database' : 'table'
   const sourceSelector = captureScope === 'database'
-    ? `${sourceDatabase}.*`
+    ? `${sourceDatabase}.\\.*`
     : sourceNames.length > 1
     ? `${sourceDatabase}.(${sourceNames.join('|')})`
     : `${sourceDatabase}.${sourceNames[0] || job.sourceTable}`
@@ -5293,13 +5293,13 @@ function buildCdcPipeline(job: SyncJob) {
         '  type: mongodb',
         `  hosts: "${source?.host || 'mongodb.internal'}:${source?.port || 27017}"`,
         `  database: "${sourceDatabase}"`,
-        `  collections: "${sourceSelector}"`,
+        `  collections: "${escapeMockYamlDoubleQuoted(sourceSelector)}"`,
         `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`
       ]
     : [
         'source:',
         '  type: mysql',
-        `  tables: "${sourceSelector}"`,
+        `  tables: "${escapeMockYamlDoubleQuoted(sourceSelector)}"`,
         '  treat-tinyint1-as-boolean.enabled: "false"',
         `  scan.startup.mode: "${job.cdc?.startupMode || 'initial'}"`
       ]
@@ -5322,7 +5322,7 @@ function buildCdcPipeline(job: SyncJob) {
     ...sinkLines,
     ...(transformLines.length > 0 ? ['transform:', ...transformLines] : []),
     'route:',
-    `  - source-table: "${sourceSelector}"`,
+    `  - source-table: "${escapeMockYamlDoubleQuoted(sourceSelector)}"`,
     `    sink-table: "${sinkSelector}"`,
     ...(captureScope === 'database' || sourceNames.length > 1 ? ['    replace-symbol: "<>"'] : []),
     'pipeline:',
@@ -5369,7 +5369,7 @@ function buildMockLegacyCdcTransform(job: SyncJob, sourceTables: MockTable[], so
     ? normalizeMockCdcPartitionExpressions(config.transformPartitionExpressions)
     : []
   const lines = [
-    `  - source-table: "${sourceSelector}"`,
+    `  - source-table: "${escapeMockYamlDoubleQuoted(sourceSelector)}"`,
     `    projection: "${escapeMockYamlDoubleQuoted(buildMockCdcProjection(table, expressions, sourceTables.length > 1, sourceType))}"`
   ]
   const filter = config?.transformFilterEnabled ? config.transformFilter?.trim() ?? '' : ''

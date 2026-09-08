@@ -150,7 +150,7 @@ func cdcYAMLUsesSameNameExpansion(config domain.CDCYAMLJobConfig) bool {
 func cdcYAMLSourceSelector(source domain.SourceInstance, table domain.SourceTable, config domain.CDCYAMLJobConfig) string {
 	databaseName := effectiveSourceDatabase(source, table)
 	if isCDCYAMLDatabaseScope(config) {
-		return fmt.Sprintf("%s.*", databaseName)
+		return fmt.Sprintf("%s.\\.*", databaseName)
 	}
 	if isCDCYAMLPatternMode(config) {
 		return fmt.Sprintf("%s.(%s)", databaseName, strings.TrimSpace(config.SourceTablePattern))
@@ -161,7 +161,7 @@ func cdcYAMLSourceSelector(source domain.SourceInstance, table domain.SourceTabl
 func cdcYAMLSourceSelectorForTables(job domain.SyncJob, source domain.SourceInstance, tables []domain.SourceTable, config domain.CDCYAMLJobConfig) string {
 	if isCDCYAMLDatabaseScope(config) {
 		databaseName := valueOrDefault(strings.TrimSpace(job.SourceDatabase), strings.TrimSpace(source.DatabaseName))
-		return fmt.Sprintf("%s.*", databaseName)
+		return fmt.Sprintf("%s.\\.*", databaseName)
 	}
 	if len(tables) == 0 {
 		return ""

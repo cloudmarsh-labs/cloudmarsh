@@ -99,8 +99,8 @@ func TestBuildMongoDBDatabaseToLakehouseUsesWildcardAndManagedFields(t *testing.
 	}
 
 	for _, want := range []string{
-		`collections: "events.*"`,
-		`source-table: "events.*"`,
+		`collections: "events.\\.*"`,
+		`source-table: "events.\\.*"`,
 		`projection: "*, 'mongodb.' || __namespace_name__ || '.' || __table_name__ AS data_source`,
 		`localtimestamp AS ingest_ts`,
 		`sink-table: "mongodb_sync_events.<>"`,
@@ -192,8 +192,8 @@ func TestBuildMongoDBDatabaseToMongoDBUsesSameNameRoute(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		`collections: "events.*"`,
-		`source-table: "events.*"`,
+		`collections: "events.\\.*"`,
+		`source-table: "events.\\.*"`,
 		`sink-table: "events_replica.<>"`,
 		`replace-symbol: "<>"`,
 	} {
