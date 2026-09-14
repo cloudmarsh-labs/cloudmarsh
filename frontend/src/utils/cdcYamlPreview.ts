@@ -2,6 +2,8 @@ import YAML from 'yaml'
 import type { UsableSourceTable } from '../api/client'
 import type { CdcYamlCaptureScope, CdcYamlRouteMode, CdcYamlTableTransform } from '../types/domain'
 
+export type CdcYamlUpgradeMode = 'savepoint' | 'last-state' | 'stateless'
+
 export interface CdcYamlPreviewForm {
   name: string
   captureScope: CdcYamlCaptureScope
@@ -18,6 +20,7 @@ export interface CdcYamlPreviewForm {
   startupOffsetPos: string
   serverId: string
   serverTimeZone: string
+  upgradeMode: CdcYamlUpgradeMode
   checkpointInterval: string
   parallelism: number
   taskManagerReplicas: number
@@ -34,6 +37,13 @@ export interface CdcYamlPreviewContext {
 export interface CdcYamlPreviewArtifacts {
   sql: string
   flinkDeploymentYaml: string
+}
+
+export function readFlinkDeploymentUpgradeMode(yaml: string): CdcYamlUpgradeMode {
+  const document = YAML.parseDocument(yaml || '{}')
+  if (document.errors.length > 0) return 'savepoint'
+  const mode = String(document.getIn(['spec', 'job', 'upgradeMode']) ?? '').trim()
+  return mode === 'last-state' || mode === 'stateless' || mode === 'savepoint' ? mode : 'savepoint'
 }
 
 export function patchCdcYamlPreview(
@@ -92,6 +102,7 @@ function patchFlinkDeploymentYaml(yaml: string, context: CdcYamlPreviewContext) 
     const { form } = context
     const parallelism = positiveInteger(form.parallelism, 1)
     setScalar(document, ['spec', 'job', 'parallelism'], parallelism)
+    setScalar(document, ['spec', 'job', 'upgradeMode'], form.upgradeMode)
     setScalar(document, ['spec', 'flinkConfiguration', 'parallelism.default'], String(parallelism))
     setScalar(document, ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'], String(parallelism))
     setScalar(document, ['spec', 'flinkConfiguration', 'execution.checkpointing.interval'], form.checkpointInterval)

@@ -543,7 +543,7 @@ import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
-import { patchCdcYamlPreview } from '../utils/cdcYamlPreview'
+import { patchCdcYamlPreview, readFlinkDeploymentUpgradeMode, type CdcYamlUpgradeMode } from '../utils/cdcYamlPreview'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -635,6 +635,7 @@ interface CdcYamlCreateForm {
   startupOffsetPos: string
   serverId: string
   serverTimeZone: string
+  upgradeMode: CdcYamlUpgradeMode
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
   taskManagerReplicas: number
@@ -807,6 +808,7 @@ const cdcYamlForm = reactive<CdcYamlCreateForm>({
   startupOffsetPos: '',
   serverId: '',
   serverTimeZone: 'Asia/Shanghai',
+  upgradeMode: 'savepoint',
   checkpointInterval: '60s',
   parallelism: 1,
   taskManagerReplicas: 1,
@@ -833,6 +835,7 @@ const detailCdcYamlForm = reactive<CdcYamlCreateForm>({
   startupOffsetPos: '',
   serverId: '',
   serverTimeZone: 'Asia/Shanghai',
+  upgradeMode: 'savepoint',
   checkpointInterval: '60s',
   parallelism: 1,
   taskManagerReplicas: 1,
@@ -1395,6 +1398,7 @@ function resetCdcYamlForm() {
   cdcYamlForm.startupOffsetPos = ''
   cdcYamlForm.serverId = ''
   cdcYamlForm.serverTimeZone = 'Asia/Shanghai'
+  cdcYamlForm.upgradeMode = 'savepoint'
   cdcYamlForm.checkpointInterval = '60s'
   cdcYamlForm.parallelism = 1
   cdcYamlForm.taskManagerReplicas = 1
@@ -2495,9 +2499,12 @@ async function submitCdcYamlJob() {
       cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table?.id ?? '')
     })
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
+    const selectedUpgradeMode = cdcYamlForm.upgradeMode
     closeCreateDrawer()
     await loadJobs()
     await openDetailDrawer(job.id)
+    detailCdcYamlForm.upgradeMode = selectedUpgradeMode
+    syncActiveCdcYamlArtifactFromForm()
   } catch (error) {
     pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
   } finally {
@@ -3016,9 +3023,13 @@ function syncActiveCdcYamlArtifactFromForm() {
 
 async function previewArtifacts() {
   if (!activeJob.value) return
+  const hydrateUpgradeMode = isCdcYamlJob(activeJob.value) && !artifact.value
   try {
     const preview = await api.previewJob(activeJob.value.id)
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
+    if (hydrateUpgradeMode) {
+      detailCdcYamlForm.upgradeMode = readFlinkDeploymentUpgradeMode(artifact.value.flinkDeploymentYaml)
+    }
     syncActiveCdcYamlArtifactFromForm()
   } catch (error) {
     pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
@@ -3065,6 +3076,10 @@ async function resetArtifacts() {
       sqlOverride: ''
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
+    if (isCdcYamlJob(activeJob.value)) {
+      detailCdcYamlForm.upgradeMode = readFlinkDeploymentUpgradeMode(artifact.value.flinkDeploymentYaml)
+      syncActiveCdcYamlArtifactFromForm()
+    }
     pushToast('success', '已恢复产物', '已切回平台生成的默认产物。')
     await loadJobs()
   } catch (error) {

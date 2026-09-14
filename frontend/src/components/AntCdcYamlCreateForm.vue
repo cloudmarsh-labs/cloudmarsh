@@ -143,6 +143,9 @@
           <a-form-item label="启动模式">
             <a-select v-model:value="form.startupMode" :options="startupModeOptions" />
           </a-form-item>
+          <a-form-item label="运行模式">
+            <a-select v-model:value="form.upgradeMode" :options="upgradeModeOptions" />
+          </a-form-item>
           <a-form-item v-if="form.startupMode === 'timestamp'" label="开始消费时间">
             <a-date-picker
               v-model:value="form.startupTimestampMillis"
@@ -229,6 +232,7 @@ interface CdcYamlCreateFormModel {
   startupOffsetPos: string
   serverId: string
   serverTimeZone: string
+  upgradeMode: 'savepoint' | 'last-state' | 'stateless'
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
   taskManagerReplicas: number
@@ -327,6 +331,12 @@ const checkpointOptions = [
   { label: '30 秒', value: '30s' },
   { label: '60 秒', value: '60s' },
   { label: '5 分钟', value: '5min' }
+]
+
+const upgradeModeOptions = [
+  { label: 'Savepoint', value: 'savepoint' },
+  { label: 'Last State', value: 'last-state' },
+  { label: 'Stateless', value: 'stateless' }
 ]
 
 function normalizeText(value: unknown) {
