@@ -74,3 +74,39 @@ func TestNormalizeCDCYAMLCDCConfigKeepsServerID(t *testing.T) {
 		t.Fatalf("ServerID = %q, want %q", config.ServerID, "6200-6299")
 	}
 }
+
+func TestGeneratedCDCYAMLFlinkDeploymentUsesCDCUpgradeMode(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: cdcYAMLTestConfig()}
+	cases := []struct {
+		name string
+		mode domain.CDCUpgradeMode
+		want string
+	}{
+		{name: "default", want: "savepoint"},
+		{name: "last-state", mode: domain.CDCUpgradeModeLastState, want: "last-state"},
+		{name: "stateless", mode: domain.CDCUpgradeModeStateless, want: "stateless"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job := domain.SyncJob{
+				ID:      "job-cdc-yaml",
+				Name:    "cdc-yaml",
+				JobType: domain.JobTypeCDCYAML,
+				CDC:     domain.CDCConfig{UpgradeMode: tc.mode},
+				Resources: domain.ResourceSpec{
+					TaskManagerReplicas: 1,
+					Parallelism:         1,
+				},
+			}
+
+			yaml := service.buildGeneratedCDCYAMLFlinkDeployment(job)
+			if !strings.Contains(yaml, "    upgradeMode: "+tc.want) {
+				t.Fatalf("generated FlinkDeployment missing upgradeMode %q:\n%s", tc.want, yaml)
+			}
+			if strings.Contains(yaml, "%!") {
+				t.Fatalf("generated FlinkDeployment contains fmt marker:\n%s", yaml)
+			}
+		})
+	}
+}

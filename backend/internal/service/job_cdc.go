@@ -52,6 +52,7 @@ func normalizeCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 	input.StartupOffsetPos = strings.TrimSpace(input.StartupOffsetPos)
 	input.ServerID = strings.TrimSpace(input.ServerID)
 	input.ServerTimeZone = strings.TrimSpace(input.ServerTimeZone)
+	input.UpgradeMode = normalizeCDCUpgradeMode(input.UpgradeMode)
 	if input.StartupMode == "" {
 		input.StartupMode = domain.CDCStartupModeTimestamp
 	}
@@ -59,6 +60,17 @@ func normalizeCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 		input.ServerTimeZone = "Asia/Shanghai"
 	}
 	return input
+}
+
+func normalizeCDCUpgradeMode(value domain.CDCUpgradeMode) domain.CDCUpgradeMode {
+	switch domain.CDCUpgradeMode(strings.TrimSpace(string(value))) {
+	case domain.CDCUpgradeModeLastState:
+		return domain.CDCUpgradeModeLastState
+	case domain.CDCUpgradeModeStateless:
+		return domain.CDCUpgradeModeStateless
+	default:
+		return domain.CDCUpgradeModeSavepoint
+	}
 }
 
 func validateCDCStartupConfig(sourceType domain.SourceType, config domain.CDCConfig) error {

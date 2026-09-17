@@ -314,6 +314,8 @@
               {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
             </a-button>
             <a-button @click="previewArtifacts">重新生成预览</a-button>
+            <a-button v-if="canEditJobArtifacts(activeJob) && !artifactEditMode" @click="artifactEditMode = true">编辑</a-button>
+            <a-button v-else-if="canEditJobArtifacts(activeJob)" @click="artifactEditMode = false">退出编辑</a-button>
             <a-button type="primary" :loading="releaseSubmitting" @click="releaseJob">
               {{ releaseSubmitting ? '发布中...' : '发布到 K8s' }}
             </a-button>
@@ -325,7 +327,7 @@
           <ArtifactViewer
             v-if="artifact"
             :artifact="artifact"
-            :editable="!isAccelerationJob(activeJob) || activeJob.syncMode !== 'incremental'"
+            :editable="artifactEditMode && canEditJobArtifacts(activeJob)"
             :saving="artifactSaving"
             :primary-label="artifactPrimaryLabel"
             :show-cron="showArtifactCron"
@@ -543,7 +545,8 @@ import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
 import ToastStack from '../components/ToastStack.vue'
-import { patchCdcYamlPreview, readFlinkDeploymentUpgradeMode, type CdcYamlUpgradeMode } from '../utils/cdcYamlPreview'
+import { patchCdcYamlPreview, type CdcYamlUpgradeMode } from '../utils/cdcYamlPreview'
+import { readCdcYamlFormFromArtifacts } from '../utils/cdcYamlFormParser'
 import type {
   AISQLSuggestion,
   ArtifactPreview,
@@ -672,6 +675,8 @@ const logOpen = ref(false)
 const jobRunsOpen = ref(false)
 const jobDashboardOpen = ref(false)
 const artifactSaving = ref(false)
+const artifactEditMode = ref(false)
+const syncingCdcYamlFormFromArtifact = ref(false)
 const createSaving = ref(false)
 const jobSaving = ref(false)
 const cloneSaving = ref(false)
@@ -751,7 +756,8 @@ function defaultCDCConfig(): CDCConfig {
     startupOffsetFile: '',
     startupOffsetPos: '',
     serverId: '',
-    serverTimeZone: 'Asia/Shanghai'
+    serverTimeZone: 'Asia/Shanghai',
+    upgradeMode: 'savepoint'
   }
 }
 
@@ -1189,6 +1195,10 @@ function isAccelerationJob(job?: SyncJob | null) {
   return job?.jobType === 'acceleration'
 }
 
+function canEditJobArtifacts(job?: SyncJob | null) {
+  return Boolean(job && (!isAccelerationJob(job) || job.syncMode !== 'incremental'))
+}
+
 function jobModeLabel(job: SyncJob) {
   if (job.cloneKind === 'manual_backfill') {
     return '补数'
@@ -1459,6 +1469,7 @@ function closeCreateDrawer() {
 async function openDetailDrawer(id: string) {
   detailOpen.value = true
   artifact.value = null
+  artifactEditMode.value = false
   try {
     const [job, jobReleases] = await Promise.all([api.getJob(id), api.listJobReleases(id)])
     activeJob.value = job
@@ -1492,6 +1503,7 @@ async function openDetailDrawer(id: string) {
 
 function closeDetailDrawer() {
   detailOpen.value = false
+  artifactEditMode.value = false
   aiPreviewOpen.value = false
   aiSuggestion.value = null
 }
@@ -2144,6 +2156,7 @@ function normalizeCDCForSubmit(cdc: CDCConfig, syncMode: SyncMode): CDCConfig {
     enabled: true,
     serverTimeZone: cdc.serverTimeZone?.trim() || 'Asia/Shanghai',
     serverId: cdc.serverId?.trim() || '',
+    upgradeMode: normalizeCdcYamlUpgradeMode(cdc.upgradeMode),
     startupTimestampMillis: cdc.startupTimestampMillis?.trim() || '',
     startupOffsetFile: cdc.startupOffsetFile?.trim() || '',
     startupOffsetPos: cdc.startupOffsetPos?.trim() || ''
@@ -2156,6 +2169,12 @@ function normalizeCDCForSubmit(cdc: CDCConfig, syncMode: SyncMode): CDCConfig {
     next.startupOffsetPos = ''
   }
   return next
+}
+
+function normalizeCdcYamlUpgradeMode(value?: string): CdcYamlUpgradeMode {
+  return value === 'last-state' || value === 'stateless' || value === 'savepoint'
+    ? value
+    : 'savepoint'
 }
 
 function ensureCreateIncrementalCondition() {
@@ -2462,7 +2481,8 @@ async function submitCdcYamlJob() {
         startupOffsetFile: cdcYamlForm.startupOffsetFile,
         startupOffsetPos: cdcYamlForm.startupOffsetPos,
         serverId: cdcYamlForm.serverId,
-        serverTimeZone: cdcYamlForm.serverTimeZone
+        serverTimeZone: cdcYamlForm.serverTimeZone,
+        upgradeMode: cdcYamlForm.upgradeMode
       },
       'cdc'
     )
@@ -2499,12 +2519,9 @@ async function submitCdcYamlJob() {
       cdcYaml: normalizeCdcYamlConfigForSubmit(cdcYamlForm, table?.id ?? '')
     })
     pushToast('success', '任务已创建', `已创建 CDC YAML 任务 ${job.name}。`)
-    const selectedUpgradeMode = cdcYamlForm.upgradeMode
     closeCreateDrawer()
     await loadJobs()
     await openDetailDrawer(job.id)
-    detailCdcYamlForm.upgradeMode = selectedUpgradeMode
-    syncActiveCdcYamlArtifactFromForm()
   } catch (error) {
     pushToast('error', '创建任务失败', error instanceof Error ? error.message : '创建任务失败')
   } finally {
@@ -2939,6 +2956,7 @@ function syncDetailCdcYamlForm(job: SyncJob) {
   detailCdcYamlForm.startupOffsetPos = job.cdc?.startupOffsetPos ?? ''
   detailCdcYamlForm.serverId = job.cdc?.serverId ?? config?.serverId ?? ''
   detailCdcYamlForm.serverTimeZone = job.cdc?.serverTimeZone ?? 'Asia/Shanghai'
+  detailCdcYamlForm.upgradeMode = normalizeCdcYamlUpgradeMode(job.cdc?.upgradeMode)
   detailCdcYamlForm.checkpointInterval = config?.checkpointInterval ?? '60s'
   detailCdcYamlForm.parallelism = job.resources.parallelism || 1
   detailCdcYamlForm.taskManagerReplicas = job.resources.taskManagerReplicas || 1
@@ -2997,7 +3015,12 @@ function stripManagedBootstrapSQL(sql: string) {
 }
 
 function syncActiveCdcYamlArtifactFromForm() {
-  if (!activeJob.value || !isCdcYamlJob(activeJob.value) || !artifact.value) return
+  if (
+    syncingCdcYamlFormFromArtifact.value ||
+    !activeJob.value ||
+    !isCdcYamlJob(activeJob.value) ||
+    !artifact.value
+  ) return
   const next = patchCdcYamlPreview(
     {
       sql: artifact.value.sql ?? '',
@@ -3021,16 +3044,40 @@ function syncActiveCdcYamlArtifactFromForm() {
   }
 }
 
+function syncDetailCdcYamlFormFromArtifact(nextArtifact: ArtifactPreview) {
+  if (!activeJob.value || !isCdcYamlJob(activeJob.value)) return
+  const parsed = readCdcYamlFormFromArtifacts(
+    {
+      sql: nextArtifact.sql ?? '',
+      flinkDeploymentYaml: nextArtifact.flinkDeploymentYaml ?? ''
+    },
+    {
+      sourceTables: detailCdcYamlTables.value,
+      sourceType: detailCdcYamlSourceType.value,
+      targetType: detailCdcYamlTargetType.value,
+      current: detailCdcYamlForm
+    }
+  )
+  syncingCdcYamlFormFromArtifact.value = true
+  Object.assign(detailCdcYamlForm, parsed)
+  if (parsed.sourceTableIds) {
+    detailCdcYamlForm.sourceTableId = parsed.sourceTableIds[0] ?? ''
+  }
+  void nextTick(() => {
+    syncingCdcYamlFormFromArtifact.value = false
+  })
+}
+
 async function previewArtifacts() {
   if (!activeJob.value) return
-  const hydrateUpgradeMode = isCdcYamlJob(activeJob.value) && !artifact.value
   try {
     const preview = await api.previewJob(activeJob.value.id)
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
-    if (hydrateUpgradeMode) {
-      detailCdcYamlForm.upgradeMode = readFlinkDeploymentUpgradeMode(artifact.value.flinkDeploymentYaml)
+    if (isCdcYamlJob(activeJob.value)) {
+      syncDetailCdcYamlFormFromArtifact(artifact.value)
+    } else {
+      syncActiveCdcYamlArtifactFromForm()
     }
-    syncActiveCdcYamlArtifactFromForm()
   } catch (error) {
     pushToast('error', '预览生成失败', error instanceof Error ? error.message : '生成预览失败')
   }
@@ -3038,7 +3085,6 @@ async function previewArtifacts() {
 
 function handleArtifactChange(nextArtifact: ArtifactPreview) {
   artifact.value = nextArtifact
-  syncActiveCdcYamlArtifactFromForm()
 }
 
 async function saveArtifacts(nextArtifact: ArtifactPreview) {
@@ -3056,6 +3102,9 @@ async function saveArtifacts(nextArtifact: ArtifactPreview) {
       sqlOverride: nextArtifact.sql
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview, nextArtifact.sql)
+    if (isCdcYamlJob(activeJob.value)) {
+      syncDetailCdcYamlFormFromArtifact(artifact.value)
+    }
     pushToast('success', '产物已保存', isCdcYamlJob(activeJob.value) ? 'pipeline.yaml 和 YAML 修改已经保存。' : 'SQL 和 YAML 修改已经保存。')
     await loadJobs()
   } catch (error) {
@@ -3077,8 +3126,7 @@ async function resetArtifacts() {
     }
     artifact.value = normalizeArtifactForDisplay(activeJob.value, preview)
     if (isCdcYamlJob(activeJob.value)) {
-      detailCdcYamlForm.upgradeMode = readFlinkDeploymentUpgradeMode(artifact.value.flinkDeploymentYaml)
-      syncActiveCdcYamlArtifactFromForm()
+      syncDetailCdcYamlFormFromArtifact(artifact.value)
     }
     pushToast('success', '已恢复产物', '已切回平台生成的默认产物。')
     await loadJobs()
@@ -3138,6 +3186,7 @@ async function saveCdcYamlJobConfig() {
   }
   jobSaving.value = true
   try {
+    syncActiveCdcYamlArtifactFromForm()
     const cdc = normalizeCDCForSubmit(
       {
         enabled: true,
@@ -3146,7 +3195,8 @@ async function saveCdcYamlJobConfig() {
         startupOffsetFile: detailCdcYamlForm.startupOffsetFile,
         startupOffsetPos: detailCdcYamlForm.startupOffsetPos,
         serverId: detailCdcYamlForm.serverId,
-        serverTimeZone: detailCdcYamlForm.serverTimeZone
+        serverTimeZone: detailCdcYamlForm.serverTimeZone,
+        upgradeMode: detailCdcYamlForm.upgradeMode
       },
       'cdc'
     )
@@ -3180,6 +3230,15 @@ async function saveCdcYamlJobConfig() {
     activeJob.value = job
     syncDetailForm(job)
     syncDetailCdcYamlForm(job)
+    if (job.sqlMode === 'custom' && artifact.value) {
+      const savedArtifact = await api.updateJobArtifacts(job.id, {
+        sql: artifact.value.sql,
+        flinkDeploymentYaml: artifact.value.flinkDeploymentYaml,
+        cronJobYaml: artifact.value.cronJobYaml
+      })
+      artifact.value = normalizeArtifactForDisplay(job, savedArtifact, artifact.value.sql)
+      syncDetailCdcYamlFormFromArtifact(artifact.value)
+    }
     pushToast('success', '配置已保存', 'CDC YAML 配置已更新。')
     await previewArtifacts()
     await loadJobs()
@@ -3773,8 +3832,8 @@ watch(
   }
 )
 
-watch(detailCdcYamlForm, syncActiveCdcYamlArtifactFromForm, { deep: true })
-watch(selectedDetailCdcYamlTables, syncActiveCdcYamlArtifactFromForm, { deep: true })
+watch(detailCdcYamlForm, () => syncActiveCdcYamlArtifactFromForm(), { deep: true })
+watch(selectedDetailCdcYamlTables, () => syncActiveCdcYamlArtifactFromForm(), { deep: true })
 
 watch(incrementalFieldOptions, (options) => {
   alignIncrementalConditions(form.incremental, options)

@@ -2,13 +2,15 @@ package service
 
 import (
 	"fmt"
+	"strings"
 
 	"lakehouse-platform/backend/internal/domain"
 )
 
 func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domain.SyncJob) string {
 	resources := s.ResourceRefs(job)
-	return fmt.Sprintf(s.cdcYAMLFlinkDeploymentTemplateFormat(),
+	template := s.cdcYAMLFlinkDeploymentTemplateFormat()
+	args := []any{
 		resources.FlinkDeploymentName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),
@@ -43,7 +45,11 @@ func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domai
 		s.cfg.HTTPClient5JarURL,
 		s.cfg.HTTPCore5H2JarURL,
 		maxInt(job.Resources.Parallelism, 1),
-	)
+	}
+	if strings.Contains(template, "upgradeMode: %s") {
+		args = append(args, string(normalizeCDCUpgradeMode(job.CDC.UpgradeMode)))
+	}
+	return fmt.Sprintf(template, args...)
 }
 
 func defaultCDCYAMLFlinkDeploymentTemplate() string {
@@ -211,7 +217,7 @@ spec:
       - --use-mini-cluster
       - /opt/flink/flink-cdc/conf/pipeline.yaml
     parallelism: %d
-    upgradeMode: savepoint
+    upgradeMode: %s
     state: running
 `
 }

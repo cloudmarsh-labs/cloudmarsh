@@ -95,6 +95,7 @@ export interface CDCConfig {
   startupOffsetPos?: string
   serverId?: string
   serverTimeZone?: string
+  upgradeMode?: 'savepoint' | 'last-state' | 'stateless'
 }
 
 export type CdcYamlRouteMode = 'same-name' | 'database-prefix' | 'custom'

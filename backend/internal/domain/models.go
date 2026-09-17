@@ -263,6 +263,14 @@ const (
 	CDCStartupModeTimestamp      CDCStartupMode = "timestamp"
 )
 
+type CDCUpgradeMode string
+
+const (
+	CDCUpgradeModeSavepoint CDCUpgradeMode = "savepoint"
+	CDCUpgradeModeLastState CDCUpgradeMode = "last-state"
+	CDCUpgradeModeStateless CDCUpgradeMode = "stateless"
+)
+
 type CDCConfig struct {
 	Enabled                bool                    `json:"enabled"`
 	StartupMode            CDCStartupMode          `json:"startupMode"`
@@ -271,6 +279,7 @@ type CDCConfig struct {
 	StartupOffsetPos       string                  `json:"startupOffsetPos,omitempty"`
 	ServerID               string                  `json:"serverId,omitempty"`
 	ServerTimeZone         string                  `json:"serverTimeZone,omitempty"`
+	UpgradeMode            CDCUpgradeMode          `json:"upgradeMode,omitempty"`
 	TableTransforms        []CDCYAMLTableTransform `json:"tableTransforms,omitempty"`
 }
 

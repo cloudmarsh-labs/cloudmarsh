@@ -125,7 +125,11 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 		return domain.SyncJob{}, err
 	}
 
-	cdc := normalizeCDCYAMLCDCConfig(input.CDC)
+	cdcInput := input.CDC
+	if cdcInput.UpgradeMode == "" {
+		cdcInput.UpgradeMode = job.CDC.UpgradeMode
+	}
+	cdc := normalizeCDCYAMLCDCConfig(cdcInput)
 	requestedTransforms := configInput.TableTransforms
 	if requestedTransforms == nil {
 		requestedTransforms = job.CDC.TableTransforms

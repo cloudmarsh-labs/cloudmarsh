@@ -39,13 +39,6 @@ export interface CdcYamlPreviewArtifacts {
   flinkDeploymentYaml: string
 }
 
-export function readFlinkDeploymentUpgradeMode(yaml: string): CdcYamlUpgradeMode {
-  const document = YAML.parseDocument(yaml || '{}')
-  if (document.errors.length > 0) return 'savepoint'
-  const mode = String(document.getIn(['spec', 'job', 'upgradeMode']) ?? '').trim()
-  return mode === 'last-state' || mode === 'stateless' || mode === 'savepoint' ? mode : 'savepoint'
-}
-
 export function patchCdcYamlPreview(
   artifacts: CdcYamlPreviewArtifacts,
   context: CdcYamlPreviewContext

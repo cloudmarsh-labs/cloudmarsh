@@ -144,7 +144,10 @@
             <a-select v-model:value="form.startupMode" :options="startupModeOptions" />
           </a-form-item>
           <a-form-item label="运行模式">
-            <a-select v-model:value="form.upgradeMode" :options="upgradeModeOptions" />
+            <a-select
+              v-model:value="form.upgradeMode"
+              :options="upgradeModeOptions"
+            />
           </a-form-item>
           <a-form-item v-if="form.startupMode === 'timestamp'" label="开始消费时间">
             <a-date-picker

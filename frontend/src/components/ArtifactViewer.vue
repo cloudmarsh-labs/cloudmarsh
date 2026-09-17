@@ -178,7 +178,12 @@ defineExpose({
 
 .artifact-code-editor,
 .artifact-code-preview {
+  display: block;
   width: 100%;
+  height: 420px;
+  min-height: 420px;
+  max-height: 420px;
+  box-sizing: border-box;
   border-radius: 8px;
   background: #0f172a;
   color: #dbeafe;
@@ -187,19 +192,21 @@ defineExpose({
   line-height: 1.62;
   white-space: pre;
   tab-size: 2;
+  resize: none;
 }
 
 .artifact-code-editor :deep(textarea) {
+  height: 100%;
+  min-height: 100%;
+  max-height: 100%;
   background: #0f172a;
   color: #dbeafe;
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
   white-space: pre;
-  min-height: 320px;
-  max-height: 62vh;
   overflow: auto;
-  resize: vertical;
+  resize: none;
 }
 
 .artifact-code-editor :deep(textarea::placeholder) {
@@ -207,8 +214,6 @@ defineExpose({
 }
 
 .artifact-code-preview {
-  min-height: 380px;
-  max-height: 620px;
   margin: 0;
   overflow: auto;
   padding: 12px;

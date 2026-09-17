@@ -5192,7 +5192,7 @@ function createExcelTables(source: MockSource, fileBase: string, tenantId: strin
 function buildArtifactPreview(job: SyncJob): ArtifactPreview {
   const stored = getState().artifacts[job.id]
   const resources = artifactResources(job)
-  if (stored) {
+  if (stored && job.sqlMode === 'custom') {
     return {
       sql: stored.sql,
       flinkDeploymentYaml: stored.flinkDeploymentYaml,
@@ -5489,6 +5489,7 @@ function buildFlinkDeploymentYaml(job: SyncJob, resources: ArtifactPreview['reso
       '      - /rendered-sql/statements.sql'
     ].join('\n')
   }
+  const upgradeMode = mockCDCUpgradeMode(job.cdc?.upgradeMode)
   return [
     'apiVersion: flink.apache.org/v1beta1',
     'kind: FlinkDeployment',
@@ -5510,9 +5511,15 @@ function buildFlinkDeploymentYaml(job: SyncJob, resources: ArtifactPreview['reso
     `    resource: { cpu: "${job.resources.taskManagerCpu || '500m'}", memory: "${job.resources.taskManagerMemory}" }`,
     '  job:',
     `    parallelism: ${job.resources.parallelism}`,
-    '    upgradeMode: savepoint',
+    `    upgradeMode: ${upgradeMode}`,
     `    jarURI: local:///opt/flink/jobs/${job.id}.jar`
   ].join('\n')
+}
+
+function mockCDCUpgradeMode(value?: string) {
+  return value === 'last-state' || value === 'stateless' || value === 'savepoint'
+    ? value
+    : 'savepoint'
 }
 
 function buildCronJobYaml(job: SyncJob, resources: ArtifactPreview['resources']) {
