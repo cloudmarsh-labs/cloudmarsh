@@ -132,6 +132,7 @@ import type {
   UsableSourceTable,
   UsableSourceTableDetail
 } from './client'
+import { flinkDeploymentHasComponentMetrics } from '../utils/flinkComponentMetrics'
 import { buildMockLineageMap } from './mockLineage'
 
 interface StreamOptions {
@@ -986,6 +987,7 @@ export const mockApi = {
     job.sqlOverride = payload.sql
     job.flinkDeploymentOverride = payload.flinkDeploymentYaml
     job.cronJobOverride = payload.cronJobYaml
+    job.componentMetricsEnabled = flinkDeploymentHasComponentMetrics(payload.flinkDeploymentYaml)
     job.updatedAt = isoNow()
     const artifact = buildMockAccelerationArtifactPreview(job)
     getState().artifacts[id] = {
@@ -1340,6 +1342,9 @@ export const mockApi = {
         sqlOverride: payload.copySqlOverride ? current.sqlOverride : '',
         flinkDeploymentOverride: payload.copyFlinkDeploymentOverride ? current.flinkDeploymentOverride : '',
         cronJobOverride: payload.copyCronJobOverride ? current.cronJobOverride : '',
+        componentMetricsEnabled: payload.copyFlinkDeploymentOverride
+          ? flinkDeploymentHasComponentMetrics(current.flinkDeploymentOverride || '')
+          : false,
         cdcYaml: current.cdcYaml ? { ...current.cdcYaml, id: undefined, jobId: undefined } : undefined
       }
       state.jobs.unshift(next)
@@ -1496,6 +1501,7 @@ export const mockApi = {
       current.sqlOverride = payload.sql
       current.flinkDeploymentOverride = payload.flinkDeploymentYaml
       current.cronJobOverride = payload.cronJobYaml
+      current.componentMetricsEnabled = flinkDeploymentHasComponentMetrics(payload.flinkDeploymentYaml)
       current.updatedAt = isoNow()
       const resources = artifactResources(current)
       state.artifacts[id] = {
@@ -1528,6 +1534,7 @@ export const mockApi = {
       current.sqlOverride = ''
       current.flinkDeploymentOverride = ''
       current.cronJobOverride = ''
+      current.componentMetricsEnabled = false
       current.updatedAt = isoNow()
       delete state.artifacts[id]
       recordAudit(state, {

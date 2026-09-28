@@ -101,6 +101,7 @@ func (s *JobService) applyClonedArtifactOverrides(auth AuthContext, sourceJob do
 	if copyCronJob {
 		created.CronJobOverride = s.rewriteClonedRuntimeYAML(sourceJob, *created, sourceJob.CronJobOverride)
 	}
+	created.ComponentMetricsEnabled = jobHasComponentMetrics(created.FlinkDeploymentOverride)
 	created.UpdatedAt = time.Now()
 	restoreCDCYAMLTableTransformsForPersistence(created)
 

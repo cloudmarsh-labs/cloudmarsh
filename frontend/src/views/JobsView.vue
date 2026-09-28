@@ -24,6 +24,7 @@
       :log-loading="logLoading"
       :runtime-log-job-id="runtimeLogJob?.id ?? ''"
       :deleting-job-id="deletingJobId ?? ''"
+      :metrics-toggling-job-id="metricsTogglingJobId ?? ''"
       @create="openCreateDrawer"
       @refresh="loadJobs()"
       @enter-batch="enterBatchMode"
@@ -34,6 +35,7 @@
       @details="openJobRunsModal"
       @logs="openRuntimeLogs"
       @monitor="openJobDashboard"
+      @component-metrics="toggleJobComponentMetrics"
       @clone="openCloneModal"
       @delete="deleteJob"
       @page="goJobPage"
@@ -331,6 +333,8 @@
             :saving="artifactSaving"
             :primary-label="artifactPrimaryLabel"
             :show-cron="showArtifactCron"
+            :sql-schema="sqlWorkbenchSchema"
+            :sql-draft-key="activeJob.id"
             @save="saveArtifacts"
             @reset="resetArtifacts"
             @change="handleArtifactChange"
@@ -575,6 +579,7 @@ import type {
 } from '../api/client'
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 import { syncModeLabel } from '../utils/syncMode'
+import { patchFlinkDeploymentComponentMetrics } from '../utils/flinkComponentMetrics'
 
 interface JobForm {
   name: string
@@ -698,6 +703,7 @@ const runtimeDeleting = ref(false)
 const rollingBackReleaseId = ref<string | null>(null)
 const deletingReleaseId = ref<string | null>(null)
 const deletingJobId = ref<string | null>(null)
+const metricsTogglingJobId = ref<string | null>(null)
 const aiSuggestion = ref<AISQLSuggestion | null>(null)
 const logLoading = ref(false)
 const jobRunsLoading = ref(false)
@@ -1159,6 +1165,40 @@ const artifactPrimaryLabel = computed(() => {
   return 'Flink SQL'
 })
 
+const sqlWorkbenchSchema = computed(() => {
+  const tables = []
+  const source = selectedDetailTableDetail.value
+  if (source) {
+    tables.push({
+      name: [detailForm.sourceCatalog, source.databaseName, source.tableName].filter(Boolean).join('.'),
+      detail: '源表',
+      columns: source.columns.map((column) => column.name)
+    })
+  }
+  if (detailForm.targetDatabase && detailForm.targetTable) {
+    tables.push({
+      name: [detailForm.targetCatalog || 'lakehouse', detailForm.targetDatabase, detailForm.targetTable].filter(Boolean).join('.'),
+      detail: '目标表',
+      columns: source?.columns.map((column) => column.name) ?? []
+    })
+  }
+  for (const table of detailTables.value) {
+    tables.push({
+      name: [table.databaseName, table.tableName].filter(Boolean).join('.'),
+      detail: '源库表',
+      columns: []
+    })
+  }
+  for (const table of lakehouseCatalogTables.value) {
+    tables.push({
+      name: [table.catalog, table.database, table.table].filter(Boolean).join('.'),
+      detail: '湖仓表',
+      columns: []
+    })
+  }
+  return tables
+})
+
 const showArtifactCron = computed(() => !isCdcYamlJob(activeJob.value) && !isAccelerationJob(activeJob.value))
 
 const jobPageCount = computed(() => Math.max(1, Math.ceil(jobTotal.value / jobPageSize.value)))
@@ -1485,7 +1525,7 @@ async function openDetailDrawer(id: string) {
     } else {
       syncDetailForm(job)
       syncDetailCdcYamlForm(job)
-      if (isLakehouseId(detailForm.sourceId)) {
+      if (!isCdcYamlJob(job)) {
         void ensureLakehouseCatalogTables()
       }
       if (isCdcYamlJob(job)) {
@@ -2754,6 +2794,44 @@ async function submitCloneJob(payload: CloneJobPayload) {
     pushToast('error', '克隆任务失败', text)
   } finally {
     cloneSaving.value = false
+  }
+}
+
+async function toggleJobComponentMetrics(job: SyncJob) {
+  const enabled = !job.componentMetricsEnabled
+  const confirmed = await requestConfirmation({
+    title: enabled ? '启用组件监控' : '关闭组件监控',
+    message: enabled
+      ? `确认给任务“${job.name}”启用组件监控吗？会把 Prometheus 指标上报写入 FlinkDeployment（端口 9249），然后保存产物并发布任务。`
+      : `确认关闭任务“${job.name}”的组件监控吗？会移除 FlinkDeployment 里的 Prometheus 指标配置，然后保存产物并发布任务。`,
+    confirmLabel: enabled ? '确认启用' : '确认关闭'
+  })
+  if (!confirmed) {
+    return
+  }
+  metricsTogglingJobId.value = job.id
+  try {
+    const preview = await api.previewJob(job.id)
+    await api.updateJobArtifacts(job.id, {
+      sql: preview.sql,
+      flinkDeploymentYaml: patchFlinkDeploymentComponentMetrics(preview.flinkDeploymentYaml, enabled),
+      cronJobYaml: preview.cronJobYaml
+    })
+    await api.releaseJob(job.id)
+    if (activeJob.value?.id === job.id) {
+      activeJob.value = { ...activeJob.value, sqlMode: 'custom', componentMetricsEnabled: enabled }
+      await previewArtifacts()
+    }
+    pushToast(
+      'success',
+      enabled ? '组件监控已启用' : '组件监控已关闭',
+      enabled ? '已写入 Prometheus 指标配置并发布任务。' : '已移除 Prometheus 指标配置并发布任务。'
+    )
+  } catch (error) {
+    pushToast('error', '组件监控更新失败', error instanceof Error ? error.message : '组件监控更新失败')
+  } finally {
+    metricsTogglingJobId.value = null
+    await loadJobs()
   }
 }
 

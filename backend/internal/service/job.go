@@ -558,6 +558,7 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	job.SQLOverride = cleanSQL
 	job.FlinkDeploymentOverride = input.FlinkDeploymentYAML
 	job.CronJobOverride = input.CronJobYAML
+	job.ComponentMetricsEnabled = jobHasComponentMetrics(input.FlinkDeploymentYAML)
 	job.UpdatedAt = time.Now()
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
@@ -587,6 +588,7 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	job.SQLOverride = ""
 	job.FlinkDeploymentOverride = ""
 	job.CronJobOverride = ""
+	job.ComponentMetricsEnabled = false
 	job.UpdatedAt = time.Now()
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err

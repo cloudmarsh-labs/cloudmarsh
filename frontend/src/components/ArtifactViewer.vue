@@ -4,15 +4,38 @@
       <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.label" />
     </a-tabs>
 
-    <a-textarea
-      v-if="editable"
-      v-model:value="currentContent"
-      class="artifact-code-editor"
-      :rows="18"
-      spellcheck="false"
-      @blur="flushChange"
+    <div class="artifact-code-frame">
+      <a-button
+        v-if="showSqlWorkbench"
+        class="artifact-workbench-trigger"
+        size="small"
+        title="SQL 工作台"
+        @click="workbenchOpen = true"
+      >
+        <template #icon>
+          <ConsoleSqlOutlined />
+        </template>
+      </a-button>
+      <a-textarea
+        v-if="editable"
+        v-model:value="currentContent"
+        class="artifact-code-editor"
+        :rows="18"
+        spellcheck="false"
+        @blur="flushChange"
+      />
+      <pre v-else class="artifact-code-preview">{{ currentContent }}</pre>
+    </div>
+
+    <FlinkSqlWorkbench
+      :open="workbenchOpen"
+      :sql="sqlDraft"
+      :draft-key="sqlDraftKey"
+      :saving="saving"
+      :schema="sqlSchema"
+      @close="workbenchOpen = false"
+      @save="applyWorkbenchSql"
     />
-    <pre v-else class="artifact-code-preview">{{ currentContent }}</pre>
 
     <a-space v-if="editable && showActions !== false" class="artifact-actions" wrap>
       <a-button type="primary" :loading="saving" @click="emitSave">保存产物</a-button>
@@ -22,8 +45,11 @@
 </template>
 
 <script setup lang="ts">
+import { ConsoleSqlOutlined } from '@ant-design/icons-vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ArtifactPreview } from '../types/domain'
+import FlinkSqlWorkbench from './FlinkSqlWorkbench.vue'
+import type { FlinkSqlSchemaTable } from '../utils/flinkSqlLanguage'
 
 const props = withDefaults(defineProps<{
   artifact: ArtifactPreview
@@ -32,8 +58,12 @@ const props = withDefaults(defineProps<{
   primaryLabel?: string
   showCron?: boolean
   showActions?: boolean
+  sqlSchema?: FlinkSqlSchemaTable[]
+  sqlDraftKey?: string
 }>(), {
-  showActions: true
+  showActions: true,
+  sqlSchema: () => [],
+  sqlDraftKey: ''
 })
 
 const emit = defineEmits<{
@@ -58,7 +88,13 @@ const sqlDraft = ref('')
 const flinkDraft = ref('')
 const cronDraft = ref('')
 const lastEmittedSignature = ref('')
+const workbenchOpen = ref(false)
 let changeTimer: number | undefined
+
+const showSqlWorkbench = computed(() => {
+  const label = (props.primaryLabel || 'Flink SQL').toLowerCase()
+  return current.value === 'sql' && !label.includes('yaml')
+})
 
 watch(
   () => props.artifact,
@@ -160,6 +196,14 @@ function emitSave() {
   emit('save', buildDraft())
 }
 
+function applyWorkbenchSql(sql: string) {
+  sqlDraft.value = sql
+  current.value = 'sql'
+  workbenchOpen.value = false
+  flushChange()
+  emit('save', buildDraft())
+}
+
 defineExpose({
   flush: flushChange
 })
@@ -174,6 +218,37 @@ defineExpose({
 
 .artifact-tabs {
   margin-bottom: -8px;
+}
+
+.artifact-code-frame {
+  position: relative;
+  min-width: 0;
+}
+
+.artifact-workbench-trigger {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+}
+
+.artifact-workbench-trigger.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.artifact-workbench-trigger:hover {
+  border-color: rgba(56, 189, 248, 0.32);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
 }
 
 .artifact-code-editor,

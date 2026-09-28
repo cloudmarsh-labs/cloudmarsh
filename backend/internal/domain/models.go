@@ -390,6 +390,7 @@ type SyncJob struct {
 	SQLOverride             string               `gorm:"type:text" json:"sqlOverride,omitempty"`
 	FlinkDeploymentOverride string               `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
 	CronJobOverride         string               `gorm:"type:text" json:"cronJobOverride,omitempty"`
+	ComponentMetricsEnabled bool                 `gorm:"not null;default:false" json:"componentMetricsEnabled"`
 	CDCYAMLConfig           *CDCYAMLJobConfig    `gorm:"foreignKey:JobID;references:ID" json:"cdcYaml,omitempty"`
 	LastRun                 *JobRun              `gorm:"-" json:"lastRun,omitempty"`
 	CreatedAt               time.Time            `json:"createdAt"`

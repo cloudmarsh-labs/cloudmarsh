@@ -42,6 +42,7 @@ var jobListColumns = []string{
 	"resources",
 	"incremental",
 	"cdc",
+	"component_metrics_enabled",
 	"created_at",
 	"updated_at",
 }

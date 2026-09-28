@@ -97,7 +97,7 @@
       :pagination="false"
       :row-key="rowKey"
       :row-selection="rowSelection"
-      :scroll="{ x: 1080 }"
+      :scroll="{ x: 1180 }"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'name'">
@@ -127,6 +127,12 @@
 
         <template v-else-if="column.key === 'status'">
           <a-tag :color="jobStatusColor(record.status)">{{ jobStatusLabel(record.status) }}</a-tag>
+        </template>
+
+        <template v-else-if="column.key === 'componentMetrics'">
+          <a-tag :color="record.componentMetricsEnabled ? 'green' : 'default'">
+            {{ record.componentMetricsEnabled ? '已启用' : '未启用' }}
+          </a-tag>
         </template>
 
         <template v-else-if="column.key === 'lastRun'">
@@ -161,6 +167,9 @@
                 <a-menu @click="handleMoreAction($event, record)">
                   <a-menu-item key="monitor" :disabled="record.status !== 'published'">
                     任务监控
+                  </a-menu-item>
+                  <a-menu-item key="component-metrics" :disabled="metricsTogglingJobId === record.id">
+                    {{ metricsMenuLabel(record) }}
                   </a-menu-item>
                   <a-menu-item key="clone">
                     克隆
@@ -220,6 +229,7 @@ const props = defineProps<{
   logLoading: boolean
   runtimeLogJobId: string
   deletingJobId: string
+  metricsTogglingJobId: string
 }>()
 
 const emit = defineEmits<{
@@ -237,6 +247,7 @@ const emit = defineEmits<{
   (event: 'details', id: string): void
   (event: 'logs', job: SyncJob): void
   (event: 'monitor', job: SyncJob): void
+  (event: 'component-metrics', job: SyncJob): void
   (event: 'clone', job: SyncJob): void
   (event: 'delete', job: SyncJob): void
   (event: 'page', page: number, pageSize: number): void
@@ -249,6 +260,7 @@ const columns = [
   { title: '模式', key: 'syncMode', width: 104 },
   { title: '调度', key: 'schedule', width: 132 },
   { title: '状态', key: 'status', width: 92 },
+  { title: '组件监控', key: 'componentMetrics', width: 100 },
   { title: '最近运行', key: 'lastRun', width: 104 },
   { title: '更新时间', key: 'updatedAt', width: 136 },
   { title: '操作', key: 'actions', width: 176, fixed: 'right' as const }
@@ -299,9 +311,20 @@ function handlePageChange(page: number, pageSize: number) {
   emit('page', page, pageSize)
 }
 
+function metricsMenuLabel(job: SyncJob) {
+  if (props.metricsTogglingJobId === job.id) {
+    return '处理中...'
+  }
+  return job.componentMetricsEnabled ? '关闭组件监控' : '启用组件监控'
+}
+
 function handleMoreAction(event: { key: string | number }, job: SyncJob) {
   if (event.key === 'monitor') {
     emit('monitor', job)
+    return
+  }
+  if (event.key === 'component-metrics') {
+    emit('component-metrics', job)
     return
   }
   if (event.key === 'clone') {

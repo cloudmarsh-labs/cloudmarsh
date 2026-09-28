@@ -161,6 +161,7 @@ export interface SyncJob {
   sqlOverride?: string
   flinkDeploymentOverride?: string
   cronJobOverride?: string
+  componentMetricsEnabled?: boolean
   lastRun?: JobRun
   createdAt: string
   updatedAt: string

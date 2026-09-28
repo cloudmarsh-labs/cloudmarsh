@@ -7,7 +7,8 @@
 - `docs/`
   - [租户使用手册](docs/tenant-user-manual.md)
 - `skills/`
-  - 平台架构与实施规划 skill
+  - 平台架构、运行时与 AI 板块 skill
+  - `lakehouse-ui-regression`：只在本地 mock 上做前端点击回归
 - `backend/`
   - Go 控制面 API，技术栈为 `cobra + gin + gorm + PostgreSQL`
 - `frontend/`

@@ -193,6 +193,7 @@ func (s *JobAccelerationService) UpdateArtifacts(
 	if strings.TrimSpace(input.FlinkDeploymentYAML) != "" {
 		job.FlinkDeploymentOverride = strings.TrimSpace(preview.FlinkDeploymentYAML)
 	}
+	job.ComponentMetricsEnabled = jobHasComponentMetrics(job.FlinkDeploymentOverride)
 	if err := s.store.UpdateJob(job); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
