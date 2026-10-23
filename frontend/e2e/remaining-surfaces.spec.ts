@@ -48,27 +48,27 @@ test('版本更新弹窗和提醒条可以打开、稍后关闭', async ({ page,
   expect(apiCalls).toEqual([])
 })
 
-test('任务监控弹窗可以打开、刷新和关闭，且只访问本地拦截响应', async ({ page, apiCalls }) => {
+test('同步状态弹窗可以打开、刷新和关闭，且只访问本地拦截响应', async ({ page, apiCalls }) => {
   const dashboardRequests: string[] = []
   await page.route('**/api/v1/jobs/*/dashboard/', async (route) => {
     dashboardRequests.push(route.request().url())
     await route.fulfill({
       status: 200,
       contentType: 'text/html; charset=utf-8',
-      body: '<!doctype html><title>Mock dashboard</title><p>本地任务监控占位</p>'
+      body: '<!doctype html><title>Mock dashboard</title><p>本地同步状态占位</p>'
     })
   })
 
   await resetAndLogin(page, 'admin')
   await jobRow(page, '增长订单入湖').getByRole('button', { name: '更多' }).click()
-  await page.getByRole('menuitem', { name: '任务监控' }).click()
+  await page.getByRole('menuitem', { name: '同步状态' }).click()
 
-  const dialog = page.getByRole('dialog', { name: '任务监控 · 增长订单入湖' })
+  const dialog = page.getByRole('dialog', { name: '同步状态 · 增长订单入湖' })
   await expect(dialog).toBeVisible()
-  await expect(page.frameLocator('.job-dashboard-frame').getByText('本地任务监控占位')).toBeVisible()
+  await expect(page.frameLocator('.job-dashboard-frame').getByText('本地同步状态占位')).toBeVisible()
 
   await button(dialog, '刷新页面').click()
-  await expect(page.frameLocator('.job-dashboard-frame').getByText('本地任务监控占位')).toBeVisible()
+  await expect(page.frameLocator('.job-dashboard-frame').getByText('本地同步状态占位')).toBeVisible()
   await expect.poll(() => dashboardRequests.length).toBe(2)
 
   await page.keyboard.press('Escape')

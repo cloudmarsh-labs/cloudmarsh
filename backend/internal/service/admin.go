@@ -50,6 +50,7 @@ type ManagedUser struct {
 	Username    string                  `json:"username"`
 	DisplayName string                  `json:"displayName"`
 	GlobalRole  domain.GlobalRole       `json:"globalRole"`
+	LastLoginAt *time.Time              `json:"lastLoginAt,omitempty"`
 	CreatedAt   time.Time               `json:"createdAt"`
 	Memberships []UserMembershipSummary `json:"memberships"`
 }
@@ -487,6 +488,7 @@ func (s *AdminService) buildManagedUsers(auth AuthContext, users []domain.AppUse
 			Username:    user.Username,
 			DisplayName: user.DisplayName,
 			GlobalRole:  user.GlobalRole,
+			LastLoginAt: user.LastLoginAt,
 			CreatedAt:   user.CreatedAt,
 			Memberships: visibleMemberships,
 		})

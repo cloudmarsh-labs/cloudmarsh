@@ -1,0 +1,23 @@
+# Apply after creating the grafana-jwt-private Secret in the backend namespace.
+# kubectl -n lakehouse patch deployment lakehouse-platform-api \
+#   --patch-file deploy/grafana-jwt/backend-patch.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lakehouse-platform-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: lakehouse-platform-api
+          env:
+            - name: GRAFANA_JWT_PRIVATE_KEY_FILE
+              value: /etc/lakehouse/grafana-jwt/private.pem
+          volumeMounts:
+            - name: grafana-jwt-private
+              mountPath: /etc/lakehouse/grafana-jwt
+              readOnly: true
+      volumes:
+        - name: grafana-jwt-private
+          secret:
+            secretName: REPLACE_ME

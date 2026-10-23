@@ -7,7 +7,7 @@
     </div>
 
     <a-form class="cdc-yaml-form" :model="form" layout="vertical">
-      <section class="cdc-yaml-section">
+      <section id="job-config-cdc-basic" class="cdc-yaml-section">
         <div class="cdc-yaml-section-head">
           <h3>基础信息</h3>
         </div>
@@ -74,7 +74,7 @@
         </div>
       </section>
 
-      <section class="cdc-yaml-section">
+      <section id="job-config-cdc-target" class="cdc-yaml-section">
         <div class="cdc-yaml-section-head">
           <h3>目标配置</h3>
         </div>
@@ -120,7 +120,7 @@
         </div>
       </section>
 
-      <section v-if="isLakehouseTarget && form.captureScope !== 'database'" class="cdc-yaml-section">
+      <section v-if="isLakehouseTarget && form.captureScope !== 'database'" id="job-config-cdc-rules" class="cdc-yaml-section">
         <div class="cdc-yaml-section-head">
           <h3>湖仓表规则</h3>
         </div>
@@ -135,7 +135,7 @@
         />
       </section>
 
-      <section class="cdc-yaml-section">
+      <section id="job-config-cdc-runtime" class="cdc-yaml-section">
         <div class="cdc-yaml-section-head">
           <h3>运行参数</h3>
         </div>

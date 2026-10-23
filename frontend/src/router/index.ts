@@ -124,6 +124,14 @@ const router = createRouter({
       }
     },
     {
+      path: '/jobs/:jobId',
+      name: 'job-detail',
+      component: () => import('../views/JobWorkspaceView.vue'),
+      meta: {
+        title: '任务详情'
+      }
+    },
+    {
       path: '/dags',
       name: 'dags',
       component: () => import('../views/DagsView.vue'),

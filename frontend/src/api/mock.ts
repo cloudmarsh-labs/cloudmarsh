@@ -133,6 +133,7 @@ import type {
   UsableSourceTableDetail
 } from './client'
 import { flinkDeploymentHasComponentMetrics } from '../utils/flinkComponentMetrics'
+import { buildMockJobObservability } from '../mocks/jobObservability'
 import { buildMockLineageMap } from './mockLineage'
 
 interface StreamOptions {
@@ -151,6 +152,7 @@ interface MockUser {
   displayName: string
   password: string
   globalRole: GlobalRole
+  lastLoginAt?: string
   createdAt: string
   memberships: MockMembership[]
 }
@@ -352,11 +354,15 @@ export const isMockApiEnabled = resolveMockMode()
 export const mockApi = {
   async login(payload: LoginPayload) {
     const cleanUsername = payload.username.trim().toLowerCase()
-    const user = getState().users.find((item) => item.username.toLowerCase() === cleanUsername)
+    const user = mutateState((state) => {
+      const found = state.users.find((item) => item.username.toLowerCase() === cleanUsername)
+      if (!found || found.password !== payload.password) {
+        throw new Error('账号或密码错误')
+      }
+      found.lastLoginAt = isoNow()
+      return found
+    })
     await wait()
-    if (!user || user.password !== payload.password) {
-      throw new Error('账号或密码错误')
-    }
     persistSessionUserId(user.id)
     return clone(buildLoginResponse(user))
   },
@@ -1391,6 +1397,11 @@ export const mockApi = {
     })
   },
 
+  async getJobObservability(id: string) {
+    await wait(140)
+    return clone(buildMockJobObservability(findScopedJob(id)))
+  },
+
   async jobRuntimeLogs(id: string) {
     await wait(180)
     const job = findScopedJob(id)
@@ -1625,7 +1636,9 @@ export const mockApi = {
         createdAt: isoNow()
       }
       state.jobReleases.unshift(nextRelease)
-      upsertLatestRun(state, current, 'success', {
+      const releasedRunStatus: JobRunStatus =
+        current.jobType === 'cdc_yaml' || current.syncMode === 'cdc' ? 'running' : 'success'
+      upsertLatestRun(state, current, releasedRunStatus, {
         message: 'Mock 发布完成，运行实例已就绪'
       })
       recordAudit(state, {
@@ -3046,6 +3059,7 @@ function createSeedState(): MockState {
       displayName: '平台管理员',
       password: 'admin',
       globalRole: 'super_admin',
+      lastLoginAt: ts(1),
       createdAt: ts(720),
       memberships: []
     },
@@ -3055,6 +3069,7 @@ function createSeedState(): MockState {
       displayName: '增长管理员',
       password: 'admin',
       globalRole: 'user',
+      lastLoginAt: ts(5),
       createdAt: ts(660),
       memberships: [{ tenantId: 'tenant-growth', role: 'admin' }]
     },
@@ -4068,6 +4083,7 @@ function toManagedUser(user: MockUser, tenantId?: string): ManagedUser {
     username: user.username,
     displayName: user.displayName,
     globalRole: user.globalRole,
+    lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt,
     memberships: memberships.map((membership) => {
       const tenant = getState().tenants.find((item) => item.id === membership.tenantId)
@@ -5222,12 +5238,12 @@ function artifactResources(job: Pick<SyncJob, 'id' | 'runtimeName' | 'name'>) {
   return {
     namespace: 'lakehouse-platform',
     baseName,
-    configMapName: `${baseName}-config`,
-    flinkDeploymentName: `${baseName}-flink`,
-    cronJobName: `${baseName}-cron`,
+    configMapName: `${baseName}-artifacts`,
+    flinkDeploymentName: baseName,
+    cronJobName: `${baseName}-scheduler`,
     jobManagerPodPrefix: `${baseName}-jm`,
     taskManagerPodPrefix: `${baseName}-tm`,
-    labelSelector: `app.kubernetes.io/name=${baseName}`
+    labelSelector: `app.kubernetes.io/part-of=lakehouse-platform,lakehouse-platform/job-id=${job.id}`
   }
 }
 

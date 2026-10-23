@@ -59,4 +59,11 @@ data:
   AI_MODEL: 商业旗舰模型-千问Max
   AI_ENABLE_SEARCH: "true"
   WECOM_ALERT_WEBHOOK_URL: "REPLACE_ME"
-  LAKEHOUSE_PUBLIC_URL: ""
+  LAKEHOUSE_PUBLIC_URL: "https://svc-034f3c9f.example.invalid"
+  GRAFANA_BASE_URL: https://svc-4279b5b7.example.invalid
+  GRAFANA_DASHBOARD_UID: flink-cdc-lag
+  GRAFANA_DASHBOARD_SLUG: flink-cdc-e695b0-e68dae-e581a5-e5bab7
+  GRAFANA_JWT_ISSUER: https://svc-034f3c9f.example.invalid
+  GRAFANA_JWT_AUDIENCE: grafana
+  GRAFANA_JWT_TTL_SECONDS: "60"
+  GRAFANA_JWT_ROLE: Viewer

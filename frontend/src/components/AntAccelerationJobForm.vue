@@ -12,7 +12,7 @@
       <a-tag color="gold">数据加速任务</a-tag>
     </div>
 
-    <section class="ant-acceleration-job-section">
+    <section id="job-config-accel-basic" class="ant-acceleration-job-section">
       <div class="ant-acceleration-job-section-head">
         <h3>基础配置</h3>
       </div>
@@ -74,7 +74,7 @@
       </div>
     </section>
 
-    <section class="ant-acceleration-job-section">
+    <section id="job-config-accel-mode" class="ant-acceleration-job-section">
       <div class="ant-acceleration-job-section-head">
         <h3>同步策略</h3>
       </div>

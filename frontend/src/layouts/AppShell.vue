@@ -59,7 +59,7 @@
         <div class="page-heading">
           <p class="page-breadcrumb">平台 / {{ pageTitle }}</p>
           <h2>{{ pageTitle }}</h2>
-          <p class="page-subtitle">{{ pageSubtitle }}</p>
+          <p v-if="pageSubtitle" class="page-subtitle">{{ pageSubtitle }}</p>
         </div>
 
         <div class="ant-shell-actions">

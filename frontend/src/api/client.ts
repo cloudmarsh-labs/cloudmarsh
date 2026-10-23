@@ -20,6 +20,7 @@ import type {
   SyncJob
 } from '../types/domain'
 import type { LineageMap } from '../types/lineage'
+import type { FlinkRuntimeSummary, GrafanaEmbedURL, JobObservability } from '../types/job-observability'
 import type { OperationAudit, OperationAuditPage, OperationAuditQuery } from '../types/audit'
 import type {
   LakehouseAssetDetail,
@@ -115,6 +116,7 @@ export interface ManagedUser {
   username: string
   displayName: string
   globalRole: 'user' | 'super_admin'
+  lastLoginAt?: string
   createdAt: string
   memberships: UserMembershipSummary[]
 }
@@ -1577,6 +1579,18 @@ export const api = {
       return mockApi.getJobRuns(id)
     }
     return request<JobRunOverview>(`/jobs/${id}/runs`)
+  },
+  getJobObservability(id: string) {
+    if (isMockApiEnabled) {
+      return mockApi.getJobObservability(id)
+    }
+    return request<JobObservability>(`/jobs/${id}/observability`)
+  },
+  getJobGrafanaEmbedUrl(id: string) {
+    return request<GrafanaEmbedURL>(`/jobs/${id}/grafana-embed-url`)
+  },
+  getJobFlinkSummary(id: string) {
+    return request<FlinkRuntimeSummary | null>(`/jobs/${id}/flink-summary`)
   },
   jobRuntimeLogs(id: string) {
     if (isMockApiEnabled) {

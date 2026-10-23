@@ -131,6 +131,12 @@ func (s *AuthService) Login(input LoginInput) (LoginResult, error) {
 		return LoginResult{}, errors.New("用户名或密码错误")
 	}
 
+	now := time.Now()
+	user.LastLoginAt = &now
+	if err := s.store.UpdateUser(user); err != nil {
+		return LoginResult{}, fmt.Errorf("update last login time: %w", err)
+	}
+
 	authContext, err := s.CurrentContext(user.ID, "")
 	if err != nil {
 		return LoginResult{}, err

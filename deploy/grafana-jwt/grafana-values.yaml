@@ -1,0 +1,25 @@
+# Merge these values into the Grafana Helm release in namespace prometheus.
+# The grafana-jwt-public Secret must contain public.pem.
+grafana.ini:
+  server:
+    root_url: https://svc-4279b5b7.example.invalid/
+  security:
+    allow_embedding: true
+  users:
+    default_theme: dark
+  auth.jwt:
+    enabled: true
+    header_name: X-JWT-Assertion
+    url_login: true
+    username_claim: preferred_username
+    email_claim: email
+    auto_sign_up: true
+    key_file: /etc/grafana/jwt/public.pem
+    role_attribute_path: role
+    expect_claims: '{"iss":"https://svc-034f3c9f.example.invalid","aud":"grafana"}'
+
+extraSecretMounts:
+  - name: grafana-jwt-public
+    secretName: REPLACE_ME
+    mountPath: /etc/grafana/jwt
+    readOnly: true

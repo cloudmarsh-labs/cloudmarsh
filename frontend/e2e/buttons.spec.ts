@@ -43,7 +43,7 @@ test('同步任务页主操作按钮还在', async ({ page }) => {
   await expectButtonRow(jobRow(page, '增长订单入湖'), ['配置', '详情', '日志', '更多'])
 
   await jobRow(page, '增长订单入湖').getByRole('button', { name: '更多' }).click()
-  await expectMenuItems(page, ['任务监控', '组件监控', '克隆', '删除'])
+  await expectMenuItems(page, ['同步状态', '组件监控', '克隆', '删除'])
   await page.keyboard.press('Escape')
 
   await page.getByRole('button', { name: '批量操作' }).click()

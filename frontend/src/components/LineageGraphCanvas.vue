@@ -29,6 +29,7 @@ import {
 const props = defineProps<{
   map: LineageMap
   focusNodeId?: string
+  autoFocus?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -45,27 +46,40 @@ const graphRef = shallowRef<Graph | null>(null)
 const isEmpty = computed(() => props.map.nodes.length === 0)
 let compactMode = false
 let renderSerial = 0
+let resizeObserver: ResizeObserver | null = null
 
 watch(
   () => props.map,
   async () => {
-    await syncGraph(Boolean(props.focusNodeId))
+    await syncGraph(Boolean(props.focusNodeId) && props.autoFocus !== false)
   }
 )
 
 watch(
   () => props.focusNodeId,
   async (nodeId) => {
-    await syncGraph(Boolean(nodeId))
+    await syncGraph(Boolean(nodeId) && props.autoFocus !== false)
   }
 )
 
 onMounted(async () => {
   await nextTick()
   await syncGraph(false)
+  if (containerRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (!graphRef.value || !containerRef.value) return
+      const { width, height } = containerRef.value.getBoundingClientRect()
+      if (width > 0 && height > 0) {
+        graphRef.value.resize(width, height)
+      }
+    })
+    resizeObserver.observe(containerRef.value)
+  }
 })
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
   graphRef.value?.destroy()
   graphRef.value = null
 })

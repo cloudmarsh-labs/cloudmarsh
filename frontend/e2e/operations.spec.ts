@@ -33,7 +33,7 @@ test('可以修改已有任务配置', async ({ page }) => {
 
 test('可以发布任务并批量下线', async ({ page }) => {
   const drawer = await openJobConfig(page, '增长客户维表')
-  await drawer.getByRole('button', { name: '发布到 K8s' }).click()
+  await drawer.getByRole('button', { name: '发布任务' }).click()
   await expect(page.getByText('任务已提交', { exact: true })).toBeVisible()
   await page.locator('.ant-drawer-open .ant-drawer-close').click()
   await expect(jobRow(page, '增长客户维表')).toContainText('已发布')

@@ -103,7 +103,10 @@
         <template v-if="column.key === 'name'">
           <div class="ant-job-name">
             <div class="ant-job-name-head">
-              <strong>{{ record.name }}</strong>
+              <router-link class="ant-job-name-link" :to="`/jobs/${record.id}`" :title="`查看 ${record.name} 的任务详情`">
+                <strong>{{ record.name }}</strong>
+                <RightOutlined class="ant-job-name-arrow" />
+              </router-link>
             </div>
             <span class="ant-job-id" :title="record.id">{{ record.id }}</span>
           </div>
@@ -166,7 +169,7 @@
               <template #overlay>
                 <a-menu @click="handleMoreAction($event, record)">
                   <a-menu-item key="monitor" :disabled="record.status !== 'published'">
-                    任务监控
+                    同步状态
                   </a-menu-item>
                   <a-menu-item key="component-metrics" :disabled="metricsTogglingJobId === record.id">
                     {{ metricsMenuLabel(record) }}
@@ -207,7 +210,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BarsOutlined, CloudUploadOutlined, ReloadOutlined } from '@ant-design/icons-vue'
+import { BarsOutlined, CloudUploadOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons-vue'
 
 import type { JobRun, JobRunStatus, JobStatus, SyncJob, SyncMode } from '../types/domain'
 import { syncModeLabel, syncModeTagColor } from '../utils/syncMode'
@@ -484,8 +487,40 @@ function runStatusColor(status: JobRun['status']) {
   min-width: 0;
 }
 
+.ant-job-name-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 1px 0;
+  color: #0369a1;
+  transition: color 160ms ease;
+}
+
+.ant-job-name-link:hover strong {
+  color: #0284c7;
+}
+
+.ant-job-name-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ant-job-name-arrow {
+  flex: none;
+  color: #7dd3fc;
+  font-size: 10px;
+  opacity: 0.45;
+  transition: 160ms ease;
+}
+
+.ant-job-name-link:hover .ant-job-name-arrow {
+  color: #0284c7;
+  opacity: 1;
+}
+
 .ant-job-name strong {
-  color: #0f172a;
+  color: inherit;
   overflow-wrap: anywhere;
   white-space: normal;
   word-break: break-word;

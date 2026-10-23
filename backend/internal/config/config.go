@@ -63,6 +63,14 @@ type Config struct {
 	WeComAlertWebhookURL          string
 	LakehousePublicURL            string
 	AppTimeZone                   string
+	GrafanaBaseURL                string
+	GrafanaDashboardUID           string
+	GrafanaDashboardSlug          string
+	GrafanaJWTIssuer              string
+	GrafanaJWTAudience            string
+	GrafanaJWTPrivateKeyFile      string
+	GrafanaJWTTTLSeconds          int
+	GrafanaJWTRole                string
 }
 
 func Load() Config {
@@ -120,6 +128,14 @@ func Load() Config {
 	weComAlertWebhookURL := firstNonEmpty(os.Getenv("WECOM_ALERT_WEBHOOK_URL"), os.Getenv("WECHAT_WORK_WEBHOOK_URL"))
 	lakehousePublicURL := firstNonEmpty(os.Getenv("LAKEHOUSE_PUBLIC_URL"), os.Getenv("APP_PUBLIC_URL"))
 	appTimeZone := firstNonEmpty(os.Getenv("APP_TIMEZONE"), os.Getenv("DB_TIMEZONE"), "Asia/Shanghai")
+	grafanaBaseURL := firstNonEmpty(os.Getenv("GRAFANA_BASE_URL"), "https://svc-4279b5b7.example.invalid")
+	grafanaDashboardUID := firstNonEmpty(os.Getenv("GRAFANA_DASHBOARD_UID"), "flink-cdc-lag")
+	grafanaDashboardSlug := firstNonEmpty(os.Getenv("GRAFANA_DASHBOARD_SLUG"), "flink-cdc-e695b0-e68dae-e581a5-e5bab7")
+	grafanaJWTIssuer := firstNonEmpty(os.Getenv("GRAFANA_JWT_ISSUER"), lakehousePublicURL, "https://svc-034f3c9f.example.invalid")
+	grafanaJWTAudience := firstNonEmpty(os.Getenv("GRAFANA_JWT_AUDIENCE"), "grafana")
+	grafanaJWTPrivateKeyFile := strings.TrimSpace(os.Getenv("GRAFANA_JWT_PRIVATE_KEY_FILE"))
+	grafanaJWTTTLSeconds := envInt("GRAFANA_JWT_TTL_SECONDS", 60)
+	grafanaJWTRole := firstNonEmpty(os.Getenv("GRAFANA_JWT_ROLE"), "Viewer")
 
 	if dsn := firstNonEmpty(
 		os.Getenv("DATABASE_URL"),
@@ -181,6 +197,14 @@ func Load() Config {
 			WeComAlertWebhookURL:          weComAlertWebhookURL,
 			LakehousePublicURL:            lakehousePublicURL,
 			AppTimeZone:                   appTimeZone,
+			GrafanaBaseURL:                grafanaBaseURL,
+			GrafanaDashboardUID:           grafanaDashboardUID,
+			GrafanaDashboardSlug:          grafanaDashboardSlug,
+			GrafanaJWTIssuer:              grafanaJWTIssuer,
+			GrafanaJWTAudience:            grafanaJWTAudience,
+			GrafanaJWTPrivateKeyFile:      grafanaJWTPrivateKeyFile,
+			GrafanaJWTTTLSeconds:          grafanaJWTTTLSeconds,
+			GrafanaJWTRole:                grafanaJWTRole,
 		}
 	}
 
@@ -247,6 +271,14 @@ func Load() Config {
 		WeComAlertWebhookURL:          weComAlertWebhookURL,
 		LakehousePublicURL:            lakehousePublicURL,
 		AppTimeZone:                   appTimeZone,
+		GrafanaBaseURL:                grafanaBaseURL,
+		GrafanaDashboardUID:           grafanaDashboardUID,
+		GrafanaDashboardSlug:          grafanaDashboardSlug,
+		GrafanaJWTIssuer:              grafanaJWTIssuer,
+		GrafanaJWTAudience:            grafanaJWTAudience,
+		GrafanaJWTPrivateKeyFile:      grafanaJWTPrivateKeyFile,
+		GrafanaJWTTTLSeconds:          grafanaJWTTTLSeconds,
+		GrafanaJWTRole:                grafanaJWTRole,
 		DatabaseDSN: fmt.Sprintf(
 			"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
 			host,

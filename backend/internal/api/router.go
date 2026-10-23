@@ -22,6 +22,7 @@ type Handler struct {
 	manualBackfills *service.ManualBackfillService
 	aiTaskConsole   *service.AITaskConsoleService
 	audit           *service.AuditService
+	grafana         *service.GrafanaEmbedService
 	repo            *store.Repository
 }
 
@@ -38,6 +39,7 @@ func NewRouter(
 	manualBackfills *service.ManualBackfillService,
 	aiTaskConsole *service.AITaskConsoleService,
 	audit *service.AuditService,
+	grafana *service.GrafanaEmbedService,
 	repo *store.Repository,
 ) *gin.Engine {
 	handler := &Handler{
@@ -53,6 +55,7 @@ func NewRouter(
 		manualBackfills: manualBackfills,
 		aiTaskConsole:   aiTaskConsole,
 		audit:           audit,
+		grafana:         grafana,
 		repo:            repo,
 	}
 
@@ -123,6 +126,7 @@ func NewRouter(
 		secured.GET("/jobs/:id", handler.getJob)
 		secured.POST("/jobs/:id/clone", handler.cloneJob)
 		secured.GET("/jobs/:id/monitor", handler.getJobMonitor)
+		secured.GET("/jobs/:id/flink-summary", handler.getJobFlinkSummary)
 		secured.GET("/jobs/:id/runs", handler.getJobRuns)
 		secured.GET("/jobs/:id/runtime-logs", handler.jobRuntimeLogs)
 		secured.POST("/jobs/:id/ai-diagnosis", handler.diagnoseJob)
@@ -131,6 +135,7 @@ func NewRouter(
 		secured.POST("/jobs/:id/runtime-logs/ai-analysis/stream", handler.streamJobRuntimeLogAnalysis)
 		secured.GET("/jobs/:id/dashboard", handler.proxyJobDashboard)
 		secured.GET("/jobs/:id/dashboard/*proxyPath", handler.proxyJobDashboard)
+		secured.GET("/jobs/:id/grafana-embed-url", handler.getJobGrafanaEmbedURL)
 		secured.DELETE("/jobs/:id", handler.deleteJob)
 		secured.PUT("/jobs/:id", handler.updateJob)
 		secured.PUT("/jobs/:id/artifacts", handler.updateJobArtifacts)

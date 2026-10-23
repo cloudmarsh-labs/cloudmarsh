@@ -90,10 +90,17 @@ var serveCmd = &cobra.Command{
 		}
 		aiTaskConsole := service.NewAITaskConsoleService(repo, jobs, sources, ai)
 		audit := service.NewAuditService(repo)
+		grafanaEmbed, err := service.NewGrafanaEmbedService(cfg)
+		if err != nil {
+			return err
+		}
+		if !grafanaEmbed.Enabled() {
+			slog.Warn("Grafana JWT SSO is disabled; mount GRAFANA_JWT_PRIVATE_KEY_FILE to enable it")
+		}
 		manualBackfills.StartBackgroundWorker(runCtx)
 		dags.StartBackgroundRecovery(runCtx)
 		jobs.StartRunTracker(runCtx)
-		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, repo)
+		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, grafanaEmbed, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		listener, err := net.Listen("tcp", address)

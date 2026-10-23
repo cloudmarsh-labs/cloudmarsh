@@ -1,5 +1,181 @@
 <template>
-  <section class="admin-page">
+  <section v-if="workspaceMode" class="job-detail-page">
+    <div v-if="workspaceError" class="job-detail-error">
+      <div>
+        <strong>任务详情加载失败</strong>
+        <p>{{ workspaceError }}</p>
+      </div>
+      <a-space>
+        <a-button size="small" :loading="workspaceLoading" @click="reloadWorkspace">重新加载</a-button>
+        <a-button size="small" @click="goWorkspaceBack">返回任务列表</a-button>
+      </a-space>
+    </div>
+
+    <div v-else-if="workspaceLoading && !activeJob" class="job-detail-loading">
+      <a-spin size="large" />
+      <span>正在加载任务详情...</span>
+    </div>
+
+    <template v-else-if="activeJob">
+      <header class="job-detail-header">
+        <div class="job-detail-heading">
+          <div class="job-detail-title-row">
+            <h2>{{ activeJob.name }}</h2>
+            <span class="job-meta-tag">{{ jobModeLabel(activeJob) }}</span>
+            <span class="job-status" :class="`is-${workspaceStatusTone}`">
+              <i></i>
+              {{ workspaceStatusLabel }}
+            </span>
+            <span v-if="activeJob.cloneKind === 'manual_backfill'" class="job-meta-tag">补数</span>
+          </div>
+          <p class="job-detail-sub">
+            <span class="job-mono">{{ workspaceSourcePath }}</span>
+            <span class="job-detail-arrow">→</span>
+            <span class="job-mono">{{ workspaceTargetPath }}</span>
+            <span class="job-detail-sep"></span>
+            <span>{{ syncModeLabel(activeJob.syncMode) }}</span>
+          </p>
+        </div>
+        <div class="job-detail-actions">
+          <a-button type="text" :loading="workspaceLoading" @click="reloadWorkspace">
+            <template #icon><ReloadOutlined /></template>
+            刷新
+          </a-button>
+          <a-button type="text" @click="goWorkspaceBack">
+            <template #icon><ArrowLeftOutlined /></template>
+            返回列表
+          </a-button>
+          <span class="job-detail-actions-sep"></span>
+          <a-button :disabled="workspaceLoading" @click="openWorkspaceConfigDrawer">
+            <template #icon><EditOutlined /></template>
+            编辑任务
+          </a-button>
+          <a-button
+            type="primary"
+            :loading="releaseSubmitting"
+            :disabled="workspaceLoading"
+            @click="releaseWorkspaceJob"
+          >
+            <template #icon><CloudUploadOutlined /></template>
+            发布任务
+          </a-button>
+        </div>
+      </header>
+
+      <dl class="job-detail-facts">
+        <div>
+          <dt>Flink Job ID</dt>
+          <dd class="job-mono" :title="workspaceFlinkJobId">{{ formatShortId(workspaceFlinkJobId, 18) }}</dd>
+        </div>
+        <div>
+          <dt>命名空间</dt>
+          <dd>{{ artifact?.resources.namespace || 'lakehouse-platform' }}</dd>
+        </div>
+        <div>
+          <dt>运行时长</dt>
+          <dd>{{ workspaceUptime }}</dd>
+        </div>
+        <div>
+          <dt>最近 Checkpoint</dt>
+          <dd>{{ workspaceCheckpoint }}</dd>
+        </div>
+        <div>
+          <dt>更新时间</dt>
+          <dd>{{ formatDate(activeJob.updatedAt) }}</dd>
+        </div>
+      </dl>
+
+      <nav class="job-detail-tabs" role="tablist" aria-label="任务详情分区">
+        <button
+          v-for="tab in workspaceTabs"
+          :key="tab.key"
+          class="job-detail-tab"
+          :class="{ 'is-active': workspaceTab === tab.key }"
+          type="button"
+          role="tab"
+          :aria-selected="workspaceTab === tab.key"
+          @click="selectWorkspaceTab(tab.key)"
+        >
+          {{ tab.title }}
+        </button>
+      </nav>
+
+      <div class="job-detail-body">
+        <JobInfoPanel
+          v-if="workspaceTab === 'info'"
+          :job="activeJob"
+          :artifact="artifact"
+          :artifact-error="''"
+          :runs="jobRunsOverview"
+          :sources="sources"
+        />
+
+        <section v-else-if="workspaceTab === 'monitor'" class="job-monitor-panel">
+          <div class="job-monitor-switch" role="tablist" aria-label="监控视图">
+            <button
+              class="job-monitor-option"
+              :class="{ 'is-active': workspaceMonitorView === 'flink' }"
+              type="button"
+              role="tab"
+              :aria-selected="workspaceMonitorView === 'flink'"
+              @click="setWorkspaceMonitorView('flink')"
+            >
+              Flink 运行状态
+            </button>
+            <button
+              class="job-monitor-option"
+              :class="{ 'is-active': workspaceMonitorView === 'grafana' }"
+              type="button"
+              role="tab"
+              :aria-selected="workspaceMonitorView === 'grafana'"
+              :disabled="!workspaceGrafanaAvailable"
+              :title="workspaceGrafanaDisabledReason"
+              @click="setWorkspaceMonitorView('grafana')"
+            >
+              Grafana 业务监控
+            </button>
+          </div>
+
+          <JobFlinkPanel
+            v-if="workspaceMonitorView === 'flink'"
+            :job="activeJob"
+            :observability="workspaceObservability"
+            :mock-mode="isMockApiEnabled"
+          />
+          <JobGrafanaPanel
+            v-else
+            :job="activeJob"
+            :observability="workspaceObservability"
+            :grafana="workspaceGrafana"
+            :mock-mode="isMockApiEnabled"
+          />
+        </section>
+
+        <JobLineagePanel v-else-if="workspaceTab === 'lineage'" :job="activeJob" />
+        <JobLogsPanel v-else-if="workspaceTab === 'logs'" :job="activeJob" />
+
+
+      </div>
+    </template>
+
+    <div v-else class="job-detail-loading">
+      <span>任务不存在或无权访问。</span>
+    </div>
+
+
+
+    <ConfirmDialog
+      :open="confirmDialog.open"
+      :title="confirmDialog.title"
+      :message="confirmDialog.message"
+      :confirm-label="confirmDialog.confirmLabel"
+      @confirm="resolveConfirmation(true)"
+      @cancel="resolveConfirmation(false)"
+    />
+    <ToastStack :items="toasts" @dismiss="dismissToast" />
+  </section>
+
+  <section v-else class="admin-page">
     <div class="admin-toolbar">
       <div>
         <h3>同步任务管理</h3>
@@ -168,6 +344,89 @@
       />
     </a-drawer>
 
+
+
+
+
+    <OverlayModal :open="logOpen" title="运行日志" size="wide" @close="closeLogModal">
+      <div class="stack">
+        <div class="panel-head">
+          <div>
+            <h3>FlinkDeployment 日志</h3>
+            <p class="muted">
+              <template v-if="runtimeLogs">
+                任务: {{ runtimeLogJob?.name ?? '-' }} · Pod: {{ runtimeLogs.podName }} · {{ formatDate(runtimeLogs.collectedAt) }}
+              </template>
+              <template v-else>选择任务后手动拉取最新日志。</template>
+            </p>
+          </div>
+          <a-button :loading="logLoading" @click="refreshRuntimeLogs">
+            {{ logLoading ? '刷新中...' : '手动刷新' }}
+          </a-button>
+        </div>
+        <div class="log-preview-shell">
+          <pre ref="logPreviewRef" class="artifact-preview log-preview" @scroll="handleRuntimeLogScroll">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
+          <a-button
+            class="log-copy-button"
+            :class="{ copied: runtimeLogsCopied }"
+            :disabled="!runtimeLogs?.content"
+            :title="runtimeLogsCopied ? '已复制' : '复制全部日志'"
+            @click="copyRuntimeLogs"
+          >
+            <template #icon>
+              <CheckOutlined v-if="runtimeLogsCopied" />
+              <CopyOutlined v-else />
+            </template>
+          </a-button>
+          <a-button
+            class="log-ai-button"
+            type="primary"
+            :loading="logAnalysisLoading"
+            :disabled="!runtimeLogJob"
+            @click="analyzeRuntimeLogs"
+          >
+            {{ logAnalysisLoading ? 'AI 分析中...' : 'AI 分析' }}
+          </a-button>
+          <section v-if="logAnalysisVisible" class="log-ai-panel">
+            <div class="log-ai-panel-head">
+              <strong>AI 分析</strong>
+              <a-button class="log-ai-close" type="link" size="small" html-type="button" @click="dismissLogAnalysis">
+                收起
+              </a-button>
+            </div>
+            <pre class="log-ai-content">{{ logAnalysisStreamingText || (logAnalysisLoading ? 'AI 正在读取日志并生成分析...' : '') }}</pre>
+          </section>
+        </div>
+      </div>
+    </OverlayModal>
+
+    <AntJobRunsModal
+      :open="jobRunsOpen"
+      :job="jobRunsJob"
+      :overview="jobRunsOverview"
+      :loading="jobRunsLoading"
+      :error="jobRunsError"
+      @close="closeJobRunsModal"
+      @refresh="refreshJobRunsModal"
+    />
+
+    <AntJobDashboardModal
+      :open="jobDashboardOpen"
+      :job="jobDashboardJob"
+      @close="closeJobDashboard"
+    />
+
+    <ConfirmDialog
+      :open="confirmDialog.open"
+      :title="confirmDialog.title"
+      :message="confirmDialog.message"
+      :confirm-label="confirmDialog.confirmLabel"
+      @confirm="resolveConfirmation(true)"
+      @cancel="resolveConfirmation(false)"
+    />
+  </section>
+
+
     <a-drawer
       class="job-config-drawer job-config-drawer-wide"
       destroy-on-close
@@ -276,41 +535,6 @@
             </div>
           </div>
 
-          <section v-if="artifact" class="list-card stack">
-            <div class="panel-head">
-              <div>
-                <h3>Kubernetes 资源</h3>
-                <p class="muted">发布后可按这些名字或前缀快速定位资源。</p>
-              </div>
-            </div>
-            <div class="resource-grid">
-              <div>
-                <span class="detail-label">Namespace</span>
-                <strong>{{ artifact.resources.namespace }}</strong>
-              </div>
-              <div>
-                <span class="detail-label">资源前缀</span>
-                <strong>{{ artifact.resources.baseName }}</strong>
-              </div>
-              <div>
-                <span class="detail-label">FlinkDeployment</span>
-                <strong>{{ artifact.resources.flinkDeploymentName }}</strong>
-              </div>
-              <div>
-                <span class="detail-label">ConfigMap</span>
-                <strong>{{ artifact.resources.configMapName }}</strong>
-              </div>
-              <div>
-                <span class="detail-label">CronJob</span>
-                <strong>{{ isCdcYamlJob(activeJob) || isAccelerationJob(activeJob) ? '不使用' : activeJob.schedule.enabled ? artifact.resources.cronJobName : '未启用' }}</strong>
-              </div>
-              <div>
-                <span class="detail-label">Pod 前缀</span>
-                <strong>{{ artifact.resources.jobManagerPodPrefix }} / {{ artifact.resources.taskManagerPodPrefix }}</strong>
-              </div>
-            </div>
-          </section>
-
           <a-space wrap>
             <a-button v-if="!isCdcYamlJob(activeJob) && !isAccelerationJob(activeJob)" :loading="aiGenerating" @click="openAIPrompt">
               {{ aiGenerating ? 'AI 生成中...' : 'AI 生成 SQL' }}
@@ -318,8 +542,9 @@
             <a-button @click="previewArtifacts">重新生成预览</a-button>
             <a-button v-if="canEditJobArtifacts(activeJob) && !artifactEditMode" @click="artifactEditMode = true">编辑</a-button>
             <a-button v-else-if="canEditJobArtifacts(activeJob)" @click="artifactEditMode = false">退出编辑</a-button>
-            <a-button type="primary" :loading="releaseSubmitting" @click="releaseJob">
-              {{ releaseSubmitting ? '发布中...' : '发布到 K8s' }}
+            <a-button type="primary" :loading="releaseSubmitting" @click="releaseJob()">
+              <template #icon><CloudUploadOutlined /></template>
+              {{ releaseSubmitting ? '发布中...' : '发布任务' }}
             </a-button>
             <a-button danger :loading="runtimeDeleting" @click="deleteRuntime">
               {{ runtimeDeleting ? '下线中...' : '下线并清理资源' }}
@@ -454,90 +679,13 @@
         </a-space>
       </div>
     </a-modal>
-
-    <OverlayModal :open="logOpen" title="运行日志" size="wide" @close="closeLogModal">
-      <div class="stack">
-        <div class="panel-head">
-          <div>
-            <h3>FlinkDeployment 日志</h3>
-            <p class="muted">
-              <template v-if="runtimeLogs">
-                任务: {{ runtimeLogJob?.name ?? '-' }} · Pod: {{ runtimeLogs.podName }} · {{ formatDate(runtimeLogs.collectedAt) }}
-              </template>
-              <template v-else>选择任务后手动拉取最新日志。</template>
-            </p>
-          </div>
-          <a-button :loading="logLoading" @click="refreshRuntimeLogs">
-            {{ logLoading ? '刷新中...' : '手动刷新' }}
-          </a-button>
-        </div>
-        <div class="log-preview-shell">
-          <pre ref="logPreviewRef" class="artifact-preview log-preview" @scroll="handleRuntimeLogScroll">{{ runtimeLogs?.content || '暂无日志输出。' }}</pre>
-          <a-button
-            class="log-copy-button"
-            :class="{ copied: runtimeLogsCopied }"
-            :disabled="!runtimeLogs?.content"
-            :title="runtimeLogsCopied ? '已复制' : '复制全部日志'"
-            @click="copyRuntimeLogs"
-          >
-            <template #icon>
-              <CheckOutlined v-if="runtimeLogsCopied" />
-              <CopyOutlined v-else />
-            </template>
-          </a-button>
-          <a-button
-            class="log-ai-button"
-            type="primary"
-            :loading="logAnalysisLoading"
-            :disabled="!runtimeLogJob"
-            @click="analyzeRuntimeLogs"
-          >
-            {{ logAnalysisLoading ? 'AI 分析中...' : 'AI 分析' }}
-          </a-button>
-          <section v-if="logAnalysisVisible" class="log-ai-panel">
-            <div class="log-ai-panel-head">
-              <strong>AI 分析</strong>
-              <a-button class="log-ai-close" type="link" size="small" html-type="button" @click="dismissLogAnalysis">
-                收起
-              </a-button>
-            </div>
-            <pre class="log-ai-content">{{ logAnalysisStreamingText || (logAnalysisLoading ? 'AI 正在读取日志并生成分析...' : '') }}</pre>
-          </section>
-        </div>
-      </div>
-    </OverlayModal>
-
-    <AntJobRunsModal
-      :open="jobRunsOpen"
-      :job="jobRunsJob"
-      :overview="jobRunsOverview"
-      :loading="jobRunsLoading"
-      :error="jobRunsError"
-      @close="closeJobRunsModal"
-      @refresh="refreshJobRunsModal"
-    />
-
-    <AntJobDashboardModal
-      :open="jobDashboardOpen"
-      :job="jobDashboardJob"
-      @close="closeJobDashboard"
-    />
-
-    <ConfirmDialog
-      :open="confirmDialog.open"
-      :title="confirmDialog.title"
-      :message="confirmDialog.message"
-      :confirm-label="confirmDialog.confirmLabel"
-      @confirm="resolveConfirmation(true)"
-      @cancel="resolveConfirmation(false)"
-    />
-  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
-import { CheckOutlined, CopyOutlined } from '@ant-design/icons-vue'
-import { api } from '../api/client'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeftOutlined, CheckOutlined, CloudUploadOutlined, CopyOutlined, EditOutlined, ReloadOutlined } from '@ant-design/icons-vue'
+import { api, isMockApiEnabled } from '../api/client'
 import AntAccelerationJobForm from '../components/AntAccelerationJobForm.vue'
 import AntCdcYamlCreateForm from '../components/AntCdcYamlCreateForm.vue'
 import AntJobCloneModal from '../components/AntJobCloneModal.vue'
@@ -545,6 +693,9 @@ import AntJobConfigForm from '../components/AntJobConfigForm.vue'
 import AntJobDashboardModal from '../components/AntJobDashboardModal.vue'
 import AntJobRunsModal from '../components/AntJobRunsModal.vue'
 import AntJobsTable from '../components/AntJobsTable.vue'
+import JobFlinkPanel from '../components/job-detail/JobFlinkPanel.vue'
+import JobGrafanaPanel from '../components/job-detail/JobGrafanaPanel.vue'
+import JobInfoPanel from '../components/job-detail/JobInfoPanel.vue'
 import ArtifactViewer from '../components/ArtifactViewer.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OverlayModal from '../components/OverlayModal.vue'
@@ -569,6 +720,7 @@ import type {
   SyncJob,
   SyncMode
 } from '../types/domain'
+import type { FlinkRuntimeSummary, JobObservability } from '../types/job-observability'
 import type {
   CloneJobPayload,
   LakehouseCatalogTable,
@@ -580,6 +732,28 @@ import type {
 import { buildLakehouseFieldOptions } from '../utils/lakehouseCatalog'
 import { syncModeLabel } from '../utils/syncMode'
 import { patchFlinkDeploymentComponentMetrics } from '../utils/flinkComponentMetrics'
+import {
+  buildGrafanaDashboardRef,
+  defaultGrafanaJobName,
+  flinkStateLabel,
+  flinkStateTone,
+  formatDurationSeconds,
+  formatMilliseconds,
+  formatShortId,
+  isStreamMonitoringJob
+} from '../utils/jobObservability'
+import '../styles/job-detail.css'
+
+const JobLineagePanel = defineAsyncComponent(() => import('../components/job-detail/JobLineagePanel.vue'))
+import JobLogsPanel from '../components/job-detail/JobLogsPanel.vue'
+
+const props = defineProps<{
+  workspaceJobId?: string
+}>()
+
+const route = useRoute()
+const router = useRouter()
+const workspaceMode = computed(() => Boolean(props.workspaceJobId))
 
 interface JobForm {
   name: string
@@ -1506,8 +1680,8 @@ function closeCreateDrawer() {
   createTaskKind.value = ''
 }
 
-async function openDetailDrawer(id: string) {
-  detailOpen.value = true
+async function openDetailDrawer(id: string, openDrawer = true) {
+  detailOpen.value = openDrawer
   artifact.value = null
   artifactEditMode.value = false
   try {
@@ -3215,16 +3389,15 @@ async function resetArtifacts() {
   }
 }
 
-async function releaseJob() {
+async function releaseJob(toastTitle = '任务已提交', toastText = '任务已提交。') {
   if (!activeJob.value) return
   if (releaseSubmitting.value) return
   const jobId = activeJob.value.id
   releaseSubmitting.value = true
   try {
     await api.releaseJob(jobId)
-    await openDetailDrawer(jobId)
-    await loadJobs()
-    pushToast('success', '任务已提交', '任务已提交。')
+    await refreshAfterDetailChange(jobId)
+    pushToast('success', toastTitle, toastText)
   } catch (error) {
     pushToast('error', '发布失败', error instanceof Error ? error.message : '发布失败')
   } finally {
@@ -3473,8 +3646,7 @@ async function deleteRuntime() {
   runtimeDeleting.value = true
   try {
     await api.deleteJobRuntime(jobId)
-    await openDetailDrawer(jobId)
-    await loadJobs()
+    await refreshAfterDetailChange(jobId)
     pushToast('success', '任务已下线', '当前任务对应的 Kubernetes 运行资源已删除。')
   } catch (error) {
     pushToast('error', '清理资源失败', error instanceof Error ? error.message : '清理失败')
@@ -3489,8 +3661,7 @@ async function rollbackRelease(releaseId: string) {
   try {
     await api.rollbackJobRelease(activeJob.value.id, releaseId)
     pushToast('success', '回滚成功', '历史版本已经重新发布到 Kubernetes。')
-    await openDetailDrawer(activeJob.value.id)
-    await loadJobs()
+    await refreshAfterDetailChange(activeJob.value.id)
   } catch (error) {
     pushToast('error', '回滚失败', error instanceof Error ? error.message : '回滚失败')
   } finally {
@@ -3780,10 +3951,276 @@ function buildDiff(currentSQL: string, generatedSQL: string): DiffLine[] {
   return diff
 }
 
+type WorkspaceTab = 'info' | 'monitor' | 'lineage' | 'logs'
+type WorkspaceMonitorView = 'flink' | 'grafana'
+
+const workspaceLoading = ref(Boolean(props.workspaceJobId))
+const workspaceError = ref('')
+const workspaceObservability = ref<JobObservability | null>(null)
+const workspaceFlinkSummary = ref<FlinkRuntimeSummary | null>(null)
+const workspaceTab = ref<WorkspaceTab>(normalizeWorkspaceTab(route.query.tab))
+const workspaceMonitorView = ref<WorkspaceMonitorView>(route.query.view === 'grafana' ? 'grafana' : 'flink')
+const workspaceTabs = [
+  { key: 'info' as const, title: '任务信息' },
+  { key: 'monitor' as const, title: '监控' },
+  { key: 'lineage' as const, title: '血缘' },
+  { key: 'logs' as const, title: '日志' }
+]
+
+const workspaceStreamCapable = computed(() =>
+  activeJob.value ? isStreamMonitoringJob(activeJob.value) : false
+)
+const workspaceGrafanaAvailable = computed(() => workspaceStreamCapable.value)
+const workspaceGrafanaDisabledReason = computed(() =>
+  workspaceStreamCapable.value ? 'Grafana 业务监控' : '批任务暂未接入 Grafana 监控'
+)
+const workspaceFlink = computed(() => workspaceObservability.value?.flink ?? null)
+const workspaceGrafana = computed(() => {
+  if (!activeJob.value || !workspaceGrafanaAvailable.value) {
+    return null
+  }
+  return workspaceObservability.value?.grafana ?? buildGrafanaDashboardRef(defaultGrafanaJobName(activeJob.value))
+})
+
+const workspaceStatusLabel = computed(() => {
+  if (workspaceFlink.value) return flinkStateLabel(workspaceFlink.value.status)
+  if (!activeJob.value) return '-'
+  if (activeJob.value.status === 'published') return '已发布'
+  if (activeJob.value.status === 'paused') return '已暂停'
+  return '草稿'
+})
+
+const workspaceStatusTone = computed(() => {
+  if (workspaceFlink.value) return flinkStateTone(workspaceFlink.value.status)
+  if (!activeJob.value) return 'neutral'
+  if (activeJob.value.status === 'published') return 'success'
+  if (activeJob.value.status === 'paused') return 'muted'
+  return 'neutral'
+})
+
+const workspaceSourcePath = computed(() =>
+  activeJob.value
+    ? [activeJob.value.sourceCatalog, activeJob.value.sourceDatabase, activeJob.value.sourceTable]
+        .filter(Boolean)
+        .join('.')
+    : '-'
+)
+
+const workspaceTargetPath = computed(() =>
+  activeJob.value
+    ? [activeJob.value.targetCatalog, activeJob.value.targetDatabase, activeJob.value.targetTable]
+        .filter(Boolean)
+        .join('.')
+    : '-'
+)
+
+const workspaceFlinkJobId = computed(
+  () => workspaceFlink.value?.flinkJobId || activeJob.value?.lastRun?.flinkJobId || '-'
+)
+const workspaceUptime = computed(() => {
+  if (workspaceFlink.value) return formatDurationSeconds(workspaceFlink.value.uptimeSeconds)
+  if (workspaceFlinkSummary.value) return formatDurationSeconds(workspaceFlinkSummary.value.uptimeSeconds)
+  return '-'
+})
+const workspaceCheckpoint = computed(() => {
+  const duration = workspaceFlink.value?.checkpoints.lastDurationMs ?? workspaceFlinkSummary.value?.checkpoint.lastDurationMs
+  return duration == null ? '-' : formatMilliseconds(duration)
+})
+
+function normalizeWorkspaceTab(value: unknown): WorkspaceTab {
+  if (value === 'sync' || value === 'monitor') return 'monitor'
+  if (value === 'lineage') return 'lineage'
+  if (value === 'logs') return 'logs'
+  return 'info'
+}
+
+function workspaceQuery(tab: WorkspaceTab, view: WorkspaceMonitorView = workspaceMonitorView.value) {
+  const query = { ...route.query }
+  if (tab === 'info') {
+    delete query.tab
+  } else {
+    query.tab = tab
+  }
+  if (tab === 'monitor' && view === 'grafana') {
+    query.view = 'grafana'
+  } else {
+    delete query.view
+  }
+  return query
+}
+
+async function loadWorkspaceJob(id: string) {
+  if (!id) {
+    workspaceError.value = '缺少任务 ID'
+    return
+  }
+  workspaceLoading.value = true
+  workspaceError.value = ''
+  const keepDrawerOpen = detailOpen.value
+  if (!keepDrawerOpen) {
+    activeJob.value = null
+    artifact.value = null
+    releases.value = []
+    jobRunsOverview.value = null
+    workspaceObservability.value = null
+    workspaceFlinkSummary.value = null
+  }
+  try {
+    await openDetailDrawer(id, keepDrawerOpen)
+    if (!activeJob.value) {
+      workspaceError.value = '任务不存在或无权访问'
+      return
+    }
+    const [runs, observability] = await Promise.all([
+      api.getJobRuns(id).catch(() => null),
+      isMockApiEnabled ? api.getJobObservability(id).catch(() => null) : Promise.resolve(null)
+    ])
+    jobRunsOverview.value = runs
+    workspaceObservability.value = observability
+    workspaceFlinkSummary.value = null
+    if (!isMockApiEnabled) {
+      void api.getJobFlinkSummary(id).then((summary) => {
+        if (activeJob.value?.id === id) {
+          workspaceFlinkSummary.value = summary
+        }
+      }).catch(() => {})
+    }
+    workspaceTab.value = normalizeWorkspaceTab(route.query.tab)
+    applyWorkspaceMonitorCapability()
+  } catch (error) {
+    workspaceError.value = error instanceof Error ? error.message : '任务详情加载失败'
+  } finally {
+    workspaceLoading.value = false
+  }
+}
+
+async function refreshAfterDetailChange(id: string) {
+  if (workspaceMode.value) {
+    await loadWorkspaceJob(id)
+    return
+  }
+  await openDetailDrawer(id)
+  await loadJobs()
+}
+
+function applyWorkspaceMonitorCapability() {
+  if (!activeJob.value) return
+  if (workspaceMonitorView.value === 'grafana' && !workspaceGrafanaAvailable.value) {
+    workspaceMonitorView.value = 'flink'
+    if (workspaceTab.value === 'monitor') {
+      void router.replace({ query: workspaceQuery('monitor', 'flink') })
+    }
+  }
+}
+
+function selectWorkspaceTab(tab: WorkspaceTab) {
+  if (tab === 'monitor' && !workspaceGrafanaAvailable.value) {
+    workspaceMonitorView.value = 'flink'
+  }
+  workspaceTab.value = tab
+  void router.replace({ query: workspaceQuery(tab, workspaceMonitorView.value) })
+}
+
+function setWorkspaceMonitorView(view: WorkspaceMonitorView) {
+  if (view === 'grafana' && !workspaceGrafanaAvailable.value) {
+    return
+  }
+  workspaceMonitorView.value = view
+  workspaceTab.value = 'monitor'
+  void router.replace({ query: workspaceQuery('monitor', view) })
+}
+
+async function releaseWorkspaceJob() {
+  if (!activeJob.value) return
+  const job = activeJob.value
+  const confirmed = await requestConfirmation({
+    title: '发布到 Kubernetes',
+    message: `确认将任务“${job.name}”发布到 Kubernetes？目标：${workspaceTargetPath.value}。平台会基于当前已保存的产物异步提交 FlinkDeployment / CronJob，发布后资源需要一段时间拉起。`,
+    confirmLabel: '确认发布'
+  })
+  if (!confirmed) return
+  await releaseJob('发布已提交', '发布已提交，资源正在拉起。')
+}
+
+function reloadWorkspace() {
+  const jobId = activeJob.value?.id ?? props.workspaceJobId
+  if (jobId) {
+    void loadWorkspaceJob(jobId)
+  }
+}
+
+function openWorkspaceConfigDrawer() {
+  if (!activeJob.value) return
+  detailOpen.value = true
+}
+
+function goWorkspaceBack() {
+  void router.push('/jobs')
+}
+
+watch(
+  () => props.workspaceJobId,
+  (id) => {
+    if (id) {
+      void loadWorkspaceJob(id)
+    }
+  }
+)
+
+watch(
+  () => [route.query.tab, route.query.view] as const,
+  ([tabValue, viewValue]) => {
+    if (!workspaceMode.value) return
+    const tab = normalizeWorkspaceTab(tabValue)
+    workspaceTab.value = tab
+    if (tab !== 'monitor') return
+    const nextView: WorkspaceMonitorView = viewValue === 'grafana' ? 'grafana' : 'flink'
+    if (nextView === 'grafana' && activeJob.value && !isStreamMonitoringJob(activeJob.value)) {
+      workspaceMonitorView.value = 'flink'
+      void router.replace({ query: workspaceQuery('monitor', 'flink') })
+      return
+    }
+    workspaceMonitorView.value = nextView
+  }
+)
+
 onMounted(async () => {
+  if (props.workspaceJobId) {
+    await loadSources()
+    await loadWorkspaceJob(props.workspaceJobId)
+    return
+  }
   await Promise.all([loadSources(), loadJobs()])
   startJobsStatusRefresh()
+  void openEditFromQuery()
 })
+
+watch(
+  () => route.query.edit,
+  (value) => {
+    if (!workspaceMode.value && value) {
+      void openEditFromQuery()
+    }
+  }
+)
+
+async function openEditFromQuery() {
+  const editJobId = String(route.query.edit ?? '').trim()
+  if (!editJobId) {
+    return
+  }
+  clearEditQuery()
+  await openDetailDrawer(editJobId)
+}
+
+function clearEditQuery() {
+  if (!('edit' in route.query)) {
+    return
+  }
+  const query = { ...route.query }
+  delete query.edit
+  void router.replace({ query })
+}
 
 watch(jobRunsOpen, (open) => {
   if (typeof window === 'undefined') return

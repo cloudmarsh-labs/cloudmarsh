@@ -60,7 +60,11 @@ test('任务列表和任务弹层按钮布局', async ({ page }) => {
   await button(confirm, '取消').click()
 
   await jobRow(page, '增长订单 CDC 入湖').getByRole('button', { name: '配置' }).click()
-  await expectButtons(page.locator('.ant-drawer-open'), ['新增表达式'])
+  const cdcConfigDrawer = page.locator('.ant-drawer-open')
+  await expect(cdcConfigDrawer.locator('.cdc-table-rule-head').first()).toBeVisible()
+  await cdcConfigDrawer.locator('.cdc-table-rule-head').first().click()
+  await cdcConfigDrawer.getByRole('switch').first().click()
+  await expectButtons(cdcConfigDrawer, ['新增表达式'])
   await closeDrawer(page)
 })
 

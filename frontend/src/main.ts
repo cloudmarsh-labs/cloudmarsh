@@ -8,6 +8,7 @@ import {
   Checkbox,
   ConfigProvider,
   DatePicker,
+  Descriptions,
   Drawer,
   Dropdown,
   Empty,
@@ -43,6 +44,7 @@ createApp(App)
   .use(Checkbox)
   .use(ConfigProvider)
   .use(DatePicker)
+  .use(Descriptions)
   .use(Drawer)
   .use(Dropdown)
   .use(Empty)

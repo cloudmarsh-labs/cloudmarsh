@@ -13,7 +13,7 @@
       :data-source="users"
       :pagination="{ pageSize: 8, size: 'small' }"
       :row-key="rowKey"
-      :scroll="{ x: isSuperAdmin ? 860 : 760 }"
+      :scroll="{ x: isSuperAdmin ? 1020 : 920 }"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'displayName'">
@@ -31,6 +31,9 @@
           <span class="ant-access-ellipsis" :title="formatMemberships(record)">
             {{ formatMemberships(record) }}
           </span>
+        </template>
+        <template v-else-if="column.key === 'lastLoginAt'">
+          <span>{{ formatDate(record.lastLoginAt) }}</span>
         </template>
         <template v-else-if="column.key === 'createdAt'">
           <span>{{ formatDate(record.createdAt) }}</span>
@@ -74,6 +77,7 @@ const columns = computed(() => [
   { title: '账号', key: 'username', width: 160 },
   ...(props.isSuperAdmin ? [{ title: '全局角色', key: 'globalRole', width: 120 }] : []),
   { title: '成员关系', key: 'memberships', width: 280 },
+  { title: '最后登录', key: 'lastLoginAt', width: 160 },
   { title: '创建时间', key: 'createdAt', width: 150 },
   { title: '操作', key: 'actions', width: 120, fixed: 'right' as const }
 ])
@@ -92,8 +96,8 @@ function canDeleteUser(user: ManagedUser) {
   return true
 }
 
-function formatDate(value: string) {
-  return new Date(value).toLocaleString('zh-CN')
+function formatDate(value?: string) {
+  return value ? new Date(value).toLocaleString('zh-CN') : '-'
 }
 
 function formatMemberships(user: ManagedUser) {

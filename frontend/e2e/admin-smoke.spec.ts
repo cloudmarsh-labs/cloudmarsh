@@ -42,6 +42,7 @@ test('超管只读页面都能打开', async ({ page }) => {
   await openMenu(page, '租户与权限')
   await expect(page.getByRole('heading', { name: '租户与权限' }).first()).toBeVisible()
   await expect(page.getByText('零售供应链').first()).toBeVisible()
+  await expect(page.getByText('最后登录', { exact: true })).toBeVisible()
 
   await openMenu(page, '审计日志')
   await expect(page.getByRole('heading', { name: '审计日志' }).first()).toBeVisible()

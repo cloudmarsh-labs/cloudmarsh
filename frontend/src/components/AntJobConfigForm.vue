@@ -12,7 +12,7 @@
       <a-tag color="green">{{ taskKindLabel }}</a-tag>
     </div>
 
-    <section class="ant-job-config-section">
+    <section id="job-config-basic" class="ant-job-config-section">
       <div class="ant-job-config-section-head">
         <h3>基础配置</h3>
       </div>
@@ -200,7 +200,7 @@
         </div>
       </section>
 
-      <section v-if="showIncrementalConfig" class="ant-job-config-section">
+      <section v-if="showIncrementalConfig" id="job-config-incremental" class="ant-job-config-section">
         <div class="ant-job-config-inline-head">
           <div>
             <h3>增量字段配置</h3>
@@ -246,7 +246,7 @@
         </div>
       </section>
 
-      <section class="ant-job-config-section">
+      <section id="job-config-schedule" class="ant-job-config-section">
         <div class="ant-job-config-inline-head">
           <div>
             <h3>调度配置</h3>
@@ -255,7 +255,7 @@
           <a-switch v-model:checked="form.schedule.enabled" :disabled="form.syncMode === 'cdc'" />
         </div>
 
-        <a-form-item v-if="form.schedule.enabled && form.syncMode !== 'cdc'" label="K8s CronJob 表达式" :name="['schedule', 'cron']" :rules="requiredRule('请输入 CronJob 表达式')">
+        <a-form-item v-if="form.schedule.enabled && form.syncMode !== 'cdc'" class="ant-job-config-cron" label="K8s CronJob 表达式" :name="['schedule', 'cron']" :rules="requiredRule('请输入 CronJob 表达式')">
           <a-input v-model:value="form.schedule.cron" placeholder="*/30 * * * *" />
         </a-form-item>
       </section>

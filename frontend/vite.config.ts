@@ -1,6 +1,8 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+import { grafanaDevProxy } from './plugins/grafanaDevProxy'
+
 function createBuildVersion() {
   const value = new Date()
   const pad = (next: number) => String(next).padStart(2, '0')
@@ -48,9 +50,20 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const proxyTarget = env.VITE_API_PROXY_TARGET || 'http://localhost:8080'
   const buildVersion = env.VITE_BUILD_VERSION || env.BUILD_VERSION || createBuildVersion()
+  const grafanaProxyTarget = env.GRAFANA_PROXY_TARGET || env.VITE_GRAFANA_BASE_URL || ''
+  const grafanaBasicAuth = env.GRAFANA_BASIC_AUTH || ''
+  const grafanaProxyPort = Number(env.GRAFANA_PROXY_PORT || env.VITE_GRAFANA_PROXY_PORT || 3001)
 
   return {
-    plugins: [vue(), buildVersionPlugin(buildVersion)],
+    plugins: [
+      vue(),
+      buildVersionPlugin(buildVersion),
+      grafanaDevProxy({
+        target: grafanaProxyTarget,
+        basicAuth: grafanaBasicAuth,
+        port: Number.isFinite(grafanaProxyPort) && grafanaProxyPort > 0 ? grafanaProxyPort : 3001
+      })
+    ],
     define: {
       __APP_BUILD_VERSION__: JSON.stringify(buildVersion)
     },

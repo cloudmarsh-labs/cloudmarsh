@@ -34,6 +34,7 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_USE_MOCK: '1',
+      VITE_GRAFANA_EMBED_MODE: 'mock',
       VITE_API_PROXY_TARGET: 'http://127.0.0.1:9'
     }
   }

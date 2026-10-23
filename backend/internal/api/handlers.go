@@ -411,6 +411,31 @@ func (h *Handler) getJob(c *gin.Context) {
 	c.JSON(http.StatusOK, job)
 }
 
+func (h *Handler) getJobGrafanaEmbedURL(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+	if h.grafana == nil || !h.grafana.Enabled() {
+		writeError(c, http.StatusServiceUnavailable, errors.New("Grafana JWT SSO 未配置"))
+		return
+	}
+
+	job, err := h.jobs.Get(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, http.StatusNotFound, err)
+		return
+	}
+
+	embed, err := h.grafana.BuildURL(authContext, job)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err)
+		return
+	}
+	c.JSON(http.StatusOK, embed)
+}
+
 func (h *Handler) getJobMonitor(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {
@@ -424,6 +449,21 @@ func (h *Handler) getJobMonitor(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, monitor)
+}
+
+func (h *Handler) getJobFlinkSummary(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	summary, err := h.jobs.FlinkSummary(authContext, c.Param("id"))
+	if err != nil {
+		writeError(c, statusForError(err), err)
+		return
+	}
+	c.JSON(http.StatusOK, summary)
 }
 
 func (h *Handler) getJobRuns(c *gin.Context) {

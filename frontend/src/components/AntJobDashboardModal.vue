@@ -53,7 +53,7 @@ const emit = defineEmits<{
   (event: 'close'): void
 }>()
 
-const modalTitle = computed(() => (props.job ? `任务监控 · ${props.job.name}` : '任务监控'))
+const modalTitle = computed(() => (props.job ? `同步状态 · ${props.job.name}` : '同步状态'))
 const dashboardUrl = computed(() => (props.job ? `/api/v1/jobs/${props.job.id}/dashboard/` : ''))
 const frameKey = ref(0)
 
