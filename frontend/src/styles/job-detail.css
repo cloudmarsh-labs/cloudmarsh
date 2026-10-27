@@ -1990,3 +1990,78 @@
   place-items: center;
   height: 100%;
 }
+
+/* ---------------- 血缘明细抽屉 ---------------- */
+
+.job-lineage-detail-name {
+  color: #1e293b;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.job-lineage-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.job-lineage-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+  padding: 12px 0;
+  border-top: 1px solid #e8edf3;
+  border-bottom: 1px solid #e8edf3;
+}
+
+.job-lineage-detail-facts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.job-lineage-detail-facts span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.job-lineage-detail-facts strong {
+  color: #1e293b;
+  font-size: 16px;
+}
+
+.job-lineage-detail-section {
+  margin-top: 20px;
+}
+
+.job-lineage-detail-section h4 {
+  margin: 0 0 8px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.job-lineage-detail-path {
+  margin-bottom: 14px;
+  color: #334155;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.job-lineage-detail-error {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fff1f0;
+  color: #cf1322;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}

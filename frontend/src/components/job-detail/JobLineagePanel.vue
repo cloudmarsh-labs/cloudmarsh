@@ -59,19 +59,6 @@
         <LineageGraphCanvas ref="graphRef" :map="focusedMap" :focus-node-id="focusNodeId" :auto-focus="false" @inspect="handleInspect" />
       </div>
 
-      <div v-if="inspection" class="job-lineage-inspect">
-        <template v-if="inspection.type === 'node'">
-          <strong>{{ inspection.node.fullName }}</strong>
-          <span>{{ inspection.node.kind === 'lakehouse' ? '湖仓表' : '外部表' }}</span>
-          <span>上游 {{ inspection.node.upstream }} · 下游 {{ inspection.node.downstream }}</span>
-        </template>
-        <template v-else>
-          <strong>{{ inspection.edge.jobName }}</strong>
-          <span>{{ inspection.edge.source }} → {{ inspection.edge.target }}</span>
-          <span>{{ inspection.edge.lastRunStatus || inspection.edge.status }}</span>
-        </template>
-        <button type="button" class="job-lineage-inspect-close" @click="inspection = null">关闭</button>
-      </div>
 
       <div v-if="upstreamEdges.length || downstreamEdges.length" class="job-lineage-lists">
         <section v-if="upstreamEdges.length">
@@ -107,6 +94,77 @@
       <strong>暂无血缘关系</strong>
       <p>当前任务还没有可展示的源表/目标表依赖。</p>
     </div>
+
+    <a-drawer
+      class="job-lineage-detail-drawer"
+      :open="Boolean(inspection)"
+      placement="right"
+      :width="380"
+      title="血缘明细"
+      @close="inspection = null"
+    >
+      <template v-if="inspection">
+        <template v-if="inspection.type === 'node'">
+          <div class="job-lineage-detail-name">{{ inspection.node.fullName }}</div>
+          <div class="job-lineage-detail-meta">
+            <a-tag>{{ inspection.node.kind === 'lakehouse' ? '湖仓表' : '外部表' }}</a-tag>
+            <a-tag :color="inspection.node.status === 'failed' ? 'error' : inspection.node.status === 'impacted' ? 'warning' : 'success'">
+              {{ nodeStatusLabel(inspection.node.status) }}
+            </a-tag>
+          </div>
+          <div class="job-lineage-detail-facts">
+            <div><span>上游</span><strong>{{ inspection.node.upstream }}</strong></div>
+            <div><span>下游</span><strong>{{ inspection.node.downstream }}</strong></div>
+          </div>
+
+          <section v-if="inspectionIncoming.length" class="job-lineage-detail-section">
+            <h4>上游任务</h4>
+            <button
+              v-for="edge in inspectionIncoming"
+              :key="`drawer-up-${edge.id}`"
+              type="button"
+              class="job-lineage-task"
+              @click="focusEdge(edge)"
+            >
+              <span>{{ edge.jobName }}</span>
+              <em :class="`is-${edge.status}`">{{ edgeStatusLabel(edge) }}</em>
+            </button>
+          </section>
+
+          <section v-if="inspectionOutgoing.length" class="job-lineage-detail-section">
+            <h4>下游任务</h4>
+            <button
+              v-for="edge in inspectionOutgoing"
+              :key="`drawer-down-${edge.id}`"
+              type="button"
+              class="job-lineage-task"
+              @click="focusEdge(edge)"
+            >
+              <span>{{ edge.jobName }}</span>
+              <em :class="`is-${edge.status}`">{{ edgeStatusLabel(edge) }}</em>
+            </button>
+          </section>
+        </template>
+        <template v-else>
+          <div class="job-lineage-detail-name">{{ inspection.edge.jobName }}</div>
+          <div class="job-lineage-detail-meta">
+            <a-tag :color="inspection.edge.status === 'failed' ? 'error' : inspection.edge.status === 'impacted' ? 'warning' : 'success'">
+              {{ edgeStatusLabel(inspection.edge) }}
+            </a-tag>
+            <a-tag>{{ inspection.edge.lineageType }}</a-tag>
+          </div>
+          <div class="job-lineage-detail-section">
+            <h4>来源</h4>
+            <div class="job-lineage-detail-path">{{ lineageNodeName(inspection.edge.source) }}</div>
+            <h4>目标</h4>
+            <div class="job-lineage-detail-path">{{ lineageNodeName(inspection.edge.target) }}</div>
+          </div>
+          <div v-if="inspection.edge.errorSummary" class="job-lineage-detail-error">
+            {{ inspection.edge.errorSummary }}
+          </div>
+        </template>
+      </template>
+    </a-drawer>
   </section>
 </template>
 
@@ -276,6 +334,26 @@ function edgeStatusLabel(edge: LineageEdge) {
 
 function handleInspect(payload: LineageInspection | null) {
   inspection.value = payload
+}
+
+const inspectionIncoming = computed(() => {
+  if (inspection.value?.type !== 'node') return []
+  return (fullMap.value?.edges ?? []).filter((edge) => edge.target === inspection.value?.id)
+})
+
+const inspectionOutgoing = computed(() => {
+  if (inspection.value?.type !== 'node') return []
+  return (fullMap.value?.edges ?? []).filter((edge) => edge.source === inspection.value?.id)
+})
+
+function lineageNodeName(nodeID: string) {
+  return fullMap.value?.nodes.find((node) => node.id === nodeID)?.fullName ?? nodeID
+}
+
+function nodeStatusLabel(status: string) {
+  if (status === 'failed') return '失败'
+  if (status === 'impacted') return '受影响'
+  return '正常'
 }
 
 function focusEdge(edge: LineageEdge) {

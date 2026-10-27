@@ -132,6 +132,16 @@ func (r *Repository) ListLineageBuildRecords(tenantID string, includeAllTenants 
 }
 
 func (r *Repository) UpdateLineageJobRunStatus(job domain.SyncJob, run domain.JobRun) error {
+	// A run status can be reconciled after a newer run already finished.
+	// Only the latest run is allowed to change the job's lineage status.
+	latest, err := r.GetLatestJobRunForJob(job.ID)
+	if err != nil {
+		return err
+	}
+	if latest == nil || latest.ID != run.ID {
+		return nil
+	}
+
 	status := "normal"
 	if run.Status == domain.JobRunStatusFailed {
 		status = "failed"

@@ -13,8 +13,8 @@ import (
 const (
 	lineageMapCacheTTL          = 30 * time.Second
 	defaultLineageMapDepth      = 2
-	lineageParserVersion        = 4
-	lineageCDCYAMLParserVersion = 6
+	lineageParserVersion        = 6
+	lineageCDCYAMLParserVersion = 8
 )
 
 func (s *LineageService) RebuildJob(auth AuthContext, job domain.SyncJob, sqlOverride string) error {
@@ -154,6 +154,13 @@ func (s *LineageService) rebuildLineageJobs(auth AuthContext, allJobs []domain.S
 		sql := s.lineageSQLForJob(auth, job, release, hasRelease, tableIndex)
 		relations := lineageRelationsForJob(job, sql, tableIndex)
 		nodes, edges := lineageRecordsForJob(job, relations)
+		for index := range edges {
+			// Rebuild is a full status refresh: a previously failed edge must not stay failed
+			// after a later successful run. Only the latest run may mark an edge failed.
+			edges[index].Status = "normal"
+			edges[index].LastRunStatus = ""
+			edges[index].ErrorSummary = ""
+		}
 		if run, ok := latestRuns[job.ID]; ok {
 			for index := range edges {
 				edges[index].LastRunStatus = run.Status
