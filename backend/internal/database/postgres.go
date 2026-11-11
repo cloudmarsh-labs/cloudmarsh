@@ -74,6 +74,7 @@ func migrate(db *gorm.DB) error {
 		&domain.AIConversation{},
 		&domain.AIMessage{},
 		&domain.AIToolCall{},
+		&domain.ConsoleArtifact{},
 		&domain.AIActionAudit{},
 		&domain.OperationAudit{},
 	); err != nil {

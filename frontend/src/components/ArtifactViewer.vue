@@ -33,6 +33,8 @@
       :draft-key="sqlDraftKey"
       :saving="saving"
       :schema="sqlSchema"
+      :job-id="sqlJobId"
+      :job-name="sqlJobName"
       @close="workbenchOpen = false"
       @save="applyWorkbenchSql"
     />
@@ -60,10 +62,14 @@ const props = withDefaults(defineProps<{
   showActions?: boolean
   sqlSchema?: FlinkSqlSchemaTable[]
   sqlDraftKey?: string
+  sqlJobId?: string
+  sqlJobName?: string
 }>(), {
   showActions: true,
   sqlSchema: () => [],
-  sqlDraftKey: ''
+  sqlDraftKey: '',
+  sqlJobId: '',
+  sqlJobName: ''
 })
 
 const emit = defineEmits<{

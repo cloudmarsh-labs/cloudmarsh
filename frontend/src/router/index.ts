@@ -164,7 +164,7 @@ const router = createRouter({
       component: () => import('../views/AITaskConsoleView.vue'),
       meta: {
         title: 'AI任务控制台',
-        subtitle: '输入任务名或数据源名，自动识别意图并注入对应上下文'
+        subtitle: '和 DSH 对话，执行任务排查、FlinkSQL 修改、日志与资源扩容'
       }
     },
     {

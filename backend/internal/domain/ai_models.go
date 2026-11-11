@@ -87,3 +87,17 @@ type AIActionAudit struct {
 	Error         string        `gorm:"type:text;not null;default:''" json:"error,omitempty"`
 	CreatedAt     time.Time     `json:"createdAt"`
 }
+
+type ConsoleArtifact struct {
+	ID             string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID       string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope  ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	ConversationID string        `gorm:"type:varchar(64);index;not null" json:"conversationId"`
+	UserID         string        `gorm:"type:varchar(64);index;not null" json:"userId"`
+	ObjectKey      string        `gorm:"type:text;not null" json:"-"`
+	FileName       string        `gorm:"type:varchar(512);not null" json:"fileName"`
+	ContentType    string        `gorm:"type:varchar(128);not null;default:application/octet-stream" json:"contentType"`
+	Size           int64         `gorm:"not null;default:0" json:"size"`
+	CreatedAt      time.Time     `json:"createdAt"`
+	ExpiresAt      time.Time     `gorm:"index" json:"expiresAt"`
+}

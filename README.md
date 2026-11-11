@@ -2,12 +2,17 @@
 
 基于现有 `Kubernetes + Flink Operator + Amoro + MinIO + Trino` 的湖仓接入中台项目骨架。
 
+> **交接/上手指南**：先读 [docs/handover/README.md](docs/handover/README.md)。  
+> 里面有系统架构、代码地图、数据模型、核心流程、部署配置、运维排障、风险清单和新人 30 天计划。  
+> 对应 skill：`skills/lakehouse-platform-handover/`。
+
 当前目录结构：
 
 - `docs/`
-  - [租户使用手册](docs/tenant-user-manual.md)
+  - [交接文档包](docs/handover/README.md)：架构、代码地图、数据模型、流程、部署、运维、风险、上手
+  - [Grafana JWT SSO](docs/grafana-jwt-sso.md)
 - `skills/`
-  - 平台架构、运行时与 AI 板块 skill
+  - 平台架构、运行时、AI、交接与上手 skill
   - `lakehouse-ui-regression`：只在本地 mock 上做前端点击回归
 - `backend/`
   - Go 控制面 API，技术栈为 `cobra + gin + gorm + PostgreSQL`

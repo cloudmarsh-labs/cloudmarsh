@@ -1,19 +1,20 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 )
 
 type ResourceScaleUpResult struct {
-	Message              string
-	Released             bool
-	RequiresConfirmation bool
-	ToolInputJSON        string
-	BeforeJSON           string
-	AfterJSON            string
-	Error                string
+	Message              string `json:"message"`
+	Released             bool   `json:"released"`
+	RequiresConfirmation bool   `json:"requiresConfirmation"`
+	ToolInputJSON        string `json:"-"`
+	BeforeJSON           string `json:"before,omitempty"`
+	AfterJSON            string `json:"after,omitempty"`
+	Error                string `json:"error,omitempty"`
 }
 
 func (r ResourceScaleUpResult) AuditStatus() string {
@@ -39,101 +40,64 @@ type resourceScaleUpToolInput struct {
 	Evidence            []string                      `json:"evidence"`
 }
 
-func (s *JobService) PlanResourceScaleUpIfOOM(auth AuthContext, id string, userPrompt string) (ResourceScaleUpResult, error) {
-	if err := s.ensureAIEnabled(); err != nil {
-		return ResourceScaleUpResult{}, err
-	}
-
-	diagnosisCtx, err := s.buildTaskDiagnosisContext(auth, id)
+// PlanResourceScale computes the next step allowed by the platform's fixed
+// resource policy. It deliberately does not call an AI service: DSH decides
+// whether scaling is appropriate and uses this tool only to obtain the bounded
+// change and its diff.
+func (s *JobService) PlanResourceScale(auth AuthContext, id string) (ResourceScaleUpResult, error) {
+	job, err := s.getTenantJob(auth, id)
 	if err != nil {
 		return ResourceScaleUpResult{}, err
 	}
-
-	decision, err := s.ai.DecideResourceScaleUp(
-		diagnosisCtx.job,
-		diagnosisCtx.logs,
-		diagnosisCtx.flinkSQL,
-		diagnosisCtx.flinkDeploymentYAML,
-		diagnosisCtx.podEvents,
-		userPrompt,
-	)
+	preview, err := s.buildPreview(auth, job)
 	if err != nil {
 		return ResourceScaleUpResult{}, err
 	}
-	if !decision.IsOOM {
-		message := strings.TrimSpace(decision.Summary)
-		if strings.TrimSpace(decision.Recommendation) != "" {
-			message += "\n\n建议：" + strings.TrimSpace(decision.Recommendation)
-		}
-		if len(decision.Evidence) > 0 {
-			message += "\n\n证据：" + strings.Join(decision.Evidence, "；")
-		}
-		if message == "" {
-			message = "AI 判断当前失败根因不是内存或 network buffer 资源不足，因此不会执行资源扩容。"
-		}
+	patch, err := patchFlinkDeploymentResources(preview.FlinkDeploymentYAML)
+	if err != nil {
 		return ResourceScaleUpResult{
-			Message: "已完成扩容前置诊断，AI 判断当前根因不是内存或 network buffer 资源不足，所以没有生成扩容发布卡片。\n\n" + message,
-			BeforeJSON: mustJSON(map[string]any{
-				"jobId":    diagnosisCtx.job.ID,
-				"jobName":  diagnosisCtx.job.Name,
-				"decision": decision,
-			}),
-			AfterJSON: mustJSON(map[string]any{
-				"released": false,
-				"reason":   "ai_decision_not_oom",
-			}),
-		}, nil
-	}
-
-	patch, err := patchFlinkDeploymentResources(diagnosisCtx.flinkDeploymentYAML)
-	if err != nil {
-		result := ResourceScaleUpResult{
 			Message:    err.Error(),
-			BeforeJSON: mustJSON(map[string]any{"jobId": diagnosisCtx.job.ID, "jobName": diagnosisCtx.job.Name}),
+			BeforeJSON: mustJSON(map[string]any{"jobId": job.ID, "jobName": job.Name}),
 			AfterJSON:  mustJSON(map[string]any{"released": false, "reason": "patch_failed"}),
 			Error:      err.Error(),
-		}
-		return result, nil
+		}, nil
 	}
 	if !patch.Changed {
 		return ResourceScaleUpResult{
-			Message: fmt.Sprintf("AI 判断任务 `%s` 的失败根因为资源不足，但当前 TaskManager 内存已经达到平台允许的最高上限 4096m，且 slot 已不小于 8，请联系管理员继续处理。\n\n证据：%s", diagnosisCtx.job.Name, strings.Join(decision.Evidence, "；")),
+			Message: fmt.Sprintf("任务 `%s` 已达到平台扩容上限：TaskManager 内存最高 4096m，TaskManager slots 最高 8。请联系管理员继续处理。", job.Name),
 			BeforeJSON: mustJSON(map[string]any{
-				"jobId":     diagnosisCtx.job.ID,
-				"jobName":   diagnosisCtx.job.Name,
+				"jobId":     job.ID,
+				"jobName":   job.Name,
 				"resources": patch.Before,
-				"decision":  decision,
 			}),
 			AfterJSON: mustJSON(map[string]any{
 				"released": false,
-				"reason":   "memory_limit_reached",
+				"reason":   "resource_limit_reached",
 			}),
 		}, nil
 	}
 
 	input := resourceScaleUpToolInput{
-		JobID:               diagnosisCtx.job.ID,
-		JobName:             diagnosisCtx.job.Name,
+		JobID:               job.ID,
+		JobName:             job.Name,
 		FlinkDeploymentYAML: patch.YAML,
 		Before:              patch.Before,
 		After:               patch.After,
-		Evidence:            decision.Evidence,
+		Evidence: []string{
+			"平台固定扩容策略：TaskManager 内存 1024m → 2048m → 4096m，最高 4096m；slots 不足 8 时提升到 8，最高 8。",
+		},
 	}
-
 	return ResourceScaleUpResult{
 		RequiresConfirmation: true,
 		ToolInputJSON:        mustJSON(input),
-		Message: fmt.Sprintf("AI 判断任务 `%s` 的失败根因为内存或 network buffer 资源不足，建议执行资源扩容。\n\n计划调整：\n%s\n\n诊断结论：%s\n证据：%s\n\n请确认后发布到 Kubernetes。",
-			diagnosisCtx.job.Name,
+		Message: fmt.Sprintf("任务 `%s` 的资源扩容计划已生成。\n\n调整内容：\n%s\n\n请确认后发布到 Kubernetes。",
+			job.Name,
 			resourceScaleChangeLines(patch.Before, patch.After),
-			decision.Summary,
-			strings.Join(decision.Evidence, "；"),
 		),
 		BeforeJSON: mustJSON(map[string]any{
-			"jobId":     diagnosisCtx.job.ID,
-			"jobName":   diagnosisCtx.job.Name,
+			"jobId":     job.ID,
+			"jobName":   job.Name,
 			"resources": patch.Before,
-			"decision":  decision,
 		}),
 		AfterJSON: mustJSON(map[string]any{
 			"released":  false,
@@ -141,6 +105,24 @@ func (s *JobService) PlanResourceScaleUpIfOOM(auth AuthContext, id string, userP
 			"resources": patch.After,
 		}),
 	}, nil
+}
+
+// ApplyResourceScale recomputes the bounded plan and applies it server-side.
+// The caller cannot supply arbitrary YAML, so the platform remains the source
+// of truth for the scaling limits.
+func (s *JobService) ApplyResourceScale(auth AuthContext, id string) (ResourceScaleUpResult, error) {
+	plan, err := s.PlanResourceScale(auth, id)
+	if err != nil {
+		return ResourceScaleUpResult{}, err
+	}
+	if !plan.RequiresConfirmation {
+		return plan, nil
+	}
+	var input resourceScaleUpToolInput
+	if err := json.Unmarshal([]byte(plan.ToolInputJSON), &input); err != nil {
+		return ResourceScaleUpResult{}, fmt.Errorf("decode resource scale plan: %w", err)
+	}
+	return s.ConfirmResourceScaleUp(auth, input)
 }
 
 func (s *JobService) ConfirmResourceScaleUp(auth AuthContext, input resourceScaleUpToolInput) (ResourceScaleUpResult, error) {
@@ -217,4 +199,19 @@ func resourceScaleResultLines(before, after flinkDeploymentResourceValues) strin
 		return "- 无资源字段变化"
 	}
 	return strings.Join(lines, "\n")
+}
+
+func mustJSON(value any) string {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+func defaultString(value string, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
 }

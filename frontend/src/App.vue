@@ -2,7 +2,9 @@
   <a-config-provider :locale="zhCN" :theme="antTheme">
     <RouterView v-slot="{ Component }">
       <AppShell v-if="route.meta.layout !== false">
-        <component :is="Component" />
+        <KeepAlive include="AITaskConsoleView">
+          <component :is="Component" />
+        </KeepAlive>
       </AppShell>
       <component :is="Component" v-else />
     </RouterView>
@@ -21,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import { KeepAlive } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 

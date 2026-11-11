@@ -113,6 +113,12 @@
           <a-form-item v-if="isSuperAdmin" label="全局角色" name="globalRole">
             <a-select v-model:value="userForm.globalRole" :options="globalRoleOptions" placeholder="选择全局角色" />
           </a-form-item>
+          <a-form-item label="会话策略" name="sessionNeverExpires">
+            <div class="session-policy-field">
+              <a-switch v-model:checked="userForm.sessionNeverExpires" />
+              <span>{{ userForm.sessionNeverExpires ? '该账号 JWT 永不过期' : '默认 8 小时过期' }}</span>
+            </div>
+          </a-form-item>
         </div>
 
         <section class="ant-membership-editor">
@@ -226,12 +232,14 @@ const userForm = reactive<{
   displayName: string
   password: string
   globalRole: 'user' | 'super_admin'
+  sessionNeverExpires: boolean
   memberships: MembershipRow[]
 }>({
   username: '',
   displayName: '',
   password: '',
   globalRole: 'user',
+  sessionNeverExpires: false,
   memberships: []
 })
 
@@ -349,6 +357,7 @@ function openEditUserModal(user: ManagedUser) {
     displayName: user.displayName,
     password: '',
     globalRole: user.globalRole,
+    sessionNeverExpires: user.sessionNeverExpires,
     memberships
   })
   userModalOpen.value = true
@@ -379,6 +388,7 @@ async function submitUser() {
         displayName: userForm.displayName,
         password: userForm.password || undefined,
         globalRole: userForm.globalRole,
+        sessionNeverExpires: userForm.sessionNeverExpires,
         memberships
       }
       await api.updateUser(editingUserId.value, payload)
@@ -389,6 +399,7 @@ async function submitUser() {
         displayName: userForm.displayName,
         password: userForm.password,
         globalRole: userForm.globalRole,
+        sessionNeverExpires: userForm.sessionNeverExpires,
         memberships
       }
       await api.createUser(payload)

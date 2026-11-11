@@ -6,6 +6,7 @@ namespace: lakehouse
 resources:
   - namespace.yaml
   - configmap.yaml
+  - backend-agent-secret.yaml
   - rbac.yaml
   - backend.yaml
   - frontend.yaml

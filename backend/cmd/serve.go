@@ -88,7 +88,6 @@ var serveCmd = &cobra.Command{
 		if err := backfillSensors.ReconcileSchedules(runCtx); err != nil {
 			return err
 		}
-		aiTaskConsole := service.NewAITaskConsoleService(repo, jobs, sources, ai)
 		audit := service.NewAuditService(repo)
 		grafanaEmbed, err := service.NewGrafanaEmbedService(cfg)
 		if err != nil {
@@ -100,7 +99,20 @@ var serveCmd = &cobra.Command{
 		manualBackfills.StartBackgroundWorker(runCtx)
 		dags.StartBackgroundRecovery(runCtx)
 		jobs.StartRunTracker(runCtx)
-		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, aiTaskConsole, audit, grafanaEmbed, repo)
+		flinkSQLAgent := service.NewFlinkSQLAgentService(cfg)
+		defer flinkSQLAgent.CloseIdleConnections()
+		consoleArtifactCfg := config.LoadConsoleArtifactMinio()
+		consoleArtifacts, err := service.NewConsoleArtifactService(service.ConsoleArtifactConfig{
+			PublicEndpoint: consoleArtifactCfg.PublicEndpoint,
+			Bucket:         consoleArtifactCfg.Bucket,
+			AccessKey:      consoleArtifactCfg.AccessKey,
+			SecretKey:      consoleArtifactCfg.SecretKey,
+			Region:         consoleArtifactCfg.Region,
+		})
+		if err != nil {
+			return err
+		}
+		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, audit, grafanaEmbed, flinkSQLAgent, consoleArtifacts, repo)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		listener, err := net.Listen("tcp", address)

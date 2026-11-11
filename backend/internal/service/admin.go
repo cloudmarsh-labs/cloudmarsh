@@ -46,13 +46,14 @@ type UserMembershipSummary struct {
 }
 
 type ManagedUser struct {
-	ID          string                  `json:"id"`
-	Username    string                  `json:"username"`
-	DisplayName string                  `json:"displayName"`
-	GlobalRole  domain.GlobalRole       `json:"globalRole"`
-	LastLoginAt *time.Time              `json:"lastLoginAt,omitempty"`
-	CreatedAt   time.Time               `json:"createdAt"`
-	Memberships []UserMembershipSummary `json:"memberships"`
+	ID                  string                  `json:"id"`
+	Username            string                  `json:"username"`
+	DisplayName         string                  `json:"displayName"`
+	GlobalRole          domain.GlobalRole       `json:"globalRole"`
+	LastLoginAt         *time.Time              `json:"lastLoginAt,omitempty"`
+	SessionNeverExpires bool                    `json:"sessionNeverExpires"`
+	CreatedAt           time.Time               `json:"createdAt"`
+	Memberships         []UserMembershipSummary `json:"memberships"`
 }
 
 type MembershipInput struct {
@@ -61,18 +62,20 @@ type MembershipInput struct {
 }
 
 type CreateUserInput struct {
-	Username    string            `json:"username"`
-	DisplayName string            `json:"displayName"`
-	Password    string            `json:"password"`
-	GlobalRole  domain.GlobalRole `json:"globalRole"`
-	Memberships []MembershipInput `json:"memberships"`
+	Username            string            `json:"username"`
+	DisplayName         string            `json:"displayName"`
+	Password            string            `json:"password"`
+	GlobalRole          domain.GlobalRole `json:"globalRole"`
+	SessionNeverExpires bool              `json:"sessionNeverExpires"`
+	Memberships         []MembershipInput `json:"memberships"`
 }
 
 type UpdateUserInput struct {
-	DisplayName string            `json:"displayName"`
-	Password    string            `json:"password"`
-	GlobalRole  domain.GlobalRole `json:"globalRole"`
-	Memberships []MembershipInput `json:"memberships"`
+	DisplayName         string            `json:"displayName"`
+	Password            string            `json:"password"`
+	GlobalRole          domain.GlobalRole `json:"globalRole"`
+	SessionNeverExpires bool              `json:"sessionNeverExpires"`
+	Memberships         []MembershipInput `json:"memberships"`
 }
 
 func NewAdminService(store *store.Repository) *AdminService {
@@ -294,13 +297,14 @@ func (s *AdminService) CreateUser(auth AuthContext, input CreateUserInput) (Mana
 
 	now := time.Now()
 	user, err := s.store.CreateUser(domain.AppUser{
-		ID:           store.NewID("usr"),
-		Username:     username,
-		DisplayName:  displayName,
-		GlobalRole:   globalRole,
-		PasswordHash: string(passwordHash),
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ID:                  store.NewID("usr"),
+		Username:            username,
+		DisplayName:         displayName,
+		GlobalRole:          globalRole,
+		PasswordHash:        string(passwordHash),
+		SessionNeverExpires: input.SessionNeverExpires,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	})
 	if err != nil {
 		return ManagedUser{}, err
@@ -345,6 +349,7 @@ func (s *AdminService) UpdateUser(auth AuthContext, userID string, input UpdateU
 	}
 
 	user.DisplayName = displayName
+	user.SessionNeverExpires = input.SessionNeverExpires
 	if auth.GlobalRole == domain.GlobalRoleSuperAdmin {
 		if input.GlobalRole == domain.GlobalRoleSuperAdmin {
 			user.GlobalRole = domain.GlobalRoleSuperAdmin
@@ -484,13 +489,14 @@ func (s *AdminService) buildManagedUsers(auth AuthContext, users []domain.AppUse
 			continue
 		}
 		result = append(result, ManagedUser{
-			ID:          user.ID,
-			Username:    user.Username,
-			DisplayName: user.DisplayName,
-			GlobalRole:  user.GlobalRole,
-			LastLoginAt: user.LastLoginAt,
-			CreatedAt:   user.CreatedAt,
-			Memberships: visibleMemberships,
+			ID:                  user.ID,
+			Username:            user.Username,
+			DisplayName:         user.DisplayName,
+			GlobalRole:          user.GlobalRole,
+			LastLoginAt:         user.LastLoginAt,
+			SessionNeverExpires: user.SessionNeverExpires,
+			CreatedAt:           user.CreatedAt,
+			Memberships:         visibleMemberships,
 		})
 	}
 

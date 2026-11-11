@@ -204,6 +204,7 @@ var aiToolCallListColumns = []string{
 	"status",
 	"input_json",
 	"error",
+	"output_json",
 	"created_at",
 	"updated_at",
 	"finished_at",
@@ -244,4 +245,14 @@ func (r *Repository) AIUsageCount(tenantID string) (int64, error) {
 		return 0, err
 	}
 	return count, nil
+}
+
+func (r *Repository) CreateConsoleArtifact(artifact *domain.ConsoleArtifact) error {
+	return r.db.Create(artifact).Error
+}
+
+func (r *Repository) GetConsoleArtifact(tenantID, id string) (domain.ConsoleArtifact, error) {
+	var artifact domain.ConsoleArtifact
+	err := r.db.Where("tenant_id = ? AND id = ?", tenantID, id).First(&artifact).Error
+	return artifact, err
 }

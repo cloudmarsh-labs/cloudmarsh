@@ -307,6 +307,21 @@ export interface AISQLSuggestion {
   generatedSql: string
 }
 
+export interface FlinkSQLAgentChatPayload {
+  message: string
+  currentSql: string
+  conversationId?: string
+  schema?: string
+  logs?: string
+}
+
+export interface FlinkSQLAgentChatResult {
+  conversationId: string
+  message: string
+  sql: string
+  warnings: string[]
+}
+
 export interface RuntimeLogSnapshot {
   podName: string
   container: string

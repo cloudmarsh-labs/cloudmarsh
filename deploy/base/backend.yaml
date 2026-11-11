@@ -28,7 +28,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
         - name: lakehouse-platform-api
-          image: registry.example.invalid/lakehouse/lakehouse-platform-backend:latest
+          image: harbor-dc.example.invalid/lakehouse/lakehouse-platform-backend:20261104-095515
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
@@ -36,6 +36,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: lakehouse-platform-config
+            - secretRef:
+                name: lakehouse-agent-auth
+            - secretRef:
+                name: lakehouse-artifacts-minio
           readinessProbe:
             httpGet:
               path: /api/v1/health

@@ -1,5 +1,7 @@
 import type {
   AISQLSuggestion,
+  FlinkSQLAgentChatPayload,
+  FlinkSQLAgentChatResult,
   ArtifactPreview,
   ClickHouseProtocol,
   MongoDBProtocol,
@@ -117,6 +119,7 @@ export interface ManagedUser {
   displayName: string
   globalRole: 'user' | 'super_admin'
   lastLoginAt?: string
+  sessionNeverExpires: boolean
   createdAt: string
   memberships: UserMembershipSummary[]
 }
@@ -277,6 +280,7 @@ export interface CreateUserPayload {
   displayName: string
   password: string
   globalRole: 'user' | 'super_admin'
+  sessionNeverExpires?: boolean
   memberships: MembershipPayload[]
 }
 
@@ -284,6 +288,7 @@ export interface UpdateUserPayload {
   displayName: string
   password?: string
   globalRole: 'user' | 'super_admin'
+  sessionNeverExpires?: boolean
   memberships: MembershipPayload[]
 }
 
@@ -1689,6 +1694,30 @@ export const api = {
       body: JSON.stringify(payload)
     })
   },
+  flinkSQLAgentChat(id: string, payload: FlinkSQLAgentChatPayload) {
+    if (isMockApiEnabled) {
+      return mockApi.flinkSQLAgentChat(id, payload)
+    }
+    return requestWithTimeout<FlinkSQLAgentChatResult>(
+      `/jobs/${id}/flink-sql/ai/chat`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      620000,
+      'AI 生成/发布监测超时，请稍后重试'
+    )
+  },
+  publishFlinkSQL(id: string, sql: string) {
+    if (isMockApiEnabled) {
+      return mockApi.publishFlinkSQL(id, sql)
+    }
+    return request<JobRelease>(`/jobs/${id}/flink-sql/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ sql })
+    })
+  },
+
   previewJob(id: string) {
     if (isMockApiEnabled) {
       return mockApi.previewJob(id)

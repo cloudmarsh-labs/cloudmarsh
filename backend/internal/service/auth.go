@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"strings"
@@ -53,6 +54,12 @@ type LoginResult struct {
 	ExpiresAt string `json:"expiresAt"`
 	TokenType string `json:"tokenType"`
 	AuthContext
+}
+
+type AgentTokenResult struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int    `json:"expires_in"`
 }
 
 type AuthClaims struct {
@@ -130,7 +137,6 @@ func (s *AuthService) Login(input LoginInput) (LoginResult, error) {
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.Password)); err != nil {
 		return LoginResult{}, errors.New("用户名或密码错误")
 	}
-
 	now := time.Now()
 	user.LastLoginAt = &now
 	if err := s.store.UpdateUser(user); err != nil {
@@ -149,9 +155,47 @@ func (s *AuthService) Login(input LoginInput) (LoginResult, error) {
 
 	return LoginResult{
 		Token:       token,
-		ExpiresAt:   expiresAt.Format(time.RFC3339),
+		ExpiresAt:   formatTokenExpiry(expiresAt),
 		TokenType:   "Bearer",
 		AuthContext: authContext,
+	}, nil
+}
+
+// IssueAgentToken implements the OAuth2 client-credentials grant for the
+// automation CLI. The token is a normal short-lived platform JWT for the
+// configured dedicated agent user, so existing authorization and audit paths
+// continue to apply. Configure AGENT_AUTH_* only on the platform backend.
+func (s *AuthService) IssueAgentToken(clientID, clientSecret string) (AgentTokenResult, error) {
+	if strings.TrimSpace(s.cfg.AgentAuthClientID) == "" ||
+		strings.TrimSpace(s.cfg.AgentAuthClientSecret) == "" ||
+		strings.TrimSpace(s.cfg.AgentAuthUsername) == "" {
+		return AgentTokenResult{}, errors.New("agent authentication is not configured")
+	}
+	if subtle.ConstantTimeCompare([]byte(clientID), []byte(s.cfg.AgentAuthClientID)) != 1 ||
+		subtle.ConstantTimeCompare([]byte(clientSecret), []byte(s.cfg.AgentAuthClientSecret)) != 1 {
+		return AgentTokenResult{}, errors.New("invalid client credentials")
+	}
+
+	user, err := s.store.GetUserByUsername(s.cfg.AgentAuthUsername)
+	if err != nil {
+		return AgentTokenResult{}, errors.New("agent user is not available")
+	}
+	if _, err := s.CurrentContext(user.ID, ""); err != nil {
+		return AgentTokenResult{}, errors.New("agent user has no available tenant")
+	}
+
+	ttl := time.Duration(s.cfg.AgentAuthTokenTTLSeconds) * time.Second
+	if ttl <= 0 || ttl > 24*time.Hour {
+		ttl = 15 * time.Minute
+	}
+	token, _, err := s.signTokenWithTTL(user, ttl)
+	if err != nil {
+		return AgentTokenResult{}, err
+	}
+	return AgentTokenResult{
+		AccessToken: token,
+		TokenType:   "Bearer",
+		ExpiresIn:   int(ttl.Seconds()),
 	}, nil
 }
 
@@ -160,7 +204,6 @@ func (s *AuthService) CurrentContext(userID string, requestedTenantID string) (A
 	if err != nil {
 		return AuthContext{}, err
 	}
-
 	memberships, err := s.store.ListUserMemberships(user.ID)
 	if err != nil {
 		return AuthContext{}, err
@@ -274,8 +317,32 @@ func (c AuthContext) TenantScope() (string, domain.ResourceScope) {
 }
 
 func (s *AuthService) signToken(user domain.AppUser) (string, time.Time, error) {
+	if user.SessionNeverExpires {
+		return s.signTokenWithoutExpiry(user)
+	}
+	return s.signTokenWithTTL(user, time.Duration(s.cfg.JWTExpireHours)*time.Hour)
+}
+
+func (s *AuthService) signTokenWithoutExpiry(user domain.AppUser) (string, time.Time, error) {
 	now := time.Now()
-	expiresAt := now.Add(time.Duration(s.cfg.JWTExpireHours) * time.Hour)
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, AuthClaims{
+		Username: user.Username,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:  user.ID,
+			Issuer:   s.cfg.JWTIssuer,
+			IssuedAt: jwt.NewNumericDate(now),
+		},
+	})
+	signed, err := token.SignedString([]byte(s.cfg.JWTSecret))
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("sign jwt token: %w", err)
+	}
+	return signed, time.Time{}, nil
+}
+
+func (s *AuthService) signTokenWithTTL(user domain.AppUser, ttl time.Duration) (string, time.Time, error) {
+	now := time.Now()
+	expiresAt := now.Add(ttl)
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, AuthClaims{
 		Username: user.Username,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -319,4 +386,11 @@ func pickCurrentTenantID(requestedTenantID string, tenants []AuthTenant, globalR
 	}
 
 	return tenants[0].ID
+}
+
+func formatTokenExpiry(expiresAt time.Time) string {
+	if expiresAt.IsZero() {
+		return ""
+	}
+	return expiresAt.Format(time.RFC3339)
 }

@@ -560,6 +560,8 @@
             :show-cron="showArtifactCron"
             :sql-schema="sqlWorkbenchSchema"
             :sql-draft-key="activeJob.id"
+            :sql-job-id="activeJob.id"
+            :sql-job-name="activeJob.name"
             @save="saveArtifacts"
             @reset="resetArtifacts"
             @change="handleArtifactChange"
@@ -3930,7 +3932,7 @@ function buildDiff(currentSQL: string, generatedSQL: string): DiffLine[] {
       j += 1
       continue
     }
-    if (dp[i + 1][j] >= dp[i][j + 1]) {
+    if (dp[i + 1][j] < dp[i][j + 1]) {
       diff.push({ type: 'remove', text: currentLines[i] })
       i += 1
       continue

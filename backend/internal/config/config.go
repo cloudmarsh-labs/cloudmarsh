@@ -13,6 +13,13 @@ type Config struct {
 	JWTSecret                     string
 	JWTIssuer                     string
 	JWTExpireHours                int
+	AgentAuthClientID             string
+	AgentAuthClientSecret         string
+	AgentAuthUsername             string
+	AgentAuthTokenTTLSeconds      int
+	DSHAgentURL                   string
+	DSHAgentServiceToken          string
+	DSHAgentTimeoutSeconds        int
 	BootstrapUsername             string
 	BootstrapPassword             string
 	BootstrapDisplayName          string
@@ -77,7 +84,14 @@ func Load() Config {
 	port := envInt("APP_PORT", 8080)
 	jwtSecret := firstNonEmpty(os.Getenv("JWT_SECRET"), "lakehouse-platform-dev-secret-2026-change-me")
 	jwtIssuer := firstNonEmpty(os.Getenv("JWT_ISSUER"), "lakehouse-platform")
-	jwtExpireHours := envInt("JWT_EXPIRE_HOURS", 12)
+	jwtExpireHours := envInt("JWT_EXPIRE_HOURS", 8)
+	agentAuthClientID := strings.TrimSpace(os.Getenv("AGENT_AUTH_CLIENT_ID"))
+	agentAuthClientSecret := strings.TrimSpace(os.Getenv("AGENT_AUTH_CLIENT_SECRET"))
+	agentAuthUsername := strings.TrimSpace(os.Getenv("AGENT_AUTH_USERNAME"))
+	agentAuthTokenTTLSeconds := envInt("AGENT_AUTH_TOKEN_TTL_SECONDS", 900)
+	dshAgentURL := strings.TrimRight(strings.TrimSpace(os.Getenv("DSH_AGENT_URL")), "/")
+	dshAgentServiceToken := strings.TrimSpace(os.Getenv("DSH_AGENT_SERVICE_TOKEN"))
+	dshAgentTimeoutSeconds := envInt("DSH_AGENT_TIMEOUT_SECONDS", 180)
 	bootstrapUsername := firstNonEmpty(os.Getenv("ADMIN_USERNAME"), "admin")
 	bootstrapPassword := firstNonEmpty(os.Getenv("ADMIN_PASSWORD"), "Admin@123456")
 	bootstrapDisplayName := firstNonEmpty(os.Getenv("ADMIN_DISPLAY_NAME"), "管理员")
@@ -147,6 +161,13 @@ func Load() Config {
 			JWTSecret:                     jwtSecret,
 			JWTIssuer:                     jwtIssuer,
 			JWTExpireHours:                jwtExpireHours,
+			AgentAuthClientID:             agentAuthClientID,
+			AgentAuthClientSecret:         agentAuthClientSecret,
+			AgentAuthUsername:             agentAuthUsername,
+			AgentAuthTokenTTLSeconds:      agentAuthTokenTTLSeconds,
+			DSHAgentURL:                   dshAgentURL,
+			DSHAgentServiceToken:          dshAgentServiceToken,
+			DSHAgentTimeoutSeconds:        dshAgentTimeoutSeconds,
 			BootstrapUsername:             bootstrapUsername,
 			BootstrapPassword:             bootstrapPassword,
 			BootstrapDisplayName:          bootstrapDisplayName,
@@ -221,6 +242,13 @@ func Load() Config {
 		JWTSecret:                     jwtSecret,
 		JWTIssuer:                     jwtIssuer,
 		JWTExpireHours:                jwtExpireHours,
+		AgentAuthClientID:             agentAuthClientID,
+		AgentAuthClientSecret:         agentAuthClientSecret,
+		AgentAuthUsername:             agentAuthUsername,
+		AgentAuthTokenTTLSeconds:      agentAuthTokenTTLSeconds,
+		DSHAgentURL:                   dshAgentURL,
+		DSHAgentServiceToken:          dshAgentServiceToken,
+		DSHAgentTimeoutSeconds:        dshAgentTimeoutSeconds,
 		BootstrapUsername:             bootstrapUsername,
 		BootstrapPassword:             bootstrapPassword,
 		BootstrapDisplayName:          bootstrapDisplayName,

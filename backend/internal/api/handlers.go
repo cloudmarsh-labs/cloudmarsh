@@ -32,6 +32,27 @@ func (h *Handler) login(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) agentToken(c *gin.Context) {
+	if strings.TrimSpace(c.PostForm("grant_type")) != "client_credentials" {
+		writeError(c, http.StatusBadRequest, errors.New("unsupported grant_type"))
+		return
+	}
+	clientID := strings.TrimSpace(c.PostForm("client_id"))
+	clientSecret := strings.TrimSpace(c.PostForm("client_secret"))
+	result, err := h.auth.IssueAgentToken(clientID, clientSecret)
+	if err != nil {
+		status := http.StatusUnauthorized
+		if strings.Contains(err.Error(), "not configured") {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(c, status, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *Handler) me(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

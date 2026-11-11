@@ -86,14 +86,15 @@ const (
 )
 
 type AppUser struct {
-	ID           string     `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	Username     string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"username"`
-	DisplayName  string     `gorm:"type:varchar(128);not null" json:"displayName"`
-	GlobalRole   GlobalRole `gorm:"type:varchar(32);not null;default:user" json:"globalRole"`
-	PasswordHash string     `gorm:"type:text;not null" json:"-"`
-	LastLoginAt  *time.Time `gorm:"index" json:"lastLoginAt,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
+	ID                  string     `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	Username            string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"username"`
+	DisplayName         string     `gorm:"type:varchar(128);not null" json:"displayName"`
+	GlobalRole          GlobalRole `gorm:"type:varchar(32);not null;default:user" json:"globalRole"`
+	PasswordHash        string     `gorm:"type:text;not null" json:"-"`
+	LastLoginAt         *time.Time `gorm:"index" json:"lastLoginAt,omitempty"`
+	SessionNeverExpires bool       `gorm:"not null;default:false" json:"sessionNeverExpires"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	UpdatedAt           time.Time  `json:"updatedAt"`
 }
 
 type Tenant struct {

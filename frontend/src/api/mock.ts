@@ -2,6 +2,8 @@ import { authState, type AuthContext, type AuthTenant, type GlobalRole, type Ten
 import type { OperationAudit, OperationAuditPage, OperationAuditQuery } from '../types/audit'
 import type {
   AISQLSuggestion,
+  FlinkSQLAgentChatPayload,
+  FlinkSQLAgentChatResult,
   ArtifactPreview,
   ClickHouseProtocol,
   DAGNode,
@@ -153,6 +155,7 @@ interface MockUser {
   password: string
   globalRole: GlobalRole
   lastLoginAt?: string
+  sessionNeverExpires?: boolean
   createdAt: string
   memberships: MockMembership[]
 }
@@ -522,6 +525,7 @@ export const mockApi = {
         displayName,
         password,
         globalRole: currentUser.globalRole === 'super_admin' ? payload.globalRole : 'user',
+        sessionNeverExpires: payload.sessionNeverExpires || false,
         createdAt: isoNow(),
         memberships
       }
@@ -555,6 +559,7 @@ export const mockApi = {
       if (currentUser.globalRole === 'super_admin') {
         next.globalRole = payload.globalRole
       }
+      next.sessionNeverExpires = payload.sessionNeverExpires || false
       next.memberships = sanitizeMemberships(payload.memberships, currentUser)
       recordAudit(state, {
         method: 'PUT',
@@ -1609,6 +1614,38 @@ export const mockApi = {
     })
     await wait()
     return clone(artifact)
+  },
+
+  async flinkSQLAgentChat(id: string, payload: FlinkSQLAgentChatPayload): Promise<FlinkSQLAgentChatResult> {
+    if (payload.message.includes('逐行确认完成：全部接受')) {
+      return {
+        conversationId: payload.conversationId || `mock-conv-${id}`,
+        message: '已由 DSH 自动发布并完成运行监测，任务运行成功。',
+        sql: '',
+        warnings: []
+      }
+    }
+    const generated = await this.generateJobAISQL(id, {
+      userPrompt: payload.message,
+      currentSql: payload.currentSql
+    })
+    return {
+      conversationId: payload.conversationId || `mock-conv-${id}`,
+      message: '已根据当前 SQL 生成修改，请逐行确认。',
+      sql: generated.generatedSql,
+      warnings: []
+    }
+  },
+
+  async publishFlinkSQL(id: string, sql: string): Promise<JobRelease> {
+    const current = findScopedJob(id)
+    const artifact = buildArtifactPreview(current)
+    await this.updateJobArtifacts(id, {
+      sql,
+      flinkDeploymentYaml: artifact.flinkDeploymentYaml,
+      cronJobYaml: artifact.cronJobYaml
+    })
+    return this.releaseJob(id)
   },
 
   async previewJob(id: string) {
@@ -4084,6 +4121,7 @@ function toManagedUser(user: MockUser, tenantId?: string): ManagedUser {
     displayName: user.displayName,
     globalRole: user.globalRole,
     lastLoginAt: user.lastLoginAt,
+    sessionNeverExpires: user.sessionNeverExpires || false,
     createdAt: user.createdAt,
     memberships: memberships.map((membership) => {
       const tenant = getState().tenants.find((item) => item.id === membership.tenantId)

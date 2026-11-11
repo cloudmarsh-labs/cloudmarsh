@@ -605,6 +605,38 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	return preview, nil
 }
 
+func (s *JobService) PublishFlinkSQL(auth AuthContext, id, sql string) (domain.JobRelease, error) {
+	sql = strings.TrimSpace(sql)
+	if sql == "" {
+		return domain.JobRelease{}, errors.New("SQL 不能为空")
+	}
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if isCDCYAMLJob(job) || isAccelerationJob(job) {
+		return domain.JobRelease{}, errors.New("当前任务不支持直接发布 Flink SQL")
+	}
+	job.SQLMode = domain.SQLModeCustom
+	job.SQLOverride = stripManagedBootstrapSQL(sql)
+	job.UpdatedAt = time.Now()
+	if err := validateSchedule(job.Schedule); err != nil {
+		return domain.JobRelease{}, err
+	}
+	preview, err := s.buildPreview(auth, job)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := s.store.UpdateJob(job); err != nil {
+		return domain.JobRelease{}, err
+	}
+	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
+	return s.Release(auth, id)
+}
+
 func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, error) {
 	return s.release(auth, id, false)
 }
@@ -1454,4 +1486,44 @@ func normalizeStoreNotFound(err error, entity string) error {
 		return errors.New(entity + " not found")
 	}
 	return err
+}
+
+type FlinkSQLPlan struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+// PlanFlinkSQL validates a proposed SQL override without mutating the job or
+// creating a release. The AI console uses it to render a diff card before the
+// user confirms publication.
+func (s *JobService) PlanFlinkSQL(auth AuthContext, id, sql string) (FlinkSQLPlan, error) {
+	sql = strings.TrimSpace(sql)
+	if sql == "" {
+		return FlinkSQLPlan{}, errors.New("SQL 不能为空")
+	}
+	job, err := s.store.GetJob(auth.CurrentTenantID, id)
+	if err != nil {
+		return FlinkSQLPlan{}, err
+	}
+	if isCDCYAMLJob(job) || isAccelerationJob(job) {
+		return FlinkSQLPlan{}, errors.New("当前任务不支持直接修改 Flink SQL")
+	}
+	currentPreview, err := s.buildPreview(auth, job)
+	if err != nil {
+		return FlinkSQLPlan{}, err
+	}
+	candidate := job
+	candidate.SQLMode = domain.SQLModeCustom
+	candidate.SQLOverride = stripManagedBootstrapSQL(sql)
+	candidatePreview, err := s.buildPreview(auth, candidate)
+	if err != nil {
+		return FlinkSQLPlan{}, err
+	}
+	if err := s.templates.ValidateRuntimeArtifactNames(candidate, candidatePreview.FlinkDeploymentYAML, candidatePreview.CronJobYAML); err != nil {
+		return FlinkSQLPlan{}, err
+	}
+	return FlinkSQLPlan{
+		Before: stripManagedBootstrapSQL(currentPreview.SQL),
+		After:  stripManagedBootstrapSQL(candidatePreview.SQL),
+	}, nil
 }

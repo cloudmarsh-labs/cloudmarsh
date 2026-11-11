@@ -54,6 +54,42 @@
 - 包含特殊字符
 - 不能包含空格
 
+## Agent CLI 鉴权
+
+后端新增了 OAuth2 Client Credentials 端点：
+
+```text
+POST /api/v1/auth/agent-token
+```
+
+`base/configmap.yaml` 配置客户端 ID、Agent 用户和 TTL；client secret 放在独立 Secret：
+
+```text
+base/backend-agent-secret.yaml
+  AGENT_AUTH_CLIENT_SECRET
+```
+
+以及：
+
+```text
+AGENT_AUTH_CLIENT_ID
+AGENT_AUTH_USERNAME
+AGENT_AUTH_TOKEN_TTL_SECONDS
+```
+
+并创建一个专用平台用户（例如 `agent-bot`）分配给对应租户，按最小权限授予任务查看/发布权限。不要把 admin 账号给 Agent 使用。
+
+DSH Agent 的 Secret 中使用相同的 client id/secret：
+
+```text
+LAKEHOUSE_API_URL
+LAKEHOUSE_AGENT_CLIENT_ID
+LAKEHOUSE_AGENT_CLIENT_SECRET
+LAKEHOUSE_TENANT_ID
+```
+
+CLI 会自动换取短时 Token 并刷新；发布命令必须带 `--yes`，由用户确认后执行。
+
 ## 镜像构建示例
 
 后端：

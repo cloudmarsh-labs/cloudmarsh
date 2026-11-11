@@ -12,8 +12,13 @@ data:
   DB_SSLMODE: disable
   DB_TIMEZONE: Asia/Shanghai
   JWT_ISSUER: lakehouse-platform
-  JWT_EXPIRE_HOURS: "12"
+  JWT_EXPIRE_HOURS: "8"
   JWT_SECRET: REPLACE_ME
+  AGENT_AUTH_CLIENT_ID: lakehouse-agent
+  AGENT_AUTH_USERNAME: agent-bot
+  AGENT_AUTH_TOKEN_TTL_SECONDS: "REPLACE_ME"
+  DSH_AGENT_URL: http://lakehouse-dsh-agent.ai.svc.cluster.local:8080
+  DSH_AGENT_TIMEOUT_SECONDS: "600"
   ADMIN_USERNAME: admin
   ADMIN_DISPLAY_NAME: 管理员
   ADMIN_PASSWORD: REPLACE_ME

@@ -321,3 +321,20 @@
     margin-top: 20px;
   }
 }
+
+@media (max-width: 640px) {
+  .ant-modal {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    margin: 12px auto !important;
+  }
+
+  .ant-modal .ant-modal-content {
+    padding: 16px;
+  }
+
+  .ant-modal .ant-modal-body {
+    max-height: calc(100dvh - 150px);
+    overflow: auto;
+  }
+}

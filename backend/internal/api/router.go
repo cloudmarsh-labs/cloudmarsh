@@ -10,20 +10,21 @@ import (
 )
 
 type Handler struct {
-	auth            *service.AuthService
-	admin           *service.AdminService
-	sources         *service.SourceService
-	lakehouseAssets *service.LakehouseAssetService
-	jobAcceleration *service.JobAccelerationService
-	jobs            *service.JobService
-	dags            *service.DAGService
-	lineage         *service.LineageService
-	backfillSensors *service.BackfillSensorService
-	manualBackfills *service.ManualBackfillService
-	aiTaskConsole   *service.AITaskConsoleService
-	audit           *service.AuditService
-	grafana         *service.GrafanaEmbedService
-	repo            *store.Repository
+	auth             *service.AuthService
+	admin            *service.AdminService
+	sources          *service.SourceService
+	lakehouseAssets  *service.LakehouseAssetService
+	jobAcceleration  *service.JobAccelerationService
+	jobs             *service.JobService
+	dags             *service.DAGService
+	lineage          *service.LineageService
+	backfillSensors  *service.BackfillSensorService
+	manualBackfills  *service.ManualBackfillService
+	audit            *service.AuditService
+	grafana          *service.GrafanaEmbedService
+	flinkSQLAgent    *service.FlinkSQLAgentService
+	consoleArtifacts *service.ConsoleArtifactService
+	repo             *store.Repository
 }
 
 func NewRouter(
@@ -37,26 +38,28 @@ func NewRouter(
 	lineage *service.LineageService,
 	backfillSensors *service.BackfillSensorService,
 	manualBackfills *service.ManualBackfillService,
-	aiTaskConsole *service.AITaskConsoleService,
 	audit *service.AuditService,
 	grafana *service.GrafanaEmbedService,
+	flinkSQLAgent *service.FlinkSQLAgentService,
+	consoleArtifacts *service.ConsoleArtifactService,
 	repo *store.Repository,
 ) *gin.Engine {
 	handler := &Handler{
-		auth:            auth,
-		admin:           admin,
-		sources:         sources,
-		lakehouseAssets: lakehouseAssets,
-		jobAcceleration: jobAcceleration,
-		jobs:            jobs,
-		dags:            dags,
-		lineage:         lineage,
-		backfillSensors: backfillSensors,
-		manualBackfills: manualBackfills,
-		aiTaskConsole:   aiTaskConsole,
-		audit:           audit,
-		grafana:         grafana,
-		repo:            repo,
+		auth:             auth,
+		admin:            admin,
+		sources:          sources,
+		lakehouseAssets:  lakehouseAssets,
+		jobAcceleration:  jobAcceleration,
+		jobs:             jobs,
+		dags:             dags,
+		lineage:          lineage,
+		backfillSensors:  backfillSensors,
+		manualBackfills:  manualBackfills,
+		audit:            audit,
+		grafana:          grafana,
+		flinkSQLAgent:    flinkSQLAgent,
+		consoleArtifacts: consoleArtifacts,
+		repo:             repo,
 	}
 
 	router := gin.New()
@@ -66,6 +69,8 @@ func NewRouter(
 	{
 		v1.GET("/health", handler.health)
 		v1.POST("/auth/login", handler.login)
+		v1.POST("/auth/agent-token", handler.agentToken)
+		v1.POST("/ai/console/artifacts", handler.registerConsoleArtifact)
 
 		secured := v1.Group("/")
 		secured.Use(authMiddleware(auth))
@@ -139,6 +144,11 @@ func NewRouter(
 		secured.DELETE("/jobs/:id", handler.deleteJob)
 		secured.PUT("/jobs/:id", handler.updateJob)
 		secured.PUT("/jobs/:id/artifacts", handler.updateJobArtifacts)
+		secured.POST("/jobs/:id/resource-scale/plan", handler.planJobResourceScale)
+		secured.POST("/jobs/:id/resource-scale/apply", handler.applyJobResourceScale)
+		secured.POST("/jobs/:id/flink-sql/ai/chat", handler.flinkSQLAgentChat)
+		secured.POST("/jobs/:id/flink-sql/plan", handler.planFlinkSQL)
+		secured.POST("/jobs/:id/flink-sql/publish", handler.publishFlinkSQL)
 		secured.DELETE("/jobs/:id/artifacts", handler.resetJobArtifacts)
 		secured.POST("/jobs/:id/ai-sql", handler.generateJobAISQL)
 		secured.PUT("/jobs/:id/ai-sql", handler.applyJobAISQL)
@@ -160,13 +170,19 @@ func NewRouter(
 		secured.PUT("/dags/:id/graph", handler.saveDAGGraph)
 		secured.POST("/dags/:id/run", handler.runDAGOnce)
 
-		secured.GET("/ai/conversations", handler.listAIConversations)
-		secured.DELETE("/ai/conversations/:id", handler.deleteAIConversation)
-		secured.GET("/ai/conversations/:id/messages", handler.listAIMessages)
-		secured.GET("/ai/conversations/:id/tool-calls", handler.listAIToolCalls)
-		secured.POST("/ai/task-console/messages", handler.sendAITaskConsoleMessage)
-		secured.POST("/ai/task-console/messages/stream", handler.streamAITaskConsoleMessage)
-		secured.POST("/ai/tool-calls/confirm", handler.confirmAIToolCall)
+		secured.GET("/ai/console/conversations", handler.listDSHConsoleConversations)
+		secured.POST("/ai/console/conversations", handler.createDSHConsoleConversation)
+		secured.DELETE("/ai/console/conversations/:id", handler.deleteDSHConsoleConversation)
+		secured.GET("/ai/console/conversations/:id/messages", handler.listDSHConsoleMessages)
+		secured.GET("/ai/console/conversations/:id/tools", handler.listDSHConsoleTools)
+		secured.POST("/ai/console/conversations/:id/messages", handler.addDSHConsoleMessage)
+		secured.POST("/ai/console/conversations/:id/tools", handler.upsertDSHConsoleTool)
+		secured.POST("/ai/console/chat/stream", handler.streamDSHConsole)
+		secured.POST("/ai/console/permissions", handler.resolveDSHConsolePermission)
+		secured.POST("/ai/console/chat/cancel", handler.cancelDSHConsoleChat)
+		secured.GET("/ai/console/artifacts/:id/preview", handler.previewConsoleArtifact)
+		secured.GET("/ai/console/artifacts/:id/download", handler.downloadConsoleArtifact)
+		secured.POST("/ai/console/questions", handler.answerDSHConsoleQuestion)
 	}
 
 	return router
