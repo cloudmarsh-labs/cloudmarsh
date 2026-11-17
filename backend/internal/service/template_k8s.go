@@ -104,7 +104,7 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job 
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRunner(job domain.SyncJob, template string, runnerJarURL string) string {
 	resources := s.ResourceRefs(job)
-	return fmt.Sprintf(template,
+	return renderFlinkDeploymentTemplate(template, job.Resources,
 		resources.FlinkDeploymentName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),

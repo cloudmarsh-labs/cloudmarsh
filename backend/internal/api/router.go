@@ -77,6 +77,7 @@ func NewRouter(
 		secured.Use(auditMiddleware(audit))
 		secured.GET("/auth/me", handler.me)
 		secured.GET("/dashboard", handler.dashboard)
+		secured.GET("/dashboard/run-trend", handler.dashboardRunTrend)
 		secured.GET("/lineage/map", handler.lineageMap)
 		secured.GET("/backfill-sensors", handler.listBackfillSensors)
 		secured.POST("/backfill-sensors", handler.createBackfillSensor)

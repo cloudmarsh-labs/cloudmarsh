@@ -33,10 +33,10 @@ func TestGrafanaEmbedServiceBuildsSignedURL(t *testing.T) {
 	}
 
 	cfg := config.Config{
-		GrafanaBaseURL:           "https://svc-4279b5b7.example.invalid/",
+		GrafanaBaseURL:           "https://grafana.example.com/",
 		GrafanaDashboardUID:      "flink-cdc-lag",
 		GrafanaDashboardSlug:     "flink-cdc-e695b0-e68dae-e581a5-e5bab7",
-		GrafanaJWTIssuer:         "https://svc-034f3c9f.example.invalid",
+		GrafanaJWTIssuer:         "https://lakehouse.example.com",
 		GrafanaJWTAudience:       "grafana",
 		GrafanaJWTPrivateKeyFile: keyPath,
 		GrafanaJWTTTLSeconds:     60,
@@ -64,7 +64,7 @@ func TestGrafanaEmbedServiceBuildsSignedURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsedURL.Host != "lakehouse-gf.example.invalid" {
+	if parsedURL.Host != "grafana.example.com" {
 		t.Fatalf("host = %q", parsedURL.Host)
 	}
 	if parsedURL.Path != "/d/flink-cdc-lag/flink-cdc-e695b0-e68dae-e581a5-e5bab7" {
@@ -111,7 +111,7 @@ func TestGrafanaEmbedServiceBuildsSignedURL(t *testing.T) {
 	if claims.Tenant != "growth" {
 		t.Fatalf("tenant = %q", claims.Tenant)
 	}
-	if claims.Issuer != "https://svc-034f3c9f.example.invalid" {
+	if claims.Issuer != "https://lakehouse.example.com" {
 		t.Fatalf("iss = %q", claims.Issuer)
 	}
 	if len(claims.Audience) != 1 || claims.Audience[0] != "grafana" {
@@ -134,7 +134,7 @@ func TestGrafanaEmbedServiceDisabledWithoutKey(t *testing.T) {
 
 func TestGrafanaEmbedServiceMissingKeyFileStaysDisabled(t *testing.T) {
 	service, err := NewGrafanaEmbedService(config.Config{
-		GrafanaBaseURL:           "https://svc-4279b5b7.example.invalid",
+		GrafanaBaseURL:           "https://grafana.example.com",
 		GrafanaJWTPrivateKeyFile: filepath.Join(t.TempDir(), "missing.pem"),
 	})
 	if err != nil {

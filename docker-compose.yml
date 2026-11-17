@@ -43,19 +43,21 @@ services:
       ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-管理员}
     ports:
       - "${BACKEND_HOST_PORT:-8080}:8080"
+    networks:
+      default:
+        aliases:
+          - lakehouse-platform-api
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: ./frontend-vben
+      dockerfile: apps/web-antd/Dockerfile.k8s
     container_name: lakehouse-platform-frontend
     restart: unless-stopped
     depends_on:
       - backend
-    environment:
-      VITE_API_PROXY_TARGET: http://backend:8080
     ports:
-      - "${FRONTEND_HOST_PORT:-5173}:5173"
+      - "${FRONTEND_HOST_PORT:-5173}:80"
 
 volumes:
   postgres-data:

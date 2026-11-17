@@ -1,0 +1,509 @@
+/* Theme bridge for legacy lakehouse views reused inside Vben.
+   All colors follow Vben CSS variables so light/dark switching works. */
+
+.lineage-map-view {
+  border-color: hsl(var(--border));
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+
+.lineage-map-view .lineage-inspector {
+  border-color: hsl(var(--border));
+  background: hsl(var(--card) / 0.94);
+  color: hsl(var(--foreground));
+}
+
+.lineage-map-view .lineage-inspector-head strong,
+.lineage-map-view .lineage-inspector-grid strong,
+.lineage-map-view .lineage-task-row strong,
+.lineage-map-view .lineage-empty-state strong,
+.lineage-map-view .lineage-tooltip strong {
+  color: hsl(var(--foreground));
+}
+
+.lineage-map-view .lineage-inspector-head span,
+.lineage-map-view .lineage-inspector-section > span,
+.lineage-map-view .lineage-inspector-grid span,
+.lineage-map-view .lineage-task-row small,
+.lineage-map-view .lineage-tooltip,
+.lineage-map-view .lineage-empty-state {
+  color: hsl(var(--muted-foreground));
+}
+
+.lineage-map-view .lineage-inspector-grid {
+  background: hsl(var(--muted) / 0.45);
+}
+
+.lineage-map-view .lineage-task-row {
+  border-color: hsl(var(--border));
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+
+.lineage-map-view .lineage-task-row:hover {
+  border-color: hsl(var(--primary) / 0.45);
+  background: hsl(var(--muted) / 0.6);
+}
+
+.lineage-map-view .lineage-error-summary {
+  background: hsl(var(--destructive) / 0.12);
+  color: hsl(var(--destructive));
+}
+
+.lineage-map-view .lineage-empty-state,
+.lineage-map-view .lineage-loading-mask,
+.lineage-map-view .lineage-map-notice {
+  border-color: hsl(var(--border));
+  background: hsl(var(--card) / 0.94);
+  color: hsl(var(--muted-foreground));
+  box-shadow: 0 14px 34px rgb(0 0 0 / 0.24);
+}
+
+.lineage-map-view .lineage-map-notice {
+  border-color: hsl(var(--destructive) / 0.35);
+  color: hsl(var(--destructive));
+}
+
+.lineage-map-view .lineage-tooltip p {
+  color: hsl(var(--destructive));
+}
+
+.lineage-map-view .lineage-map-stats,
+.lineage-map-view .lineage-map-actions,
+.lineage-map-view .lineage-map-legend {
+  border-color: hsl(var(--border));
+  background: hsl(var(--card) / 0.94);
+  color: hsl(var(--foreground));
+}
+
+.lineage-map-view .lineage-map-stats span {
+  color: hsl(var(--muted-foreground));
+}
+
+.lineage-map-view .lineage-map-stats strong {
+  color: hsl(var(--foreground));
+}
+
+/* Job monitor panels reused from the old lakehouse */
+.job-observe-panel {
+  color: hsl(var(--foreground));
+}
+
+.job-observe-title h3,
+.job-empty strong {
+  color: hsl(var(--foreground));
+}
+
+.job-observe-sub,
+.job-observe-meta,
+.job-observe-meta-label,
+.job-status,
+.job-empty p {
+  color: hsl(var(--muted-foreground));
+}
+
+.job-observe-meta b {
+  color: hsl(var(--foreground));
+}
+
+.job-observe-meta > span {
+  border-color: hsl(var(--border));
+}
+
+.job-observe-embed {
+  border-color: hsl(var(--border));
+  background: hsl(var(--card));
+}
+
+.vben-job-monitor .job-observe-title h3,
+.vben-job-monitor .job-empty strong {
+  color: hsl(var(--foreground)) !important;
+}
+
+.vben-job-monitor .job-observe-sub,
+.vben-job-monitor .job-observe-meta,
+.vben-job-monitor .job-observe-meta-label,
+.vben-job-monitor .job-status,
+.vben-job-monitor .job-empty p {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.vben-job-monitor .job-observe-meta b {
+  color: hsl(var(--foreground)) !important;
+}
+
+.vben-job-monitor .job-observe-meta > span {
+  border-color: hsl(var(--border)) !important;
+}
+
+/* Old JobInfoPanel reused inside the Vben job detail page */
+.job-info-panel {
+  color: hsl(var(--foreground));
+}
+
+.job-info-panel .job-section + .job-section,
+.job-info-panel .job-detail-table th,
+.job-info-panel .job-detail-table td {
+  border-color: hsl(var(--border));
+}
+
+.job-info-panel .job-section-head h3,
+.job-info-panel .job-subsection h4,
+.job-info-panel .job-fact dd,
+.job-info-panel .job-resource-grid dd,
+.job-info-panel .job-pipeline-end strong,
+.job-info-panel .job-info-descriptions .ant-descriptions-item-content,
+.job-info-panel .job-detail-table td,
+.job-info-panel .job-section-link:hover {
+  color: hsl(var(--foreground)) !important;
+}
+
+.job-info-panel .job-section-note,
+.job-info-panel .job-section-link,
+.job-info-panel .job-fact dt,
+.job-info-panel .job-resource-grid dt,
+.job-info-panel .job-pipeline-sub,
+.job-info-panel .job-pipeline-sub .job-mono,
+.job-info-panel .job-pipeline-label,
+.job-info-panel .job-pipeline-arrow,
+.job-info-panel .job-inline-empty,
+.job-info-panel .muted,
+.job-info-panel .job-run-error,
+.job-info-panel .job-detail-table th,
+.job-info-panel .job-info-descriptions .ant-descriptions-item-label,
+.job-info-panel .job-section-icon {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.job-info-panel .job-pipeline-dot {
+  background: hsl(var(--border));
+}
+
+.job-info-panel .job-detail-table td {
+  border-bottom-color: hsl(var(--border));
+}
+
+/* Flink SQL workbench must sit above the Vben/Ant drawer (z-index 2000). */
+.flink-sql-workbench-backdrop {
+  z-index: 3000 !important;
+}
+
+/* CDC YAML table rules reused from the old lakehouse form */
+.cdc-table-rules-empty {
+  border-color: hsl(var(--border)) !important;
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.cdc-table-rule {
+  border-color: hsl(var(--border)) !important;
+  background: hsl(var(--card)) !important;
+}
+
+.cdc-table-rule-head {
+  background: hsl(var(--card)) !important;
+  color: hsl(var(--foreground)) !important;
+}
+
+.cdc-table-rule-head:hover {
+  background: hsl(var(--muted) / 0.5) !important;
+}
+
+.cdc-table-rule-arrow,
+.cdc-table-rule-title small,
+.cdc-table-rule-switch,
+.cdc-table-rule-expressions-head {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.cdc-table-rule-body {
+  border-top-color: hsl(var(--border)) !important;
+  background: hsl(var(--muted) / 0.25) !important;
+}
+
+/* Acceleration form inherited-structure summary */
+.ant-acceleration-job-inherited {
+  border-color: hsl(var(--border)) !important;
+  background: hsl(var(--muted) / 0.25) !important;
+}
+
+.ant-acceleration-job-inherited-head,
+.ant-acceleration-job-inherited-grid > div + div {
+  border-color: hsl(var(--border)) !important;
+}
+
+.ant-acceleration-job-inherited-grid span {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.ant-acceleration-job-inherited-grid strong {
+  color: hsl(var(--foreground)) !important;
+}
+
+/* Old form sticky action rows */
+.ant-job-config-footer,
+.cdc-yaml-footer,
+.ant-acceleration-job-footer {
+  background: hsl(var(--card)) !important;
+}
+
+/* Keep copied lakehouse form fields on the current Vben visual language. */
+.ant-job-config-section-head,
+.cdc-yaml-section-head,
+.ant-acceleration-job-section-head {
+  margin-bottom: 14px !important;
+  padding-bottom: 0 !important;
+  border-bottom: 0 !important;
+}
+
+.ant-job-config-section-head h3,
+.ant-acceleration-job-section-head h3,
+.cdc-yaml-section-head h3 {
+  color: hsl(var(--foreground)) !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+}
+
+.ant-job-config-footer,
+.cdc-yaml-footer,
+.ant-acceleration-job-footer {
+  position: sticky !important;
+  bottom: 0 !important;
+  z-index: 5;
+  display: flex !important;
+  justify-content: flex-end !important;
+  margin: 8px 0 0 !important;
+  padding: 12px 0 !important;
+  border-top: 0 !important;
+  background: hsl(var(--card)) !important;
+}
+
+.ant-job-config-inline-head h3,
+.ant-job-config-inline-head p {
+  color: hsl(var(--foreground)) !important;
+}
+
+.ant-job-config-inline-head p {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+
+.ant-job-config-section,
+.cdc-yaml-section,
+.ant-acceleration-job-section {
+  border-top: 0 !important;
+  border-bottom: 0 !important;
+}
+
+/* Acceleration strategy summary should follow the active Vben theme. */
+.ant-acceleration-job-strategy-summary {
+  border-color: hsl(var(--border)) !important;
+  background: hsl(var(--card)) !important;
+}
+
+.ant-acceleration-job-strategy-summary > div + div {
+  border-left-color: hsl(var(--border)) !important;
+}
+
+.ant-acceleration-job-strategy-summary span {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.ant-acceleration-job-strategy-summary strong {
+  color: hsl(var(--foreground)) !important;
+}
+
+@media (max-width: 720px) {
+  .ant-acceleration-job-strategy-summary > div + div {
+    border-top-color: hsl(var(--border)) !important;
+  }
+}
+
+/* CDC YAML database-scope summary */
+.cdc-yaml-scope-summary {
+  border-color: hsl(var(--border)) !important;
+  background: hsl(var(--card)) !important;
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.cdc-yaml-scope-summary strong {
+  color: hsl(var(--foreground)) !important;
+}
+
+/* Keep the task form action row pinned to the bottom of the detail drawer. */
+.ant-drawer .ant-job-config-form,
+.ant-drawer .cdc-yaml-form,
+.ant-drawer .ant-acceleration-job-form {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 132px);
+}
+
+.ant-drawer .ant-job-config-footer,
+.ant-drawer .cdc-yaml-footer,
+.ant-drawer .ant-acceleration-job-footer {
+  margin-top: auto !important;
+}
+
+/* Job detail owns one bottom action row, after task artifacts. */
+.job-config-panel {
+  display: flex;
+  width: 100%;
+  max-width: none !important;
+  min-height: calc(100vh - 120px);
+  flex-direction: column;
+  margin-right: 0 !important;
+  margin-left: 0 !important;
+}
+
+.job-config-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  width: fit-content;
+  margin-top: auto;
+  margin-left: auto;
+  padding: 8px 0 4px;
+  background: transparent;
+}
+
+.job-config-panel .ant-job-config-footer,
+.job-config-panel .cdc-yaml-footer,
+.job-config-panel .ant-acceleration-job-footer {
+  display: none !important;
+}
+
+.job-config-panel .ant-job-config-form,
+.job-config-panel .cdc-yaml-form,
+.job-config-panel .ant-acceleration-job-form {
+  min-height: 0 !important;
+}
+
+.job-config-panel {
+  padding-bottom: 64px;
+}
+
+/* Create modals: keep the action row transparent like the detail drawer. */
+.ant-modal .ant-job-config-footer,
+.ant-modal .cdc-yaml-footer,
+.ant-modal .ant-acceleration-job-footer {
+  background: transparent !important;
+}
+
+/* Lineage inspection drawer reused by the Vben job detail page. */
+.lineage-inspection-drawer .ant-drawer-content,
+.lineage-inspection-drawer .ant-drawer-header,
+.lineage-inspection-drawer .ant-drawer-body {
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+
+.lineage-inspection-drawer .ant-drawer-header {
+  border-bottom-color: hsl(var(--border));
+  padding: 18px 24px;
+}
+
+.lineage-inspection-drawer .ant-drawer-title {
+  color: hsl(var(--foreground));
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.lineage-inspection-drawer .ant-drawer-close {
+  color: hsl(var(--muted-foreground));
+}
+
+.lineage-inspection-drawer .ant-drawer-close:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+}
+
+.lineage-inspection-drawer .ant-drawer-body {
+  overflow-x: hidden;
+  padding: 24px 32px 32px;
+}
+
+.lineage-inspection-content {
+  min-width: 0;
+  color: hsl(var(--foreground));
+}
+
+.lineage-inspection-name {
+  color: hsl(var(--foreground));
+  font-size: 18px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.lineage-inspection-status {
+  display: flex;
+  margin-bottom: 18px !important;
+  position: relative;
+  z-index: 1;
+}
+
+.lineage-inspection-descriptions {
+  margin-top: 0 !important;
+}
+
+.lineage-inspection-descriptions .ant-descriptions-view {
+  border-color: hsl(var(--border));
+}
+
+.lineage-inspection-descriptions .ant-descriptions-row > th,
+.lineage-inspection-descriptions .ant-descriptions-row > td {
+  border-color: hsl(var(--border));
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.lineage-inspection-descriptions .ant-descriptions-item-label {
+  width: 88px;
+  min-width: 88px;
+  background: hsl(var(--muted) / 0.55);
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.lineage-inspection-descriptions .ant-descriptions-item-content {
+  min-width: 0;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.lineage-inspection-section {
+  margin-top: 22px !important;
+}
+
+.lineage-inspection-section > .text-muted-foreground {
+  color: hsl(var(--muted-foreground));
+}
+
+.lineage-inspection-section button {
+  min-width: 0;
+  border: 1px solid transparent;
+  color: hsl(var(--foreground));
+}
+
+.lineage-inspection-section button:hover {
+  border-color: hsl(var(--border));
+  background: hsl(var(--muted) / 0.6);
+}
+
+@media (max-width: 640px) {
+  .lineage-inspection-drawer .ant-drawer-body {
+    padding: 20px 18px 24px;
+  }
+
+  .lineage-inspection-descriptions .ant-descriptions-item-label {
+    width: 74px;
+    min-width: 74px;
+  }
+}

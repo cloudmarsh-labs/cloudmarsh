@@ -175,7 +175,7 @@ The service is published as a linux/amd64 image:
 IMAGE_TAG=20261027-185527
 docker buildx build --platform linux/amd64 \
   --provenance=false \
-  -t harbor-dc.example.invalid/lakehouse/lakehouse-dsh-agent:${IMAGE_TAG} --push .
+  -t ghcr.io/your-org/lakehouse-dsh-agent:${IMAGE_TAG} --push .
 ```
 
 `deploy/k8s.yaml` pins `20261027-185527`. Use a new tag for every release and

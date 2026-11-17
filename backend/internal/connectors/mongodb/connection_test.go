@@ -8,7 +8,7 @@ import (
 )
 
 func TestParseConnectionURIKeepsReplicaSetOptions(t *testing.T) {
-	parsed, err := ParseConnectionURI("mongodb://readonly:XD0wnc%40bATha8nS9@dds-a.example.com:3717,dds-b.example.com:3717/admin?replicaSet=mgset-87256647&authMechanism=SCRAM-SHA-1")
+	parsed, err := ParseConnectionURI("mongodb://readonly:change-me@mongo-a.example.com:3717,mongo-b.example.com:3717/admin?replicaSet=example-rs&authMechanism=SCRAM-SHA-1")
 	if err != nil {
 		t.Fatalf("ParseConnectionURI() error = %v", err)
 	}
@@ -16,13 +16,13 @@ func TestParseConnectionURIKeepsReplicaSetOptions(t *testing.T) {
 	if parsed.Scheme != "mongodb" {
 		t.Fatalf("scheme = %q, want mongodb", parsed.Scheme)
 	}
-	if parsed.Hosts != "dds-a.example.com:3717,dds-b.example.com:3717" {
+	if parsed.Hosts != "mongo-a.example.com:3717,mongo-b.example.com:3717" {
 		t.Fatalf("hosts = %q", parsed.Hosts)
 	}
 	if parsed.Username != "readonly" {
 		t.Fatalf("username = %q", parsed.Username)
 	}
-	if parsed.Password != "XD0wnc@bATha8nS9" {
+	if parsed.Password != "change-me" {
 		t.Fatalf("password = %q", parsed.Password)
 	}
 	if parsed.DatabaseNameHint != "admin" {
@@ -31,7 +31,7 @@ func TestParseConnectionURIKeepsReplicaSetOptions(t *testing.T) {
 	for _, want := range []string{
 		"authMechanism=SCRAM-SHA-1",
 		"authSource=admin",
-		"replicaSet=mgset-87256647",
+		"replicaSet=example-rs",
 	} {
 		if !containsOption(parsed.ConnectionOptions, want) {
 			t.Fatalf("connection options = %q, missing %q", parsed.ConnectionOptions, want)

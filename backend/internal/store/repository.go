@@ -823,6 +823,54 @@ func (r *Repository) DashboardSummary(tenantID string) (domain.DashboardSummary,
 	}, nil
 }
 
+// DashboardRunTrend aggregates the bounded recent run window on demand. The
+// result is intentionally not persisted: job_runs remains the source of truth.
+func (r *Repository) DashboardRunTrend(tenantID string, days int) (domain.DashboardRunTrend, error) {
+	if days < 1 {
+		days = 7
+	}
+	if days > 31 {
+		days = 31
+	}
+
+	location := time.Local
+	today := time.Now().In(location)
+	startOfToday := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, location)
+	start := startOfToday.AddDate(0, 0, -(days - 1))
+
+	points := make([]domain.DashboardRunTrendPoint, days)
+	byDate := make(map[string]int)
+	for index := range points {
+		date := start.AddDate(0, 0, index)
+		points[index].Date = date.Format("2006-01-02")
+		byDate[points[index].Date] = index
+	}
+
+	var runs []domain.JobRun
+	if err := applyResourceScope(r.db.Model(&domain.JobRun{}), tenantID).
+		Where("triggered_at >= ?", start).
+		Select("status", "triggered_at").
+		Find(&runs).Error; err != nil {
+		return domain.DashboardRunTrend{}, err
+	}
+	for _, run := range runs {
+		index, ok := byDate[run.TriggeredAt.In(location).Format("2006-01-02")]
+		if !ok {
+			continue
+		}
+		switch run.Status {
+		case domain.JobRunStatusSuccess:
+			points[index].Success++
+		case domain.JobRunStatusDeploying, domain.JobRunStatusRunning:
+			points[index].Running++
+		case domain.JobRunStatusFailed, domain.JobRunStatusCanceled, domain.JobRunStatusOffline:
+			points[index].Failed++
+		}
+	}
+
+	return domain.DashboardRunTrend{Points: points, RefreshedAt: time.Now()}, nil
+}
+
 func NewID(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
 }

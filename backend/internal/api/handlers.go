@@ -77,6 +77,22 @@ func (h *Handler) dashboard(c *gin.Context) {
 	c.JSON(http.StatusOK, summary)
 }
 
+func (h *Handler) dashboardRunTrend(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+
+	days := queryInt(c, "days", 7)
+	trend, err := h.repo.DashboardRunTrend(authContext.CurrentTenantID, days)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err)
+		return
+	}
+	c.JSON(http.StatusOK, trend)
+}
+
 func (h *Handler) listSources(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {

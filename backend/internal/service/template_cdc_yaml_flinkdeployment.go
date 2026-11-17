@@ -1,7 +1,6 @@
 package service
 
 import (
-	"fmt"
 	"strings"
 
 	"lakehouse-platform/backend/internal/domain"
@@ -49,7 +48,7 @@ func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domai
 	if strings.Contains(template, "upgradeMode: %s") {
 		args = append(args, string(normalizeCDCUpgradeMode(job.CDC.UpgradeMode)))
 	}
-	return fmt.Sprintf(template, args...)
+	return renderFlinkDeploymentTemplate(template, job.Resources, args...)
 }
 
 func defaultCDCYAMLFlinkDeploymentTemplate() string {
@@ -66,11 +65,13 @@ spec:
   serviceAccount: %s
   jobManager:
     resource:
-      memory: "1024m"
+      cpu: %s
+      memory: "%s"
   taskManager:
     replicas: %d
     resource:
-      memory: "1024m"
+      cpu: %s
+      memory: "%s"
   flinkConfiguration:
     table.local-time-zone: Asia/Shanghai
     execution.runtime-mode: STREAMING

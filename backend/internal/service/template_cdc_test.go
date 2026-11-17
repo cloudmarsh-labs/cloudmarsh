@@ -131,7 +131,7 @@ func TestBuildMySQLCDCSQLUsesTableDatabase(t *testing.T) {
 
 func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
 	service := &ArtifactTemplateService{cfg: config.Config{
-		AmoroRestURI:      "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest",
+		AmoroRestURI:      "http://amoro-rest:1630/api/iceberg/rest",
 		AmoroWarehouse:    "catalog-amoro",
 		AmoroUsername:     "admin",
 		AmoroPassword:     "amoro-secret",
@@ -160,7 +160,7 @@ func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
 	}
 	source := domain.SourceInstance{
 		Type:         domain.SourceTypeMySQL,
-		Host:         "svc-9c202c3e.example.invalid",
+		Host:         "mysql.example.com",
 		Port:         3306,
 		DatabaseName: "sample",
 		Username:     "readonly",
@@ -184,7 +184,7 @@ func TestBuildCDCYAMLUsesValidatedIcebergRestCatalogOptions(t *testing.T) {
 	for _, want := range []string{
 		`treat-tinyint1-as-boolean.enabled: "false"`,
 		`catalog.properties.catalog-impl: org.apache.iceberg.rest.RESTCatalog`,
-		`catalog.properties.uri: "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest"`,
+		`catalog.properties.uri: "http://amoro-rest:1630/api/iceberg/rest"`,
 		`catalog.properties.rest.auth.basic.username: "admin"`,
 		`catalog.properties.s3.path-style-access: "true"`,
 		`table.properties.format-version: "2"`,

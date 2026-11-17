@@ -1,7 +1,7 @@
 import type { SyncJob } from '../types/domain'
 import type { FlinkJobState, GrafanaDashboardRef } from '../types/job-observability'
 
-const DEFAULT_GRAFANA_BASE_URL = 'https://svc-4279b5b7.example.invalid'
+const DEFAULT_GRAFANA_BASE_URL = 'http://localhost:3000'
 const DEFAULT_GRAFANA_DASHBOARD_UID = 'flink-cdc-lag'
 const DEFAULT_GRAFANA_DASHBOARD_SLUG = 'flink-cdc-e695b0-e68dae-e581a5-e5bab7'
 const DEFAULT_GRAFANA_DASHBOARD_TITLE = 'Flink CDC 数据健康'

@@ -28,7 +28,7 @@ spec:
     spec:
       containers:
         - name: lakehouse-platform-web
-          image: harbor-dc.example.invalid/lakehouse/lakehouse-platform-frontend:20261103-102829
+          image: ghcr.io/your-org/lakehouse-platform-frontend:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 80

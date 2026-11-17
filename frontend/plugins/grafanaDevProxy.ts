@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 
 export interface GrafanaDevProxyOptions {
-  /** Grafana 根地址，例如 http://198.51.100.47:3000 */
+  /** Grafana 根地址，例如 http://localhost:3000 */
   target: string
   /** Basic Auth 账号，例如 admin:password；只读取服务端环境变量，不会打包进前端 */
   basicAuth: string

@@ -1,0 +1,541 @@
+<script lang="ts" setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+
+import { Page } from '@vben/common-ui';
+import { Button, Card, Modal, Space, Tag, Upload, message } from 'ant-design-vue';
+import { CloudUploadOutlined } from '@ant-design/icons-vue';
+
+import {
+  api,
+  type CreateSourcePayload,
+  type LakehouseSource,
+  type LakehouseSourceType,
+  type SourceTable,
+  type UpdateSourcePayload,
+} from '#/lakehouse-api';
+
+const loading = ref(false);
+const saving = ref(false);
+const error = ref('');
+const sources = ref<LakehouseSource[]>([]);
+const editorOpen = ref(false);
+const editingSourceId = ref<string | null>(null);
+const excelOpen = ref(false);
+const excelUploading = ref(false);
+const excelFile = ref<File | null>(null);
+const excelForm = reactive({
+  mode: 'overwrite' as 'append' | 'overwrite',
+  targetCatalog: 'lakehouse',
+  targetDatabase: 'ods',
+  targetTable: '',
+});
+const excelRows = ref<Array<{ error?: string; jobName: string; key: string; sheetName: string; status: 'failed' | 'released'; targetTable: string }>>([]);
+const excelMessage = ref<{ text: string; type: 'error' | 'info' | 'success' } | null>(null);
+
+const tablesOpen = ref(false);
+const tablesLoading = ref(false);
+const discoveryLoading = ref(false);
+const activeSource = ref<LakehouseSource | null>(null);
+const tables = ref<SourceTable[]>([]);
+const tableTotal = ref(0);
+const tablePage = ref(1);
+const tablePageSize = ref(20);
+const tableQuery = ref('');
+const tableDatabase = ref<string | undefined>();
+const databaseNames = ref<string[]>([]);
+
+const sourceForm = reactive<CreateSourcePayload>({
+  name: '',
+  type: 'mysql',
+  protocol: undefined,
+  host: '',
+  port: 3306,
+  databaseName: '',
+  username: '',
+  password: '',
+  connectionUri: '',
+  connectionOptions: '',
+});
+
+const editorTitle = computed(() => (editingSourceId.value ? '编辑数据源' : '新增数据源'));
+const sourceTypeLabel: Record<string, string> = { mysql: 'MySQL', clickhouse: 'ClickHouse', mongodb: 'MongoDB', excel: 'Excel' };
+const sourceColumns = [
+  { title: '名称', key: 'name', width: 240 },
+  { title: '类型', key: 'type', width: 120 },
+  { title: '连接 / 库', key: 'connection', width: 320 },
+  { title: '状态 / 最近测试', key: 'status', width: 200 },
+  { title: '操作', key: 'actions', width: 260, fixed: 'right' as const },
+];
+const tableColumns = [
+  { title: '数据库', dataIndex: 'databaseName', key: 'databaseName', width: 160 },
+  { title: '表名', dataIndex: 'tableName', key: 'tableName', width: 220 },
+  { title: '主键', dataIndex: 'primaryKey', key: 'primaryKey', width: 140 },
+  { title: '更新时间字段', dataIndex: 'updateColumn', key: 'updateColumn', width: 160 },
+  { title: '最近探测', dataIndex: 'lastDiscoveredAt', key: 'lastDiscoveredAt' },
+];
+
+function resetForm() {
+  Object.assign(sourceForm, { name: '', type: 'mysql', protocol: undefined, host: '', port: 3306, databaseName: '', username: '', password: '', connectionUri: '', connectionOptions: '' });
+}
+
+function sourceColor(source: LakehouseSource) {
+  if (source.status === 'connected' || source.status === 'ready') return 'green';
+  if (source.status === 'observing') return 'gold';
+  return 'default';
+}
+
+function sourceStatusLabel(status?: string) {
+  return ({ connected: '已连接', ready: '就绪', observing: '观察中', error: '异常' }[status ?? ''] ?? status) || '-';
+}
+
+function formatDate(value?: string) {
+  return value ? new Date(value).toLocaleString('zh-CN') : '-';
+}
+
+async function loadSources() {
+  loading.value = true;
+  error.value = '';
+  try {
+    sources.value = await api.getSources();
+    if (activeSource.value) activeSource.value = sources.value.find((source) => source.id === activeSource.value?.id) ?? activeSource.value;
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '数据源加载失败';
+    message.error(error.value);
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openCreate() {
+  editingSourceId.value = null;
+  resetForm();
+  editorOpen.value = true;
+}
+
+function openExcelImport() {
+  excelFile.value = null;
+  excelRows.value = [];
+  excelMessage.value = null;
+  excelOpen.value = true;
+}
+
+function closeExcelImport() {
+  if (!excelUploading.value) {
+    excelOpen.value = false;
+    excelFile.value = null;
+  }
+}
+
+function selectExcelFile(file: File) {
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    message.error('仅支持 .xlsx 文件');
+    return false;
+  }
+  excelFile.value = file;
+  return false;
+}
+
+function normalizeExcelIdentifier(value: string, fallback: string) {
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 63)
+    .replace(/_+$/g, '');
+  return normalized || fallback;
+}
+
+function buildExcelTargetTable(prefix: string, sheetName: string, sheetCount: number) {
+  const target = normalizeExcelIdentifier(prefix, '');
+  if (!target) return normalizeExcelIdentifier(sheetName, 'excel_table');
+  if (sheetCount <= 1) return target;
+  const normalizedSheet = normalizeExcelIdentifier(sheetName, 'sheet');
+  if (target === normalizedSheet || target.endsWith(`_${normalizedSheet}`)) {
+    return target;
+  }
+  return `${target}_${normalizedSheet}`.slice(0, 63).replace(/_+$/g, '');
+}
+
+async function submitExcelImport() {
+  if (!excelFile.value) {
+    message.warning('请先选择 .xlsx 文件');
+    return;
+  }
+  if (!excelForm.targetDatabase.trim() || !excelForm.targetTable.trim()) {
+    message.warning('请填写目标 Database 与表名');
+    return;
+  }
+  excelUploading.value = true;
+  excelRows.value = [];
+  excelMessage.value = null;
+  try {
+    const upload = await api.uploadExcelSource(excelFile.value);
+    const rows: typeof excelRows.value = [];
+    for (const table of upload.tables) {
+      const targetTable = buildExcelTargetTable(
+        excelForm.targetTable,
+        table.tableName,
+        upload.tables.length,
+      );
+      const sourceBase = upload.source.name.replace(/\s*Excel$/i, '');
+      const jobName = `excel_${normalizeExcelIdentifier(sourceBase, 'excel')}_${normalizeExcelIdentifier(table.tableName || targetTable, 'sheet')}_sync`.slice(0, 120);
+      try {
+        const job = await api.createJob({
+          incremental: { conditions: [], enabled: false },
+          jobType: 'sql_sync',
+          name: jobName,
+          resources: {
+            jobManagerCpu: '',
+            jobManagerMemory: '1024m',
+            parallelism: 1,
+            taskManagerCpu: '',
+            taskManagerMemory: '1024m',
+            taskManagerReplicas: 1,
+          },
+          schedule: { cron: '', enabled: false },
+          sourceCatalog: '',
+          sourceDatabase: table.databaseName,
+          sourceId: upload.source.id,
+          sourceTable: table.tableName,
+          sourceTableId: table.id,
+          sqlMode: 'template',
+          syncMode: excelForm.mode === 'append' ? 'incremental' : 'overwrite',
+          targetCatalog: excelForm.targetCatalog.trim() || 'lakehouse',
+          targetDatabase: excelForm.targetDatabase.trim(),
+          targetSourceId: '__lakehouse__',
+          targetTable,
+        });
+        await api.releaseJob(job.id);
+        rows.push({
+          jobName,
+          key: `${table.id}-${targetTable}`,
+          sheetName: table.tableName,
+          status: 'released',
+          targetTable,
+        });
+      } catch (cause) {
+        rows.push({
+          error: cause instanceof Error ? cause.message : '任务创建或发布失败',
+          jobName,
+          key: `${table.id}-${targetTable}`,
+          sheetName: table.tableName,
+          status: 'failed',
+          targetTable,
+        });
+      }
+    }
+    excelRows.value = rows;
+    const released = rows.filter((row) => row.status === 'released').length;
+    const failed = rows.length - released;
+    excelMessage.value = {
+      text: failed > 0
+        ? `完成 ${released} 个 Sheet，失败 ${failed} 个，请查看下方结果。`
+        : `Excel 入湖完成，${released} 个 Sheet 已生成并发布任务。`,
+      type: failed > 0 ? 'error' : 'success',
+    };
+    await loadSources();
+  } catch (cause) {
+    excelMessage.value = {
+      text: cause instanceof Error ? cause.message : 'Excel 入湖失败',
+      type: 'error',
+    };
+  } finally {
+    excelUploading.value = false;
+  }
+}
+
+async function openEdit(source: LakehouseSource) {
+  try {
+    const detail = await api.getSource(source.id);
+    editingSourceId.value = source.id;
+    Object.assign(sourceForm, { name: detail.name, type: detail.type as LakehouseSourceType, protocol: detail.protocol, host: detail.host ?? '', port: detail.port ?? 3306, databaseName: detail.databaseName ?? '', username: detail.username ?? '', password: '', connectionUri: '', connectionOptions: detail.connectionOptions ?? '' });
+    editorOpen.value = true;
+  } catch (cause) {
+    message.error(cause instanceof Error ? cause.message : '数据源详情加载失败');
+  }
+}
+
+function closeEditor() {
+  editorOpen.value = false;
+  editingSourceId.value = null;
+  resetForm();
+}
+
+function validateForm() {
+  if (!sourceForm.name.trim() || !sourceForm.databaseName.trim()) return '请填写数据源名称和默认数据库';
+  if (sourceForm.type === 'mongodb') {
+    if (!editingSourceId.value && !sourceForm.connectionUri?.trim()) return '请输入 MongoDB URI';
+    return '';
+  }
+  if (!sourceForm.host.trim() || !sourceForm.port || !sourceForm.username.trim()) return '请填写主机、端口和用户名';
+  if (!editingSourceId.value && !sourceForm.password.trim()) return '请输入数据库密码';
+  if (sourceForm.type === 'clickhouse' && !sourceForm.protocol) return '请选择 ClickHouse 协议';
+  return '';
+}
+
+async function submitSource() {
+  const validationError = validateForm();
+  if (validationError) return message.error(validationError);
+  saving.value = true;
+  const editing = Boolean(editingSourceId.value);
+  try {
+    const payload: CreateSourcePayload | UpdateSourcePayload = { ...sourceForm, name: sourceForm.name.trim(), host: sourceForm.host.trim(), databaseName: sourceForm.databaseName.trim(), username: sourceForm.username.trim(), password: sourceForm.password.trim(), connectionUri: sourceForm.connectionUri?.trim(), connectionOptions: sourceForm.connectionOptions?.trim() };
+    const source = editing ? await api.updateSource(editingSourceId.value!, payload) : await api.createSource(payload as CreateSourcePayload);
+    message.success(editing ? `数据源已更新：${source.name}` : '数据源已创建');
+    closeEditor();
+    await loadSources();
+    if (!editing) openTables(source);
+  } catch (cause) {
+    message.error(cause instanceof Error ? cause.message : '保存数据源失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function testSource(source: LakehouseSource) {
+  try {
+    const result = await api.testSource(source.id);
+    message.success(`连接测试成功：${result.name}`);
+    await loadSources();
+  } catch (cause) {
+    message.error(cause instanceof Error ? cause.message : '连接测试失败');
+  }
+}
+
+function closeTables() {
+  tablesOpen.value = false;
+  activeSource.value = null;
+}
+
+function openTables(source: LakehouseSource) {
+  activeSource.value = source;
+  tablesOpen.value = true;
+  tablePage.value = 1;
+  tablePageSize.value = 20;
+  tableQuery.value = '';
+  tableDatabase.value = undefined;
+  void loadTables();
+}
+
+async function loadTables() {
+  if (!activeSource.value) return;
+  tablesLoading.value = true;
+  try {
+    const result = await api.getSourceTables(activeSource.value.id, tablePage.value, tablePageSize.value, { query: tableQuery.value, database: tableDatabase.value });
+    tables.value = result.items ?? [];
+    tableTotal.value = Number(result.total ?? 0);
+    tablePage.value = Number(result.page ?? tablePage.value);
+    tablePageSize.value = Number(result.pageSize ?? tablePageSize.value);
+    databaseNames.value = result.databaseNames ?? [];
+  } catch (cause) {
+    message.error(cause instanceof Error ? cause.message : '源表加载失败');
+  } finally {
+    tablesLoading.value = false;
+  }
+}
+
+async function discoverTables() {
+  if (!activeSource.value) return;
+  discoveryLoading.value = true;
+  try {
+    const result = await api.discoverSource(activeSource.value.id, tableDatabase.value ? [tableDatabase.value] : undefined);
+    message.success(`探测完成，发现 ${result.discoveredCount} 张表`);
+    tablePage.value = 1;
+    await loadTables();
+  } catch (cause) {
+    message.error(cause instanceof Error ? cause.message : '探表失败');
+  } finally {
+    discoveryLoading.value = false;
+  }
+}
+
+function confirmDelete(source: LakehouseSource) {
+  Modal.confirm({ title: '删除数据源', content: `确认删除数据源“${source.name}”吗？如果仍被同步任务引用，后端会拒绝删除。`, okText: '确认删除', okButtonProps: { danger: true }, cancelText: '取消', async onOk() {
+    try {
+      await api.deleteSource(source.id);
+      message.success(`数据源已删除：${source.name}`);
+      if (activeSource.value?.id === source.id) closeTables();
+      await loadSources();
+    } catch (cause) {
+      message.error(cause instanceof Error ? cause.message : '删除数据源失败');
+    }
+  } });
+}
+
+watch(() => sourceForm.type, (type) => {
+  if (type === 'mongodb') {
+    sourceForm.protocol = 'mongodb'; sourceForm.host = ''; sourceForm.port = 0; sourceForm.username = '';
+  } else if (type === 'clickhouse') {
+    sourceForm.protocol = sourceForm.protocol || 'http'; if (sourceForm.port === 0 || sourceForm.port === 3306) sourceForm.port = 8123;
+  } else {
+    sourceForm.protocol = undefined; if (sourceForm.port === 0 || sourceForm.port === 8123) sourceForm.port = 3306;
+  }
+});
+
+onMounted(loadSources);
+</script>
+
+<template>
+  <Page title="数据源">
+    <Card :bordered="false">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <span class="font-medium">数据源列表</span>
+          <Tag color="blue">{{ sources.length }} 个数据源</Tag>
+        </div>
+        <Space>
+          <Button :loading="loading" @click="loadSources">刷新</Button>
+          <Button @click="openExcelImport"><template #icon><CloudUploadOutlined /></template>Excel 入湖</Button>
+          <Button type="primary" @click="openCreate">新增数据源</Button>
+        </Space>
+      </div>
+      <a-alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
+      <a-table :columns="sourceColumns" :data-source="sources" :loading="loading" :pagination="false" :scroll="{ x: 1140 }" row-key="id">
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'name'"><div class="font-medium">{{ record.name }}</div><div class="text-xs text-muted-foreground">{{ record.id }}</div></template>
+          <template v-else-if="column.key === 'type'"><Tag color="blue">{{ sourceTypeLabel[record.type] ?? record.type }}</Tag></template>
+          <template v-else-if="column.key === 'connection'">
+            <div class="font-mono text-xs">{{ record.host ? `${record.host}:${record.port ?? '-'}` : record.protocol ?? '-' }}</div>
+            <div class="mt-1 text-xs text-muted-foreground">
+              默认库 {{ record.databaseName || '-' }}
+              <span v-if="record.databases?.length"> · 已探测 {{ record.databases.length }} 个库</span>
+            </div>
+          </template>
+          <template v-else-if="column.key === 'status'">
+            <Tag :color="sourceColor(record)">{{ sourceStatusLabel(record.status) }}</Tag>
+            <div class="mt-1 text-xs text-muted-foreground">{{ record.lastTestedAt ? formatDate(record.lastTestedAt) : '未测试' }}</div>
+          </template>
+          <template v-else-if="column.key === 'actions'"><Space :size="0"><a-button type="link" @click="openEdit(record)">编辑</a-button><a-button type="link" @click="testSource(record)">测试</a-button><a-button type="link" @click="openTables(record)">探表</a-button><a-button danger type="link" @click="confirmDelete(record)">删除</a-button></Space></template>
+        </template>
+      </a-table>
+    </Card>
+
+    <a-modal :confirm-loading="saving" :open="editorOpen" :title="editorTitle" width="720px" @cancel="closeEditor" @ok="submitSource">
+      <a-form layout="vertical"><div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <a-form-item label="数据源名称" required><a-input v-model:value="sourceForm.name" placeholder="orders-mysql" /></a-form-item>
+        <a-form-item label="类型" required><a-select v-model:value="sourceForm.type"><a-select-option value="mysql">MySQL</a-select-option><a-select-option value="clickhouse">ClickHouse</a-select-option><a-select-option value="mongodb">MongoDB</a-select-option></a-select></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'mongodb'" class="md:col-span-2" label="MongoDB URI" required><a-textarea v-model:value="sourceForm.connectionUri" :auto-size="{ minRows: 3, maxRows: 5 }" placeholder="mongodb://user:password@host:27017/admin" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'clickhouse'" label="协议" required><a-select v-model:value="sourceForm.protocol"><a-select-option value="http">HTTP</a-select-option><a-select-option value="native">Native</a-select-option></a-select></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="主机" required><a-input v-model:value="sourceForm.host" placeholder="db.example.local" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="端口" required><a-input-number v-model:value="sourceForm.port" :max="65535" :min="1" class="w-full" /></a-form-item>
+        <a-form-item label="默认数据库" required><a-input v-model:value="sourceForm.databaseName" placeholder="orders" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="用户名" required><a-input v-model:value="sourceForm.username" placeholder="readonly" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="密码" :required="!editingSourceId"><a-input-password v-model:value="sourceForm.password" :placeholder="editingSourceId ? '留空则保持不变' : '请输入密码'" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'clickhouse'" class="md:col-span-2" label="连接参数"><a-textarea v-model:value="sourceForm.connectionOptions" :auto-size="{ minRows: 2, maxRows: 4 }" placeholder="connection_timeout=60000" /></a-form-item>
+      </div></a-form>
+    </a-modal>
+
+    <a-drawer :open="tablesOpen" :title="`${activeSource?.name ?? '数据源'} · 源表`" width="760px" @close="closeTables">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3"><Space wrap><a-input-search v-model:value="tableQuery" allow-clear placeholder="搜索库名 / 表名" style="width: 220px" @search="() => { tablePage = 1; loadTables(); }" /><a-select v-model:value="tableDatabase" allow-clear placeholder="数据库" style="width: 150px" @change="() => { tablePage = 1; loadTables(); }"><a-select-option v-for="database in databaseNames" :key="database" :value="database">{{ database }}</a-select-option></a-select></Space><Button :loading="discoveryLoading" type="primary" @click="discoverTables">重新探表</Button></div>
+      <a-table :columns="tableColumns" :data-source="tables" :loading="tablesLoading" :pagination="{ current: tablePage, pageSize: tablePageSize, total: tableTotal, showSizeChanger: true }" :scroll="{ x: 760 }" row-key="id" @change="(pagination: { current?: number; pageSize?: number }) => { tablePage = pagination.current ?? 1; tablePageSize = pagination.pageSize ?? 20; loadTables(); }" />
+    </a-drawer>
+
+    <a-modal
+      :confirm-loading="excelUploading"
+      :footer="null"
+      :open="excelOpen"
+      :width="760"
+      destroy-on-close
+      title="Excel 入湖"
+      @cancel="closeExcelImport"
+    >
+      <a-form layout="vertical">
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <a-form-item class="md:col-span-2" label="Excel 文件" required>
+            <Upload
+              :before-upload="selectExcelFile"
+              :max-count="1"
+              accept=".xlsx"
+              :show-upload-list="false"
+            >
+              <Button :disabled="excelUploading">
+                <template #icon><CloudUploadOutlined /></template>
+                选择 .xlsx 文件
+              </Button>
+            </Upload>
+            <div v-if="excelFile" class="mt-2 text-sm">
+              已选择：<span class="font-medium">{{ excelFile.name }}</span>
+              <a-button
+                class="ml-2"
+                danger
+                size="small"
+                type="link"
+                :disabled="excelUploading"
+                @click="excelFile = null"
+              >
+                移除
+              </a-button>
+            </div>
+            <div v-else class="mt-2 text-xs text-muted-foreground">仅支持 .xlsx 文件</div>
+          </a-form-item>
+          <a-form-item label="Catalog" required>
+            <a-input v-model:value="excelForm.targetCatalog" :disabled="excelUploading" placeholder="lakehouse" />
+          </a-form-item>
+          <a-form-item label="Database" required>
+            <a-input v-model:value="excelForm.targetDatabase" :disabled="excelUploading" placeholder="ods" />
+          </a-form-item>
+          <a-form-item label="表 / 表前缀" required>
+            <a-input v-model:value="excelForm.targetTable" :disabled="excelUploading" placeholder="ods_excel_table；多 Sheet 时作为前缀" />
+          </a-form-item>
+          <a-form-item label="模式" required>
+            <a-select v-model:value="excelForm.mode" :disabled="excelUploading">
+              <a-select-option value="overwrite">覆盖</a-select-option>
+              <a-select-option value="append">追加</a-select-option>
+            </a-select>
+          </a-form-item>
+        </div>
+
+        <a-alert
+          v-if="excelMessage"
+          class="mb-3"
+          :message="excelMessage.text"
+          show-icon
+          :type="excelMessage.type"
+        />
+
+        <a-table
+          v-if="excelRows.length"
+          :columns="[
+            { title: 'Sheet', dataIndex: 'sheetName', key: 'sheetName', width: 150 },
+            { title: '目标表', dataIndex: 'targetTable', key: 'targetTable', width: 180 },
+            { title: '任务', dataIndex: 'jobName', key: 'jobName' },
+            { title: '状态', key: 'status', width: 90 },
+            { title: '错误', key: 'error', width: 180 },
+          ]"
+          :data-source="excelRows"
+          :pagination="false"
+          :scroll="{ x: 720 }"
+          row-key="key"
+          size="small"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'status'">
+              <Tag :color="record.status === 'released' ? 'green' : 'red'">
+                {{ record.status === 'released' ? '已发布' : '失败' }}
+              </Tag>
+            </template>
+            <template v-else-if="column.key === 'error'">
+              <span class="text-xs text-red-500">{{ record.error || '-' }}</span>
+            </template>
+          </template>
+        </a-table>
+
+        <div class="mt-4 flex justify-end gap-2">
+          <Button :disabled="excelUploading" @click="closeExcelImport">
+            {{ excelRows.length ? '关闭' : '取消' }}
+          </Button>
+          <Button
+            v-if="!excelRows.length"
+            type="primary"
+            :loading="excelUploading"
+            @click="submitExcelImport"
+          >
+            开始入湖
+          </Button>
+          <Button v-else type="primary" @click="closeExcelImport">完成</Button>
+        </div>
+      </a-form>
+    </a-modal>
+  </Page>
+</template>

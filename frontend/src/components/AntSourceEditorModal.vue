@@ -44,7 +44,7 @@
         </a-form-item>
 
         <a-form-item v-if="form.type !== 'mongodb'" label="主机" name="host" :rules="requiredRule('请输入主机地址')">
-          <a-input v-model:value="form.host" placeholder="svc-9c202c3e.example.invalid" />
+          <a-input v-model:value="form.host" placeholder="mysql.example.com" />
         </a-form-item>
 
         <a-form-item v-if="form.type !== 'mongodb'" label="端口" name="port" :rules="requiredRule('请输入端口')">

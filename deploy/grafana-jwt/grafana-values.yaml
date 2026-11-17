@@ -2,7 +2,7 @@
 # The grafana-jwt-public Secret must contain public.pem.
 grafana.ini:
   server:
-    root_url: https://svc-4279b5b7.example.invalid/
+    root_url: http://localhost:3000/
   security:
     allow_embedding: true
   users:
@@ -16,7 +16,7 @@ grafana.ini:
     auto_sign_up: true
     key_file: /etc/grafana/jwt/public.pem
     role_attribute_path: role
-    expect_claims: '{"iss":"https://svc-034f3c9f.example.invalid","aud":"grafana"}'
+    expect_claims: '{"iss":"http://localhost:5173","aud":"grafana"}'
 
 extraSecretMounts:
   - name: grafana-jwt-public

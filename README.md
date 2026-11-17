@@ -17,7 +17,9 @@
 - `backend/`
   - Go 控制面 API，技术栈为 `cobra + gin + gorm + PostgreSQL`
 - `frontend/`
-  - Vue.js 企业后台控制台骨架，采用列表页 + 内部弹框/抽屉模式
+  - 旧版 Vue.js 企业后台控制台，迁移期间保留作回退和功能对照
+- `frontend-vben/`
+  - 当前默认前端，基于官方 Vben Admin Ant Design `v5.7.0`，已接入湖仓登录、控制面 API、Vben 路由权限和迁移中的业务页面
 
 ## 当前已实现
 
@@ -45,7 +47,7 @@
 
 - `go run ./cmd/server serve`
 
-环境变量示例见 [backend/.env.example](/Users/Example/Downloads/flink-sync/lakehouse-platform/backend/.env.example)。
+环境变量示例见 [backend/.env.example](backend/.env.example)。
 
 支持两种数据库注入方式：
 
@@ -76,9 +78,11 @@
 
 ## 前端
 
-默认 Vite 地址：`http://localhost:5173`
+默认前端地址：`http://localhost:5173`
 
-已配置 `/api` 代理到 `http://localhost:8080`。
+Compose 和 Kubernetes 默认使用 `frontend-vben/apps/web-antd` 构建的 Nginx 静态镜像，并将 `/api` 反代到控制面 API。
+
+本地开发请进入 `frontend-vben`，命令见 [Vben 前端 README](frontend-vben/README.md)。旧版 `frontend/` 仍可单独启动用于迁移对照。
 
 ### 任务详情与监控
 
@@ -106,7 +110,7 @@
 
 本地开发仍可使用 Vite 代理：
 
-1. 复制 `frontend/.env.example` 为 `frontend/.env.development.local`
+1. 复制 `frontend/.env.example` 为 `frontend/.env.development.local`（仅旧版前端的 Grafana 代理配置）
 2. 填写 `GRAFANA_PROXY_TARGET` 和 `GRAFANA_BASIC_AUTH`（建议只读 Grafana 服务账号）
 3. 设置 `VITE_GRAFANA_EMBED_MODE=proxy`
 4. 运行 `npm run dev`
@@ -115,12 +119,12 @@
 
 ## Docker Compose
 
-已经提供 [docker-compose.yml](/Users/Example/Downloads/flink-sync/lakehouse-platform/docker-compose.yml)。
+已经提供 [docker-compose.yml](docker-compose.yml)，默认构建 Vben 前端镜像。
 
 推荐启动方式：
 
 1. 在 `lakehouse-platform/` 下准备 `.env`
-   可以直接参考 [/.env.example](/Users/Example/Downloads/flink-sync/lakehouse-platform/.env.example)
+   可以直接参考 [.env.example](.env.example)
 2. 启动全部服务
 ```bash
 docker compose up --build
@@ -149,7 +153,7 @@ docker compose up --build
 
 ## Kubernetes 部署
 
-已经提供 [deploy/README.md](/Users/Example/Downloads/flink-sync/lakehouse-platform/deploy/README.md) 和 [deploy/base/kustomization.yaml](/Users/Example/Downloads/flink-sync/lakehouse-platform/deploy/base/kustomization.yaml)。
+已经提供 [deploy/README.md](deploy/README.md) 和 [deploy/base/kustomization.yaml](deploy/base/kustomization.yaml)。
 
 当前部署清单包含：
 

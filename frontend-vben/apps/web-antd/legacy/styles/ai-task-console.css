@@ -1,0 +1,340 @@
+.ai-task-console-page {
+  width: 100%;
+  height: calc(100vh - 230px);
+  min-height: 0;
+  display: grid;
+  min-width: 0;
+}
+
+.content-surface:has(.ai-task-console-page) {
+  display: grid;
+  padding: 0;
+  overflow: hidden;
+}
+
+.ai-console-shell {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 18px;
+  background: hsl(var(--card) / 0.94);
+  box-shadow: 0 16px 40px hsl(var(--primary) / 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.conversation-rail {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border-right: 1px solid hsl(var(--border));
+  background: hsl(var(--muted) / 0.45);
+}
+
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rail-head h3,
+.chat-title h2 {
+  margin: 0;
+}
+
+.rail-empty,
+.status-line {
+  color: hsl(var(--muted-foreground));
+  font-size: 0.78rem;
+}
+
+.ai-conversations {
+  min-height: 0;
+  overflow: auto;
+}
+
+.ai-conversations .ant-conversations-item {
+  border-radius: 8px;
+}
+
+.ai-conversations .ant-conversations-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-empty {
+  margin: 0;
+}
+
+.chat-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  background: hsl(var(--card) / 0.78);
+}
+
+.chat-header {
+  display: grid;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.chat-title {
+  display: grid;
+  gap: 5px;
+}
+
+.chat-title h2 {
+  color: hsl(var(--foreground));
+  font-size: 1.35rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.chat-title p:last-child {
+  max-width: 820px;
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  line-height: 1.65;
+}
+
+.capability-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-thread {
+  min-height: 0;
+  overflow: auto;
+  padding: 22px;
+  background: hsl(var(--muted) / 0.36);
+}
+
+.prompt-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 760px;
+  margin: min(12vh, 96px) auto 0;
+}
+
+.prompt-board button {
+  min-height: 54px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  cursor: pointer;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.prompt-board button:hover:not(:disabled) {
+  border-color: hsl(var(--primary) / 0.45);
+  box-shadow: 0 10px 24px hsl(var(--foreground) / 0.06);
+}
+
+.chat-footer {
+  display: grid;
+  gap: 8px;
+  padding: 12px 22px 14px;
+  border-top: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+}
+
+.status-line {
+  margin: 0;
+}
+
+.chat-footer .notice-banner {
+  margin: 0;
+}
+
+@media (min-width: 1081px) {
+  .ant-shell.is-ai-console-route {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-main {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-content {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ant-shell.is-ai-console-route .content-surface:has(.ai-task-console-page),
+  .ant-shell.is-ai-console-route .ai-task-console-page,
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .ant-shell.is-ai-console-route .content-surface:has(.ai-task-console-page) {
+    display: grid;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 980px) {
+  .ai-task-console-page {
+    height: calc(100vh - 230px);
+    min-height: 0;
+  }
+
+  .ai-console-shell {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .conversation-rail {
+    grid-template-rows: auto auto;
+    border-right: none;
+    border-bottom: 1px solid hsl(var(--border));
+  }
+
+  .ai-conversations {
+    max-height: 180px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .ant-shell.is-ai-console-route .ant-shell-sider {
+    padding: 12px 16px;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-brand {
+    margin-bottom: 10px;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-section,
+  .ant-shell.is-ai-console-route .ant-shell-header {
+    display: none;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-menu.ant-menu {
+    display: flex;
+    grid-template-columns: none;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-menu.ant-menu .ant-menu-item {
+    flex: 0 0 156px;
+    min-width: 156px;
+    height: 58px;
+    margin: 0;
+  }
+
+  .ant-shell.is-ai-console-route .ant-shell-content {
+    padding: 12px 16px 16px;
+  }
+
+  .ant-shell.is-ai-console-route .content-surface:has(.ai-task-console-page) {
+    height: calc(100dvh - 160px);
+    min-height: 0;
+  }
+
+  .ant-shell.is-ai-console-route .ai-task-console-page,
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    height: 100%;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1080px) {
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+
+  .ant-shell.is-ai-console-route .conversation-rail {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    border-right: 1px solid hsl(var(--border));
+    border-bottom: none;
+  }
+
+  .ant-shell.is-ai-console-route .ai-conversations {
+    max-height: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ai-task-console-page {
+    min-height: 0;
+  }
+
+  .ai-console-shell {
+    min-height: calc(100vh - 86px);
+    border-radius: 14px;
+  }
+
+  .ant-shell.is-ai-console-route .ai-console-shell {
+    min-height: 0;
+  }
+
+  .ant-shell.is-ai-console-route .conversation-rail {
+    padding: 10px;
+  }
+
+  .ant-shell.is-ai-console-route .ai-conversations {
+    max-height: 96px;
+  }
+
+  .ant-shell.is-ai-console-route .chat-header {
+    gap: 8px;
+    padding-top: 12px;
+    padding-bottom: 10px;
+  }
+
+  .ant-shell.is-ai-console-route .chat-title p:last-child,
+  .ant-shell.is-ai-console-route .capability-strip {
+    display: none;
+  }
+
+  .chat-header,
+  .chat-thread,
+  .chat-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .prompt-board {
+    grid-template-columns: 1fr;
+    margin-top: 20px;
+  }
+}
+
+@media (max-width: 640px) {
+  .ant-modal {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    margin: 12px auto !important;
+  }
+
+  .ant-modal .ant-modal-content {
+    padding: 16px;
+  }
+
+  .ant-modal .ant-modal-body {
+    max-height: calc(100dvh - 150px);
+    overflow: auto;
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "lakehouse-dsh-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone DSH ACP agent service for the Lakehouse Flink SQL copilot",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --env-file=.env src/server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.0.2",
+    "ws": "^8.22.0"
+  }
+}

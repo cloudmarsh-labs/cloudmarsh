@@ -30,20 +30,17 @@
 
 把以下占位镜像改成你自己的仓库地址：
 
-- `your-registry/lakehouse-platform-backend:latest`
-- `your-registry/lakehouse-platform-frontend:latest`
+- `harbor-dc.example.invalid/lakehouse/lakehouse-platform-backend:<tag>`
+- `harbor-dc.example.invalid/lakehouse/lakehouse-platform-frontend:<tag>`
 
 2. 修改连接与鉴权参数
 
 文件：
 
 - `base/configmap.yaml`
+- `base/backend-agent-secret.yaml`
 
-至少修改这些值：
-
-- `DB_PASSWORD`
-- `JWT_SECRET`
-- `ADMIN_PASSWORD`
+至少修改数据库、Amoro/MinIO、运行镜像和依赖 JAR 地址。密码、JWT、对象存储密钥、AI key 和告警 webhook 只放在 `backend-agent-secret.yaml`，部署前请替换其中全部 `REPLACE_*` 值。
 
 管理员密码必须满足当前后端强密码规则：
 
@@ -97,7 +94,7 @@ CLI 会自动换取短时 Token 并刷新；发布命令必须带 `--yes`，由�
 ```bash
 docker buildx build \
   --platform linux/amd64 \
-  -t registry.example.invalid/lakehouse/lakehouse-platform-backend:latest \
+  -t harbor-dc.example.invalid/lakehouse/lakehouse-platform-backend:<tag> \
   ./backend \
   --push
 ```
@@ -107,10 +104,10 @@ docker buildx build \
 ```bash
 docker buildx build \
   --platform linux/amd64 \
-  -f ./frontend/Dockerfile.k8s \
+  -f ./frontend-vben/apps/web-antd/Dockerfile.k8s \
   --build-arg BUILD_VERSION=$(date +%Y%m%d%H%M%S) \
-  -t registry.example.invalid/lakehouse/lakehouse-platform-frontend:latest \
-  ./frontend \
+  -t harbor-dc.example.invalid/lakehouse/lakehouse-platform-frontend:<tag> \
+  ./frontend-vben \
   --push
 ```
 
@@ -128,11 +125,11 @@ kubectl apply -k deploy/base
 
 开发环境下通过 Vite 代理转发，配置在：
 
-- `frontend/vite.config.ts`
+- `frontend-vben/apps/web-antd/vite.config.ts`
 
 Kubernetes 生产环境下通过前端容器内的 Nginx 反代，配置在：
 
-- `frontend/nginx.conf`
+- `frontend-vben/apps/web-antd/nginx.conf`
 
 当前已经配置成：
 
@@ -141,7 +138,7 @@ Kubernetes 生产环境下通过前端容器内的 Nginx 反代，配置在：
 
 ## 当前环境变量说明
 
-后端核心配置已经直接放在 `ConfigMap`：
+后端非敏感配置放在 `ConfigMap`：
 
 - `APP_PORT`
 - `DB_HOST`
@@ -154,27 +151,20 @@ Kubernetes 生产环境下通过前端容器内的 Nginx 反代，配置在：
 - `ADMIN_USERNAME`
 - `ADMIN_DISPLAY_NAME`
 - `DB_USER`
+
+敏感配置放在 `lakehouse-agent-auth` Secret：
+
 - `DB_PASSWORD`
 - `JWT_SECRET`
 - `ADMIN_PASSWORD`
+- `AMORO_PASSWORD`
+- `S3_ACCESS_KEY` / `S3_SECRET_KEY`
+- `AI_API_KEY`
+- `WECOM_ALERT_WEBHOOK_URL`
 
 ## 当前默认数据库配置
 
-当前基础清单已经按你提供的集群 PostgreSQL 地址写好：
-
-- `DB_HOST=pgsql-postgresql-hl.postgres.svc`
-- `DB_PORT=5432`
-- `DB_PASSWORD=2Gdkwml16h`
-
-我这里先按当前项目默认值保留了：
-
-- `DB_USER=postgres`
-- `DB_NAME=lakehouse_platform`
-
-如果你集群里实际不是这个用户名或库名，直接修改：
-
-- `base/configmap.yaml` 里的 `DB_USER`
-- `base/configmap.yaml` 里的 `DB_NAME`
+基础清单使用通用的 `postgres` 服务名和 `lakehouse_platform` 数据库名。请按测试集群修改 `base/configmap.yaml` 中的主机、用户名和库名，并把数据库密码放进 Secret。
 
 ## Kubernetes 发布配置
 

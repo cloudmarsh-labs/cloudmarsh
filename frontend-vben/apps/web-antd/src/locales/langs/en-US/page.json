@@ -1,0 +1,38 @@
+{
+  "auth": {
+    "login": "Login",
+    "register": "Register",
+    "codeLogin": "Code Login",
+    "qrcodeLogin": "Qr Code Login",
+    "forgetPassword": "Forget Password",
+    "profile": "Profile"
+  },
+  "dashboard": {
+    "title": "Dashboard",
+    "analytics": "Analytics",
+    "workspace": "Workspace"
+  },
+  "lakehouse": {
+    "title": "Lakehouse Platform",
+    "overview": "Overview",
+    "monitors": "Monitors",
+    "aiDiagnosis": "AI Diagnosis",
+    "aiConsole": "AI Console",
+    "sources": "Sources",
+    "jobs": "Task Management",
+    "jobDetail": "Job Details",
+    "jobConfig": "Job Configuration",
+    "assets": "Lakehouse Assets",
+    "lineage": "Lineage Map",
+    "dags": "DAG Workflows",
+    "dagDetail": "DAG Details",
+    "backfill": "Backfill",
+    "access": "Tenants & Access",
+    "audit": "Audit Logs",
+    "sql": "SQL Workbench",
+    "workspace": "Workspace",
+    "dataDev": "Data Development",
+    "dataAssets": "Data Assets",
+    "governance": "Governance"
+  }
+}

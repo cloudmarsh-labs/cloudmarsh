@@ -672,3 +672,17 @@ type DashboardSummary struct {
 	ReleaseCount  int `json:"releaseCount"`
 	AIUsageCount  int `json:"aiUsageCount"`
 }
+
+// DashboardRunTrendPoint is an on-demand aggregation of recent job runs.
+// It is derived from job_runs and is not persisted as a separate history table.
+type DashboardRunTrendPoint struct {
+	Date    string `json:"date"`
+	Success int    `json:"success"`
+	Running int    `json:"running"`
+	Failed  int    `json:"failed"`
+}
+
+type DashboardRunTrend struct {
+	Points      []DashboardRunTrendPoint `json:"points"`
+	RefreshedAt time.Time                `json:"refreshedAt"`
+}

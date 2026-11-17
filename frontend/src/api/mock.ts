@@ -4814,7 +4814,7 @@ function buildMockJobAccelerationRunnerConfig(
     `  database: "${escapeMockYamlString(asset.database)}"`,
     `  table: "${escapeMockYamlString(asset.table)}"`,
     '  properties:',
-    '    uri: "http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest"',
+    '    uri: "http://amoro-rest:1630/api/iceberg/rest"',
     '    warehouse: "catalog-amoro"',
     'clickhouse:',
     `  jdbcUrl: "jdbc:clickhouse://lakehouse-ck-ha:8123/${escapeMockYamlString(targetDatabase)}?compress=0&decompress=0"`,

@@ -56,11 +56,11 @@ spec:
 配置环境变量：
 
 ```bash
-GRAFANA_BASE_URL=https://svc-4279b5b7.example.invalid
+GRAFANA_BASE_URL=https://grafana.example.com
 GRAFANA_DASHBOARD_UID=flink-cdc-lag
 GRAFANA_DASHBOARD_SLUG=flink-cdc-e695b0-e68dae-e581a5-e5bab7
 
-GRAFANA_JWT_ISSUER=https://svc-034f3c9f.example.invalid
+GRAFANA_JWT_ISSUER=https://lakehouse.example.com
 GRAFANA_JWT_AUDIENCE=grafana
 GRAFANA_JWT_PRIVATE_KEY_FILE=/etc/lakehouse/grafana-jwt/private.pem
 GRAFANA_JWT_TTL_SECONDS=60
@@ -78,7 +78,7 @@ Authorization: Bearer <湖仓 JWT>
 
 ```json
 {
-  "url": "https://svc-4279b5b7.example.invalid/d/flink-cdc-lag/...?auth_token=...",
+  "url": "https://grafana.example.com/d/flink-cdc-lag/...?auth_token=...",
   "expiresAt": "2026-10-20T11:30:00Z"
 }
 ```
@@ -107,7 +107,7 @@ Grafana `grafana.ini`：
 
 ```ini
 [server]
-root_url = https://svc-4279b5b7.example.invalid/
+root_url = https://grafana.example.com/
 
 [security]
 allow_embedding = true
@@ -124,7 +124,7 @@ email_claim = email
 auto_sign_up = true
 key_file = /etc/grafana/jwt/public.pem
 role_attribute_path = role
-expect_claims = {"iss": "https://svc-034f3c9f.example.invalid", "aud": "grafana"}
+expect_claims = {"iss": "https://lakehouse.example.com", "aud": "grafana"}
 ```
 
 Helm values 示例：
@@ -132,7 +132,7 @@ Helm values 示例：
 ```yaml
 grafana.ini:
   server:
-    root_url: https://svc-4279b5b7.example.invalid/
+    root_url: https://grafana.example.com/
   security:
     allow_embedding: true
   users:
@@ -146,7 +146,7 @@ grafana.ini:
     auto_sign_up: true
     key_file: /etc/grafana/jwt/public.pem
     role_attribute_path: role
-    expect_claims: '{"iss":"https://svc-034f3c9f.example.invalid","aud":"grafana"}'
+    expect_claims: '{"iss":"https://lakehouse.example.com","aud":"grafana"}'
 ```
 
 然后重启 Grafana。
@@ -157,7 +157,7 @@ grafana.ini:
 
 ```json
 {
-  "iss": "https://svc-034f3c9f.example.invalid",
+  "iss": "https://lakehouse.example.com",
   "aud": "grafana",
   "sub": "user-123",
   "preferred_username": "alice",
@@ -180,7 +180,7 @@ grafana.ini:
 1. 登录湖仓平台，打开 CDC 任务详情 → 监控 → Grafana；
 2. 不应出现 Grafana 登录页；
 3. Grafana 右上角用户应为当前湖仓用户；
-4. 直接访问 `https://svc-4279b5b7.example.invalid` 仍应要求登录。
+4. 直接访问 `https://grafana.example.com` 仍应要求登录。
 
 也可以手工验证接口：
 

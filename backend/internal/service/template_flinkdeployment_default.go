@@ -14,11 +14,13 @@ spec:
   serviceAccount: %s
   jobManager:
     resource:
-      memory: "1024m"
+      cpu: %s
+      memory: "%s"
   taskManager:
     replicas: %d
     resource:
-      memory: "1024m"
+      cpu: %s
+      memory: "%s"
   flinkConfiguration:
     table.local-time-zone: Asia/Shanghai
     execution.runtime-mode: BATCH

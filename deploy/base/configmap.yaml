@@ -4,71 +4,65 @@ metadata:
   name: lakehouse-platform-config
 data:
   APP_PORT: "8080"
-  DB_HOST: pgsql-postgresql-hl.postgres.svc
+  # Non-sensitive defaults for a local or example cluster. Put passwords,
+  # tokens and API keys in the Secret referenced by backend.yaml.
+  DB_HOST: postgres
   DB_PORT: "5432"
   DB_NAME: lakehouse_platform
   DB_USER: postgres
-  DB_PASSWORD: REPLACE_ME
   DB_SSLMODE: disable
   DB_TIMEZONE: Asia/Shanghai
   JWT_ISSUER: lakehouse-platform
   JWT_EXPIRE_HOURS: "8"
-  JWT_SECRET: REPLACE_ME
   AGENT_AUTH_CLIENT_ID: lakehouse-agent
   AGENT_AUTH_USERNAME: agent-bot
   AGENT_AUTH_TOKEN_TTL_SECONDS: "REPLACE_ME"
-  DSH_AGENT_URL: http://lakehouse-dsh-agent.ai.svc.cluster.local:8080
+  DSH_AGENT_URL: http://lakehouse-dsh-agent:8080
   DSH_AGENT_TIMEOUT_SECONDS: "600"
   ADMIN_USERNAME: admin
   ADMIN_DISPLAY_NAME: 管理员
-  ADMIN_PASSWORD: REPLACE_ME
   K8S_RELEASE_NAMESPACE: lakehouse
-  K8S_FLINK_IMAGE: registry.example.invalid/apache/flink:1.20.3-java17
-  K8S_KUBECTL_IMAGE: registry.example.invalid/bitnami/kubectl:latest
-  K8S_DAG_RUNNER_IMAGE: registry.example.invalid/lakehouse/lakehouse-platform-backend:latest
+  K8S_FLINK_IMAGE: apache/flink:1.20.3-java17
+  K8S_KUBECTL_IMAGE: bitnami/kubectl:latest
+  K8S_DAG_RUNNER_IMAGE: lakehouse-platform/backend:latest
   K8S_RELEASE_SERVICE_ACCOUNT: lakehouse-platform-runtime
   K8S_FLINK_SERVICE_ACCOUNT: lakehouse-platform-runtime
   K8S_CRONJOB_SERVICE_ACCOUNT: lakehouse-platform-runtime
-  AMORO_REST_URI: http://amoro-rest.lakehouse.svc.cluster.local:1630/api/iceberg/rest
-  AMORO_WAREHOUSE: catalog-amoro
+  AMORO_REST_URI: http://amoro-rest:1630/api/iceberg/rest
+  AMORO_WAREHOUSE: catalog
   AMORO_USERNAME: admin
-  AMORO_PASSWORD: REPLACE_ME
-  S3_ENDPOINT: http://minio-hl.minio-tenant.svc.cluster.local:9000
+  S3_ENDPOINT: http://minio:9000
   S3_PATH_STYLE_ACCESS: "true"
-  S3_ACCESS_KEY: REPLACE_ME
-  S3_SECRET_KEY: REPLACE_ME
   FLINK_STATE_ROOT: s3://flink-state/flink
   EXCEL_STAGING_ROOT: s3://flink-state/excel-staging
   FLINK_JARS_PVC: flink-jars-pvc
-  FETCH_DEPS_IMAGE: registry.example.invalid/library/busybox:latest
-  FLINK_RUNNER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-sql-runner-example-1.2.0.jar
-  ICEBERG_RUNTIME_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-flink-runtime-1.20-1.10.1.jar
-  ICEBERG_AWS_BUNDLE_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/iceberg-aws-bundle-1.10.1.jar
-  MYSQL_DRIVER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/mysql-connector-j-8.4.0.jar
-  CLICKHOUSE_DRIVER_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/clickhouse-jdbc-0.6.0.jar
-  CLICKHOUSE_FLINK_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-clickhouse-4.0-SNAPSHOT.jar
-  HADOOP_CLIENT_API_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-api-3.3.6.jar
-  HADOOP_CLIENT_RUNTIME_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/hadoop-client-runtime-3.3.6.jar
-  S3_PRESTO_PLUGIN_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-s3-fs-presto-1.20.3.jar
+  FETCH_DEPS_IMAGE: busybox:latest
+  FLINK_RUNNER_JAR_URL: https://example.com/lakehouse/files/jar/flink-sql-runner-example.jar
+  ICEBERG_RUNTIME_JAR_URL: https://example.com/lakehouse/files/jar/iceberg-flink-runtime.jar
+  ICEBERG_AWS_BUNDLE_JAR_URL: https://example.com/lakehouse/files/jar/iceberg-aws-bundle.jar
+  MYSQL_DRIVER_JAR_URL: https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+  CLICKHOUSE_DRIVER_JAR_URL: https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar
+  CLICKHOUSE_FLINK_JAR_URL: https://example.com/lakehouse/files/jar/flink-connector-jdbc-clickhouse.jar
+  HADOOP_CLIENT_API_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-api/3.3.6/hadoop-client-api-3.3.6.jar
+  HADOOP_CLIENT_RUNTIME_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-runtime/3.3.6/hadoop-client-runtime-3.3.6.jar
+  S3_PRESTO_PLUGIN_JAR_URL: https://example.com/lakehouse/files/jar/flink-s3-fs-presto.jar
   FLINK_PARQUET_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar
-  FLINK_JDBC_CONNECTOR_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-3.3.0-1.20.jar
-  FLINK_CDC_DIST_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-cdc-dist-3.6.0-1.20.jar
+  FLINK_JDBC_CONNECTOR_JAR_URL: https://example.com/lakehouse/files/jar/flink-connector-jdbc.jar
+  FLINK_CDC_DIST_JAR_URL: https://example.com/lakehouse/files/jar/flink-cdc-dist.jar
   FLINK_CDC_PIPELINE_MYSQL_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.6.0-1.20/flink-cdc-pipeline-connector-mysql-3.6.0-1.20.jar
   FLINK_CDC_PIPELINE_ICEBERG_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.6.0-1.20/flink-cdc-pipeline-connector-iceberg-3.6.0-1.20.jar
   FLINK_MONGODB_CDC_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.4.0/flink-sql-connector-mongodb-cdc-3.4.0.jar
-  HTTPCORE5_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-5.2.4.jar
-  HTTPCLIENT5_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpclient5-5.2.3.jar
-  HTTPCORE5_H2_JAR_URL: https://svc-7b4355d6.example.invalid/lakehouse/files/jar/httpcore5-h2-5.2.4.jar
-  AI_API_BASE_URL: https://svc-d86c4393.example.invalid/v1/chat/completions
-  AI_API_KEY: REPLACE_ME
-  AI_MODEL: 商业旗舰模型-千问Max
-  AI_ENABLE_SEARCH: "true"
-  WECOM_ALERT_WEBHOOK_URL: "REPLACE_ME"
-  LAKEHOUSE_PUBLIC_URL: "https://svc-034f3c9f.example.invalid"
-  GRAFANA_BASE_URL: https://svc-4279b5b7.example.invalid
+  HTTPCORE5_JAR_URL: https://example.com/lakehouse/files/jar/httpcore5.jar
+  HTTPCLIENT5_JAR_URL: https://example.com/lakehouse/files/jar/httpclient5.jar
+  HTTPCORE5_H2_JAR_URL: https://example.com/lakehouse/files/jar/httpcore5-h2.jar
+  AI_API_BASE_URL: https://example.com/v1/chat/completions
+  AI_MODEL: default
+  AI_ENABLE_SEARCH: "false"
+  LAKEHOUSE_PUBLIC_URL: "http://localhost:5173"
+  GRAFANA_BASE_URL: http://localhost:3000
   GRAFANA_DASHBOARD_UID: flink-cdc-lag
-  GRAFANA_DASHBOARD_SLUG: flink-cdc-e695b0-e68dae-e581a5-e5bab7
-  GRAFANA_JWT_ISSUER: https://svc-034f3c9f.example.invalid
+  GRAFANA_DASHBOARD_SLUG: flink-cdc-lag
+  GRAFANA_JWT_ISSUER: http://localhost:5173
   GRAFANA_JWT_AUDIENCE: grafana
   GRAFANA_JWT_TTL_SECONDS: "60"
   GRAFANA_JWT_ROLE: Viewer

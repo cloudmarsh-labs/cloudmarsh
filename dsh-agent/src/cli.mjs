@@ -4,7 +4,7 @@ import process from 'node:process'
 
 const VERSION = '0.1.0'
 const TOKEN_REFRESH_SKEW_SECONDS = 60
-const DEFAULT_API_BASE = 'http://lakehouse-platform-api.lakehouse.svc.cluster.local:8080/api/v1'
+const DEFAULT_API_BASE = 'http://lakehouse-platform-api:8080/api/v1'
 
 let activeTenant = ''
 

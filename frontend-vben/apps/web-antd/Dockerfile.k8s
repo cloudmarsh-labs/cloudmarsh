@@ -1,0 +1,26 @@
+ARG NODE_BUILDER_IMAGE=node:22-alpine
+ARG NGINX_BASE_IMAGE=nginx:1.27-alpine
+
+FROM ${NODE_BUILDER_IMAGE} AS builder
+
+WORKDIR /app
+
+RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
+COPY internal ./internal
+COPY packages ./packages
+COPY scripts ./scripts
+COPY apps/web-antd ./apps/web-antd
+
+RUN pnpm install --frozen-lockfile --ignore-scripts
+RUN pnpm --filter @vben/node-utils run stub
+RUN pnpm --filter @vben/vite-config run stub
+RUN pnpm --filter @lakehouse-platform/web run build
+
+FROM ${NGINX_BASE_IMAGE}
+
+COPY apps/web-antd/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/apps/web-antd/dist /usr/share/nginx/html
+
+EXPOSE 80

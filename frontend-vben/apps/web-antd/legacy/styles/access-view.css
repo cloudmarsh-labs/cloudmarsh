@@ -1,0 +1,65 @@
+.ant-access-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+
+.ant-access-form-full {
+  grid-column: 1 / -1;
+}
+
+.ant-access-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  padding-top: 8px;
+}
+
+.ant-membership-editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.ant-membership-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ant-membership-head strong,
+.ant-membership-head p {
+  margin: 0;
+}
+
+.ant-membership-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ant-membership-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 140px) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.ant-membership-row .ant-form-item {
+  margin-bottom: 0;
+}
+
+.ant-membership-remove {
+  margin-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .ant-access-form-grid,
+  .ant-membership-row {
+    grid-template-columns: 1fr;
+  }
+}
