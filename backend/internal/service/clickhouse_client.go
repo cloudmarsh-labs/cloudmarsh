@@ -162,22 +162,19 @@ func clickHouseProtocolCandidatesForSource(source domain.SourceInstance) []click
 	switch domain.ClickHouseProtocol(strings.ToLower(strings.TrimSpace(source.Protocol))) {
 	case domain.ClickHouseProtocolHTTP:
 		return []clickhouse.Protocol{clickhouse.HTTP}
+	case domain.ClickHouseProtocolHTTPS:
+		return []clickhouse.Protocol{clickhouse.HTTP}
 	case domain.ClickHouseProtocolNative:
 		return []clickhouse.Protocol{clickhouse.Native}
-	}
-
-	switch source.Port {
-	case 8123, 8443:
-		return []clickhouse.Protocol{clickhouse.HTTP, clickhouse.Native}
-	case 9000, 9440:
-		return []clickhouse.Protocol{clickhouse.Native, clickhouse.HTTP}
 	default:
-		return []clickhouse.Protocol{clickhouse.Native, clickhouse.HTTP}
+		// HTTP is the platform default. Keep Native (9000/9440) opt-in so a
+		// legacy row with an empty protocol cannot use the wrong interface.
+		return []clickhouse.Protocol{clickhouse.HTTP}
 	}
 }
 
 func clickHouseTLSConfigForSource(source domain.SourceInstance, protocol clickhouse.Protocol) *tls.Config {
-	if (protocol == clickhouse.HTTP && source.Port == 8443) || (protocol == clickhouse.Native && source.Port == 9440) {
+	if (protocol == clickhouse.HTTP && (source.Port == 8443 || strings.EqualFold(strings.TrimSpace(source.Protocol), string(domain.ClickHouseProtocolHTTPS)))) || (protocol == clickhouse.Native && source.Port == 9440) {
 		return &tls.Config{}
 	}
 	return nil

@@ -118,7 +118,7 @@ func validateJobSourceCompatibility(source domain.SourceInstance) error {
 	}
 
 	protocol := strings.ToLower(strings.TrimSpace(source.Protocol))
-	if protocol == "" || protocol == string(domain.ClickHouseProtocolHTTP) {
+	if protocol == "" || protocol == string(domain.ClickHouseProtocolHTTP) || protocol == string(domain.ClickHouseProtocolHTTPS) {
 		return nil
 	}
 

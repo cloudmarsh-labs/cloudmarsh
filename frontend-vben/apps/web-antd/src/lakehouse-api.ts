@@ -22,6 +22,24 @@ export interface DashboardRunTrend {
   refreshedAt?: string;
 }
 
+export interface TrinoQueryInput {
+  sql: string;
+  catalog?: string;
+  schema?: string;
+}
+
+export interface TrinoQueryResult {
+  queryId: string;
+  columns: Array<{ name: string; type?: string }>;
+  rows: unknown[][];
+  stats?: Record<string, unknown>;
+  warnings?: string[];
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+export type KafkaSecurityProtocol = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL';
+
 export interface LakehouseSource {
   id: string;
   name: string;
@@ -33,12 +51,16 @@ export interface LakehouseSource {
   protocol?: string;
   username?: string;
   connectionOptions?: string;
+  brokers?: string;
+  topic?: string;
+  consumerGroup?: string;
+  securityProtocol?: KafkaSecurityProtocol | string;
   status?: string;
   lastTestedAt?: string;
   createdAt?: string;
 }
 
-export type LakehouseSourceType = 'mysql' | 'clickhouse' | 'excel' | 'mongodb';
+export type LakehouseSourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb';
 
 export interface CreateSourcePayload {
   name: string;
@@ -51,6 +73,10 @@ export interface CreateSourcePayload {
   password: string;
   connectionUri?: string;
   connectionOptions?: string;
+  brokers?: string;
+  topic?: string;
+  consumerGroup?: string;
+  securityProtocol?: KafkaSecurityProtocol | string;
 }
 
 export interface UpdateSourcePayload extends Omit<CreateSourcePayload, 'password'> {
@@ -104,6 +130,171 @@ export interface LakehouseCatalogTable {
   table: string;
 }
 
+export interface AmoroCatalogDatabase {
+  name: string;
+  tables: string[];
+}
+
+export interface AmoroCatalog {
+  catalog: string;
+  databases: AmoroCatalogDatabase[];
+}
+
+export type AmoroOptimizerGroupStatus = 'running' | 'paused' | 'degraded' | 'error';
+export type AmoroBindingScope = 'catalog' | 'database' | 'table';
+export type AmoroOptimizerTaskType = 'minor_compaction' | 'major_compaction' | 'rewrite';
+export type AmoroOptimizerTaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'paused';
+
+export interface AmoroOptimizerGroup {
+  id: string;
+  tenantId: string;
+  name: string;
+  description: string;
+  status: AmoroOptimizerGroupStatus;
+  container?: string;
+  properties?: Record<string, string>;
+  bindingCount: number;
+  optimizerCount: number;
+  lastRunAt?: string;
+  nextRunAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AmoroOptimizerGroupPayload {
+  tenantId?: string;
+  name: string;
+  description: string;
+  status: AmoroOptimizerGroupStatus;
+}
+
+export interface AmoroOptimizerBinding {
+  id: string;
+  groupId: string;
+  scope: AmoroBindingScope;
+  catalog: string;
+  database?: string;
+  table?: string;
+  displayName: string;
+  status: 'active' | 'paused';
+  createdAt: string;
+}
+
+export interface AmoroOptimizerBindingPayload {
+  groupId: string;
+  scope: AmoroBindingScope;
+  catalog: string;
+  database?: string;
+  table?: string;
+}
+
+export interface AmoroOptimizerTask {
+  id: string;
+  groupId: string;
+  groupName: string;
+  catalog: string;
+  database: string;
+  table: string;
+  type: AmoroOptimizerTaskType;
+  status: AmoroOptimizerTaskStatus;
+  schedule: string;
+  lastRunAt?: string;
+  nextRunAt?: string;
+  lastDurationMs?: number;
+  lastMessage?: string;
+  runCount: number;
+  updatedAt: string;
+}
+
+export interface AmoroOptimizerRun {
+  id: string;
+  taskId: string;
+  groupId: string;
+  status: AmoroOptimizerTaskStatus;
+  startedAt: string;
+  finishedAt?: string;
+  durationMs?: number;
+  summary: string;
+  inputFiles: number;
+  outputFiles: number;
+}
+
+export interface AmoroOptimizerAudit {
+  id: string;
+  groupId?: string;
+  taskId?: string;
+  action: string;
+  resourceType: 'optimizer_group' | 'optimizer_binding' | 'optimizer_task' | 'optimizer_run';
+  resourceId: string;
+  operator: string;
+  status: 'success' | 'failed';
+  detail: string;
+  createdAt: string;
+}
+
+export interface AmoroOverview {
+  catalog: AmoroCatalog;
+  summary: {
+    groupCount: number;
+    activeGroupCount: number;
+    bindingCount: number;
+    taskCount: number;
+    runningTaskCount: number;
+    failedTaskCount: number;
+  };
+  groups: AmoroOptimizerGroup[];
+  tasks: AmoroOptimizerTask[];
+  audits: AmoroOptimizerAudit[];
+}
+
+/** Read-only objects returned by the native Amoro proxy endpoints. */
+export interface AmoroNativeCatalog {
+  name: string;
+  optimizerGroup?: string;
+  format?: string;
+  properties?: Record<string, unknown>;
+}
+
+export interface AmoroNativeTable {
+  catalog: string;
+  database: string;
+  table: string;
+  optimizerGroup?: string;
+  status?: string;
+  updatedAt?: string;
+}
+
+export interface AmoroNativeOptimizerGroup {
+  id: string;
+  name: string;
+  status?: string;
+  container?: string;
+  properties?: Record<string, string>;
+  optimizerCount?: number;
+  tableCount?: number;
+  updatedAt?: string;
+}
+
+export interface AmoroNativeOverview {
+  catalog: AmoroNativeCatalog;
+  groups: AmoroNativeOptimizerGroup[];
+  tables: AmoroNativeTable[];
+}
+
+export interface AmoroOptimizerRunPageResponse {
+  items: AmoroOptimizerRun[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AmoroOptimizerAuditPageResponse {
+  items: AmoroOptimizerAudit[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface LakehouseTableStructure {
   catalog: string;
   database: string;
@@ -122,6 +313,21 @@ export interface LakehouseTableStructure {
 export interface ExcelUploadResult {
   source: LakehouseSource;
   tables: SourceTable[];
+}
+
+export interface KafkaField {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  isPrimaryKey?: boolean;
+  comment?: string;
+}
+
+export interface KafkaJobConfig {
+  consumerGroup?: string;
+  startupMode?: 'earliest-offset' | 'latest-offset' | 'group-offsets' | string;
+  jsonSchema?: string;
+  fields?: KafkaField[];
 }
 
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc';
@@ -324,6 +530,7 @@ export interface SyncJob {
   };
   incremental?: { enabled: boolean; conditions: Array<{ field: string; logic?: 'AND' | 'OR' }> };
   cdc?: Record<string, unknown>;
+  kafka?: KafkaJobConfig;
   cdcYaml?: Record<string, unknown>;
   sqlMode?: 'template' | 'custom';
   sqlOverride?: string;
@@ -359,6 +566,7 @@ export interface UpdateJobPayload {
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
   cdc?: Record<string, unknown>;
+  kafka?: KafkaJobConfig;
   cdcYaml?: Record<string, unknown>;
   sqlMode?: 'template' | 'custom';
   sqlOverride?: string;
@@ -385,6 +593,7 @@ export interface CreateJobPayload {
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
   cdc?: Record<string, unknown>;
+  kafka?: KafkaJobConfig;
   cdcYaml?: Record<string, unknown>;
   componentMetricsEnabled?: boolean;
 }
@@ -803,6 +1012,49 @@ export interface UserMembershipSummary {
   role: 'admin' | 'member';
 }
 
+export type DataPermissionAction = 'select' | 'insert' | 'update' | 'delete' | 'drop';
+
+export interface DataPermissionRule {
+  id: string;
+  database: string;
+  table: string;
+  actions: DataPermissionAction[];
+  columns?: DataPermissionColumn[];
+  filter?: string;
+  filterEnvironment?: DataPermissionEnvironment;
+}
+
+export interface DataPermissionColumn {
+  name: string;
+  allow?: boolean;
+  mask?: string;
+  maskEnvironment?: DataPermissionEnvironment;
+}
+
+export interface DataPermissionEnvironment {
+  user?: string;
+}
+
+export interface PermissionGroup {
+  id: string;
+  tenantId: string;
+  name: string;
+  description: string;
+  rules: DataPermissionRule[];
+  memberCount?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CreatePermissionGroupPayload {
+  tenantId: string;
+  name: string;
+  description: string;
+  rules: DataPermissionRule[];
+}
+
+export interface UpdatePermissionGroupPayload extends CreatePermissionGroupPayload {}
+
 export interface ManagedUser {
   id: string;
   username: string;
@@ -812,6 +1064,7 @@ export interface ManagedUser {
   sessionNeverExpires: boolean;
   createdAt: string;
   memberships: UserMembershipSummary[];
+  permissionGroupIds?: string[];
 }
 
 export interface CreateTenantPayload {
@@ -837,6 +1090,7 @@ export interface CreateUserPayload {
   globalRole: 'user' | 'super_admin';
   sessionNeverExpires?: boolean;
   memberships: MembershipPayload[];
+  permissionGroupIds?: string[];
 }
 
 export interface UpdateUserPayload {
@@ -845,6 +1099,7 @@ export interface UpdateUserPayload {
   globalRole: 'user' | 'super_admin';
   sessionNeverExpires?: boolean;
   memberships: MembershipPayload[];
+  permissionGroupIds?: string[];
 }
 
 export interface OperationAudit {
@@ -950,6 +1205,12 @@ export const api = {
   },
   getDashboardRunTrend(days = 7) {
     return requestClient.get<DashboardRunTrend>(`/dashboard/run-trend?days=${days}`);
+  },
+  queryTrino(payload: TrinoQueryInput) {
+    return requestClient.post<TrinoQueryResult>('/trino/query', payload);
+  },
+  getTrinoCatalogs() {
+    return requestClient.get<string[]>('/trino/catalogs');
   },
   getSources() {
     return requestClient.get<LakehouseSource[]>('/sources');
@@ -1364,6 +1625,95 @@ export const api = {
   },
   listUsers() {
     return requestClient.get<ManagedUser[]>('/admin/users');
+  },
+  listPermissionGroups(tenantId?: string) {
+    return requestClient.get<PermissionGroup[]>('/admin/permission-groups', tenantId ? { params: { tenantId } } : undefined);
+  },
+  createPermissionGroup(payload: CreatePermissionGroupPayload) {
+    return requestClient.post<PermissionGroup>('/admin/permission-groups', payload);
+  },
+  updatePermissionGroup(id: string, payload: UpdatePermissionGroupPayload) {
+    return requestClient.put<PermissionGroup>(`/admin/permission-groups/${encodeURIComponent(id)}`, payload);
+  },
+  deletePermissionGroup(id: string) {
+    return requestClient.delete<void>(`/admin/permission-groups/${encodeURIComponent(id)}`);
+  },
+  getAmoroCatalog() {
+    return requestClient.get<AmoroCatalog>('/catalog/amoro');
+  },
+  getAmoroOverview() {
+    return requestClient.get<AmoroOverview>('/amoro/overview');
+  },
+  getAmoroNativeOverview() {
+    return requestClient.get<AmoroNativeOverview>('/amoro/overview');
+  },
+  listAmoroNativeCatalogs() {
+    return requestClient.get<AmoroNativeCatalog[]>('/amoro/catalogs');
+  },
+  listAmoroNativeDatabases(catalog: string) {
+    return requestClient.get<string[]>(`/amoro/catalogs/${encodeURIComponent(catalog)}/databases`);
+  },
+  listAmoroNativeTables(catalog: string, database: string) {
+    return requestClient.get<AmoroNativeTable[]>(
+      `/amoro/catalogs/${encodeURIComponent(catalog)}/databases/${encodeURIComponent(database)}/tables`,
+    );
+  },
+  listAmoroNativeOptimizerGroups() {
+    return requestClient.get<AmoroNativeOptimizerGroup[]>('/amoro/optimizer-groups');
+  },
+  listAmoroNativeOptimizerContainers() {
+    return requestClient.get<string[]>('/amoro/optimizer-containers');
+  },
+  createAmoroNativeOptimizerGroup(payload: { name: string; container: string; properties?: Record<string, string> }) {
+    return requestClient.post<AmoroNativeOptimizerGroup>('/amoro/optimizer-groups', payload);
+  },
+  updateAmoroNativeOptimizerGroup(id: string, payload: { name: string; container: string; properties?: Record<string, string> }) {
+    return requestClient.put<AmoroNativeOptimizerGroup>(`/amoro/optimizer-groups/${encodeURIComponent(id)}`, payload);
+  },
+  deleteAmoroNativeOptimizerGroup(id: string) {
+    return requestClient.delete<void>(`/amoro/optimizer-groups/${encodeURIComponent(id)}`);
+  },
+  listAmoroGroups(tenantId?: string) {
+    return requestClient.get<AmoroOptimizerGroup[]>('/amoro/groups', tenantId ? { params: { tenantId } } : undefined);
+  },
+  createAmoroGroup(payload: AmoroOptimizerGroupPayload) {
+    return requestClient.post<AmoroOptimizerGroup>('/amoro/groups', payload);
+  },
+  updateAmoroGroup(id: string, payload: AmoroOptimizerGroupPayload) {
+    return requestClient.put<AmoroOptimizerGroup>(`/amoro/groups/${encodeURIComponent(id)}`, payload);
+  },
+  deleteAmoroGroup(id: string) {
+    return requestClient.delete<void>(`/amoro/groups/${encodeURIComponent(id)}`);
+  },
+  listAmoroBindings(groupId?: string) {
+    return requestClient.get<AmoroOptimizerBinding[]>('/amoro/bindings', groupId ? { params: { groupId } } : undefined);
+  },
+  createAmoroBinding(payload: AmoroOptimizerBindingPayload) {
+    return requestClient.post<AmoroOptimizerBinding>('/amoro/bindings', payload);
+  },
+  updateAmoroBinding(id: string, payload: Partial<Pick<AmoroOptimizerBinding, 'status'>>) {
+    return requestClient.put<AmoroOptimizerBinding>(`/amoro/bindings/${encodeURIComponent(id)}`, payload);
+  },
+  deleteAmoroBinding(id: string) {
+    return requestClient.delete<void>(`/amoro/bindings/${encodeURIComponent(id)}`);
+  },
+  listAmoroTasks(query: { groupId?: string; status?: AmoroOptimizerTaskStatus } = {}) {
+    const params = new URLSearchParams();
+    if (query.groupId) params.set('groupId', query.groupId);
+    if (query.status) params.set('status', query.status);
+    const suffix = params.toString();
+    return requestClient.get<AmoroOptimizerTask[]>(`/amoro/tasks${suffix ? `?${suffix}` : ''}`);
+  },
+  runAmoroTask(id: string) {
+    return requestClient.post<AmoroOptimizerTask>(`/amoro/tasks/${encodeURIComponent(id)}/run`);
+  },
+  listAmoroTaskRuns(id: string, page = 1, pageSize = 20) {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    return requestClient.get<AmoroOptimizerRunPageResponse>(`/amoro/tasks/${encodeURIComponent(id)}/runs?${params.toString()}`);
+  },
+  listAmoroAudits(page = 1, pageSize = 20) {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    return requestClient.get<AmoroOptimizerAuditPageResponse>(`/amoro/audits?${params.toString()}`);
   },
   createUser(payload: CreateUserPayload) {
     return requestClient.post<ManagedUser>('/admin/users', payload);

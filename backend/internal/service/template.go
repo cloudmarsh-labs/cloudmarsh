@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -103,6 +104,12 @@ func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.Artifa
 }
 
 func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if isKafkaSource(source) || isKafkaJob(job) {
+		if source.Type != domain.SourceTypeKafka {
+			return "", errors.New("Kafka 任务的同步源必须是 Kafka 数据源")
+		}
+		return s.buildKafkaSQL(job, source, table)
+	}
 	if isCDCJob(job) {
 		if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
 			userSQL := stripManagedBootstrapSQL(job.SQLOverride)

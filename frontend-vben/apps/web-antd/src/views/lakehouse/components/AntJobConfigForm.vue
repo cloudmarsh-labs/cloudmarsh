@@ -156,6 +156,56 @@
         </div>
       </section>
 
+      <section v-if="isKafkaSource && form.kafka" id="job-config-kafka" class="ant-job-config-section">
+        <div class="ant-job-config-section-head">
+          <h3>Kafka 消息配置</h3>
+        </div>
+
+        <div class="ant-job-config-grid">
+          <a-form-item label="任务级 Consumer Group" :name="['kafka', 'consumerGroup']" :rules="requiredRule('请输入 Kafka Consumer Group')">
+            <a-input v-model:value="form.kafka.consumerGroup" placeholder="lakehouse-sync" />
+          </a-form-item>
+
+          <a-form-item label="启动位点" :name="['kafka', 'startupMode']" :rules="requiredRule('请选择 Kafka 启动位点')">
+            <a-select v-model:value="form.kafka.startupMode">
+              <a-select-option value="earliest-offset">从最早位点开始</a-select-option>
+              <a-select-option value="latest-offset">从最新位点开始</a-select-option>
+              <a-select-option value="group-offsets">使用 Consumer Group 已提交位点</a-select-option>
+            </a-select>
+          </a-form-item>
+        </div>
+
+        <a-form-item label="JSON Schema" :name="['kafka', 'jsonSchema']">
+          <a-textarea
+            v-model:value="form.kafka.jsonSchema"
+            :auto-size="{ minRows: 5, maxRows: 12 }"
+            placeholder='{"type":"object","properties":{"id":{"type":"integer"},"payload":{"type":"string"}},"required":["id"]}'
+          />
+        </a-form-item>
+
+        <div class="ant-kafka-fields-head">
+          <div>
+            <h4>消息字段</h4>
+            <p>JSON Schema 与消息字段任选其一；填写 JSON Schema 后以 JSON Schema 为准。</p>
+          </div>
+          <a-button html-type="button" @click="form.kafka.fields.push({ name: '', dataType: 'STRING', nullable: true, isPrimaryKey: false, comment: '' })">
+            添加字段
+          </a-button>
+        </div>
+
+        <div v-if="form.kafka.fields.length" class="ant-kafka-fields-list">
+          <div v-for="(field, index) in form.kafka.fields" :key="`kafka-field-${index}`" class="ant-kafka-field-row">
+            <a-input v-model:value="field.name" placeholder="字段名" />
+            <a-input v-model:value="field.dataType" placeholder="STRING / BIGINT" />
+            <a-switch v-model:checked="field.nullable" checked-children="可空" un-checked-children="必填" />
+            <a-switch v-model:checked="field.isPrimaryKey" checked-children="主键" un-checked-children="普通" />
+            <a-input v-model:value="field.comment" placeholder="注释（可选）" />
+            <a-button danger html-type="button" type="text" @click="form.kafka.fields.splice(index, 1)">移除</a-button>
+          </div>
+        </div>
+        <div v-else class="ant-form-help">暂无消息字段</div>
+      </section>
+
       <section v-if="showRuntimeResources" id="job-config-resources" class="ant-job-config-section">
         <div class="ant-job-config-section-head">
           <h3>资源与运行</h3>
@@ -186,7 +236,7 @@
         </div>
       </section>
 
-      <section v-if="form.syncMode === 'cdc'" class="ant-job-config-section">
+      <section v-if="form.syncMode === 'cdc' && !isKafkaSource" class="ant-job-config-section">
         <div class="ant-job-config-section-head">
           <h3>CDC 启动位点</h3>
         </div>
@@ -321,7 +371,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { CDCConfig, IncrementalConfig, ResourceSpec, ScheduleSpec, SQLMode, SyncMode } from './legacy-form-types'
+import type { CDCConfig, IncrementalConfig, KafkaJobConfig, ResourceSpec, ScheduleSpec, SQLMode, SyncMode } from './legacy-form-types'
 import type { LakehouseFieldOptions } from './legacy-form-types'
 
 type SelectValue = string | number
@@ -354,6 +404,7 @@ interface JobConfigFormModel {
   clickHouseSink: { columnsSql: string }
   componentMetricsEnabled?: boolean
   sqlOverride?: string
+  kafka?: KafkaJobConfig
 }
 
 interface FormExpose {
@@ -380,7 +431,7 @@ const props = withDefaults(
     incrementalLogicOptions: ReadonlyArray<SelectOption>
     incrementalFieldOptions: ReadonlyArray<SelectOption>
     cdcStartupModeOptions?: ReadonlyArray<SelectOption>
-    cdcSourceType?: 'mysql' | 'mongodb' | 'unknown'
+    cdcSourceType?: 'mysql' | 'mongodb' | 'kafka' | 'unknown'
     sourceLakehouseOptions?: LakehouseFieldOptions
     lakehouseCatalogLoading?: boolean
     lakehouseCatalogError?: string
@@ -396,6 +447,7 @@ const props = withDefaults(
     taskKindLabel?: string
     readonlySourceLabel?: string
     customSqlPlaceholder?: string
+    showKafkaConfig?: boolean
   }>(),
   {
     allowSqlMode: false,
@@ -413,7 +465,8 @@ const props = withDefaults(
     sourceDatabaseOptions: () => [],
     showClickhouseSink: false,
     showRuntimeResources: false,
-    sqlModeOptions: () => []
+    sqlModeOptions: () => [],
+    showKafkaConfig: false
   }
 )
 
@@ -437,6 +490,7 @@ const formRef = ref<FormExpose | null>(null)
 const submitLabel = props.mode === 'create' ? '保存任务' : '保存任务配置'
 const cancelLabel = props.mode === 'create' ? '取消' : '关闭'
 const isMongoCDC = computed(() => props.cdcSourceType === 'mongodb')
+const isKafkaSource = computed(() => props.showKafkaConfig && Boolean(props.form.kafka))
 // Mirror the legacy visibility rule against the actual child form model. The
 // parent can briefly expose its pre-load sync mode while the existing job is
 // being applied; deriving this locally keeps the section in sync with the
@@ -445,6 +499,7 @@ const showIncrementalSection = computed(
   () =>
     props.form.syncMode === 'incremental' &&
     !props.sourceIsLakehouse &&
+    !isKafkaSource.value &&
     props.targetIsLakehouse,
 )
 const lakehouseNoOptionsText = computed(() => {
@@ -559,6 +614,38 @@ async function submitForm() {
   gap: 2px 16px;
 }
 
+.ant-kafka-fields-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  margin: 16px 0 12px;
+}
+
+.ant-kafka-fields-head h4 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.ant-kafka-fields-head p {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.ant-kafka-fields-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ant-kafka-field-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(110px, 0.8fr) auto auto minmax(140px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
 .ant-config-number {
   width: 100%;
 }
@@ -608,7 +695,8 @@ async function submitForm() {
 
 @media (max-width: 720px) {
   .ant-job-config-grid,
-  .ant-incremental-row {
+  .ant-incremental-row,
+  .ant-kafka-field-row {
     grid-template-columns: 1fr;
   }
 }

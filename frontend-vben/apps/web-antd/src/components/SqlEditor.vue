@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import {
@@ -19,6 +19,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
+import { usePreferences } from '@vben/preferences';
 
 const props = withDefaults(
   defineProps<{
@@ -38,12 +39,43 @@ const emit = defineEmits<{
   'update:modelValue': [value: string];
 }>();
 
+const { isDark } = usePreferences();
+
 const host = ref<HTMLDivElement>();
 let view: EditorView | undefined;
 let syncing = false;
 
 function createEditor() {
   if (!host.value) return;
+  const theme = EditorView.theme(
+    {
+      '&': {
+        backgroundColor: isDark.value ? '#282c34' : 'hsl(var(--background))',
+        color: isDark.value ? '#abb2bf' : 'hsl(var(--foreground))',
+        fontSize: '13px',
+        height: props.height,
+      },
+      '.cm-content': {
+        caretColor: isDark.value ? '#528bff' : 'hsl(var(--primary))',
+        fontFamily: 'SFMono-Regular, Consolas, monospace',
+      },
+      '.cm-cursor, .cm-dropCursor': {
+        borderLeftColor: isDark.value ? '#528bff' : 'hsl(var(--primary))',
+      },
+      '.cm-gutters': {
+        backgroundColor: isDark.value ? '#282c34' : 'hsl(var(--background))',
+        borderRightColor: 'hsl(var(--border))',
+        color: isDark.value ? '#636d83' : 'hsl(var(--muted-foreground))',
+      },
+      '.cm-activeLine, .cm-activeLineGutter': {
+        backgroundColor: isDark.value
+          ? 'rgba(255,255,255,0.04)'
+          : 'hsl(var(--muted) / 0.55)',
+      },
+      '.cm-scroller': { overflow: 'auto' },
+    },
+    { dark: isDark.value },
+  );
   view = new EditorView({
     parent: host.value,
     state: EditorState.create({
@@ -70,15 +102,8 @@ function createEditor() {
           ...defaultKeymap,
         ]),
         EditorView.editable.of(!props.readonly),
-        oneDark,
-        EditorView.theme(
-          {
-            '&': { fontSize: '13px', height: props.height },
-            '.cm-content': { fontFamily: 'SFMono-Regular, Consolas, monospace' },
-            '.cm-scroller': { overflow: 'auto' },
-          },
-          { dark: true },
-        ),
+        ...(isDark.value ? [oneDark] : []),
+        theme,
       ],
     }),
   });
@@ -97,6 +122,13 @@ watch(
   },
 );
 
+watch(isDark, async () => {
+  view?.destroy();
+  view = undefined;
+  await nextTick();
+  createEditor();
+});
+
 onMounted(createEditor);
 onBeforeUnmount(() => view?.destroy());
 </script>
@@ -104,6 +136,6 @@ onBeforeUnmount(() => view?.destroy());
 <template>
   <div
     ref="host"
-    class="overflow-hidden rounded-lg border border-border bg-[#282c34]"
+    class="overflow-hidden rounded-lg border border-border bg-background"
   ></div>
 </template>

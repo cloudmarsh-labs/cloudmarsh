@@ -55,8 +55,27 @@ func TestFlinkSQLAgentServiceChat(t *testing.T) {
 
 func TestFlinkSQLAgentServiceRequiresConfiguration(t *testing.T) {
 	service := NewFlinkSQLAgentService(config.Config{})
+	if service.Enabled() {
+		t.Fatal("Enabled() = true without DSH configuration")
+	}
 	_, err := service.Chat(context.Background(), AuthContext{}, domain.SyncJob{}, FlinkSQLAgentInput{Message: "x"})
 	if err == nil {
 		t.Fatal("Chat() succeeded without DSH configuration")
+	}
+}
+
+func TestFlinkSQLAgentServiceEnabledRequiresURLAndToken(t *testing.T) {
+	for name, cfg := range map[string]config.Config{
+		"url only":   {DSHAgentURL: "http://dsh"},
+		"token only": {DSHAgentServiceToken: "token"},
+		"both":       {DSHAgentURL: "http://dsh", DSHAgentServiceToken: "token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := NewFlinkSQLAgentService(cfg)
+			want := name == "both"
+			if got := service.Enabled(); got != want {
+				t.Fatalf("Enabled() = %v, want %v", got, want)
+			}
+		})
 	}
 }

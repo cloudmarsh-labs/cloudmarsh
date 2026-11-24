@@ -12,10 +12,24 @@ import (
 
 func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.SyncMode, sourceID string, sourceTableID string, targetSourceID string, input domain.CDCConfig) (domain.CDCConfig, error) {
 	if syncMode != domain.SyncModeCDC {
-		return domain.CDCConfig{Enabled: false}, nil
+		if isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
+			return domain.CDCConfig{Enabled: false}, nil
+		}
+		source, table, err := s.loadUsableSourceTableForTemplate(auth, sourceID, sourceTableID)
+		if err != nil {
+			return domain.CDCConfig{}, err
+		}
+		if source.Type != domain.SourceTypeKafka {
+			return domain.CDCConfig{Enabled: false}, nil
+		}
+		config, _, err := normalizeKafkaJobConfig(valueOrKafkaConfig(input.Kafka), source, table)
+		if err != nil {
+			return domain.CDCConfig{}, err
+		}
+		return domain.CDCConfig{Enabled: false, Kafka: &config}, nil
 	}
 	if isLakehouseEndpoint(sourceID) || !isLakehouseEndpoint(targetSourceID) {
-		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 或 MongoDB 入湖")
+		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL、MongoDB 或 Kafka 入湖")
 	}
 
 	source, table, err := s.loadUsableSourceTableForTemplate(auth, sourceID, sourceTableID)
@@ -23,7 +37,16 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 		return domain.CDCConfig{}, err
 	}
 	if source.Type != domain.SourceTypeMySQL && source.Type != domain.SourceTypeMongoDB {
-		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL 或 MongoDB 数据源")
+		if source.Type != domain.SourceTypeKafka {
+			return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL、MongoDB 或 Kafka 数据源")
+		}
+	}
+	if source.Type == domain.SourceTypeKafka {
+		config, _, err := normalizeKafkaJobConfig(valueOrKafkaConfig(input.Kafka), source, table)
+		if err != nil {
+			return domain.CDCConfig{}, err
+		}
+		return domain.CDCConfig{Enabled: false, Kafka: &config}, nil
 	}
 	if len(primaryKeyColumns(table)) == 0 {
 		return domain.CDCConfig{}, fmt.Errorf("CDC 任务需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
@@ -42,6 +65,13 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 		return domain.CDCConfig{}, err
 	}
 	return config, nil
+}
+
+func valueOrKafkaConfig(config *domain.KafkaJobConfig) domain.KafkaJobConfig {
+	if config == nil {
+		return domain.KafkaJobConfig{}
+	}
+	return *config
 }
 
 func normalizeCDCConfig(input domain.CDCConfig) domain.CDCConfig {

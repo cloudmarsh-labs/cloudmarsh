@@ -21,6 +21,7 @@ import {
   resourceFormValuesForEdit,
 } from './utils/jobResourceDefaults';
 import { readArtifactResources } from './utils/jobArtifactPreview';
+import { dshEnabled } from '#/platform-features';
 
 const props = defineProps<{ jobId: string }>();
 const emit = defineEmits<{
@@ -670,12 +671,6 @@ function applyCdcArtifactToForm(nextArtifact: ArtifactPreview) {
   }
 }
 
-function openAISql() {
-  aiOpen.value = true;
-  aiPrompt.value = '';
-  aiSuggestion.value = null;
-}
-
 async function generateAISql() {
   if (!job.value) return;
   if (!aiPrompt.value.trim()) {
@@ -1007,9 +1002,8 @@ watch(
             v-if="canEditArtifact"
             @click="artifactEditMode = !artifactEditMode"
           >{{ artifactEditMode ? '退出编辑' : '编辑' }}</Button>
-          <template v-if="false">
-            <Button @click="openAISql">AI 生成 SQL</Button>
-            <Button @click="openFlinkAi">Flink SQL AI</Button>
+          <template>
+            <Button v-if="dshEnabled" @click="openFlinkAi">Flink SQL AI</Button>
             <Button @click="planFlinkSql">SQL 计划</Button>
             <Button :loading="publishing" @click="publishFlinkSql">发布 SQL</Button>
           </template>

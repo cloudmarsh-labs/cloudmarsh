@@ -41,28 +41,93 @@ test('同步状态弹窗可以打开、刷新和关闭，且只访问本地拦�
   expect(apiCalls.filter((call) => !call.endsWith('/dashboard/'))).toEqual([])
 })
 
-test('AI 任务控制台使用 DSH 流式消息和工具卡', async ({ page }) => {
-  await page.route('**/api/v1/ai/console/chat/stream', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'text/event-stream; charset=utf-8',
-      body: [
-        'event: start\ndata: {"ok":true}\n\n',
-        'event: delta\ndata: {"text":"已查询任务。"}\n\n',
-        'event: tool\ndata: {"event":"tool_call","toolCallId":"tool-e2e","title":"bash","name":"","kind":"other","status":"completed","content":"{}","rawInput":{"command":"lakehouse-agent job get job-growth-orders-ods"},"rawOutput":null}\n\n',
-        'event: done\ndata: {"conversationId":"conv-e2e","message":"已查询任务。"}\n\n'
-      ].join('')
-    })
-  )
+test('AI 任务控制台使用 DSH 流式消息和执行详情', async ({ page }) => {
+  await page.route('**/api/v1/ai/console/**', async (route) => {
+    const request = route.request()
+    const pathname = new URL(request.url()).pathname
+    const now = '2026-01-01T00:00:00.000Z'
+
+    if (pathname.endsWith('/chat/stream')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream; charset=utf-8',
+        body: [
+          'event: start\ndata: {"ok":true}\n\n',
+          'event: delta\ndata: {"text":"已查询任务。"}\n\n',
+          'event: tool\ndata: {"event":"tool_call","toolCallId":"tool-e2e","title":"bash","name":"","kind":"other","status":"completed","content":"{}","rawInput":{"command":"lakehouse-agent job get job-growth-orders-ods"},"rawOutput":null}\n\n',
+          'event: done\ndata: {"conversationId":"conv-e2e","message":"已查询任务。"}\n\n'
+        ].join('')
+      })
+      return
+    }
+
+    if (request.method() === 'GET') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      return
+    }
+
+    const body = request.postDataJSON() as Record<string, unknown> | null
+    if (pathname.endsWith('/conversations')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: String(body?.id || 'conv-e2e'),
+          tenantId: 'tenant-growth',
+          userId: 'user-admin',
+          title: String(body?.title || '新会话'),
+          createdAt: now,
+          updatedAt: now
+        })
+      })
+      return
+    }
+
+    if (pathname.endsWith('/messages')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: String(body?.id || 'message-e2e'),
+          conversationId: 'conv-e2e',
+          role: String(body?.role || 'user'),
+          content: String(body?.content || ''),
+          createdAt: now
+        })
+      })
+      return
+    }
+
+    if (pathname.endsWith('/tools')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: String(body?.id || 'tool-e2e'),
+          conversationId: 'conv-e2e',
+          messageId: String(body?.messageId || 'message-e2e'),
+          toolName: String(body?.name || body?.title || 'bash'),
+          status: String(body?.status || 'completed'),
+          inputJson: JSON.stringify(body?.rawInput || {}),
+          outputJson: JSON.stringify(body?.rawOutput || {}),
+          createdAt: now,
+          updatedAt: now
+        })
+      })
+      return
+    }
+
+    await route.fulfill({ status: 204, body: '' })
+  })
 
   await resetAndLogin(page, 'admin')
   await page.goto('/ai-task-console?mock=1')
   await expect(page.getByRole('heading', { name: 'AI任务控制台' })).toBeVisible()
   await page.locator('.dsh-composer textarea').fill('查一下任务状态')
-  await page.locator('.dsh-composer .ant-btn').last().click()
+  await page.getByRole('button', { name: '发送' }).click()
 
   await expect(page.locator('.dsh-thread')).toContainText('已查询任务。')
-  await expect(page.locator('.dsh-tool-card')).toContainText('lakehouse-agent job get job-growth-orders-ods')
+  await expect(page.locator('.dsh-execution')).toContainText('lakehouse-agent job get job-growth-orders-ods')
 })
 
 test('旧入口会跳到当前子页', async ({ page, apiCalls }) => {
@@ -76,5 +141,5 @@ test('旧入口会跳到当前子页', async ({ page, apiCalls }) => {
 
   await page.goto('/ai-diagnosis?mock=1')
   await expect(page).toHaveURL(/\/ai-task-console\?mock=1/)
-  expect(apiCalls.filter((call) => !call.startsWith('GET /api/v1/ai/'))).toEqual([])
+  expect(apiCalls.filter((call) => !call.includes('/api/v1/ai/'))).toEqual([])
 })

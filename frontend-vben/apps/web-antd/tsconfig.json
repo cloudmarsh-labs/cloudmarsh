@@ -16,10 +16,12 @@
     "src/adapter/**/*.ts",
     "src/api/core/**/*.ts",
     "src/api/request.ts",
+    "src/components/**/*.d.ts",
     "src/lakehouse-api.ts",
     "src/locales/**/*.ts",
     "src/router/**/*.ts",
     "src/store/**/*.ts",
+    "src/vite-env.d.ts",
     "src/layouts/**/*.vue",
     "src/views/_core/**/*.vue",
     "src/views/lakehouse/**/*.vue"

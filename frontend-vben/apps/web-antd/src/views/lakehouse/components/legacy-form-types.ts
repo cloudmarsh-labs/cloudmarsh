@@ -42,6 +42,21 @@ export type CDCStartupMode =
   | 'specific-offset'
   | 'timestamp';
 
+export interface KafkaField {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  isPrimaryKey?: boolean;
+  comment?: string;
+}
+
+export interface KafkaJobConfig {
+  consumerGroup: string;
+  startupMode: 'earliest-offset' | 'latest-offset' | 'group-offsets';
+  jsonSchema: string;
+  fields: KafkaField[];
+}
+
 export interface CDCConfig {
   enabled: boolean;
   startupMode: CDCStartupMode;
@@ -51,6 +66,7 @@ export interface CDCConfig {
   serverId?: string;
   serverTimeZone?: string;
   upgradeMode?: 'last-state' | 'savepoint' | 'stateless';
+  kafka?: KafkaJobConfig;
 }
 
 export interface SourceColumn {

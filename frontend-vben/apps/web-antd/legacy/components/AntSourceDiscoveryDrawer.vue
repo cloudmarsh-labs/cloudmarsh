@@ -250,6 +250,9 @@ function sourceAddress(source: SourceInstance) {
   if (source.type === 'mongodb') {
     return source.host
   }
+  if (source.type === 'kafka') {
+    return source.brokers || `${source.host}:${source.port}`
+  }
   return `${source.host}:${source.port}`
 }
 
@@ -257,6 +260,8 @@ function sourceTypeLabel(type: SourceType) {
   if (type === 'clickhouse') return 'ClickHouse'
   if (type === 'excel') return 'Excel'
   if (type === 'mongodb') return 'MongoDB'
+  if (type === 'kafka') return 'Kafka'
+  if (type === 'postgresql') return 'PostgreSQL'
   return 'MySQL'
 }
 

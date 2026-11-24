@@ -66,6 +66,7 @@ type CreateJobInput struct {
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	CDC            domain.CDCConfig            `json:"cdc"`
+	Kafka          domain.KafkaJobConfig       `json:"kafka,omitempty"`
 	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
 	SQLOverride    string                      `json:"sqlOverride"`
 
@@ -90,6 +91,7 @@ type UpdateJobInput struct {
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	CDC            domain.CDCConfig            `json:"cdc"`
+	Kafka          domain.KafkaJobConfig       `json:"kafka,omitempty"`
 	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
 }
 
@@ -119,6 +121,12 @@ func NewJobService(store *store.Repository, templates *ArtifactTemplateService, 
 	}
 	runs := NewJobRunTrackerService(store, releaser, templates, ai, alertService)
 	return &JobService{store: store, templates: templates, releaser: releaser, ai: ai, runs: runs}
+}
+
+// AIEnabled exposes the optional generic AI capability without exposing the
+// provider configuration to the API layer.
+func (s *JobService) AIEnabled() bool {
+	return s != nil && s.ai != nil && s.ai.Enabled()
 }
 
 func (s *JobService) SetLineageService(lineage *LineageService) {
@@ -309,6 +317,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		ClickHouseSink:          normalizeClickHouseSinkInput(input.ClickHouseSink),
 		Incremental:             incremental,
 		CDC:                     cdc,
+		Kafka:                   cdc.Kafka,
 		SQLOverride:             stripManagedBootstrapSQL(input.SQLOverride),
 		FlinkDeploymentOverride: "",
 		CronJobOverride:         "",
@@ -419,6 +428,10 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err := s.validateSyncModeForSource(auth, input.SyncMode, sourceID, targetSourceID); err != nil {
 		return domain.SyncJob{}, err
 	}
+	input.Kafka = normalizeKafkaJobInput(input.Kafka, input.CDC.Kafka)
+	if !isEmptyKafkaJobConfig(input.Kafka) {
+		input.CDC.Kafka = &input.Kafka
+	}
 	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.CDC)
 	if err != nil {
 		return domain.SyncJob{}, err
@@ -469,6 +482,7 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	job.ClickHouseSink = clickHouseSink
 	job.Incremental = incremental
 	job.CDC = cdc
+	job.Kafka = cdc.Kafka
 	if scheduleChanged {
 		job.CronJobOverride = ""
 	}
@@ -1278,6 +1292,10 @@ func validateKubernetesCron(cron string) error {
 
 func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
 	input.JobType = normalizeJobType(input.JobType)
+	input.Kafka = normalizeKafkaJobInput(input.Kafka, input.CDC.Kafka)
+	if !isEmptyKafkaJobConfig(input.Kafka) {
+		input.CDC.Kafka = &input.Kafka
+	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.SourceID = normalizeEndpointID(input.SourceID)
 	input.SourceTableID = strings.TrimSpace(input.SourceTableID)
@@ -1300,6 +1318,20 @@ func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
 		input.TargetCatalog = "lakehouse"
 	}
 	return input
+}
+
+func normalizeKafkaJobInput(topLevel domain.KafkaJobConfig, nested *domain.KafkaJobConfig) domain.KafkaJobConfig {
+	if isEmptyKafkaJobConfig(topLevel) && nested != nil {
+		return *nested
+	}
+	return topLevel
+}
+
+func isEmptyKafkaJobConfig(config domain.KafkaJobConfig) bool {
+	return strings.TrimSpace(config.ConsumerGroup) == "" &&
+		strings.TrimSpace(config.StartupMode) == "" &&
+		strings.TrimSpace(config.JSONSchema) == "" &&
+		len(config.Fields) == 0
 }
 
 func normalizeEndpointID(value string) string {

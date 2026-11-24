@@ -11,6 +11,7 @@ import AntJobRunEvents from '../../../legacy/components/AntJobRunEvents.vue';
 import JobConfigPanel from './job-config-panel.vue';
 import JobMonitorLegacy from './job-monitor-legacy.vue';
 import { usePreferences } from '@vben/preferences';
+import { aiEnabled } from '#/platform-features';
 
 import LegacyLineageGraphCanvas from '../../../legacy/components/LineageGraphCanvas.vue';
 import '../../../legacy/styles/lineage-map.css';
@@ -786,7 +787,6 @@ watch(
                 <template v-else-if="column.key === 'duration'">
                   <div class="text-xs leading-5">
                     <div>{{ formatRunDuration(record.startedAt, record.finishedAt) }}</div>
-                    <div class="text-muted-foreground">{{ formatDate(record.startedAt) }} / {{ formatDate(record.finishedAt) }}</div>
                   </div>
                 </template>
                 <template v-else-if="column.key === 'flinkJobId'"><span class="font-mono text-xs" :title="record.flinkJobId || '-'">{{ record.flinkJobId || '-' }}</span></template>
@@ -794,7 +794,7 @@ watch(
                 <template v-else-if="column.key === 'errorSummary'"><span class="text-xs text-red-600" :title="record.errorSummary || '-'">{{ record.errorSummary || '-' }}</span></template>
               </template>
             </Table>
-            <a-empty v-if="!runs.length" description="当前还没有采集到执行记录" />
+            <a-empty v-if="!runs.length" description="暂无执行记录" />
           </Card>
         </a-tab-pane>
         <a-tab-pane key="monitor" tab="运行监控">
@@ -849,7 +849,6 @@ watch(
           <Card :bordered="false" title="运行日志">
             <template #extra>
               <Space>
-                <Tag color="processing">自动刷新 10s</Tag>
                 <Tag :color="runtimeLogFollowTail ? 'processing' : 'default'">
                   {{ runtimeLogFollowTail ? '跟随底部' : '已暂停跟随' }}
                 </Tag>
@@ -863,6 +862,7 @@ watch(
                 <pre ref="runtimeLogRef" class="max-h-[560px] overflow-auto rounded bg-slate-950 p-4 pr-28 text-xs leading-5 text-slate-100" @scroll="handleRuntimeLogScroll">{{ runtimeLogs.content || '暂无日志输出' }}</pre>
                 <div class="absolute right-3 bottom-3 z-10">
                   <Button
+                    v-if="aiEnabled"
                     class="shadow-lg"
                     :loading="logAiLoading"
                     type="primary"
@@ -872,7 +872,7 @@ watch(
                   </Button>
                 </div>
                 <section
-                  v-if="logAiOpen"
+                  v-if="aiEnabled && logAiOpen"
                   class="absolute right-3 bottom-14 z-20 flex max-h-[420px] w-[min(560px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
                 >
                   <header class="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
@@ -882,11 +882,11 @@ watch(
                   <div class="min-h-0 flex-1 overflow-auto p-4">
                     <a-alert v-if="logAiError" :message="logAiError" show-icon type="error" />
                     <pre v-else-if="logAiResult" class="whitespace-pre-wrap text-sm leading-6 text-foreground">{{ logAiResult }}</pre>
-                    <div v-else class="py-6 text-center text-sm text-muted-foreground">AI 正在读取日志并生成分析…</div>
+                    <div v-else class="py-6 text-center text-sm text-muted-foreground">分析生成中…</div>
                   </div>
                 </section>
               </div>
-              <a-empty v-else description="暂无日志" />
+              <a-empty v-else description="暂无日志输出" />
             </a-spin>
           </Card>
         </a-tab-pane>
@@ -925,7 +925,7 @@ watch(
                 </template>
               </template>
             </a-table>
-            <a-empty v-if="!releasesLoading && !releases.length" description="当前还没有发布版本" />
+            <a-empty v-if="!releasesLoading && !releases.length" description="暂无发布版本" />
           </Card>
         </a-tab-pane>
       </a-tabs>

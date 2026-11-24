@@ -198,6 +198,9 @@ func clickHouseProjectedDateTimeColumnName(name string) string {
 
 func buildClickHouseJDBCURL(source domain.SourceInstance, database string) string {
 	jdbcURL := fmt.Sprintf("jdbc:clickhouse://%s:%d/%s", source.Host, source.Port, database)
+	if clickHouseSourceUsesTLS(source) {
+		jdbcURL += "?ssl=true"
+	}
 	options, err := parseClickHouseConnectionOptions(source.ConnectionOptions)
 	if err != nil {
 		return jdbcURL
@@ -206,10 +209,25 @@ func buildClickHouseJDBCURL(source domain.SourceInstance, database string) strin
 }
 
 func buildClickHouseSinkJDBCURL(source domain.SourceInstance, database string) string {
-	jdbcURL := fmt.Sprintf("jdbc:clickhouse://%s:%d/%s?compress=0&decompress=0", source.Host, source.Port, database)
+	query := "compress=0&decompress=0"
+	if clickHouseSourceUsesTLS(source) {
+		query += "&ssl=true"
+	}
+	jdbcURL := fmt.Sprintf("jdbc:clickhouse://%s:%d/%s?%s", source.Host, source.Port, database, query)
 	options, err := parseClickHouseConnectionOptions(source.ConnectionOptions)
 	if err != nil {
 		return jdbcURL
 	}
 	return appendClickHouseJDBCParams(jdbcURL, options.jdbcParams)
+}
+
+func clickHouseSourceUsesTLS(source domain.SourceInstance) bool {
+	protocol := strings.ToLower(strings.TrimSpace(source.Protocol))
+	if protocol == string(domain.ClickHouseProtocolHTTPS) {
+		return true
+	}
+	if protocol == string(domain.ClickHouseProtocolNative) {
+		return source.Port == 9440
+	}
+	return source.Port == 8443
 }

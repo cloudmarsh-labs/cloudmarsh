@@ -39,6 +39,9 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJ
 	if isAccelerationJob(job) {
 		return s.buildGeneratedDefaultFlinkDeployment(job)
 	}
+	if isKafkaJob(job) {
+		return s.patchKafkaDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))
+	}
 	if isCDCJob(job) {
 		return s.patchCDCDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))
 	}
@@ -104,13 +107,14 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job 
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRunner(job domain.SyncJob, template string, runnerJarURL string) string {
 	resources := s.ResourceRefs(job)
-	return renderFlinkDeploymentTemplate(template, job.Resources,
+	runtimeResources := normalizeFlinkRuntimeResources(job.Resources)
+	rendered := renderFlinkDeploymentTemplate(template, runtimeResources,
 		resources.FlinkDeploymentName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),
 		s.cfg.KubernetesFlinkImage,
 		s.cfg.KubernetesFlinkSA,
-		job.Resources.TaskManagerReplicas,
+		runtimeResources.TaskManagerReplicas,
 		s.flinkHAStorageDir(job),
 		s.flinkCheckpointDir(job),
 		s.flinkSavepointDir(job),
@@ -138,7 +142,30 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRu
 		s.cfg.HTTPCore5JarURL,
 		s.cfg.HTTPClient5JarURL,
 		s.cfg.HTTPCore5H2JarURL,
-		job.Resources.Parallelism)
+		runtimeResources.Parallelism)
+	return ensurePostgreSQLDriverArtifacts(rendered, s.cfg.PostgreSQLDriverJarURL)
+}
+
+func ensurePostgreSQLDriverArtifacts(rendered, driverURL string) string {
+	driverURL = strings.TrimSpace(driverURL)
+	if rendered == "" || driverURL == "" || strings.Contains(rendered, "corejars/postgresql.jar") {
+		return rendered
+	}
+	downloadMarker := `              download_if_missing "${COREJARS_DIR}/clickhouse-jdbc.jar" `
+	if strings.Contains(rendered, downloadMarker) {
+		lineEnd := strings.Index(rendered[strings.Index(rendered, downloadMarker):], "\n")
+		if lineEnd >= 0 {
+			at := strings.Index(rendered, downloadMarker) + lineEnd
+			rendered = rendered[:at] + fmt.Sprintf("\n              download_if_missing \"${COREJARS_DIR}/postgresql.jar\" \"%s\"", driverURL) + rendered[at:]
+		}
+	}
+
+	mountMarker := `              subPath: corejars/mysql-connector-j.jar`
+	if strings.Contains(rendered, mountMarker) {
+		rendered = strings.Replace(rendered, mountMarker, mountMarker+"\n            - name: shared-jars\n              mountPath: /opt/flink/lib/postgresql.jar\n              subPath: corejars/postgresql.jar", 1)
+	}
+
+	return rendered
 }
 
 func (s *ArtifactTemplateService) buildGeneratedCronJob(job domain.SyncJob) string {

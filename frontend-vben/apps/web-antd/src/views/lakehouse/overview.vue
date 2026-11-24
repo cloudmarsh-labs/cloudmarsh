@@ -559,45 +559,16 @@ onMounted(loadSummary);
         </template>
       </AnalysisChartsTabs>
 
-      <div class="mt-5 grid w-full grid-cols-1 gap-5 xl:grid-cols-3">
+      <div class="mt-4 grid w-full grid-cols-1 gap-4 xl:grid-cols-2">
         <AnalysisChartCard title="同步模式">
           <EchartsUI ref="modeChartRef" height="300px" />
         </AnalysisChartCard>
         <AnalysisChartCard title="平台资源">
           <EchartsUI ref="assetsChartRef" height="300px" />
         </AnalysisChartCard>
-        <Card>
-          <CardHeader>
-            <CardTitle class="text-xl">最近任务活动</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div v-if="recentJobs.length" class="space-y-1">
-              <button
-                v-for="job in recentJobs.slice(0, 5)"
-                :key="job.id"
-                class="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/60"
-                type="button"
-                @click="pushJob(job)"
-              >
-                <span class="h-2 w-2 shrink-0 rounded-full" :class="{
-                  'bg-blue-500': job.lastRun?.status === 'running',
-                  'bg-emerald-500': job.lastRun?.status === 'success',
-                  'bg-red-500': job.lastRun?.status === 'failed',
-                  'bg-muted-foreground': !job.lastRun,
-                }" />
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-medium">{{ job.name }}</span>
-                  <span class="text-muted-foreground mt-0.5 block text-xs">{{ formatDate(job.updatedAt || job.lastRun?.triggeredAt) }}</span>
-                </span>
-                <Tag :color="runStatusColor(job.lastRun?.status)">{{ job.lastRun ? runStatusLabel(job.lastRun.status) : jobStatusLabel(job.status) }}</Tag>
-              </button>
-            </div>
-            <div v-else class="py-8 text-center text-muted-foreground">暂无任务活动</div>
-          </CardContent>
-        </Card>
       </div>
 
-      <Card class="mt-5">
+      <Card class="mt-4">
         <CardHeader class="flex flex-row items-center justify-between space-y-0">
           <CardTitle class="text-xl">任务清单</CardTitle>
           <Button type="link" @click="router.push('/lakehouse/jobs')">查看全部</Button>
@@ -619,7 +590,6 @@ onMounted(loadSummary);
                 <tr v-for="job in recentJobs" :key="job.id" class="border-b border-border/60 last:border-0">
                   <td class="px-3 py-3">
                     <div class="max-w-[260px] truncate font-medium" :title="job.name">{{ job.name }}</div>
-                    <div class="text-muted-foreground mt-0.5 truncate font-mono text-xs">{{ job.id }}</div>
                   </td>
                   <td class="px-3 py-3"><Tag>{{ syncModeLabel(job.syncMode) }}</Tag></td>
                   <td class="px-3 py-3"><Tag :color="runStatusColor(job.lastRun?.status)">{{ job.lastRun ? runStatusLabel(job.lastRun.status) : jobStatusLabel(job.status) }}</Tag></td>

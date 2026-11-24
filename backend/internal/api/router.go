@@ -24,6 +24,9 @@ type Handler struct {
 	grafana          *service.GrafanaEmbedService
 	flinkSQLAgent    *service.FlinkSQLAgentService
 	consoleArtifacts *service.ConsoleArtifactService
+	trinoQueries     *service.TrinoQueryService
+	trinoAccess      *service.TrinoAccessControlService
+	amoro            *service.AmoroService
 	repo             *store.Repository
 }
 
@@ -42,8 +45,15 @@ func NewRouter(
 	grafana *service.GrafanaEmbedService,
 	flinkSQLAgent *service.FlinkSQLAgentService,
 	consoleArtifacts *service.ConsoleArtifactService,
+	trinoQueries *service.TrinoQueryService,
+	trinoAccess *service.TrinoAccessControlService,
 	repo *store.Repository,
+	amoroServices ...*service.AmoroService,
 ) *gin.Engine {
+	var amoro *service.AmoroService
+	if len(amoroServices) > 0 {
+		amoro = amoroServices[0]
+	}
 	handler := &Handler{
 		auth:             auth,
 		admin:            admin,
@@ -59,6 +69,9 @@ func NewRouter(
 		grafana:          grafana,
 		flinkSQLAgent:    flinkSQLAgent,
 		consoleArtifacts: consoleArtifacts,
+		trinoQueries:     trinoQueries,
+		trinoAccess:      trinoAccess,
+		amoro:            amoro,
 		repo:             repo,
 	}
 
@@ -70,12 +83,30 @@ func NewRouter(
 		v1.GET("/health", handler.health)
 		v1.POST("/auth/login", handler.login)
 		v1.POST("/auth/agent-token", handler.agentToken)
+		v1.GET("/auth/trino-jwks.json", handler.trinoJWKS)
+		// This endpoint is intended for the internal Trino coordinator URL
+		// configured as security.config-file. Do not expose it through the
+		// public frontend proxy.
+		v1.GET("/auth/trino-access-control.json", handler.trinoAccessControlRules)
 		v1.POST("/ai/console/artifacts", handler.registerConsoleArtifact)
 
 		secured := v1.Group("/")
 		secured.Use(authMiddleware(auth))
 		secured.Use(auditMiddleware(audit))
 		secured.GET("/auth/me", handler.me)
+		secured.GET("/amoro/catalogs", handler.amoroCatalogs)
+		secured.GET("/amoro/catalogs/:catalog/databases", handler.amoroDatabases)
+		secured.GET("/amoro/catalogs/:catalog/databases/:db/tables", handler.amoroTables)
+		secured.GET("/amoro/optimizer-groups", handler.amoroOptimizerGroups)
+		secured.GET("/amoro/optimizer-containers", handler.amoroOptimizerContainers)
+		secured.POST("/amoro/optimizer-groups", handler.amoroCreateOptimizerGroup)
+		secured.PUT("/amoro/optimizer-groups/:id", handler.amoroUpdateOptimizerGroup)
+		secured.DELETE("/amoro/optimizer-groups/:id", handler.amoroDeleteOptimizerGroup)
+		secured.GET("/amoro/overview", handler.amoroOverview)
+		secured.GET("/features", handler.features)
+		secured.POST("/auth/trino-token", handler.trinoToken)
+		secured.GET("/trino/catalogs", handler.trinoCatalogs)
+		secured.POST("/trino/query", handler.trinoQuery)
 		secured.GET("/dashboard", handler.dashboard)
 		secured.GET("/dashboard/run-trend", handler.dashboardRunTrend)
 		secured.GET("/lineage/map", handler.lineageMap)
@@ -106,6 +137,10 @@ func NewRouter(
 		secured.POST("/admin/users", handler.createUser)
 		secured.PUT("/admin/users/:id", handler.updateUser)
 		secured.DELETE("/admin/users/:id", handler.deleteUser)
+		secured.GET("/admin/permission-groups", handler.listPermissionGroups)
+		secured.POST("/admin/permission-groups", handler.createPermissionGroup)
+		secured.PUT("/admin/permission-groups/:id", handler.updatePermissionGroup)
+		secured.DELETE("/admin/permission-groups/:id", handler.deletePermissionGroup)
 
 		secured.GET("/sources", handler.listSources)
 		secured.POST("/sources", handler.createSource)
@@ -123,6 +158,7 @@ func NewRouter(
 		secured.GET("/jobs", handler.listJobs)
 		secured.GET("/jobs/page", handler.listJobsPage)
 		secured.GET("/jobs/catalog/sources", handler.listUsableSources)
+		secured.GET("/catalog/amoro", handler.getLakehouseCatalog)
 		secured.GET("/jobs/catalog/lakehouse/tables", handler.listLakehouseCatalogTables)
 		secured.GET("/jobs/catalog/lakehouse/table-structure", handler.getLakehouseTableStructure)
 		secured.GET("/jobs/catalog/sources/:id/tables", handler.listUsableSourceTables)

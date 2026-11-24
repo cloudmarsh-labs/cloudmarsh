@@ -23,3 +23,11 @@ backend/bin
 artifacts
 wt
 .DS_Store
+
+# Keep the dependency lock and provenance documentation versioned while local
+# binary caches remain outside normal Git history.
+!artifacts/
+artifacts/*
+!artifacts/artifacts.lock.json
+!artifacts/README.md
+!artifacts/SHA256SUMS

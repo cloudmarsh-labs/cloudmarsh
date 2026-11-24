@@ -6,6 +6,8 @@ type SourceType string
 
 const (
 	SourceTypeMySQL      SourceType = "mysql"
+	SourceTypePostgreSQL SourceType = "postgresql"
+	SourceTypeKafka      SourceType = "kafka"
 	SourceTypeClickHouse SourceType = "clickhouse"
 	SourceTypeExcel      SourceType = "excel"
 	SourceTypeMongoDB    SourceType = "mongodb"
@@ -38,7 +40,17 @@ type ClickHouseProtocol string
 
 const (
 	ClickHouseProtocolHTTP   ClickHouseProtocol = "http"
+	ClickHouseProtocolHTTPS  ClickHouseProtocol = "https"
 	ClickHouseProtocolNative ClickHouseProtocol = "native"
+)
+
+type KafkaSecurityProtocol string
+
+const (
+	KafkaSecurityProtocolPlaintext     KafkaSecurityProtocol = "PLAINTEXT"
+	KafkaSecurityProtocolSSL           KafkaSecurityProtocol = "SSL"
+	KafkaSecurityProtocolSASLPlaintext KafkaSecurityProtocol = "SASL_PLAINTEXT"
+	KafkaSecurityProtocolSASLSSL       KafkaSecurityProtocol = "SASL_SSL"
 )
 
 type SyncMode string
@@ -116,6 +128,61 @@ type UserTenantMembership struct {
 	UpdatedAt time.Time  `json:"updatedAt"`
 }
 
+type DataPermissionAction string
+
+const (
+	DataPermissionActionSelect DataPermissionAction = "select"
+	DataPermissionActionInsert DataPermissionAction = "insert"
+	DataPermissionActionUpdate DataPermissionAction = "update"
+	DataPermissionActionDelete DataPermissionAction = "delete"
+	DataPermissionActionDrop   DataPermissionAction = "drop"
+)
+
+type DataPermissionRule struct {
+	ID                string                     `json:"id"`
+	Database          string                     `json:"database"`
+	Table             string                     `json:"table"`
+	Actions           []DataPermissionAction     `json:"actions"`
+	Columns           []DataPermissionColumn     `json:"columns,omitempty"`
+	Filter            string                     `json:"filter,omitempty"`
+	FilterEnvironment *DataPermissionEnvironment `json:"filterEnvironment,omitempty"`
+}
+
+// DataPermissionColumn maps to Trino's native table-rule column constraint.
+// Allow is a pointer so an explicit false (hidden column) survives JSON
+// serialization while an omitted value keeps Trino's default behavior.
+type DataPermissionColumn struct {
+	Name            string                     `json:"name"`
+	Allow           *bool                      `json:"allow,omitempty"`
+	Mask            string                     `json:"mask,omitempty"`
+	MaskEnvironment *DataPermissionEnvironment `json:"maskEnvironment,omitempty"`
+}
+
+type DataPermissionEnvironment struct {
+	User string `json:"user,omitempty"`
+}
+
+type PermissionGroup struct {
+	ID          string               `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID    string               `gorm:"type:varchar(64);index;not null;uniqueIndex:idx_permission_group_tenant_name" json:"tenantId"`
+	CreatedBy   string               `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name        string               `gorm:"type:varchar(128);not null;uniqueIndex:idx_permission_group_tenant_name" json:"name"`
+	Description string               `gorm:"type:text" json:"description"`
+	Rules       []DataPermissionRule `gorm:"type:jsonb;serializer:json" json:"rules"`
+	MemberCount int                  `gorm:"-" json:"memberCount"`
+	CreatedAt   time.Time            `json:"createdAt"`
+	UpdatedAt   time.Time            `json:"updatedAt"`
+}
+
+type UserPermissionGroup struct {
+	ID                string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	UserID            string    `gorm:"type:varchar(64);index;not null;uniqueIndex:idx_user_permission_group" json:"userId"`
+	PermissionGroupID string    `gorm:"type:varchar(64);index;not null;uniqueIndex:idx_user_permission_group" json:"permissionGroupId"`
+	TenantID          string    `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
 type SourceInstance struct {
 	ID                  string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
 	TenantID            string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
@@ -131,6 +198,10 @@ type SourceInstance struct {
 	Databases           []string      `gorm:"-" json:"databases,omitempty"`
 	Username            string        `gorm:"type:varchar(128);not null" json:"username,omitempty"`
 	Password            string        `gorm:"type:text;not null" json:"-"`
+	Brokers             string        `gorm:"type:text" json:"brokers,omitempty"`
+	Topic               string        `gorm:"type:varchar(255)" json:"topic,omitempty"`
+	ConsumerGroup       string        `gorm:"type:varchar(255)" json:"consumerGroup,omitempty"`
+	SecurityProtocol    string        `gorm:"type:varchar(32)" json:"securityProtocol,omitempty"`
 	ConnectionOptions   string        `gorm:"type:text" json:"connectionOptions,omitempty"`
 	Status              string        `gorm:"type:varchar(32);not null" json:"status"`
 	LastTestedAt        *time.Time    `json:"lastTestedAt,omitempty"`
@@ -273,6 +344,25 @@ const (
 	CDCUpgradeModeStateless CDCUpgradeMode = "stateless"
 )
 
+// KafkaField describes one field in a Kafka JSON message. Kafka tasks require
+// an explicit schema because a topic does not expose relational column metadata.
+type KafkaField struct {
+	Name         string `json:"name"`
+	DataType     string `json:"dataType"`
+	Nullable     bool   `json:"nullable"`
+	IsPrimaryKey bool   `json:"isPrimaryKey,omitempty"`
+	Comment      string `json:"comment,omitempty"`
+}
+
+// KafkaJobConfig is persisted inside the existing CDC JSONB payload so Kafka
+// tasks do not require a new table or database migration.
+type KafkaJobConfig struct {
+	ConsumerGroup string       `json:"consumerGroup,omitempty"`
+	StartupMode   string       `json:"startupMode,omitempty"`
+	JSONSchema    string       `json:"jsonSchema,omitempty"`
+	Fields        []KafkaField `json:"fields,omitempty"`
+}
+
 type CDCConfig struct {
 	Enabled                bool                    `json:"enabled"`
 	StartupMode            CDCStartupMode          `json:"startupMode"`
@@ -282,6 +372,7 @@ type CDCConfig struct {
 	ServerID               string                  `json:"serverId,omitempty"`
 	ServerTimeZone         string                  `json:"serverTimeZone,omitempty"`
 	UpgradeMode            CDCUpgradeMode          `json:"upgradeMode,omitempty"`
+	Kafka                  *KafkaJobConfig         `json:"kafka,omitempty"`
 	TableTransforms        []CDCYAMLTableTransform `json:"tableTransforms,omitempty"`
 }
 
@@ -389,6 +480,7 @@ type SyncJob struct {
 	ClickHouseSink          ClickHouseSinkConfig `gorm:"type:jsonb;serializer:json" json:"clickHouseSink,omitempty"`
 	Incremental             IncrementalConfig    `gorm:"type:jsonb;serializer:json" json:"incremental"`
 	CDC                     CDCConfig            `gorm:"type:jsonb;serializer:json" json:"cdc"`
+	Kafka                   *KafkaJobConfig      `gorm:"-" json:"kafka,omitempty"`
 	SQLOverride             string               `gorm:"type:text" json:"sqlOverride,omitempty"`
 	FlinkDeploymentOverride string               `gorm:"type:text" json:"flinkDeploymentOverride,omitempty"`
 	CronJobOverride         string               `gorm:"type:text" json:"cronJobOverride,omitempty"`

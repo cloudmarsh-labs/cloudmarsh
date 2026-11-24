@@ -21,6 +21,28 @@
         </a-form-item>
 
         <a-form-item
+          v-if="form.type === 'kafka'"
+          class="ant-editor-full"
+          label="Kafka Brokers"
+          name="brokers"
+          :rules="requiredRule('请输入 Kafka Brokers')"
+        >
+          <a-input v-model:value="form.brokers" placeholder="broker-1:9092,broker-2:9092" />
+        </a-form-item>
+
+        <a-form-item v-if="form.type === 'kafka'" label="Topic" name="topic" :rules="requiredRule('请输入 Kafka Topic')">
+          <a-input v-model:value="form.topic" placeholder="orders.events" />
+        </a-form-item>
+
+        <a-form-item v-if="form.type === 'kafka'" label="Consumer Group" name="consumerGroup" :rules="requiredRule('请输入 Consumer Group')">
+          <a-input v-model:value="form.consumerGroup" placeholder="lakehouse-sync" />
+        </a-form-item>
+
+        <a-form-item v-if="form.type === 'kafka'" label="安全协议" name="securityProtocol" :rules="requiredRule('请选择安全协议')">
+          <a-select v-model:value="form.securityProtocol" :options="kafkaSecurityProtocolOptions" />
+        </a-form-item>
+
+        <a-form-item
           v-if="form.type === 'mongodb'"
           class="ant-editor-full"
           label="MongoDB URI"
@@ -43,23 +65,23 @@
           <a-select v-model:value="form.protocol" :options="clickhouseProtocolOptions" placeholder="选择协议" />
         </a-form-item>
 
-        <a-form-item v-if="form.type !== 'mongodb'" label="主机" name="host" :rules="requiredRule('请输入主机地址')">
+        <a-form-item v-if="form.type !== 'mongodb' && form.type !== 'kafka'" label="主机" name="host" :rules="requiredRule('请输入主机地址')">
           <a-input v-model:value="form.host" placeholder="mysql.example.com" />
         </a-form-item>
 
-        <a-form-item v-if="form.type !== 'mongodb'" label="端口" name="port" :rules="requiredRule('请输入端口')">
+        <a-form-item v-if="form.type !== 'mongodb' && form.type !== 'kafka'" label="端口" name="port" :rules="requiredRule('请输入端口')">
           <a-input-number v-model:value="form.port" :min="1" :max="65535" />
         </a-form-item>
 
-        <a-form-item :label="form.type === 'mongodb' ? '默认探测库' : '默认数据库'" name="databaseName" :rules="requiredRule('请输入默认数据库')">
+        <a-form-item v-if="form.type !== 'kafka'" :label="form.type === 'mongodb' ? '默认探测库' : '默认数据库'" name="databaseName" :rules="requiredRule('请输入默认数据库')">
           <a-input v-model:value="form.databaseName" :placeholder="form.type === 'mongodb' ? '业务库名，例如 sample' : 'sample'" />
         </a-form-item>
 
-        <a-form-item v-if="form.type !== 'mongodb'" label="用户名" name="username" :rules="requiredRule('请输入用户名')">
+        <a-form-item v-if="form.type !== 'mongodb' && form.type !== 'kafka'" label="用户名" name="username" :rules="requiredRule('请输入用户名')">
           <a-input v-model:value="form.username" placeholder="readonly" />
         </a-form-item>
 
-        <a-form-item v-if="form.type !== 'mongodb'" class="ant-editor-full" label="密码" name="password" :rules="passwordRules">
+        <a-form-item v-if="form.type !== 'mongodb' && form.type !== 'kafka'" class="ant-editor-full" label="密码" name="password" :rules="passwordRules">
           <a-input-password
             v-model:value="form.password"
             autocomplete="new-password"
@@ -67,8 +89,16 @@
           />
         </a-form-item>
 
+        <a-form-item v-if="form.type === 'kafka'" label="SASL 用户名">
+          <a-input v-model:value="form.username" placeholder="仅 SASL 协议需要" />
+        </a-form-item>
+
+        <a-form-item v-if="form.type === 'kafka'" label="SASL 密码">
+          <a-input-password v-model:value="form.password" placeholder="仅 SASL 协议需要" />
+        </a-form-item>
+
         <a-form-item
-          v-if="form.type === 'clickhouse'"
+          v-if="form.type === 'clickhouse' || form.type === 'kafka'"
           class="ant-editor-full"
           label="连接参数"
           name="connectionOptions"
@@ -76,7 +106,7 @@
           <a-textarea
             v-model:value="form.connectionOptions"
             :auto-size="{ minRows: 3, maxRows: 5 }"
-            placeholder="connection_timeout=60000&#10;socket_timeout=1800000&#10;socket_keepalive=true"
+             :placeholder="form.type === 'kafka' ? 'sasl.mechanism=SCRAM-SHA-512&#10;auto.offset.reset=earliest' : 'connection_timeout=60000&#10;socket_timeout=1800000&#10;socket_keepalive=true'"
           />
         </a-form-item>
 
@@ -116,17 +146,27 @@ defineEmits<{
 
 const sourceTypeOptions = [
   { label: 'MySQL', value: 'mysql' },
+  { label: 'PostgreSQL', value: 'postgresql' },
   { label: 'ClickHouse', value: 'clickhouse' },
+  { label: 'Kafka', value: 'kafka' },
   { label: 'MongoDB', value: 'mongodb' }
 ]
 
 const clickhouseProtocolOptions = [
-  { label: 'HTTP', value: 'http' },
+  { label: 'HTTP（8123）', value: 'http' },
+  { label: 'HTTPS（8443）', value: 'https' },
   { label: 'Native', value: 'native' }
 ]
 
+const kafkaSecurityProtocolOptions = [
+  { label: 'PLAINTEXT', value: 'PLAINTEXT' },
+  { label: 'SSL', value: 'SSL' },
+  { label: 'SASL_PLAINTEXT', value: 'SASL_PLAINTEXT' },
+  { label: 'SASL_SSL', value: 'SASL_SSL' }
+]
+
 const passwordRules = computed(() => (
-  props.form.type === 'mongodb' || props.editingSourceId ? [] : requiredRule('请输入数据库密码')
+  props.form.type === 'mongodb' || props.form.type === 'kafka' || props.editingSourceId ? [] : requiredRule('请输入数据库密码')
 ))
 
 const mongodbUriRules = computed(() => (
@@ -145,10 +185,19 @@ watch(
       return
     }
 
+    if (type === 'kafka') {
+      props.form.protocol = undefined
+      props.form.host = ''
+      props.form.port = 9092
+      props.form.databaseName = 'kafka'
+      props.form.securityProtocol = props.form.securityProtocol ?? 'PLAINTEXT'
+      return
+    }
+
     if (type === 'clickhouse') {
       props.form.protocol = (props.form.protocol as ClickHouseProtocol | undefined) ?? 'http'
-      if (props.form.port === 3306 || props.form.port === 0) {
-        props.form.port = 8123
+      if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(props.form.port)) {
+        props.form.port = props.form.protocol === 'https' ? 8443 : props.form.protocol === 'native' ? 9000 : 8123
       }
       return
     }
@@ -156,6 +205,16 @@ watch(
     props.form.protocol = undefined
     if (props.form.port === 0 || props.form.port === 8123 || props.form.port === 9000 || props.form.port === 8443 || props.form.port === 9440) {
       props.form.port = 3306
+    }
+  }
+)
+
+watch(
+  () => props.form.protocol,
+  (protocol, previousProtocol) => {
+    if (props.form.type !== 'clickhouse' || protocol === previousProtocol) return
+    if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(props.form.port)) {
+      props.form.port = protocol === 'https' ? 8443 : protocol === 'native' ? 9000 : 8123
     }
   }
 )

@@ -29,6 +29,7 @@
     "backfill": "Backfill",
     "access": "Tenants & Access",
     "audit": "Audit Logs",
+    "amoro": "Optimization",
     "sql": "SQL Workbench",
     "workspace": "Workspace",
     "dataDev": "Data Development",

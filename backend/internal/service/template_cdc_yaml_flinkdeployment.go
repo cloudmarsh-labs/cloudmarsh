@@ -8,6 +8,7 @@ import (
 
 func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domain.SyncJob) string {
 	resources := s.ResourceRefs(job)
+	runtimeResources := normalizeFlinkRuntimeResources(job.Resources)
 	template := s.cdcYAMLFlinkDeploymentTemplateFormat()
 	args := []any{
 		resources.FlinkDeploymentName,
@@ -15,9 +16,9 @@ func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domai
 		s.resourceLabelsYAML(job, 4),
 		s.cfg.KubernetesFlinkImage,
 		s.cfg.KubernetesFlinkSA,
-		job.Resources.TaskManagerReplicas,
-		maxInt(job.Resources.Parallelism, 1),
-		maxInt(job.Resources.Parallelism, 1),
+		runtimeResources.TaskManagerReplicas,
+		maxInt(runtimeResources.Parallelism, 1),
+		maxInt(runtimeResources.Parallelism, 1),
 		s.flinkHAStorageDir(job),
 		s.flinkCheckpointDir(job),
 		s.flinkSavepointDir(job),
@@ -43,12 +44,12 @@ func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domai
 		s.cfg.HTTPCore5JarURL,
 		s.cfg.HTTPClient5JarURL,
 		s.cfg.HTTPCore5H2JarURL,
-		maxInt(job.Resources.Parallelism, 1),
+		maxInt(runtimeResources.Parallelism, 1),
 	}
 	if strings.Contains(template, "upgradeMode: %s") {
 		args = append(args, string(normalizeCDCUpgradeMode(job.CDC.UpgradeMode)))
 	}
-	return renderFlinkDeploymentTemplate(template, job.Resources, args...)
+	return renderFlinkDeploymentTemplate(template, runtimeResources, args...)
 }
 
 func defaultCDCYAMLFlinkDeploymentTemplate() string {
@@ -77,7 +78,26 @@ spec:
     execution.runtime-mode: STREAMING
     parallelism.default: "%d"
     table.exec.resource.default-parallelism: "%d"
+    # Keep the process sizes above Flink's framework, metaspace, and JVM
+    # overhead requirements while keeping the local profile small enough for
+    # Docker Desktop. The resource.memory values below are the process sizes.
+    jobmanager.memory.flink.size: "512m"
+    jobmanager.memory.process.size: "1024m"
+    taskmanager.memory.flink.size: "768m"
+    taskmanager.memory.process.size: "1280m"
+    jobmanager.memory.jvm-metaspace.size: "256m"
+    jobmanager.memory.jvm-overhead.fraction: "0.1"
+    jobmanager.memory.jvm-overhead.min: "192m"
+    jobmanager.memory.jvm-overhead.max: "1024m"
+    taskmanager.memory.jvm-metaspace.size: "256m"
+    taskmanager.memory.jvm-overhead.fraction: "0.1"
+    taskmanager.memory.jvm-overhead.min: "192m"
+    taskmanager.memory.jvm-overhead.max: "1024m"
+    # Iceberg RESTCatalog must share the parent Iceberg API classes loaded by
+    # Flink; child-first loading creates a second Catalog interface and causes
+    # a ClassCastException in the CDC Iceberg sink.
     classloader.resolve-order: parent-first
+    classloader.parent-first-patterns.additional: org.apache.pekko.;scala.
     kubernetes.jobmanager.cpu.amount: "0.5"
     kubernetes.taskmanager.cpu.amount: "0.5"
     taskmanager.numberOfTaskSlots: "1"
@@ -137,16 +157,34 @@ spec:
                 marker="${target}.url"
                 if [ -f "$target" ] && [ -f "$marker" ] && [ "$(cat "$marker")" = "$url" ]; then
                   echo "Reuse cached $(basename "$target")"
-                else
-                  tmp="${target}.$$.downloading"
-                  rm -f "$tmp"
-                  echo "Downloading $(basename "$target")"
-                  wget -O "$tmp" "$url"
-                  mv "$tmp" "$target"
-                  printf '%%s' "$url" > "$marker"
+                  return 0
                 fi
+                tmp="${target}.$$.downloading"
+                rm -f "$tmp"
+                case "$url" in
+                  local://*|file://*)
+                    source_path="${url#*://}"
+                    [ -f "$source_path" ] || { echo "Missing local artifact: $source_path" >&2; exit 1; }
+                    if [ "$source_path" = "$target" ]; then
+                      echo "Using local artifact $(basename "$target")"
+                      printf '%%s' "$url" > "$marker"
+                      return 0
+                    fi
+                    echo "Copying local $(basename "$target")"
+                    cp "$source_path" "$tmp"
+                    ;;
+                  http://*|https://*)
+                    echo "Downloading $(basename "$target")"
+                    wget -O "$tmp" "$url"
+                    ;;
+                  *)
+                    echo "Unsupported artifact URL (expected local://, file://, http://, or https://): $url" >&2
+                    exit 1
+                    ;;
+                esac
+                mv "$tmp" "$target"
+                printf '%%s' "$url" > "$marker"
               }
-
               download_if_missing "${COREJARS_DIR}/flink-cdc-dist.jar" "%s"
               download_if_missing "${COREJARS_DIR}/flink-cdc-pipeline-connector-mysql.jar" "%s"
               download_if_missing "${COREJARS_DIR}/flink-cdc-pipeline-connector-iceberg.jar" "%s"
@@ -172,6 +210,10 @@ spec:
             - name: pipeline-yaml
               mountPath: /opt/flink/flink-cdc/conf
               readOnly: true
+            # The CDC connector factories are loaded from Flink's parent
+            # classloader. Keep the distribution beside the connector
+            # libraries so org.apache.flink.cdc.common classes are visible
+            # when the Iceberg sink factory is discovered.
             - name: shared-jars
               mountPath: /opt/flink/lib/flink-cdc-dist.jar
               subPath: corejars/flink-cdc-dist.jar
@@ -212,7 +254,11 @@ spec:
               mountPath: /opt/flink/plugins/s3-fs-presto
               subPath: plugins/s3-fs-presto
   job:
-    jarURI: local:///opt/flink/lib/flink-cdc-dist.jar
+    # The CDC composer feeds pipeline.jars through Flink's URL parser.  The
+    # local scheme is accepted by the Flink operator for ordinary jobs but
+    # is rejected by that parser (unknown protocol: local), so use a local
+    # file URI for the mounted distribution jar.
+    jarURI: file:///opt/flink/lib/flink-cdc-dist.jar
     entryClass: org.apache.flink.cdc.cli.CliFrontend
     args:
       - --use-mini-cluster

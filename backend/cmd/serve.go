@@ -112,7 +112,20 @@ var serveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, audit, grafanaEmbed, flinkSQLAgent, consoleArtifacts, repo)
+		trinoQueries := service.NewTrinoQueryService(cfg, auth)
+		trinoAccess := service.NewTrinoAccessControlService(repo, cfg.TrinoCatalog, cfg.TrinoSuperAdminPrincipal, cfg.TrinoAccessControlBaseRulesFile)
+		amoro := service.NewAmoroService(cfg)
+		if cfg.TrinoAccessControlConfigMapName != "" {
+			trinoAccess.SetBaseRulesReader(func(ctx context.Context) ([]byte, error) {
+				return releaser.ReadConfigMapData(
+					ctx,
+					cfg.TrinoAccessControlConfigMapNamespace,
+					cfg.TrinoAccessControlConfigMapName,
+					cfg.TrinoAccessControlConfigMapKey,
+				)
+			})
+		}
+		router := api.NewRouter(auth, admin, sources, lakehouseAssets, nil, jobs, dags, lineage, backfillSensors, manualBackfills, audit, grafanaEmbed, flinkSQLAgent, consoleArtifacts, trinoQueries, trinoAccess, repo, amoro)
 
 		address := fmt.Sprintf(":%d", cfg.Port)
 		listener, err := net.Listen("tcp", address)

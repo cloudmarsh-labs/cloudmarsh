@@ -684,6 +684,10 @@ export const mockApi = {
         password: payload.password,
         connectionUri: payload.connectionUri?.trim(),
         connectionOptions: payload.connectionOptions?.trim(),
+        brokers: payload.brokers?.trim(),
+        topic: payload.topic?.trim(),
+        consumerGroup: payload.consumerGroup?.trim(),
+        securityProtocol: payload.securityProtocol,
         status: 'ready',
         lastTestedAt: now,
         createdAt: now
@@ -761,6 +765,10 @@ export const mockApi = {
       current.username = payload.username.trim()
       current.connectionUri = payload.connectionUri?.trim()
       current.connectionOptions = payload.connectionOptions?.trim()
+      current.brokers = payload.brokers?.trim()
+      current.topic = payload.topic?.trim()
+      current.consumerGroup = payload.consumerGroup?.trim()
+      current.securityProtocol = payload.securityProtocol
       if (payload.password?.trim()) {
         current.password = payload.password
       }
@@ -2984,6 +2992,14 @@ function resolveMockMode() {
   const envValue =
     normalizeToggleValue(import.meta.env.VITE_USE_MOCK) ??
     normalizeToggleValue(import.meta.env.VITE_LAKEHOUSE_MOCK)
+  // Mock data is a development aid. A production bundle must never inherit a
+  // browser's old localStorage flag (for example after the same localhost
+  // port was previously used for a UI-only mock preview). Keep an explicit
+  // build-time opt-in available, but only read query/localStorage toggles in
+  // Vite development mode.
+  if (!import.meta.env.DEV) {
+    return envValue === true
+  }
   if (typeof window === 'undefined') {
     return envValue ?? false
   }
@@ -2993,10 +3009,9 @@ function resolveMockMode() {
     window.localStorage.setItem(MOCK_MODE_STORAGE_KEY, queryValue ? '1' : '0')
     return queryValue
   }
-  const storedValue = normalizeToggleValue(window.localStorage.getItem(MOCK_MODE_STORAGE_KEY))
-  if (storedValue !== null) {
-    return storedValue
-  }
+  // Do not silently inherit a stale mock flag from a previous UI regression
+  // run. Normal local platform sessions must use the real API unless mock
+  // mode is explicitly enabled in the URL or at build time.
   return envValue ?? false
 }
 
@@ -3184,6 +3199,26 @@ function createSeedState(): MockState {
       status: 'ready',
       lastTestedAt: ts(2),
       createdAt: ts(420)
+    },
+    {
+      id: 'source-growth-kafka',
+      tenantId: 'tenant-growth',
+      name: '增长 Kafka 事件流',
+      type: 'kafka',
+      host: 'kafka-growth-1.internal',
+      port: 9092,
+      databaseName: 'kafka',
+      databases: ['kafka'],
+      username: 'growth_events_reader',
+      password: 'secret',
+      brokers: 'kafka-growth-1.internal:9092,kafka-growth-2.internal:9092',
+      topic: 'growth.events',
+      consumerGroup: 'lakehouse-growth-sync',
+      securityProtocol: 'SASL_SSL',
+      connectionOptions: 'sasl.mechanism=SCRAM-SHA-512\nauto.offset.reset=earliest',
+      status: 'ready',
+      lastTestedAt: ts(2.2),
+      createdAt: ts(410)
     },
     {
       id: 'source-growth-mongodb',
@@ -4258,6 +4293,10 @@ function toSourceInstance(source: MockSource): SourceInstance {
     databases: source.databases,
     username: source.username,
     connectionOptions: source.connectionOptions,
+    brokers: source.brokers,
+    topic: source.topic,
+    consumerGroup: source.consumerGroup,
+    securityProtocol: source.securityProtocol,
     status: source.status,
     lastTestedAt: source.lastTestedAt,
     createdAt: source.createdAt
@@ -5211,7 +5250,24 @@ function seedTablesForNewSource(state: MockState, source: MockSource) {
   const baseDatabase = source.databaseName || slugify(source.name)
   const tenantId = source.tenantId
   const nextTables =
-    source.type === 'mongodb'
+    source.type === 'kafka'
+      ? [
+          buildTable({
+            id: localId('table'),
+            sourceId: source.id,
+            tenantId,
+            databaseName: source.databaseName || 'kafka',
+            tableName: source.topic || 'topic',
+            primaryKey: 'message_key',
+            updateColumn: 'event_time',
+            columns: [
+              column('message_key', 'string', true, false),
+              column('event_time', 'timestamp'),
+              column('payload', 'json')
+            ]
+          })
+        ]
+      : source.type === 'mongodb'
       ? [
           buildTable({
             id: localId('table'),

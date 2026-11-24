@@ -18,8 +18,10 @@ func (s *ArtifactTemplateService) buildCDCSQL(job domain.SyncJob, source domain.
 		return s.buildMySQLCDCSQL(job, source, table)
 	case domain.SourceTypeMongoDB:
 		return s.buildMongoDBCDCSQL(job, source, table)
+	case domain.SourceTypeKafka:
+		return s.buildKafkaSQL(job, source, table)
 	default:
-		return "", errors.New("CDC SQL 仅支持 MySQL 或 MongoDB 数据源")
+		return "", errors.New("CDC SQL 仅支持 MySQL、MongoDB 或 Kafka 数据源")
 	}
 }
 
@@ -38,6 +40,18 @@ func (s *ArtifactTemplateService) buildCustomCDCSQL(job domain.SyncJob, source d
 }
 
 func (s *ArtifactTemplateService) buildCDCManagedBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if source.Type == domain.SourceTypeKafka {
+		config := kafkaConfigFromJob(job)
+		config, table, err := normalizeKafkaJobConfig(config, source, table)
+		if err != nil {
+			return "", err
+		}
+		return wrapManagedBootstrapSQL([]string{
+			s.buildManagedCatalogBootstrapSQL(job),
+			buildManagedKafkaSourceBootstrapSQL(job, source, table, kafkaSourceTableName(job, table), config),
+			s.buildManagedContextBootstrapSQL(job),
+		}), nil
+	}
 	primaryKeys := primaryKeyColumns(table)
 	if len(primaryKeys) == 0 {
 		return "", fmt.Errorf("CDC 任务需要源表 %s 存在主键", table.TableName)
@@ -62,7 +76,7 @@ func (s *ArtifactTemplateService) buildCDCManagedBootstrapSQL(job domain.SyncJob
 			s.buildManagedContextBootstrapSQL(job),
 		}
 	default:
-		return "", errors.New("CDC SQL 仅支持 MySQL 或 MongoDB 数据源")
+		return "", errors.New("CDC SQL 仅支持 MySQL、MongoDB 或 Kafka 数据源")
 	}
 	return wrapManagedBootstrapSQL(sections), nil
 }

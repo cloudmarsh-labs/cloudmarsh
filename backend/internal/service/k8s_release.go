@@ -83,6 +83,36 @@ func (s *KubernetesReleaseService) CloseIdleConnections() {
 	}
 }
 
+// ReadConfigMapData reads one key from a ConfigMap in any namespace allowed by
+// the backend ServiceAccount. This lets the platform consume a Helm-managed
+// Trino access-control ConfigMap directly instead of maintaining a duplicate.
+func (s *KubernetesReleaseService) ReadConfigMapData(ctx context.Context, namespace, name, key string) ([]byte, error) {
+	if s == nil || s.core == nil {
+		if s != nil && s.initErr != nil {
+			return nil, fmt.Errorf("kubernetes client unavailable: %w", s.initErr)
+		}
+		return nil, errors.New("kubernetes client unavailable")
+	}
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		namespace = s.namespace
+	}
+	name = strings.TrimSpace(name)
+	key = strings.TrimSpace(key)
+	if name == "" || key == "" {
+		return nil, errors.New("ConfigMap name and key are required")
+	}
+	configMap, err := s.core.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("read ConfigMap %s/%s: %w", namespace, name, err)
+	}
+	value, ok := configMap.Data[key]
+	if !ok {
+		return nil, fmt.Errorf("ConfigMap %s/%s does not contain key %q", namespace, name, key)
+	}
+	return []byte(value), nil
+}
+
 func newFlinkHTTPClient() *http.Client {
 	transport, _ := http.DefaultTransport.(*http.Transport)
 	if transport == nil {

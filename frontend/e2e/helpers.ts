@@ -202,7 +202,10 @@ export async function pickSensorTrigger(page: Page, drawer: Locator, name: strin
   if ((await dropdown.count()) === 0 || (await dropdown.evaluate((element) => getComputedStyle(element).display)) !== 'block') {
     await select.click()
   }
-  const option = dropdown.locator('.ant-select-item-option').filter({ hasText: name }).first()
+  // Ant Design virtualizes the option rows and may replace the row element while
+  // it settles. Click the stable option content node required by the UI-regression
+  // contract instead of retaining a potentially detached row locator.
+  const option = dropdown.locator('.ant-select-item-option-content').filter({ hasText: name }).first()
   const holder = dropdown.locator('.rc-virtual-list-holder')
   await expect.poll(async () => {
     if (await option.isVisible()) return true
@@ -211,6 +214,9 @@ export async function pickSensorTrigger(page: Page, drawer: Locator, name: strin
     })
     return false
   }).toBe(true)
-  await option.click()
+  // The virtual list can recycle the option between the visibility poll and a
+  // normal stability check. Force the click on the freshly-resolved content
+  // node once it is visible so the option's own click handler receives it.
+  await option.click({ force: true })
   await expect(field).toContainText(name)
 }

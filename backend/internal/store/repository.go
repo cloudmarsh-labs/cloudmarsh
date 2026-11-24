@@ -56,6 +56,10 @@ var sourceListColumns = []string{
 	"port",
 	"database_name",
 	"discovered_databases",
+	"brokers",
+	"topic",
+	"consumer_group",
+	"security_protocol",
 	"status",
 	"last_tested_at",
 	"created_at",
@@ -84,6 +88,9 @@ func (r *Repository) UpdateUser(user domain.AppUser) error {
 func (r *Repository) DeleteUser(userID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("user_id = ?", userID).Delete(&domain.UserTenantMembership{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&domain.UserPermissionGroup{}).Error; err != nil {
 			return err
 		}
 
@@ -200,6 +207,27 @@ func (r *Repository) CreateSource(source domain.SourceInstance) (domain.SourceIn
 		return domain.SourceInstance{}, err
 	}
 	return source, nil
+}
+
+// EnsureSource creates a platform-managed source once and leaves an existing
+// source untouched. Bootstrap calls this on every API start, so it must be
+// safe to repeat and must never overwrite credentials or user edits.
+func (r *Repository) EnsureSource(source domain.SourceInstance) (domain.SourceInstance, error) {
+	var existing domain.SourceInstance
+	err := r.db.First(&existing, "id = ?", source.ID).Error
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.SourceInstance{}, err
+	}
+	if err := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&source).Error; err != nil {
+		return domain.SourceInstance{}, err
+	}
+	if err := r.db.First(&existing, "id = ?", source.ID).Error; err != nil {
+		return domain.SourceInstance{}, err
+	}
+	return existing, nil
 }
 
 func (r *Repository) ListUsableSources(tenantID string) ([]domain.SourceInstance, error) {

@@ -5,6 +5,7 @@ import type {
   FlinkSQLAgentChatResult,
   ArtifactPreview,
   ClickHouseProtocol,
+  KafkaSecurityProtocol,
   MongoDBProtocol,
   DAGEdge,
   DAGNode,
@@ -179,7 +180,7 @@ export interface LakehouseTableStructureDetail {
 
 export interface CreateSourcePayload {
   name: string
-  type: 'mysql' | 'clickhouse' | 'mongodb'
+  type: 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'mongodb'
   protocol?: ClickHouseProtocol | MongoDBProtocol
   host: string
   port: number
@@ -188,11 +189,15 @@ export interface CreateSourcePayload {
   password: string
   connectionUri?: string
   connectionOptions?: string
+  brokers?: string
+  topic?: string
+  consumerGroup?: string
+  securityProtocol?: KafkaSecurityProtocol | string
 }
 
 export interface UpdateSourcePayload {
   name: string
-  type: 'mysql' | 'clickhouse' | 'mongodb'
+  type: 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'mongodb'
   protocol?: ClickHouseProtocol | MongoDBProtocol
   host: string
   port: number
@@ -201,6 +206,10 @@ export interface UpdateSourcePayload {
   password?: string
   connectionUri?: string
   connectionOptions?: string
+  brokers?: string
+  topic?: string
+  consumerGroup?: string
+  securityProtocol?: KafkaSecurityProtocol | string
 }
 
 export interface DiscoverSourcePayload {
@@ -333,6 +342,7 @@ export interface UpdateJobPayload {
   clickHouseSink?: SyncJob['clickHouseSink']
   incremental: SyncJob['incremental']
   cdc?: SyncJob['cdc']
+  kafka?: SyncJob['kafka']
   cdcYaml?: SyncJob['cdcYaml']
 }
 

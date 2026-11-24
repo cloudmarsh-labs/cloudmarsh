@@ -2,7 +2,7 @@
   <Page title="AI 任务控制台">
     <template #extra>
       <Space>
-        <Button @click="router.push('/lakehouse/ai-diagnosis')">失败任务诊断</Button>
+        <Button v-if="aiEnabled" @click="router.push('/lakehouse/ai-diagnosis')">失败任务诊断</Button>
       </Space>
     </template>
     <section class="ai-task-console-page">
@@ -10,7 +10,7 @@
       <aside class="conversation-rail">
         <div class="rail-head">
           <div>
-            <h3>DSH 会话</h3>
+            <h3>会话</h3>
           </div>
           <a-button size="small" :disabled="sending" @click="startNewConversation">
             <template #icon><PlusOutlined /></template>
@@ -31,7 +31,7 @@
       <section class="chat-panel">
         <header class="chat-header">
           <div class="chat-title">
-            <h2>{{ activeConversation?.title || '和 DSH 一起处理湖仓任务' }}</h2>
+          <h2>{{ activeConversation?.title || '新会话' }}</h2>
           </div>
         </header>
 
@@ -118,7 +118,7 @@
               :loading="false"
               :disabled="sending"
               :send-disabled="!draft.trim()"
-              placeholder="描述任务、SQL 修改或扩容需求，Enter 发送"
+              placeholder="输入任务或 SQL，Enter 发送"
               submit-type="enter"
               :auto-size="{ minRows: 1, maxRows: 4 }"
               @update:value="draft = $event"
@@ -154,13 +154,13 @@
 
     <a-modal
       :open="Boolean(currentQuestion)"
-      title="DSH 需要你确认"
+      title="需要你确认"
       :closable="false"
       :mask-closable="false"
       :footer="null"
     >
       <div v-if="currentQuestion" class="dsh-question">
-        <p>DSH 在继续前需要你做一个选择：</p>
+        <p>继续前需要你做一个选择：</p>
         <section v-for="item in currentQuestion.questions" :key="item.id" class="dsh-question-item">
           <strong v-if="item.header">{{ item.header }}</strong>
           <p>{{ item.question }}</p>
@@ -187,7 +187,7 @@
             placeholder="其他答案（可选）"
           />
         </section>
-        <p class="dsh-permission-note">提交后 DSH 会继续执行；取消会跳过本次问题。</p>
+        <p class="dsh-permission-note">提交后继续执行；跳过本次问题。</p>
         <a-space>
           <a-button :loading="questionResolving" @click="answerCurrentQuestion(true)">跳过</a-button>
           <a-button type="primary" :loading="questionResolving" @click="answerCurrentQuestion(false)">提交</a-button>
@@ -197,13 +197,13 @@
 
     <a-modal
       :open="Boolean(currentPermission)"
-      title="AI 请求执行危险操作"
+      title="高风险操作确认"
       :closable="false"
       :mask-closable="false"
       :footer="null"
     >
       <div v-if="currentPermission" class="dsh-permission">
-        <p>DSH 请求执行一个高风险操作，需要你确认：</p>
+        <p>请求执行高风险操作，需要你确认：</p>
         <strong>{{ currentPermission.title || '平台操作' }}</strong>
         <pre>{{ currentPermission.command || '(命令内容未提供)' }}</pre>
         <p class="dsh-permission-note">拒绝后，本次操作不会执行；允许后仅授权这一次请求。</p>
@@ -229,6 +229,7 @@ import { Page } from '@vben/common-ui'
 import { answerDSHConsoleQuestion, cancelDSHConsole, resolveDSHConsolePermission, streamDSHConsole } from '#/api/dsh/console'
 import type { DSHConsolePermission, DSHConsoleQuestion, DSHConsoleToolEvent, DSHQuestion } from '#/api/dsh/console'
 import { dshConsoleStore } from '#/api/dsh/storage'
+import { aiEnabled } from '#/platform-features'
 import type { StoredToolCall } from '#/api/dsh/storage'
 import DSHToolCard from '../../../legacy/components/ai/DSHToolCard.vue'
 import MarkdownContent from '../../../legacy/components/ai/MarkdownContent.vue'
@@ -559,7 +560,7 @@ async function sendMessage(submitted?: string) {
 
   draft.value = ''
   errorMessage.value = ''
-  statusText.value = 'DSH 正在处理...'
+  statusText.value = '处理中...'
   shouldStickToBottom = true
 
   const now = new Date().toISOString()
@@ -591,7 +592,7 @@ async function sendMessage(submitted?: string) {
   })
 
   const controller = new AbortController()
-  const streamState: StreamState = { controller, current: assistantMessage, statusText: 'DSH 正在处理...' }
+  const streamState: StreamState = { controller, current: assistantMessage, statusText: '处理中...' }
   streamStates.set(conversation.id, streamState)
   conversationStatus[conversation.id] = 'running'
   let needsNewAssistant = false
@@ -875,6 +876,30 @@ onMounted(loadAll)
 
 
 <style scoped>
+.ai-console-shell {
+  border-radius: 12px;
+  box-shadow: 0 4px 16px hsl(var(--foreground) / 0.05);
+  backdrop-filter: none;
+}
+
+.conversation-rail {
+  gap: 8px;
+  padding: 12px;
+  background: hsl(var(--muted) / 0.24);
+}
+
+.chat-header {
+  padding: 14px 18px 12px;
+}
+
+.chat-thread {
+  padding: 18px;
+}
+
+.chat-footer {
+  padding: 10px 18px 12px;
+}
+
 .eyebrow {
   color: hsl(var(--muted-foreground));
 }

@@ -125,6 +125,24 @@ func TestNewClickHouseSQLClientUsesSourceTimeoutOptions(t *testing.T) {
 	}
 }
 
+func TestClickHouseHTTPSJDBCURLEnablesTLS(t *testing.T) {
+	source := domain.SourceInstance{
+		Type:     domain.SourceTypeClickHouse,
+		Protocol: string(domain.ClickHouseProtocolHTTPS),
+		Host:     "clickhouse.example",
+		Port:     8443,
+	}
+
+	for _, got := range []string{
+		buildClickHouseJDBCURL(source, "analytics"),
+		buildClickHouseSinkJDBCURL(source, "analytics"),
+	} {
+		if !strings.Contains(got, "ssl=true") {
+			t.Fatalf("ClickHouse HTTPS JDBC URL = %q, want ssl=true", got)
+		}
+	}
+}
+
 func TestClickHouseTimeoutsForSourceUsesSourceConnectionOptions(t *testing.T) {
 	source := domain.SourceInstance{
 		Type:              domain.SourceTypeClickHouse,

@@ -59,6 +59,7 @@ func (c *icebergRESTCatalogClient) ListTables() ([]LakehouseCatalogTable, error)
 	}
 
 	var firstErr error
+	gotEmptyResult := false
 	for _, prefix := range catalogPrefixCandidates(c.prefix) {
 		c.prefix = prefix
 		tables, err := c.listTablesWithCurrentPrefix()
@@ -66,6 +67,7 @@ func (c *icebergRESTCatalogClient) ListTables() ([]LakehouseCatalogTable, error)
 			return tables, nil
 		}
 		if err == nil {
+			gotEmptyResult = true
 			continue
 		}
 		if firstErr == nil {
@@ -73,6 +75,9 @@ func (c *icebergRESTCatalogClient) ListTables() ([]LakehouseCatalogTable, error)
 		}
 	}
 	if firstErr != nil {
+		if gotEmptyResult {
+			return []LakehouseCatalogTable{}, nil
+		}
 		return nil, firstErr
 	}
 	return []LakehouseCatalogTable{}, nil
@@ -251,8 +256,18 @@ func (c *icebergRESTCatalogClient) catalogPath(parts ...string) string {
 
 func catalogPrefixCandidates(prefix string) []string {
 	seen := map[string]struct{}{}
-	candidates := make([]string, 0, 2)
-	for _, candidate := range []string{strings.Trim(prefix, "/"), ""} {
+	candidates := make([]string, 0, 3)
+	trimmed := strings.Trim(prefix, "/")
+	configured := []string{trimmed}
+	// Amoro releases and deployment modes have used both `/v1/<catalog>/...`
+	// and `/v1/catalogs/<catalog>/...` as the REST catalog prefix. The
+	// `/v1/config` endpoint is optional, so keep the alternate form as a
+	// compatibility candidate when it is not already present.
+	if trimmed != "" && !strings.HasPrefix(trimmed, "catalogs/") {
+		configured = append(configured, "catalogs/"+trimmed)
+	}
+	configured = append(configured, "")
+	for _, candidate := range configured {
 		if _, ok := seen[candidate]; ok {
 			continue
 		}

@@ -1,7 +1,14 @@
 ARG NODE_BUILDER_IMAGE=node:22-alpine
 ARG NGINX_BASE_IMAGE=nginx:1.27-alpine
+ARG VITE_DSH_ENABLED=false
 
 FROM ${NODE_BUILDER_IMAGE} AS builder
+
+# DSH is an opt-in integration. The default image deliberately omits the
+# console route; enable it only when the matching dsh-agent deployment and
+# service token are installed as part of the same release.
+ARG VITE_DSH_ENABLED
+ENV VITE_DSH_ENABLED=${VITE_DSH_ENABLED}
 
 WORKDIR /app
 

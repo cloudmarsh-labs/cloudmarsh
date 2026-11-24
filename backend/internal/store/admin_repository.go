@@ -76,6 +76,14 @@ func (r *Repository) CountTenantJobs(tenantID string) (int64, error) {
 	return count, nil
 }
 
+func (r *Repository) CountTenantPermissionGroups(tenantID string) (int64, error) {
+	var count int64
+	if err := r.db.Model(&domain.PermissionGroup{}).Where("tenant_id = ?", tenantID).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 func (r *Repository) ListUsers() ([]domain.AppUser, error) {
 	var users []domain.AppUser
 	if err := r.db.Order("created_at desc").Find(&users).Error; err != nil {
@@ -152,12 +160,14 @@ func (r *Repository) UpdateUserMembership(userID, tenantID string, role domain.T
 }
 
 func (r *Repository) DeleteUserMembership(userID, tenantID string) error {
-	result := r.db.Delete(&domain.UserTenantMembership{}, "user_id = ? AND tenant_id = ?", userID, tenantID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Delete(&domain.UserTenantMembership{}, "user_id = ? AND tenant_id = ?", userID, tenantID)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).Delete(&domain.UserPermissionGroup{}).Error
+	})
 }

@@ -54,6 +54,12 @@ func NewAISQLService(cfg config.Config) *AISQLService {
 	}
 }
 
+// Enabled reports whether the optional generic AI provider has the minimum
+// configuration required by all AI SQL and diagnosis operations.
+func (s *AISQLService) Enabled() bool {
+	return s != nil && strings.TrimSpace(s.cfg.AIAPIBaseURL) != "" && strings.TrimSpace(s.cfg.AIAPIKey) != ""
+}
+
 func (s *AISQLService) Generate(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, baselineSQL string, userPrompt string) (string, error) {
 	if strings.TrimSpace(s.cfg.AIAPIBaseURL) == "" || strings.TrimSpace(s.cfg.AIAPIKey) == "" {
 		return "", errors.New("AI SQL 生成未配置，请先设置 AI_API_BASE_URL 和 AI_API_KEY")

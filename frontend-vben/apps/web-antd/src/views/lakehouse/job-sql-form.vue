@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { ArtifactPreview, SyncJob, UsableSource, UsableSourceTable } from '#/lakehouse-api';
+import type { ArtifactPreview, KafkaField, KafkaJobConfig, SyncJob, UsableSource, UsableSourceTable } from '#/lakehouse-api';
 
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 
@@ -84,6 +84,12 @@ const form = reactive({
     startupTimestampMillis: '',
     upgradeMode: 'savepoint',
   },
+  kafka: {
+    consumerGroup: '',
+    startupMode: 'earliest-offset' as KafkaJobConfig['startupMode'],
+    jsonSchema: '',
+    fields: [] as KafkaField[],
+  },
   sqlOverride: '',
 });
 
@@ -101,6 +107,7 @@ const sourceType = computed(() =>
     ? 'lakehouse'
     : normalizeType(selectedSource.value?.type ?? props.job?.sourceCatalog),
 );
+const isKafkaSource = computed(() => sourceType.value === 'kafka');
 const targetSourceType = computed(
   () => sources.value.find((source) => source.id === form.targetSourceId)?.type ?? '',
 );
@@ -203,6 +210,14 @@ const cdcStartupModeOptions = computed(() =>
 );
 const syncModeOptions = computed(() => {
   const cdc = { label: 'CDC 实时', value: 'cdc' };
+  if (sourceType.value === 'kafka') {
+    const current = form.syncMode === 'incremental'
+      ? { label: '增量同步', value: 'incremental' as const }
+      : form.syncMode === 'overwrite'
+        ? { label: '全量覆盖', value: 'overwrite' as const }
+        : null;
+    return current ? [cdc, current] : [cdc];
+  }
   if (sourceType.value === 'mongodb' && targetIsLakehouse.value) {
     return [cdc];
   }
@@ -223,6 +238,7 @@ const showIncrementalConfig = computed(
   () =>
     form.syncMode === 'incremental' &&
     !sourceIsLakehouse.value &&
+    !isKafkaSource.value &&
     targetIsLakehouse.value,
 );
 const customSqlPlaceholder = computed(() =>
@@ -242,7 +258,7 @@ const incrementalLogicOptions = [
 ];
 
 function normalizeType(type?: string) {
-  if (type === 'mysql' || type === 'mongodb' || type === 'lakehouse') return type;
+  if (type === 'mysql' || type === 'postgresql' || type === 'mongodb' || type === 'kafka' || type === 'lakehouse') return type;
   return 'unknown' as const;
 }
 
@@ -324,6 +340,7 @@ async function handleSourceChange() {
   form.sourceTable = '';
   form.sourceDatabase = '';
   sourceTableDetail.value = null;
+  if (isKafkaSource.value) form.syncMode = 'cdc';
   handleClearIncremental();
   alignEndpointModes();
   if (!sourceIsLakehouse.value) {
@@ -398,7 +415,7 @@ function handleTargetChange() {
 
 function alignEndpointModes() {
   const sourceKind = form.sourceId === '__lakehouse__' ? 'lakehouse' : sourceType.value;
-  const supportsCdc = (sourceKind === 'mysql' || sourceKind === 'mongodb') && targetIsLakehouse.value;
+  const supportsCdc = (sourceKind === 'mysql' || sourceKind === 'mongodb' || sourceKind === 'kafka') && targetIsLakehouse.value;
   if (sourceKind === 'mongodb' && targetIsLakehouse.value) {
     form.syncMode = 'cdc';
   } else if (form.syncMode === 'cdc' && !supportsCdc) {
@@ -497,6 +514,7 @@ function applyJob(job: SyncJob) {
       startupTimestampMillis: String(job.cdc?.startupTimestampMillis ?? ''),
       upgradeMode: String(job.cdc?.upgradeMode ?? 'savepoint'),
     },
+    kafka: normalizeKafkaForm(job.kafka ?? (job.cdc as { kafka?: KafkaJobConfig } | undefined)?.kafka),
     sqlOverride: job.sqlOverride ?? '',
   });
 }
@@ -510,6 +528,10 @@ async function initialize() {
       const first = sources.value[0];
       form.sourceId = first?.id ?? '';
       form.sourceDatabase = first?.databaseName ?? '';
+    }
+    if (isKafkaSource.value) {
+      form.kafka.consumerGroup = form.kafka.consumerGroup || '';
+      form.syncMode = 'cdc';
     }
     alignEndpointModes();
     await loadSourceTables();
@@ -559,6 +581,7 @@ async function submit() {
   }
   if (
     form.syncMode === 'cdc' &&
+    !isKafkaSource.value &&
     form.cdc.startupMode === 'timestamp' &&
     !form.cdc.startupTimestampMillis
   ) {
@@ -572,6 +595,12 @@ async function submit() {
       return;
     }
     alignIncrementalConditions();
+  }
+  let kafka: KafkaJobConfig | undefined;
+  try {
+    kafka = normalizeKafkaForSubmit();
+  } catch {
+    return;
   }
   saving.value = true;
   try {
@@ -606,7 +635,10 @@ async function submit() {
         conditions: incremental.conditions,
         enabled: incremental.enabled,
       },
-      cdc: normalizeCDCForSubmit(),
+      cdc: isKafkaSource.value
+        ? { enabled: false, kafka }
+        : normalizeCDCForSubmit(),
+      kafka,
       // Existing SQL tasks keep their custom CDC YAML alongside the task
       // configuration. The legacy form always sent this field during a
       // normal SQL edit, so preserve it when the Vben form saves other fields.
@@ -629,6 +661,66 @@ async function submit() {
   } finally {
     saving.value = false;
   }
+}
+
+function normalizeKafkaForm(config?: KafkaJobConfig) {
+  return {
+    consumerGroup: String(config?.consumerGroup ?? '').trim(),
+    startupMode:
+      config?.startupMode === 'latest-offset' || config?.startupMode === 'group-offsets'
+        ? config.startupMode
+        : 'earliest-offset' as const,
+    jsonSchema: String(config?.jsonSchema ?? '').trim(),
+    fields: Array.isArray(config?.fields)
+      ? config.fields.map((field) => ({
+          name: String(field.name ?? ''),
+          dataType: String(field.dataType ?? 'STRING'),
+          nullable: Boolean(field.nullable),
+          isPrimaryKey: Boolean(field.isPrimaryKey),
+          comment: String(field.comment ?? ''),
+        }))
+      : [],
+  };
+}
+
+function normalizeKafkaForSubmit(): KafkaJobConfig | undefined {
+  if (!isKafkaSource.value) return undefined;
+  const kafka = normalizeKafkaForm(form.kafka);
+  const fields = kafka.jsonSchema
+    ? []
+    : kafka.fields
+        .map((field) => ({
+          ...field,
+          name: field.name.trim(),
+          dataType: field.dataType.trim(),
+          comment: field.comment?.trim() || undefined,
+        }))
+        .filter((field) => field.name || field.dataType || field.comment);
+  if (!kafka.consumerGroup) {
+    message.warning('请输入 Kafka Consumer Group');
+    throw new Error('Kafka Consumer Group 不能为空');
+  }
+  if (!kafka.jsonSchema && !fields.length) {
+    message.warning('请填写 Kafka JSON Schema 或至少一条消息字段');
+    throw new Error('Kafka JSON Schema 或消息字段不能为空');
+  }
+  if (kafka.jsonSchema) {
+    try {
+      const parsed = JSON.parse(kafka.jsonSchema) as { type?: string; properties?: unknown };
+      if (String(parsed.type ?? '').toLowerCase() !== 'object' || !parsed.properties || typeof parsed.properties !== 'object' || !Object.keys(parsed.properties).length) {
+        message.warning('Kafka JSON Schema 顶层必须是 object，并包含 properties');
+        throw new Error('Kafka JSON Schema 顶层格式无效');
+      }
+    } catch (cause) {
+      if (cause instanceof SyntaxError) message.warning('Kafka JSON Schema 不是合法 JSON');
+      throw cause instanceof Error ? cause : new Error('Kafka JSON Schema 格式无效');
+    }
+  }
+  if (fields.some((field) => !field.name || !field.dataType)) {
+    message.warning('Kafka 消息字段需要填写名称和类型');
+    throw new Error('Kafka 消息字段名称和类型不能为空');
+  }
+  return { ...kafka, fields };
 }
 
 function normalizeCDCForSubmit() {
@@ -710,6 +802,10 @@ watch(
   () => [form.sourceId, form.targetSourceId, form.syncMode],
   () => alignEndpointModes(),
 );
+
+watch(isKafkaSource, (isKafka) => {
+  if (isKafka && props.mode === 'create') form.syncMode = 'cdc';
+});
 
 watch(incrementalFieldOptions, () => alignIncrementalConditions(), { deep: true });
 
@@ -837,7 +933,7 @@ defineExpose({ applyArtifact, form, ready, saving, submit, syncArtifactFromForm 
   <!-- SQL mode/custom SQL is a create-time choice. Existing task SQL is edited in the task-artifact panel below. -->
   <LegacyJobForm
     :allow-sql-mode="props.mode === 'create'"
-    :cdc-source-type="sourceType === 'lakehouse' ? 'unknown' : sourceType"
+    :cdc-source-type="isKafkaSource ? 'kafka' : sourceType === 'mysql' || sourceType === 'mongodb' ? sourceType : 'unknown'"
     :cdc-startup-mode-options="cdcStartupModeOptions"
     :form="(form as any)"
     :incremental-field-options="incrementalFieldOptions"
@@ -859,6 +955,7 @@ defineExpose({ applyArtifact, form, ready, saving, submit, syncArtifactFromForm 
     :table-options="tableOptions"
     :target-is-lakehouse="targetIsLakehouse"
     :show-clickhouse-sink="targetIsClickHouse"
+    :show-kafka-config="isKafkaSource"
     :show-runtime-resources="true"
     :target-options="targetOptions"
     :custom-sql-placeholder="customSqlPlaceholder"

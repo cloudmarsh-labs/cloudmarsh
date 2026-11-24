@@ -53,6 +53,34 @@ func (h *Handler) agentToken(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) trinoJWKS(c *gin.Context) {
+	keys, err := h.auth.TrinoJWKS()
+	if err != nil {
+		writeError(c, http.StatusServiceUnavailable, err)
+		return
+	}
+	c.Header("Content-Type", "application/json")
+	c.Header("Cache-Control", "public, max-age=300")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, "application/json", keys)
+}
+
+func (h *Handler) trinoToken(c *gin.Context) {
+	authContext, err := mustAuthContext(c)
+	if err != nil {
+		writeError(c, http.StatusUnauthorized, err)
+		return
+	}
+	result, err := h.auth.IssueTrinoToken(authContext)
+	if err != nil {
+		writeError(c, http.StatusServiceUnavailable, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *Handler) me(c *gin.Context) {
 	authContext, err := mustAuthContext(c)
 	if err != nil {
@@ -893,8 +921,11 @@ func statusForError(err error) int {
 	if strings.Contains(message, "dag") || strings.Contains(message, "独立调度") || strings.Contains(message, "同一个同步任务") {
 		return http.StatusBadRequest
 	}
-	if strings.Contains(message, "权限不足") || strings.Contains(message, "只能管理当前租户内的成员") {
+	if strings.Contains(message, "权限不足") || strings.Contains(message, "无权") || strings.Contains(message, "只能管理当前租户内的成员") || strings.Contains(message, "权限组不属于当前租户") || strings.Contains(message, "权限组不属于用户已分配的租户") {
 		return http.StatusForbidden
+	}
+	if strings.Contains(message, "包含不存在的权限组") {
+		return http.StatusBadRequest
 	}
 	if strings.Contains(message, "当前账号尚未分配租户") || strings.Contains(message, "当前租户不可用") || strings.Contains(message, "当前账号没有可用租户") {
 		return http.StatusForbidden
@@ -903,6 +934,9 @@ func statusForError(err error) int {
 		return http.StatusBadRequest
 	}
 	if strings.Contains(message, "用户名已存在") || strings.Contains(message, "租户下仍有成员或资源") || strings.Contains(message, "内置租户不允许删除") {
+		return http.StatusConflict
+	}
+	if strings.Contains(message, "duplicate key") || strings.Contains(message, "unique constraint") || strings.Contains(message, "权限组名称已存在") {
 		return http.StatusConflict
 	}
 	if strings.Contains(message, "任务仍有运行资源") || strings.Contains(message, "状态变为 paused") {

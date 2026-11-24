@@ -61,6 +61,14 @@ func NewFlinkSQLAgentService(cfg config.Config) *FlinkSQLAgentService {
 	}
 }
 
+// Enabled reports whether the optional DSH integration is configured well
+// enough for the platform to expose it.  The URL alone is not sufficient:
+// requests are authenticated with the service token, so an incomplete
+// configuration must behave as disabled.
+func (s *FlinkSQLAgentService) Enabled() bool {
+	return s != nil && strings.TrimSpace(s.cfg.DSHAgentURL) != "" && strings.TrimSpace(s.cfg.DSHAgentServiceToken) != ""
+}
+
 func (s *FlinkSQLAgentService) Chat(ctx context.Context, auth AuthContext, job domain.SyncJob, input FlinkSQLAgentInput) (FlinkSQLAgentResult, error) {
 	if strings.TrimSpace(s.cfg.DSHAgentURL) == "" || strings.TrimSpace(s.cfg.DSHAgentServiceToken) == "" {
 		return FlinkSQLAgentResult{}, errors.New("DSH Agent 未配置")

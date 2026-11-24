@@ -42,18 +42,33 @@ spec:
             - secretRef:
                 name: lakehouse-artifacts-minio
                 optional: true
+          volumeMounts:
+            - name: trino-jwt
+              mountPath: /etc/lakehouse/trino-jwt
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /api/v1/health
               port: 8080
-            initialDelaySeconds: 5
+            initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           livenessProbe:
             httpGet:
               path: /api/v1/health
               port: 8080
-            initialDelaySeconds: 15
+            initialDelaySeconds: 45
             periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             requests:
               cpu: 100m
@@ -61,3 +76,10 @@ spec:
             limits:
               cpu: 1
               memory: 1Gi
+      volumes:
+        - name: trino-jwt
+          secret:
+            secretName: REPLACE_ME # The installer creates this Secret for local/demo profiles. A
+            # production deployment must create it before applying the API.
+            optional: false
+            defaultMode: 0400

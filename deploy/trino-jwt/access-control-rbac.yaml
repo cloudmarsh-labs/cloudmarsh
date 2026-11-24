@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lakehouse-platform-read-trino-access-control
+  namespace: trino
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["trino-cluster-trino-access-control-volume-coordinator"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lakehouse-platform-read-trino-access-control
+  namespace: trino
+subjects:
+  - kind: ServiceAccount
+    name: lakehouse-platform-runtime
+    namespace: lakehouse
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lakehouse-platform-read-trino-access-control

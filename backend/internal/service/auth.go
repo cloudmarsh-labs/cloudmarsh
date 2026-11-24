@@ -1,9 +1,15 @@
 package service
 
 import (
+	"crypto/rsa"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -60,6 +66,35 @@ type AgentTokenResult struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
 	ExpiresIn   int    `json:"expires_in"`
+}
+
+type TrinoTokenResult struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int    `json:"expires_in"`
+	ExpiresAt   string `json:"expires_at"`
+	Subject     string `json:"subject"`
+	TenantID    string `json:"tenant_id"`
+}
+
+type TrinoJWTClaims struct {
+	Username   string `json:"username,omitempty"`
+	TenantID   string `json:"tenant_id,omitempty"`
+	TenantCode string `json:"tenant_code,omitempty"`
+	jwt.RegisteredClaims
+}
+
+type trinoJWKSet struct {
+	Keys []trinoJWK `json:"keys"`
+}
+
+type trinoJWK struct {
+	Kty string `json:"kty"`
+	Kid string `json:"kid"`
+	Use string `json:"use"`
+	Alg string `json:"alg"`
+	N   string `json:"n"`
+	E   string `json:"e"`
 }
 
 type AuthClaims struct {
@@ -124,8 +159,125 @@ func (s *AuthService) EnsureBootstrapUser() error {
 	if err := s.store.EnsureMembership(user.ID, domain.PlatformTenantID, domain.TenantRoleAdmin); err != nil {
 		return fmt.Errorf("ensure bootstrap admin platform membership: %w", err)
 	}
+	if err := s.ensureDefaultClickHouseSource(); err != nil {
+		return fmt.Errorf("ensure default ClickHouse source: %w", err)
+	}
+	if err := s.ensureDefaultKafkaSource(); err != nil {
+		return fmt.Errorf("ensure default Kafka source: %w", err)
+	}
 
 	return nil
+}
+
+// ensureDefaultClickHouseSource makes the bundled ClickHouse service available
+// to the platform on a fresh install. It is deliberately insert-only: an
+// existing source (including credentials edited by an operator) is returned
+// untouched on every subsequent API restart.
+func (s *AuthService) ensureDefaultClickHouseSource() error {
+	if value := strings.TrimSpace(os.Getenv("DEFAULT_CLICKHOUSE_SOURCE_ENABLED")); value != "" && !strings.EqualFold(value, "true") {
+		return nil
+	}
+	source := defaultClickHouseSource(time.Now())
+	_, err := s.store.EnsureSource(source)
+	return err
+}
+
+// ensureDefaultKafkaSource makes the bundled Kafka Service available to the
+// platform on a fresh install. It is insert-only so a source edited by an
+// operator is never overwritten on a later API restart.
+func (s *AuthService) ensureDefaultKafkaSource() error {
+	if value := strings.TrimSpace(os.Getenv("DEFAULT_KAFKA_SOURCE_ENABLED")); value != "" && !strings.EqualFold(value, "true") {
+		return nil
+	}
+	_, err := s.store.EnsureSource(defaultKafkaSource(time.Now()))
+	return err
+}
+
+func defaultKafkaSource(now time.Time) domain.SourceInstance {
+	host := firstNonEmptyEnv("DEFAULT_KAFKA_SOURCE_HOST", "lakehouse-kafka")
+	port := defaultKafkaPort
+	if value := strings.TrimSpace(os.Getenv("DEFAULT_KAFKA_SOURCE_PORT")); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 && parsed <= 65535 {
+			port = parsed
+		}
+	}
+	brokers := strings.TrimSpace(os.Getenv("DEFAULT_KAFKA_SOURCE_BROKERS"))
+	if brokers == "" {
+		brokers = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	if normalized, firstHost, firstPort, err := normalizeKafkaBrokerList(brokers, host, port); err == nil {
+		brokers, host, port = normalized, firstHost, firstPort
+	}
+	securityProtocol, err := normalizeKafkaSecurityProtocol(os.Getenv("DEFAULT_KAFKA_SOURCE_SECURITY_PROTOCOL"))
+	if err != nil {
+		securityProtocol = string(domain.KafkaSecurityProtocolPlaintext)
+	}
+	databaseName := firstNonEmptyEnv("DEFAULT_KAFKA_SOURCE_DATABASE", defaultKafkaDatabase)
+	return domain.SourceInstance{
+		ID:                  "source-default-kafka",
+		TenantID:            domain.PlatformTenantID,
+		ResourceScope:       domain.ResourceScopePlatformInternal,
+		CreatedBy:           "system",
+		Name:                firstNonEmptyEnv("DEFAULT_KAFKA_SOURCE_NAME", "Kafka（平台默认）"),
+		Type:                domain.SourceTypeKafka,
+		Protocol:            "tcp",
+		Host:                host,
+		Port:                port,
+		DatabaseName:        databaseName,
+		DiscoveredDatabases: []string{databaseName},
+		Username:            strings.TrimSpace(os.Getenv("DEFAULT_KAFKA_SOURCE_USERNAME")),
+		Password:            os.Getenv("DEFAULT_KAFKA_SOURCE_PASSWORD"),
+		Brokers:             brokers,
+		Topic:               firstNonEmptyEnv("DEFAULT_KAFKA_SOURCE_TOPIC", defaultKafkaTopic),
+		ConsumerGroup:       firstNonEmptyEnv("DEFAULT_KAFKA_SOURCE_CONSUMER_GROUP", defaultKafkaConsumerGroup),
+		SecurityProtocol:    securityProtocol,
+		ConnectionOptions:   strings.TrimSpace(os.Getenv("DEFAULT_KAFKA_SOURCE_CONNECTION_OPTIONS")),
+		Status:              "draft",
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+}
+
+func defaultClickHouseSource(now time.Time) domain.SourceInstance {
+	host := firstNonEmptyEnv("DEFAULT_CLICKHOUSE_SOURCE_HOST", "clickhouse-lakehouse-clickhouse")
+	port := 8123
+	if value := strings.TrimSpace(os.Getenv("DEFAULT_CLICKHOUSE_SOURCE_PORT")); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 && parsed <= 65535 {
+			port = parsed
+		}
+	}
+	protocol := normalizeSourceProtocol(domain.SourceTypeClickHouse, os.Getenv("DEFAULT_CLICKHOUSE_SOURCE_PROTOCOL"))
+	// The bundled local ClickHouse chart intentionally starts its default user
+	// without a password. Deployments with a password must provide it through
+	// DEFAULT_CLICKHOUSE_SOURCE_PASSWORD (usually from a Secret); keeping the
+	// fallback empty avoids inventing credentials that cannot authenticate.
+	password := os.Getenv("DEFAULT_CLICKHOUSE_SOURCE_PASSWORD")
+	databaseName := firstNonEmptyEnv("DEFAULT_CLICKHOUSE_SOURCE_DATABASE", "default")
+	return domain.SourceInstance{
+		ID:                  "source-default-clickhouse",
+		TenantID:            domain.PlatformTenantID,
+		ResourceScope:       domain.ResourceScopePlatformInternal,
+		CreatedBy:           "system",
+		Name:                firstNonEmptyEnv("DEFAULT_CLICKHOUSE_SOURCE_NAME", "ClickHouse（平台默认）"),
+		Type:                domain.SourceTypeClickHouse,
+		Protocol:            protocol,
+		Host:                host,
+		Port:                port,
+		DatabaseName:        databaseName,
+		DiscoveredDatabases: []string{databaseName},
+		Username:            firstNonEmptyEnv("DEFAULT_CLICKHOUSE_SOURCE_USERNAME", "default"),
+		Password:            password,
+		Status:              "draft",
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+}
+
+func firstNonEmptyEnv(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func (s *AuthService) Login(input LoginInput) (LoginResult, error) {
@@ -197,6 +349,115 @@ func (s *AuthService) IssueAgentToken(clientID, clientSecret string) (AgentToken
 		TokenType:   "Bearer",
 		ExpiresIn:   int(ttl.Seconds()),
 	}, nil
+}
+
+// IssueTrinoToken issues a short-lived RS256 token for the current platform
+// user. Ordinary principals are tenant-scoped because Trino access-control
+// matches only the authenticated principal; super-admins use the configured
+// dedicated principal.
+func (s *AuthService) IssueTrinoToken(authContext AuthContext) (TrinoTokenResult, error) {
+	privateKey, err := s.loadTrinoPrivateKey()
+	if err != nil {
+		return TrinoTokenResult{}, err
+	}
+
+	ttl := time.Duration(s.cfg.TrinoJWTTTLSeconds) * time.Second
+	if ttl <= 0 || ttl > 24*time.Hour {
+		ttl = 15 * time.Minute
+	}
+	now := time.Now()
+	expiresAt := now.Add(ttl)
+	subject := trinoPrincipalName(authContext.User.Username, authContext.CurrentTenantID)
+	if authContext.GlobalRole == domain.GlobalRoleSuperAdmin {
+		subject = strings.TrimSpace(s.cfg.TrinoSuperAdminPrincipal)
+	}
+	if subject == "" {
+		return TrinoTokenResult{}, errors.New("trino jwt principal is not configured")
+	}
+	claims := TrinoJWTClaims{
+		Username:   subject,
+		TenantID:   authContext.CurrentTenantID,
+		TenantCode: authContext.CurrentTenantCode,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   subject,
+			Issuer:    s.cfg.TrinoJWTIssuer,
+			Audience:  jwt.ClaimStrings{s.cfg.TrinoJWTAudience},
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(expiresAt),
+		},
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = s.cfg.TrinoJWTKeyID
+	signed, err := token.SignedString(privateKey)
+	if err != nil {
+		return TrinoTokenResult{}, fmt.Errorf("sign trino jwt: %w", err)
+	}
+
+	return TrinoTokenResult{
+		AccessToken: signed,
+		TokenType:   "Bearer",
+		ExpiresIn:   int(ttl.Seconds()),
+		ExpiresAt:   expiresAt.UTC().Format(time.RFC3339),
+		Subject:     subject,
+		TenantID:    authContext.CurrentTenantID,
+	}, nil
+}
+
+// TrinoJWKS returns the public JWK set corresponding to the configured
+// signing key. The private key never leaves the backend process.
+func (s *AuthService) TrinoJWKS() ([]byte, error) {
+	privateKey, err := s.loadTrinoPrivateKey()
+	if err != nil {
+		return nil, err
+	}
+	publicKey := &privateKey.PublicKey
+	set := trinoJWKSet{Keys: []trinoJWK{{
+		Kty: "RSA",
+		Kid: s.cfg.TrinoJWTKeyID,
+		Use: "sig",
+		Alg: "RS256",
+		N:   base64.RawURLEncoding.EncodeToString(publicKey.N.Bytes()),
+		E:   base64.RawURLEncoding.EncodeToString(uintBytes(publicKey.E)),
+	}}}
+	encoded, err := json.Marshal(set)
+	if err != nil {
+		return nil, fmt.Errorf("encode trino jwks: %w", err)
+	}
+	return encoded, nil
+}
+
+func (s *AuthService) loadTrinoPrivateKey() (*rsa.PrivateKey, error) {
+	path := strings.TrimSpace(s.cfg.TrinoJWTPrivateKeyFile)
+	if path == "" {
+		return nil, errors.New("trino jwt is not configured")
+	}
+	keyPEM, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read trino jwt private key: %w; path %q is missing, create Secret lakehouse-trino-jwt or set TRINO_JWT_PRIVATE_KEY_FILE to a mounted PEM file", err, path)
+		}
+		return nil, fmt.Errorf("read trino jwt private key: %w", err)
+	}
+	privateKey, err := jwt.ParseRSAPrivateKeyFromPEM(keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("parse trino jwt private key: %w", err)
+	}
+	if err := privateKey.Validate(); err != nil {
+		return nil, fmt.Errorf("validate trino jwt private key: %w", err)
+	}
+	return privateKey, nil
+}
+
+func uintBytes(value int) []byte {
+	if value == 0 {
+		return []byte{0}
+	}
+	result := make([]byte, 0, 4)
+	for value > 0 {
+		result = append([]byte{byte(value)}, result...)
+		value >>= 8
+	}
+	return result
 }
 
 func (s *AuthService) CurrentContext(userID string, requestedTenantID string) (AuthContext, error) {

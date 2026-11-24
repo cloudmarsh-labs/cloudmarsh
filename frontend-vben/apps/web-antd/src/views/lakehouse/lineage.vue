@@ -73,7 +73,9 @@ async function loadLineage(refresh = false) {
       depth: 2,
       mode: activeQuery.value,
       refresh,
-      scope: 'global',
+      // Keep the graph scoped to the selected tenant. Global scope includes every tenant
+      // for platform admins and can surface another tenant's demo/test jobs.
+      scope: 'current',
     });
   } catch (cause) {
     lineageMap.value = emptyMap;
@@ -133,7 +135,7 @@ onMounted(() => loadLineage());
         </a-radio-group>
       </div>
       <span class="text-xs text-muted-foreground">
-        全租户 {{ lineageMap.stats.nodeCount }} 表 · {{ lineageMap.stats.edgeCount }} 条依赖
+        当前租户 {{ lineageMap.stats.nodeCount }} 表 · {{ lineageMap.stats.edgeCount }} 条依赖
       </span>
     </div>
 

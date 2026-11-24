@@ -6,18 +6,48 @@ data:
   APP_PORT: "8080"
   # Non-sensitive defaults for a local or example cluster. Put passwords,
   # tokens and API keys in the Secret referenced by backend.yaml.
-  DB_HOST: postgres
+  DB_HOST: lakehouse-postgresql
   DB_PORT: "5432"
   DB_NAME: lakehouse_platform
-  DB_USER: postgres
+  DB_USER: lakehouse
   DB_SSLMODE: disable
   DB_TIMEZONE: Asia/Shanghai
   JWT_ISSUER: lakehouse-platform
   JWT_EXPIRE_HOURS: "8"
+  TRINO_JWT_ISSUER: lakehouse-platform
+  TRINO_JWT_AUDIENCE: trino
+  TRINO_JWT_KEY_ID: trino-2026
+  TRINO_JWT_TTL_SECONDS: "900"
+  # The backend volume is populated from the lakehouse-trino-jwt Secret.
+  TRINO_JWT_PRIVATE_KEY_FILE: /etc/lakehouse/trino-jwt/private.pem
+  TRINO_SUPER_ADMIN_PRINCIPAL: admin
+  # The bundled Trino chart exposes this coordinator Service in the same
+  # namespace as the platform. The installer rewrites it for custom
+  # namespaces; direct `kubectl apply -k` deployments use the lakehouse default.
+  # HTTP is the default. Set https://... when Trino terminates TLS.
+  TRINO_BASE_URL: http://lakehouse-trino-trino:8080
+  TRINO_CATALOG: lakehouse
+  TRINO_SCHEMA: ""
+  TRINO_QUERY_TIMEOUT_SECONDS: "60"
+  TRINO_QUERY_MAX_ROWS: "5000"
+  TRINO_QUERY_READ_ONLY: "true"
+  TRINO_AUTHORIZATION_MODE: both
+  # Optional local-file fallback. Prefer TRINO_ACCESS_CONTROL_CONFIGMAP_* below
+  # to read the Helm-managed Trino ConfigMap directly.
+  TRINO_ACCESS_CONTROL_BASE_FILE: ""
+  # Alternatively read the Helm-managed Trino ConfigMap directly through the
+  # Kubernetes API; leave the name empty to use the mounted-file fallback.
+  # The bundled demo chart does not enable file access-control, so leave the
+  # optional base ConfigMap unset. Production overlays may set both fields to
+  # the actual Helm-generated ConfigMap and namespace.
+  TRINO_ACCESS_CONTROL_CONFIGMAP_NAME: ""
+  TRINO_ACCESS_CONTROL_CONFIGMAP_NAMESPACE: lakehouse
+  TRINO_ACCESS_CONTROL_CONFIGMAP_KEY: access-control.json
   AGENT_AUTH_CLIENT_ID: lakehouse-agent
   AGENT_AUTH_USERNAME: agent-bot
-  AGENT_AUTH_TOKEN_TTL_SECONDS: "REPLACE_ME"
-  DSH_AGENT_URL: http://lakehouse-dsh-agent:8080
+  AGENT_AUTH_TOKEN_TTL_SECONDS: "REPLACE_ME" # DSH is an optional integration. Keep it disabled until a DSH Agent,
+  # service token and frontend image are supplied.
+  DSH_AGENT_URL: ""
   DSH_AGENT_TIMEOUT_SECONDS: "600"
   ADMIN_USERNAME: admin
   ADMIN_DISPLAY_NAME: 管理员
@@ -28,33 +58,58 @@ data:
   K8S_RELEASE_SERVICE_ACCOUNT: lakehouse-platform-runtime
   K8S_FLINK_SERVICE_ACCOUNT: lakehouse-platform-runtime
   K8S_CRONJOB_SERVICE_ACCOUNT: lakehouse-platform-runtime
-  AMORO_REST_URI: http://amoro-rest:1630/api/iceberg/rest
+  AMORO_REST_URI: http://lakehouse-amoro-rest:1630/api/iceberg/rest
   AMORO_WAREHOUSE: catalog
   AMORO_USERNAME: admin
-  S3_ENDPOINT: http://minio:9000
+  S3_ENDPOINT: http://lakehouse-minio:9000
   S3_PATH_STYLE_ACCESS: "true"
+  # The installer seeds this platform-managed ClickHouse source on first API
+  # start. Override the host for a production release or set ENABLED=false
+  # when ClickHouse is external and should be added manually.
+  DEFAULT_CLICKHOUSE_SOURCE_ENABLED: "true"
+  DEFAULT_CLICKHOUSE_SOURCE_HOST: clickhouse-lakehouse-clickhouse
+  DEFAULT_CLICKHOUSE_SOURCE_PORT: "8123"
+  DEFAULT_CLICKHOUSE_SOURCE_PROTOCOL: http
+  DEFAULT_CLICKHOUSE_SOURCE_DATABASE: default
+  DEFAULT_CLICKHOUSE_SOURCE_USERNAME: default
+  # The bundled Kafka chart exposes the client Service as TCP PLAINTEXT on
+  # 9092. HTTP/HTTPS is reserved for an explicit external listener or REST
+  # Proxy overlay and is not a broker protocol.
+  DEFAULT_KAFKA_SOURCE_ENABLED: "true"
+  DEFAULT_KAFKA_SOURCE_HOST: lakehouse-kafka
+  DEFAULT_KAFKA_SOURCE_PORT: "9092"
+  DEFAULT_KAFKA_SOURCE_BROKERS: lakehouse-kafka:9092
+  DEFAULT_KAFKA_SOURCE_DATABASE: kafka
+  DEFAULT_KAFKA_SOURCE_TOPIC: lakehouse-events
+  DEFAULT_KAFKA_SOURCE_CONSUMER_GROUP: lakehouse-platform
+  DEFAULT_KAFKA_SOURCE_SECURITY_PROTOCOL: PLAINTEXT
   FLINK_STATE_ROOT: s3://flink-state/flink
   EXCEL_STAGING_ROOT: s3://flink-state/excel-staging
   FLINK_JARS_PVC: flink-jars-pvc
   FETCH_DEPS_IMAGE: busybox:latest
-  FLINK_RUNNER_JAR_URL: https://example.com/lakehouse/files/jar/flink-sql-runner-example.jar
-  ICEBERG_RUNTIME_JAR_URL: https://example.com/lakehouse/files/jar/iceberg-flink-runtime.jar
-  ICEBERG_AWS_BUNDLE_JAR_URL: https://example.com/lakehouse/files/jar/iceberg-aws-bundle.jar
+  FLINK_RUNNER_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-runner-example/1.2.0/flink-sql-runner-example-1.2.0.jar
+  ICEBERG_RUNTIME_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-flink-runtime/1.10.1/iceberg-flink-runtime-1.10.1.jar
+  ICEBERG_AWS_BUNDLE_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.10.1/iceberg-aws-bundle-1.10.1.jar
   MYSQL_DRIVER_JAR_URL: https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+  POSTGRESQL_DRIVER_JAR_URL: https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar
   CLICKHOUSE_DRIVER_JAR_URL: https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar
-  CLICKHOUSE_FLINK_JAR_URL: https://example.com/lakehouse/files/jar/flink-connector-jdbc-clickhouse.jar
+  # Legacy JDBC dialect used by the current connector='jdbc' SQL templates.
+  # The installer publishes the reviewed/unverified bundle artifact into this
+  # shared PVC before jobs start; do not depend on a private external URL.
+  CLICKHOUSE_FLINK_JAR_URL: local:///shared/corejars/flink-connector-jdbc-clickhouse.jar
   HADOOP_CLIENT_API_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-api/3.3.6/hadoop-client-api-3.3.6.jar
   HADOOP_CLIENT_RUNTIME_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-runtime/3.3.6/hadoop-client-runtime-3.3.6.jar
-  S3_PRESTO_PLUGIN_JAR_URL: https://example.com/lakehouse/files/jar/flink-s3-fs-presto.jar
+  S3_PRESTO_PLUGIN_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-s3-fs-presto/1.20.3/flink-s3-fs-presto-1.20.3.jar
   FLINK_PARQUET_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar
-  FLINK_JDBC_CONNECTOR_JAR_URL: https://example.com/lakehouse/files/jar/flink-connector-jdbc.jar
-  FLINK_CDC_DIST_JAR_URL: https://example.com/lakehouse/files/jar/flink-cdc-dist.jar
-  FLINK_CDC_PIPELINE_MYSQL_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.6.0-1.20/flink-cdc-pipeline-connector-mysql-3.6.0-1.20.jar
-  FLINK_CDC_PIPELINE_ICEBERG_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.6.0-1.20/flink-cdc-pipeline-connector-iceberg-3.6.0-1.20.jar
-  FLINK_MONGODB_CDC_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.4.0/flink-sql-connector-mongodb-cdc-3.4.0.jar
-  HTTPCORE5_JAR_URL: https://example.com/lakehouse/files/jar/httpcore5.jar
-  HTTPCLIENT5_JAR_URL: https://example.com/lakehouse/files/jar/httpclient5.jar
-  HTTPCORE5_H2_JAR_URL: https://example.com/lakehouse/files/jar/httpcore5-h2.jar
+  FLINK_JDBC_CONNECTOR_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-connector-jdbc/3.4.0-1.20/flink-connector-jdbc-3.4.0-1.20.jar
+  FLINK_KAFKA_CONNECTOR_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar
+  FLINK_CDC_DIST_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar
+  FLINK_CDC_PIPELINE_MYSQL_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.7.0-1.20/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar
+  FLINK_CDC_PIPELINE_ICEBERG_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.7.0-1.20/flink-cdc-pipeline-connector-iceberg-3.7.0-1.20.jar
+  FLINK_MONGODB_CDC_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.7.0-1.20/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar
+  HTTPCORE5_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5/5.4.2/httpcore5-5.4.2.jar
+  HTTPCLIENT5_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/httpcomponents/client5/httpclient5/5.4.2/httpclient5-5.4.2.jar
+  HTTPCORE5_H2_JAR_URL: https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5-h2/5.4.2/httpcore5-h2-5.4.2.jar
   AI_API_BASE_URL: https://example.com/v1/chat/completions
   AI_MODEL: default
   AI_ENABLE_SEARCH: "false"

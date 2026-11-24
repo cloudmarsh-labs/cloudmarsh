@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { Button, Card, Space, Tag, message } from 'ant-design-vue';
@@ -14,7 +14,6 @@ const filters = reactive({ q: '', method: '', success: undefined as boolean | un
 const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 
 const columns = [
   { title: '发生时间', key: 'createdAt', width: 170 },
@@ -98,17 +97,17 @@ onMounted(() => loadAudits());
       <a-table :columns="columns" :data-source="audits" :loading="loading" :pagination="false" :scroll="{ x: 1400 }" row-key="id">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'createdAt'"><span class="text-xs">{{ formatDate(record.createdAt) }}</span></template>
-          <template v-else-if="column.key === 'user'"><div class="font-medium">{{ record.displayName || record.username }}</div><div class="text-xs text-muted-foreground">{{ record.username }}</div></template>
-          <template v-else-if="column.key === 'tenant'"><div class="text-xs">{{ record.tenantName || '-' }}</div><div class="text-xs text-muted-foreground">{{ record.tenantCode || record.tenantId || '-' }}</div></template>
-          <template v-else-if="column.key === 'action'"><div class="font-mono text-xs">{{ record.method }} {{ record.action }}</div><div class="truncate text-xs text-muted-foreground" :title="record.route || record.path">{{ record.route || record.path }}</div></template>
-          <template v-else-if="column.key === 'resource'"><div>{{ record.resourceType || '-' }}</div><div class="truncate text-xs text-muted-foreground">{{ record.resourceId || '-' }}</div></template>
-          <template v-else-if="column.key === 'result'"><Tag :color="record.success ? 'green' : 'red'">{{ record.success ? '成功' : '失败' }}</Tag><div class="mt-1 text-xs text-muted-foreground">{{ record.statusCode }}</div></template>
-          <template v-else-if="column.key === 'latencyMs'"><span class="text-xs">{{ record.latencyMs }} ms</span></template>
+          <template v-else-if="column.key === 'user'"><span class="font-medium" :title="record.username">{{ record.displayName || record.username }}</span></template>
+          <template v-else-if="column.key === 'tenant'"><span :title="record.tenantCode || record.tenantId">{{ record.tenantName || record.tenantCode || record.tenantId || '-' }}</span></template>
+          <template v-else-if="column.key === 'action'"><div class="font-mono text-xs" :title="record.route || record.path">{{ record.method }} {{ record.action }}</div></template>
+          <template v-else-if="column.key === 'resource'"><span :title="record.resourceId || '-'">{{ record.resourceType || '-' }}</span></template>
+          <template v-else-if="column.key === 'result'"><Tag :color="record.success ? 'green' : 'red'">{{ record.success ? '成功' : '失败' }}</Tag><span class="ml-2 text-xs text-muted-foreground">{{ record.statusCode }}</span></template>
+          <template v-else-if="column.key === 'latencyMs'"><span>{{ record.latencyMs }} ms</span></template>
           <template v-else-if="column.key === 'path'"><span class="block max-w-[220px] truncate font-mono text-xs" :title="record.path || record.route">{{ record.path || record.route || '-' }}</span></template>
           <template v-else-if="column.key === 'actions'"><a-button type="link" @click="openDetail(record)">详情</a-button></template>
         </template>
       </a-table>
-      <div class="mt-4 flex flex-wrap items-center justify-between gap-3"><span class="text-sm text-muted-foreground">第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 条记录</span><a-pagination :current="page" :page-size="pageSize" :page-size-options="['20', '50', '100']" :show-size-changer="true" :total="total" size="small" @change="(nextPage: number, nextSize: number) => { pageSize = nextSize; loadAudits(nextPage); }" /></div>
+      <div class="mt-4 flex flex-wrap items-center justify-between gap-3"><span class="text-sm text-muted-foreground">共 {{ total }} 条记录</span><a-pagination :current="page" :page-size="pageSize" :page-size-options="['20', '50', '100']" :show-size-changer="true" :total="total" size="small" @change="(nextPage: number, nextSize: number) => { pageSize = nextSize; loadAudits(nextPage); }" /></div>
     </Card>
 
     <a-modal

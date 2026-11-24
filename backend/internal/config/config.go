@@ -2,82 +2,107 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 )
 
+const (
+	DefaultTrinoJWTPrivateKeyFile = "/etc/lakehouse/trino-jwt/private.pem"
+	DefaultTrinoBaseURL           = "http://trino:8080"
+)
+
 type Config struct {
-	Port                          int
-	DatabaseDSN                   string
-	JWTSecret                     string
-	JWTIssuer                     string
-	JWTExpireHours                int
-	AgentAuthClientID             string
-	AgentAuthClientSecret         string
-	AgentAuthUsername             string
-	AgentAuthTokenTTLSeconds      int
-	DSHAgentURL                   string
-	DSHAgentServiceToken          string
-	DSHAgentTimeoutSeconds        int
-	BootstrapUsername             string
-	BootstrapPassword             string
-	BootstrapDisplayName          string
-	KubernetesNamespace           string
-	KubernetesFlinkImage          string
-	KubernetesKubectlImage        string
-	KubernetesDAGRunnerImage      string
-	KubernetesServiceAccount      string
-	KubernetesFlinkSA             string
-	KubernetesCronJobSA           string
-	KubeConfigPath                string
-	AmoroRestURI                  string
-	AmoroWarehouse                string
-	AmoroUsername                 string
-	AmoroPassword                 string
-	S3Endpoint                    string
-	S3PathStyleAccess             string
-	S3AccessKey                   string
-	S3SecretKey                   string
-	ExcelStagingRoot              string
-	FlinkStateRoot                string
-	FlinkJarsPVC                  string
-	FetchDepsImage                string
-	FlinkRunnerJarURL             string
-	FlinkAccelerationRunnerJarURL string
-	IcebergRuntimeJarURL          string
-	IcebergAWSBundleJarURL        string
-	MySQLDriverJarURL             string
-	ClickHouseDriverJarURL        string
-	ClickHouseFlinkJarURL         string
-	HadoopClientAPIJarURL         string
-	HadoopClientRuntimeJarURL     string
-	S3PrestoPluginJarURL          string
-	FlinkParquetJarURL            string
-	FlinkJDBCConnectorJarURL      string
-	FlinkMySQLCDCJarURL           string
-	FlinkMongoDBCDCJarURL         string
-	FlinkCDCDistJarURL            string
-	FlinkCDCPipelineMySQLJarURL   string
-	FlinkCDCPipelineIcebergJarURL string
-	HTTPCore5JarURL               string
-	HTTPClient5JarURL             string
-	HTTPCore5H2JarURL             string
-	AIAPIBaseURL                  string
-	AIAPIKey                      string
-	AIModel                       string
-	AIEnableSearch                bool
-	WeComAlertWebhookURL          string
-	LakehousePublicURL            string
-	AppTimeZone                   string
-	GrafanaBaseURL                string
-	GrafanaDashboardUID           string
-	GrafanaDashboardSlug          string
-	GrafanaJWTIssuer              string
-	GrafanaJWTAudience            string
-	GrafanaJWTPrivateKeyFile      string
-	GrafanaJWTTTLSeconds          int
-	GrafanaJWTRole                string
+	Port                                 int
+	DatabaseDSN                          string
+	JWTSecret                            string
+	JWTIssuer                            string
+	JWTExpireHours                       int
+	AgentAuthClientID                    string
+	AgentAuthClientSecret                string
+	AgentAuthUsername                    string
+	AgentAuthTokenTTLSeconds             int
+	DSHAgentURL                          string
+	DSHAgentServiceToken                 string
+	DSHAgentTimeoutSeconds               int
+	BootstrapUsername                    string
+	BootstrapPassword                    string
+	BootstrapDisplayName                 string
+	KubernetesNamespace                  string
+	KubernetesFlinkImage                 string
+	KubernetesKubectlImage               string
+	KubernetesDAGRunnerImage             string
+	KubernetesServiceAccount             string
+	KubernetesFlinkSA                    string
+	KubernetesCronJobSA                  string
+	KubeConfigPath                       string
+	AmoroRestURI                         string
+	AmoroWarehouse                       string
+	AmoroUsername                        string
+	AmoroPassword                        string
+	S3Endpoint                           string
+	S3PathStyleAccess                    string
+	S3AccessKey                          string
+	S3SecretKey                          string
+	ExcelStagingRoot                     string
+	FlinkStateRoot                       string
+	FlinkJarsPVC                         string
+	FetchDepsImage                       string
+	FlinkRunnerJarURL                    string
+	FlinkAccelerationRunnerJarURL        string
+	IcebergRuntimeJarURL                 string
+	IcebergAWSBundleJarURL               string
+	MySQLDriverJarURL                    string
+	PostgreSQLDriverJarURL               string
+	ClickHouseDriverJarURL               string
+	ClickHouseFlinkJarURL                string
+	HadoopClientAPIJarURL                string
+	HadoopClientRuntimeJarURL            string
+	S3PrestoPluginJarURL                 string
+	FlinkParquetJarURL                   string
+	FlinkJDBCConnectorJarURL             string
+	FlinkKafkaConnectorJarURL            string
+	FlinkMySQLCDCJarURL                  string
+	FlinkMongoDBCDCJarURL                string
+	FlinkCDCDistJarURL                   string
+	FlinkCDCPipelineMySQLJarURL          string
+	FlinkCDCPipelineIcebergJarURL        string
+	HTTPCore5JarURL                      string
+	HTTPClient5JarURL                    string
+	HTTPCore5H2JarURL                    string
+	AIAPIBaseURL                         string
+	AIAPIKey                             string
+	AIModel                              string
+	AIEnableSearch                       bool
+	WeComAlertWebhookURL                 string
+	LakehousePublicURL                   string
+	AppTimeZone                          string
+	GrafanaBaseURL                       string
+	GrafanaDashboardUID                  string
+	GrafanaDashboardSlug                 string
+	GrafanaJWTIssuer                     string
+	GrafanaJWTAudience                   string
+	GrafanaJWTPrivateKeyFile             string
+	GrafanaJWTTTLSeconds                 int
+	GrafanaJWTRole                       string
+	TrinoJWTIssuer                       string
+	TrinoJWTAudience                     string
+	TrinoJWTPrivateKeyFile               string
+	TrinoJWTTTLSeconds                   int
+	TrinoJWTKeyID                        string
+	TrinoSuperAdminPrincipal             string
+	TrinoBaseURL                         string
+	TrinoCatalog                         string
+	TrinoSchema                          string
+	TrinoQueryTimeoutSeconds             int
+	TrinoQueryMaxRows                    int
+	TrinoQueryReadOnly                   bool
+	TrinoAuthorizationMode               string
+	TrinoAccessControlBaseRulesFile      string
+	TrinoAccessControlConfigMapName      string
+	TrinoAccessControlConfigMapNamespace string
+	TrinoAccessControlConfigMapKey       string
 }
 
 func Load() Config {
@@ -115,26 +140,34 @@ func Load() Config {
 	excelStagingRoot := firstNonEmpty(os.Getenv("EXCEL_STAGING_ROOT"), defaultExcelStagingRoot(flinkStateRoot))
 	flinkJarsPVC := firstNonEmpty(os.Getenv("FLINK_JARS_PVC"), "flink-jars-pvc")
 	fetchDepsImage := firstNonEmpty(os.Getenv("FETCH_DEPS_IMAGE"), "busybox:latest")
-	flinkRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_RUNNER_JAR_URL"), "https://example.com/lakehouse/files/jar/flink-sql-runner-example.jar")
-	flinkAccelerationRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_ACCELERATION_RUNNER_JAR_URL"), "https://example.com/lakehouse/files/jar/lakehouse-acceleration-runner.jar")
-	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), "https://example.com/lakehouse/files/jar/iceberg-flink-runtime.jar")
-	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), "https://example.com/lakehouse/files/jar/iceberg-aws-bundle.jar")
+	flinkRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_RUNNER_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-runner-example/1.2.0/flink-sql-runner-example-1.2.0.jar")
+	// The acceleration runner is source-owned and intentionally has no public
+	// default artifact URL. Enable that profile only after building the runner
+	// from lakehouse-platform/flink-acceleration-runner and supplying its URL.
+	flinkAccelerationRunnerJarURL := strings.TrimSpace(os.Getenv("FLINK_ACCELERATION_RUNNER_JAR_URL"))
+	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-flink-runtime/1.10.1/iceberg-flink-runtime-1.10.1.jar")
+	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.10.1/iceberg-aws-bundle-1.10.1.jar")
 	mySQLDriverJarURL := firstNonEmpty(os.Getenv("MYSQL_DRIVER_JAR_URL"), "https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar")
+	postgreSQLDriverJarURL := firstNonEmpty(os.Getenv("POSTGRESQL_DRIVER_JAR_URL"), "https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar")
 	clickHouseDriverJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_DRIVER_JAR_URL"), "https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar")
-	clickHouseFlinkJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_FLINK_JAR_URL"), "https://example.com/lakehouse/files/jar/flink-connector-jdbc-clickhouse.jar")
+	// The JDBC ClickHouse dialect used by the current SQL templates is kept in
+	// the installer artifact bundle and mounted on the shared PVC. Deployments
+	// that intentionally fetch it elsewhere can override this environment value.
+	clickHouseFlinkJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_FLINK_JAR_URL"), "local:///shared/corejars/flink-connector-jdbc-clickhouse.jar")
 	hadoopClientAPIJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_API_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-api/3.3.6/hadoop-client-api-3.3.6.jar")
 	hadoopClientRuntimeJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_RUNTIME_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-runtime/3.3.6/hadoop-client-runtime-3.3.6.jar")
-	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), "https://example.com/lakehouse/files/jar/flink-s3-fs-presto.jar")
+	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-s3-fs-presto/1.20.3/flink-s3-fs-presto-1.20.3.jar")
 	flinkParquetJarURL := firstNonEmpty(os.Getenv("FLINK_PARQUET_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar")
-	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://example.com/lakehouse/files/jar/flink-connector-jdbc.jar")
-	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.4.0/flink-sql-connector-mysql-cdc-3.4.0.jar")
-	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.4.0/flink-sql-connector-mongodb-cdc-3.4.0.jar")
-	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), "https://example.com/lakehouse/files/jar/flink-cdc-dist.jar")
-	flinkCDCPipelineMySQLJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_MYSQL_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.6.0-1.20/flink-cdc-pipeline-connector-mysql-3.6.0-1.20.jar")
-	flinkCDCPipelineIcebergJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_ICEBERG_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.6.0-1.20/flink-cdc-pipeline-connector-iceberg-3.6.0-1.20.jar")
-	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://example.com/lakehouse/files/jar/httpcore5.jar")
-	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://example.com/lakehouse/files/jar/httpclient5.jar")
-	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), "https://example.com/lakehouse/files/jar/httpcore5-h2.jar")
+	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-connector-jdbc/3.4.0-1.20/flink-connector-jdbc-3.4.0-1.20.jar")
+	flinkKafkaConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_KAFKA_CONNECTOR_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar")
+	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.7.0-1.20/flink-sql-connector-mysql-cdc-3.7.0-1.20.jar")
+	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.7.0-1.20/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar")
+	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar")
+	flinkCDCPipelineMySQLJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_MYSQL_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.7.0-1.20/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar")
+	flinkCDCPipelineIcebergJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_ICEBERG_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.7.0-1.20/flink-cdc-pipeline-connector-iceberg-3.7.0-1.20.jar")
+	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5/5.4.2/httpcore5-5.4.2.jar")
+	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/client5/httpclient5/5.4.2/httpclient5-5.4.2.jar")
+	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5-h2/5.4.2/httpcore5-h2-5.4.2.jar")
 	aiAPIBaseURL := firstNonEmpty(os.Getenv("AI_API_BASE_URL"), "https://example.com/v1/chat/completions")
 	aiAPIKey := strings.TrimSpace(os.Getenv("AI_API_KEY"))
 	aiModel := firstNonEmpty(os.Getenv("AI_MODEL"), "default")
@@ -150,82 +183,121 @@ func Load() Config {
 	grafanaJWTPrivateKeyFile := strings.TrimSpace(os.Getenv("GRAFANA_JWT_PRIVATE_KEY_FILE"))
 	grafanaJWTTTLSeconds := envInt("GRAFANA_JWT_TTL_SECONDS", 60)
 	grafanaJWTRole := firstNonEmpty(os.Getenv("GRAFANA_JWT_ROLE"), "Viewer")
+	trinoJWTIssuer := firstNonEmpty(os.Getenv("TRINO_JWT_ISSUER"), "lakehouse-platform")
+	trinoJWTAudience := firstNonEmpty(os.Getenv("TRINO_JWT_AUDIENCE"), "trino")
+	trinoJWTPrivateKeyFile := firstNonEmpty(strings.TrimSpace(os.Getenv("TRINO_JWT_PRIVATE_KEY_FILE")), DefaultTrinoJWTPrivateKeyFile)
+	trinoJWTTTLSeconds := envInt("TRINO_JWT_TTL_SECONDS", 900)
+	trinoJWTKeyID := firstNonEmpty(os.Getenv("TRINO_JWT_KEY_ID"), "trino-2026")
+	trinoSuperAdminPrincipal := firstNonEmpty(os.Getenv("TRINO_SUPER_ADMIN_PRINCIPAL"), "admin")
+	trinoBaseURL := normalizeTrinoBaseURL(os.Getenv("TRINO_BASE_URL"))
+	trinoCatalog := firstNonEmpty(os.Getenv("TRINO_CATALOG"), "lakehouse")
+	trinoSchema := strings.TrimSpace(os.Getenv("TRINO_SCHEMA"))
+	trinoQueryTimeoutSeconds := envInt("TRINO_QUERY_TIMEOUT_SECONDS", 60)
+	trinoQueryMaxRows := envInt("TRINO_QUERY_MAX_ROWS", 5000)
+	trinoQueryReadOnly := !strings.EqualFold(strings.TrimSpace(os.Getenv("TRINO_QUERY_READ_ONLY")), "false")
+	trinoAuthorizationMode := firstNonEmpty(os.Getenv("TRINO_AUTHORIZATION_MODE"), "both")
+	trinoAccessControlBaseRulesFile := strings.TrimSpace(firstNonEmpty(
+		os.Getenv("TRINO_ACCESS_CONTROL_BASE_RULES_FILE"),
+		os.Getenv("TRINO_ACCESS_CONTROL_BASE_FILE"),
+	))
+	trinoAccessControlConfigMapName := strings.TrimSpace(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_NAME"))
+	trinoAccessControlConfigMapNamespace := strings.TrimSpace(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_NAMESPACE"))
+	trinoAccessControlConfigMapKey := firstNonEmpty(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_KEY"), "access-control.json")
 
 	if dsn := firstNonEmpty(
 		os.Getenv("DATABASE_URL"),
 		os.Getenv("DB_DSN"),
 	); dsn != "" {
 		return Config{
-			Port:                          port,
-			DatabaseDSN:                   dsn,
-			JWTSecret:                     jwtSecret,
-			JWTIssuer:                     jwtIssuer,
-			JWTExpireHours:                jwtExpireHours,
-			AgentAuthClientID:             agentAuthClientID,
-			AgentAuthClientSecret:         agentAuthClientSecret,
-			AgentAuthUsername:             agentAuthUsername,
-			AgentAuthTokenTTLSeconds:      agentAuthTokenTTLSeconds,
-			DSHAgentURL:                   dshAgentURL,
-			DSHAgentServiceToken:          dshAgentServiceToken,
-			DSHAgentTimeoutSeconds:        dshAgentTimeoutSeconds,
-			BootstrapUsername:             bootstrapUsername,
-			BootstrapPassword:             bootstrapPassword,
-			BootstrapDisplayName:          bootstrapDisplayName,
-			KubernetesNamespace:           kubernetesNamespace,
-			KubernetesFlinkImage:          kubernetesFlinkImage,
-			KubernetesKubectlImage:        kubernetesKubectlImage,
-			KubernetesDAGRunnerImage:      kubernetesDAGRunnerImage,
-			KubernetesServiceAccount:      kubernetesServiceAccount,
-			KubernetesFlinkSA:             kubernetesFlinkSA,
-			KubernetesCronJobSA:           kubernetesCronJobSA,
-			KubeConfigPath:                kubeConfigPath,
-			AmoroRestURI:                  amoroRestURI,
-			AmoroWarehouse:                amoroWarehouse,
-			AmoroUsername:                 amoroUsername,
-			AmoroPassword:                 amoroPassword,
-			S3Endpoint:                    s3Endpoint,
-			S3PathStyleAccess:             s3PathStyleAccess,
-			S3AccessKey:                   s3AccessKey,
-			S3SecretKey:                   s3SecretKey,
-			ExcelStagingRoot:              excelStagingRoot,
-			FlinkStateRoot:                flinkStateRoot,
-			FlinkJarsPVC:                  flinkJarsPVC,
-			FetchDepsImage:                fetchDepsImage,
-			FlinkRunnerJarURL:             flinkRunnerJarURL,
-			FlinkAccelerationRunnerJarURL: flinkAccelerationRunnerJarURL,
-			IcebergRuntimeJarURL:          icebergRuntimeJarURL,
-			IcebergAWSBundleJarURL:        icebergAWSBundleJarURL,
-			MySQLDriverJarURL:             mySQLDriverJarURL,
-			ClickHouseDriverJarURL:        clickHouseDriverJarURL,
-			ClickHouseFlinkJarURL:         clickHouseFlinkJarURL,
-			HadoopClientAPIJarURL:         hadoopClientAPIJarURL,
-			HadoopClientRuntimeJarURL:     hadoopClientRuntimeJarURL,
-			S3PrestoPluginJarURL:          s3PrestoPluginJarURL,
-			FlinkParquetJarURL:            flinkParquetJarURL,
-			FlinkJDBCConnectorJarURL:      flinkJDBCConnectorJarURL,
-			FlinkMySQLCDCJarURL:           flinkMySQLCDCJarURL,
-			FlinkMongoDBCDCJarURL:         flinkMongoDBCDCJarURL,
-			FlinkCDCDistJarURL:            flinkCDCDistJarURL,
-			FlinkCDCPipelineMySQLJarURL:   flinkCDCPipelineMySQLJarURL,
-			FlinkCDCPipelineIcebergJarURL: flinkCDCPipelineIcebergJarURL,
-			HTTPCore5JarURL:               httpCore5JarURL,
-			HTTPClient5JarURL:             httpClient5JarURL,
-			HTTPCore5H2JarURL:             httpCore5H2JarURL,
-			AIAPIBaseURL:                  aiAPIBaseURL,
-			AIAPIKey:                      aiAPIKey,
-			AIModel:                       aiModel,
-			AIEnableSearch:                aiEnableSearch,
-			WeComAlertWebhookURL:          weComAlertWebhookURL,
-			LakehousePublicURL:            lakehousePublicURL,
-			AppTimeZone:                   appTimeZone,
-			GrafanaBaseURL:                grafanaBaseURL,
-			GrafanaDashboardUID:           grafanaDashboardUID,
-			GrafanaDashboardSlug:          grafanaDashboardSlug,
-			GrafanaJWTIssuer:              grafanaJWTIssuer,
-			GrafanaJWTAudience:            grafanaJWTAudience,
-			GrafanaJWTPrivateKeyFile:      grafanaJWTPrivateKeyFile,
-			GrafanaJWTTTLSeconds:          grafanaJWTTTLSeconds,
-			GrafanaJWTRole:                grafanaJWTRole,
+			Port:                                 port,
+			DatabaseDSN:                          dsn,
+			JWTSecret:                            jwtSecret,
+			JWTIssuer:                            jwtIssuer,
+			JWTExpireHours:                       jwtExpireHours,
+			AgentAuthClientID:                    agentAuthClientID,
+			AgentAuthClientSecret:                agentAuthClientSecret,
+			AgentAuthUsername:                    agentAuthUsername,
+			AgentAuthTokenTTLSeconds:             agentAuthTokenTTLSeconds,
+			DSHAgentURL:                          dshAgentURL,
+			DSHAgentServiceToken:                 dshAgentServiceToken,
+			DSHAgentTimeoutSeconds:               dshAgentTimeoutSeconds,
+			BootstrapUsername:                    bootstrapUsername,
+			BootstrapPassword:                    bootstrapPassword,
+			BootstrapDisplayName:                 bootstrapDisplayName,
+			KubernetesNamespace:                  kubernetesNamespace,
+			KubernetesFlinkImage:                 kubernetesFlinkImage,
+			KubernetesKubectlImage:               kubernetesKubectlImage,
+			KubernetesDAGRunnerImage:             kubernetesDAGRunnerImage,
+			KubernetesServiceAccount:             kubernetesServiceAccount,
+			KubernetesFlinkSA:                    kubernetesFlinkSA,
+			KubernetesCronJobSA:                  kubernetesCronJobSA,
+			KubeConfigPath:                       kubeConfigPath,
+			AmoroRestURI:                         amoroRestURI,
+			AmoroWarehouse:                       amoroWarehouse,
+			AmoroUsername:                        amoroUsername,
+			AmoroPassword:                        amoroPassword,
+			S3Endpoint:                           s3Endpoint,
+			S3PathStyleAccess:                    s3PathStyleAccess,
+			S3AccessKey:                          s3AccessKey,
+			S3SecretKey:                          s3SecretKey,
+			ExcelStagingRoot:                     excelStagingRoot,
+			FlinkStateRoot:                       flinkStateRoot,
+			FlinkJarsPVC:                         flinkJarsPVC,
+			FetchDepsImage:                       fetchDepsImage,
+			FlinkRunnerJarURL:                    flinkRunnerJarURL,
+			FlinkAccelerationRunnerJarURL:        flinkAccelerationRunnerJarURL,
+			IcebergRuntimeJarURL:                 icebergRuntimeJarURL,
+			IcebergAWSBundleJarURL:               icebergAWSBundleJarURL,
+			MySQLDriverJarURL:                    mySQLDriverJarURL,
+			PostgreSQLDriverJarURL:               postgreSQLDriverJarURL,
+			ClickHouseDriverJarURL:               clickHouseDriverJarURL,
+			ClickHouseFlinkJarURL:                clickHouseFlinkJarURL,
+			HadoopClientAPIJarURL:                hadoopClientAPIJarURL,
+			HadoopClientRuntimeJarURL:            hadoopClientRuntimeJarURL,
+			S3PrestoPluginJarURL:                 s3PrestoPluginJarURL,
+			FlinkParquetJarURL:                   flinkParquetJarURL,
+			FlinkJDBCConnectorJarURL:             flinkJDBCConnectorJarURL,
+			FlinkKafkaConnectorJarURL:            flinkKafkaConnectorJarURL,
+			FlinkMySQLCDCJarURL:                  flinkMySQLCDCJarURL,
+			FlinkMongoDBCDCJarURL:                flinkMongoDBCDCJarURL,
+			FlinkCDCDistJarURL:                   flinkCDCDistJarURL,
+			FlinkCDCPipelineMySQLJarURL:          flinkCDCPipelineMySQLJarURL,
+			FlinkCDCPipelineIcebergJarURL:        flinkCDCPipelineIcebergJarURL,
+			HTTPCore5JarURL:                      httpCore5JarURL,
+			HTTPClient5JarURL:                    httpClient5JarURL,
+			HTTPCore5H2JarURL:                    httpCore5H2JarURL,
+			AIAPIBaseURL:                         aiAPIBaseURL,
+			AIAPIKey:                             aiAPIKey,
+			AIModel:                              aiModel,
+			AIEnableSearch:                       aiEnableSearch,
+			WeComAlertWebhookURL:                 weComAlertWebhookURL,
+			LakehousePublicURL:                   lakehousePublicURL,
+			AppTimeZone:                          appTimeZone,
+			GrafanaBaseURL:                       grafanaBaseURL,
+			GrafanaDashboardUID:                  grafanaDashboardUID,
+			GrafanaDashboardSlug:                 grafanaDashboardSlug,
+			GrafanaJWTIssuer:                     grafanaJWTIssuer,
+			GrafanaJWTAudience:                   grafanaJWTAudience,
+			GrafanaJWTPrivateKeyFile:             grafanaJWTPrivateKeyFile,
+			GrafanaJWTTTLSeconds:                 grafanaJWTTTLSeconds,
+			GrafanaJWTRole:                       grafanaJWTRole,
+			TrinoJWTIssuer:                       trinoJWTIssuer,
+			TrinoJWTAudience:                     trinoJWTAudience,
+			TrinoJWTPrivateKeyFile:               trinoJWTPrivateKeyFile,
+			TrinoJWTTTLSeconds:                   trinoJWTTTLSeconds,
+			TrinoJWTKeyID:                        trinoJWTKeyID,
+			TrinoSuperAdminPrincipal:             trinoSuperAdminPrincipal,
+			TrinoBaseURL:                         trinoBaseURL,
+			TrinoCatalog:                         trinoCatalog,
+			TrinoSchema:                          trinoSchema,
+			TrinoQueryTimeoutSeconds:             trinoQueryTimeoutSeconds,
+			TrinoQueryMaxRows:                    trinoQueryMaxRows,
+			TrinoQueryReadOnly:                   trinoQueryReadOnly,
+			TrinoAuthorizationMode:               trinoAuthorizationMode,
+			TrinoAccessControlBaseRulesFile:      trinoAccessControlBaseRulesFile,
+			TrinoAccessControlConfigMapName:      trinoAccessControlConfigMapName,
+			TrinoAccessControlConfigMapNamespace: trinoAccessControlConfigMapNamespace,
+			TrinoAccessControlConfigMapKey:       trinoAccessControlConfigMapKey,
 		}
 	}
 
@@ -238,75 +310,94 @@ func Load() Config {
 	timeZone := firstNonEmpty(os.Getenv("DB_TIMEZONE"), "Asia/Shanghai")
 
 	return Config{
-		Port:                          port,
-		JWTSecret:                     jwtSecret,
-		JWTIssuer:                     jwtIssuer,
-		JWTExpireHours:                jwtExpireHours,
-		AgentAuthClientID:             agentAuthClientID,
-		AgentAuthClientSecret:         agentAuthClientSecret,
-		AgentAuthUsername:             agentAuthUsername,
-		AgentAuthTokenTTLSeconds:      agentAuthTokenTTLSeconds,
-		DSHAgentURL:                   dshAgentURL,
-		DSHAgentServiceToken:          dshAgentServiceToken,
-		DSHAgentTimeoutSeconds:        dshAgentTimeoutSeconds,
-		BootstrapUsername:             bootstrapUsername,
-		BootstrapPassword:             bootstrapPassword,
-		BootstrapDisplayName:          bootstrapDisplayName,
-		KubernetesNamespace:           kubernetesNamespace,
-		KubernetesFlinkImage:          kubernetesFlinkImage,
-		KubernetesKubectlImage:        kubernetesKubectlImage,
-		KubernetesDAGRunnerImage:      kubernetesDAGRunnerImage,
-		KubernetesServiceAccount:      kubernetesServiceAccount,
-		KubernetesFlinkSA:             kubernetesFlinkSA,
-		KubernetesCronJobSA:           kubernetesCronJobSA,
-		KubeConfigPath:                kubeConfigPath,
-		AmoroRestURI:                  amoroRestURI,
-		AmoroWarehouse:                amoroWarehouse,
-		AmoroUsername:                 amoroUsername,
-		AmoroPassword:                 amoroPassword,
-		S3Endpoint:                    s3Endpoint,
-		S3PathStyleAccess:             s3PathStyleAccess,
-		S3AccessKey:                   s3AccessKey,
-		S3SecretKey:                   s3SecretKey,
-		ExcelStagingRoot:              excelStagingRoot,
-		FlinkStateRoot:                flinkStateRoot,
-		FlinkJarsPVC:                  flinkJarsPVC,
-		FetchDepsImage:                fetchDepsImage,
-		FlinkRunnerJarURL:             flinkRunnerJarURL,
-		FlinkAccelerationRunnerJarURL: flinkAccelerationRunnerJarURL,
-		IcebergRuntimeJarURL:          icebergRuntimeJarURL,
-		IcebergAWSBundleJarURL:        icebergAWSBundleJarURL,
-		MySQLDriverJarURL:             mySQLDriverJarURL,
-		ClickHouseDriverJarURL:        clickHouseDriverJarURL,
-		ClickHouseFlinkJarURL:         clickHouseFlinkJarURL,
-		HadoopClientAPIJarURL:         hadoopClientAPIJarURL,
-		HadoopClientRuntimeJarURL:     hadoopClientRuntimeJarURL,
-		S3PrestoPluginJarURL:          s3PrestoPluginJarURL,
-		FlinkParquetJarURL:            flinkParquetJarURL,
-		FlinkJDBCConnectorJarURL:      flinkJDBCConnectorJarURL,
-		FlinkMySQLCDCJarURL:           flinkMySQLCDCJarURL,
-		FlinkMongoDBCDCJarURL:         flinkMongoDBCDCJarURL,
-		FlinkCDCDistJarURL:            flinkCDCDistJarURL,
-		FlinkCDCPipelineMySQLJarURL:   flinkCDCPipelineMySQLJarURL,
-		FlinkCDCPipelineIcebergJarURL: flinkCDCPipelineIcebergJarURL,
-		HTTPCore5JarURL:               httpCore5JarURL,
-		HTTPClient5JarURL:             httpClient5JarURL,
-		HTTPCore5H2JarURL:             httpCore5H2JarURL,
-		AIAPIBaseURL:                  aiAPIBaseURL,
-		AIAPIKey:                      aiAPIKey,
-		AIModel:                       aiModel,
-		AIEnableSearch:                aiEnableSearch,
-		WeComAlertWebhookURL:          weComAlertWebhookURL,
-		LakehousePublicURL:            lakehousePublicURL,
-		AppTimeZone:                   appTimeZone,
-		GrafanaBaseURL:                grafanaBaseURL,
-		GrafanaDashboardUID:           grafanaDashboardUID,
-		GrafanaDashboardSlug:          grafanaDashboardSlug,
-		GrafanaJWTIssuer:              grafanaJWTIssuer,
-		GrafanaJWTAudience:            grafanaJWTAudience,
-		GrafanaJWTPrivateKeyFile:      grafanaJWTPrivateKeyFile,
-		GrafanaJWTTTLSeconds:          grafanaJWTTTLSeconds,
-		GrafanaJWTRole:                grafanaJWTRole,
+		Port:                                 port,
+		JWTSecret:                            jwtSecret,
+		JWTIssuer:                            jwtIssuer,
+		JWTExpireHours:                       jwtExpireHours,
+		AgentAuthClientID:                    agentAuthClientID,
+		AgentAuthClientSecret:                agentAuthClientSecret,
+		AgentAuthUsername:                    agentAuthUsername,
+		AgentAuthTokenTTLSeconds:             agentAuthTokenTTLSeconds,
+		DSHAgentURL:                          dshAgentURL,
+		DSHAgentServiceToken:                 dshAgentServiceToken,
+		DSHAgentTimeoutSeconds:               dshAgentTimeoutSeconds,
+		BootstrapUsername:                    bootstrapUsername,
+		BootstrapPassword:                    bootstrapPassword,
+		BootstrapDisplayName:                 bootstrapDisplayName,
+		KubernetesNamespace:                  kubernetesNamespace,
+		KubernetesFlinkImage:                 kubernetesFlinkImage,
+		KubernetesKubectlImage:               kubernetesKubectlImage,
+		KubernetesDAGRunnerImage:             kubernetesDAGRunnerImage,
+		KubernetesServiceAccount:             kubernetesServiceAccount,
+		KubernetesFlinkSA:                    kubernetesFlinkSA,
+		KubernetesCronJobSA:                  kubernetesCronJobSA,
+		KubeConfigPath:                       kubeConfigPath,
+		AmoroRestURI:                         amoroRestURI,
+		AmoroWarehouse:                       amoroWarehouse,
+		AmoroUsername:                        amoroUsername,
+		AmoroPassword:                        amoroPassword,
+		S3Endpoint:                           s3Endpoint,
+		S3PathStyleAccess:                    s3PathStyleAccess,
+		S3AccessKey:                          s3AccessKey,
+		S3SecretKey:                          s3SecretKey,
+		ExcelStagingRoot:                     excelStagingRoot,
+		FlinkStateRoot:                       flinkStateRoot,
+		FlinkJarsPVC:                         flinkJarsPVC,
+		FetchDepsImage:                       fetchDepsImage,
+		FlinkRunnerJarURL:                    flinkRunnerJarURL,
+		FlinkAccelerationRunnerJarURL:        flinkAccelerationRunnerJarURL,
+		IcebergRuntimeJarURL:                 icebergRuntimeJarURL,
+		IcebergAWSBundleJarURL:               icebergAWSBundleJarURL,
+		MySQLDriverJarURL:                    mySQLDriverJarURL,
+		PostgreSQLDriverJarURL:               postgreSQLDriverJarURL,
+		ClickHouseDriverJarURL:               clickHouseDriverJarURL,
+		ClickHouseFlinkJarURL:                clickHouseFlinkJarURL,
+		HadoopClientAPIJarURL:                hadoopClientAPIJarURL,
+		HadoopClientRuntimeJarURL:            hadoopClientRuntimeJarURL,
+		S3PrestoPluginJarURL:                 s3PrestoPluginJarURL,
+		FlinkParquetJarURL:                   flinkParquetJarURL,
+		FlinkJDBCConnectorJarURL:             flinkJDBCConnectorJarURL,
+		FlinkKafkaConnectorJarURL:            flinkKafkaConnectorJarURL,
+		FlinkMySQLCDCJarURL:                  flinkMySQLCDCJarURL,
+		FlinkMongoDBCDCJarURL:                flinkMongoDBCDCJarURL,
+		FlinkCDCDistJarURL:                   flinkCDCDistJarURL,
+		FlinkCDCPipelineMySQLJarURL:          flinkCDCPipelineMySQLJarURL,
+		FlinkCDCPipelineIcebergJarURL:        flinkCDCPipelineIcebergJarURL,
+		HTTPCore5JarURL:                      httpCore5JarURL,
+		HTTPClient5JarURL:                    httpClient5JarURL,
+		HTTPCore5H2JarURL:                    httpCore5H2JarURL,
+		AIAPIBaseURL:                         aiAPIBaseURL,
+		AIAPIKey:                             aiAPIKey,
+		AIModel:                              aiModel,
+		AIEnableSearch:                       aiEnableSearch,
+		WeComAlertWebhookURL:                 weComAlertWebhookURL,
+		LakehousePublicURL:                   lakehousePublicURL,
+		AppTimeZone:                          appTimeZone,
+		GrafanaBaseURL:                       grafanaBaseURL,
+		GrafanaDashboardUID:                  grafanaDashboardUID,
+		GrafanaDashboardSlug:                 grafanaDashboardSlug,
+		GrafanaJWTIssuer:                     grafanaJWTIssuer,
+		GrafanaJWTAudience:                   grafanaJWTAudience,
+		GrafanaJWTPrivateKeyFile:             grafanaJWTPrivateKeyFile,
+		GrafanaJWTTTLSeconds:                 grafanaJWTTTLSeconds,
+		GrafanaJWTRole:                       grafanaJWTRole,
+		TrinoJWTIssuer:                       trinoJWTIssuer,
+		TrinoJWTAudience:                     trinoJWTAudience,
+		TrinoJWTPrivateKeyFile:               trinoJWTPrivateKeyFile,
+		TrinoJWTTTLSeconds:                   trinoJWTTTLSeconds,
+		TrinoJWTKeyID:                        trinoJWTKeyID,
+		TrinoSuperAdminPrincipal:             trinoSuperAdminPrincipal,
+		TrinoBaseURL:                         trinoBaseURL,
+		TrinoCatalog:                         trinoCatalog,
+		TrinoSchema:                          trinoSchema,
+		TrinoQueryTimeoutSeconds:             trinoQueryTimeoutSeconds,
+		TrinoQueryMaxRows:                    trinoQueryMaxRows,
+		TrinoQueryReadOnly:                   trinoQueryReadOnly,
+		TrinoAuthorizationMode:               trinoAuthorizationMode,
+		TrinoAccessControlBaseRulesFile:      trinoAccessControlBaseRulesFile,
+		TrinoAccessControlConfigMapName:      trinoAccessControlConfigMapName,
+		TrinoAccessControlConfigMapNamespace: trinoAccessControlConfigMapNamespace,
+		TrinoAccessControlConfigMapKey:       trinoAccessControlConfigMapKey,
 		DatabaseDSN: fmt.Sprintf(
 			"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
 			host,
@@ -351,6 +442,23 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// normalizeTrinoBaseURL keeps the local default usable when no environment
+// file is loaded while preserving validation for the query service. The
+// backend talks to Trino over plain HTTP by default; HTTPS remains available
+// for deployments that terminate TLS at the Trino coordinator.
+func normalizeTrinoBaseURL(raw string) string {
+	value := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if value == "" {
+		return DefaultTrinoBaseURL
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return value
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	return strings.TrimRight(parsed.String(), "/")
 }
 
 func defaultExcelStagingRoot(flinkStateRoot string) string {

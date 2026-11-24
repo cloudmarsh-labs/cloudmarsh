@@ -34,6 +34,9 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        // The access guard removes this route when the backend reports that
+        // DSH is not configured. Keeping it in the source route table lets a
+        // single frontend image work with either installation profile.
         name: 'LakehouseAIConsole',
         path: '/lakehouse/ai-console',
         component: () => import('#/views/lakehouse/ai-console.vue'),
@@ -91,6 +94,15 @@ const routes: RouteRecordRaw[] = [
           title: $t('page.lakehouse.backfill'),
         },
       },
+      {
+        name: 'LakehouseSQL',
+        path: '/lakehouse/sql',
+        component: () => import('#/views/lakehouse/sql.vue'),
+        meta: {
+          icon: 'lucide:braces',
+          title: $t('page.lakehouse.sql'),
+        },
+      },
     ],
   },
   {
@@ -135,6 +147,9 @@ const routes: RouteRecordRaw[] = [
       {
         name: 'LakehouseAccess',
         path: '/lakehouse/access',
+        // Keep the legacy entry points working while the Vben routes are
+        // rolled out. Existing bookmarks and the legacy shell use /access.
+        alias: ['/access', '/permissions', '/lakehouse/permissions'],
         component: () => import('#/views/lakehouse/access.vue'),
         meta: {
           authority: ['super_admin', 'tenant_admin'],
@@ -150,6 +165,16 @@ const routes: RouteRecordRaw[] = [
           authority: ['super_admin'],
           icon: 'lucide:scroll-text',
           title: $t('page.lakehouse.audit'),
+        },
+      },
+      {
+        name: 'LakehouseAmoro',
+        path: '/lakehouse/amoro',
+        component: () => import('#/views/lakehouse/amoro.vue'),
+        meta: {
+          authority: ['super_admin', 'tenant_admin'],
+          icon: 'lucide:wand-sparkles',
+          title: $t('page.lakehouse.amoro'),
         },
       },
     ],
@@ -198,16 +223,6 @@ const routes: RouteRecordRaw[] = [
     meta: {
       hideInMenu: true,
       title: $t('page.lakehouse.jobConfig'),
-    },
-  },
-  {
-    name: 'LakehouseSQL',
-    path: '/lakehouse/sql',
-    component: () => import('#/views/lakehouse/sql.vue'),
-    meta: {
-      hideInMenu: true,
-      icon: 'lucide:braces',
-      title: $t('page.lakehouse.sql'),
     },
   },
 ];

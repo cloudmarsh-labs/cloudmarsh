@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,18 @@ import (
 const (
 	defaultRenderedCPU    = "0.1"
 	defaultRenderedMemory = "1024m"
+
+	// Flink reserves JVM metaspace and JVM overhead outside total Flink
+	// memory. Keeping both values explicit makes the derived overhead stable
+	// for the small local profile and for larger production resources.
+	flinkJVMMetaspaceMB           = 256
+	flinkJVMOverheadBaseMB        = 256
+	flinkJVMOverheadFraction      = 0.1
+	flinkJVMOverheadFractionValue = "0.1"
+	flinkJVMOverheadMin           = "192m"
+	flinkJVMOverheadMax           = "1024m"
+	flinkJVMOverheadMinMB         = 192
+	flinkJVMOverheadMaxMB         = 1024
 )
 
 // renderResourceCPU returns the numeric scalar expected by the Flink
@@ -45,6 +58,146 @@ func renderResourceMemory(value string) string {
 	return value
 }
 
+// normalizeFlinkRuntimeResources keeps generated Flink pods inside the memory
+// envelope required by the operator. Older jobs can still contain the old
+// 768m defaults, while Flink needs room for framework memory, JVM metaspace,
+// and JVM overhead in addition to the configured Flink memory.
+func normalizeFlinkRuntimeResources(resources domain.ResourceSpec) domain.ResourceSpec {
+	resources.JobManagerMemory = minimumResourceMemory(resources.JobManagerMemory, 1024)
+	resources.TaskManagerMemory = minimumResourceMemory(resources.TaskManagerMemory, 1280)
+	return resources
+}
+
+func minimumResourceMemory(value string, minimumMB int) string {
+	trimmed := strings.Trim(strings.TrimSpace(value), `"`)
+	parsed, ok := configuredMemoryMB(trimmed)
+	if !ok || parsed < minimumMB {
+		return strconv.Itoa(minimumMB) + "m"
+	}
+	return trimmed
+}
+
+// configuredMemoryMB parses the memory units accepted by Kubernetes and
+// Flink. It intentionally reports malformed values separately from a valid
+// 1024m value because old jobs may contain empty or invalid resource JSON.
+func configuredMemoryMB(value string) (int, bool) {
+	trimmed := strings.Trim(strings.ToLower(strings.TrimSpace(value)), `"`)
+	if trimmed == "" {
+		return 0, false
+	}
+	multiplier := 1.0
+	for _, suffix := range []struct {
+		value  string
+		factor float64
+	}{
+		{"ki", 1.0 / 1024},
+		{"k", 1.0 / 1024},
+		{"mi", 1},
+		{"m", 1},
+		{"gi", 1024},
+		{"g", 1024},
+		{"ti", 1024 * 1024},
+		{"t", 1024 * 1024},
+	} {
+		if strings.HasSuffix(trimmed, suffix.value) {
+			trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, suffix.value))
+			multiplier = suffix.factor
+			break
+		}
+	}
+	parsed, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || parsed <= 0 {
+		return 0, false
+	}
+	return int(math.Round(parsed * multiplier)), true
+}
+
+func flinkJVMOverheadForProcess(processMB int) int {
+	overheadMB := int(math.Round(float64(processMB) * flinkJVMOverheadFraction))
+	if overheadMB < flinkJVMOverheadBaseMB {
+		overheadMB = flinkJVMOverheadBaseMB
+	}
+	if overheadMB < flinkJVMOverheadMinMB {
+		overheadMB = flinkJVMOverheadMinMB
+	}
+	if overheadMB > flinkJVMOverheadMaxMB {
+		overheadMB = flinkJVMOverheadMaxMB
+	}
+	return overheadMB
+}
+
+func flinkMemoryForProcess(processMemory string) string {
+	processMB, ok := configuredMemoryMB(processMemory)
+	if !ok {
+		processMB = 1024
+	}
+	flinkMB := processMB - flinkJVMMetaspaceMB - flinkJVMOverheadForProcess(processMB)
+	if flinkMB < 1 {
+		flinkMB = 1
+	}
+	return strconv.Itoa(flinkMB) + "m"
+}
+
+// normalizeFlinkDeploymentMemoryConfiguration makes the relationship between
+// resource.memory, process memory, total Flink memory, metaspace, and JVM
+// overhead explicit. The local 1Gi/1.25Gi profile reserves 256m overhead,
+// which leaves 512m/768m of usable Flink memory. Larger process resources
+// retain their full size and use the normal 10% overhead fraction, bounded by
+// Flink's default [192m, 1024m] range.
+func normalizeFlinkDeploymentMemoryConfiguration(input string, resources domain.ResourceSpec) string {
+	resources = normalizeFlinkRuntimeResources(resources)
+	input = ensureFlinkConfigurationBlock(input)
+	jobManagerProcess := renderResourceMemory(resources.JobManagerMemory)
+	taskManagerProcess := renderResourceMemory(resources.TaskManagerMemory)
+	entries := map[string]string{
+		"jobmanager.memory.flink.size":             `"` + flinkMemoryForProcess(jobManagerProcess) + `"`,
+		"jobmanager.memory.process.size":           `"` + jobManagerProcess + `"`,
+		"jobmanager.memory.jvm-metaspace.size":     `"` + strconv.Itoa(flinkJVMMetaspaceMB) + `m"`,
+		"jobmanager.memory.jvm-overhead.fraction":  `"` + flinkJVMOverheadFractionValue + `"`,
+		"jobmanager.memory.jvm-overhead.min":       `"` + flinkJVMOverheadMin + `"`,
+		"jobmanager.memory.jvm-overhead.max":       `"` + flinkJVMOverheadMax + `"`,
+		"taskmanager.memory.flink.size":            `"` + flinkMemoryForProcess(taskManagerProcess) + `"`,
+		"taskmanager.memory.process.size":          `"` + taskManagerProcess + `"`,
+		"taskmanager.memory.jvm-metaspace.size":    `"` + strconv.Itoa(flinkJVMMetaspaceMB) + `m"`,
+		"taskmanager.memory.jvm-overhead.fraction": `"` + flinkJVMOverheadFractionValue + `"`,
+		"taskmanager.memory.jvm-overhead.min":      `"` + flinkJVMOverheadMin + `"`,
+		"taskmanager.memory.jvm-overhead.max":      `"` + flinkJVMOverheadMax + `"`,
+	}
+	for _, key := range []string{
+		"jobmanager.memory.flink.size",
+		"jobmanager.memory.process.size",
+		"jobmanager.memory.jvm-metaspace.size",
+		"jobmanager.memory.jvm-overhead.fraction",
+		"jobmanager.memory.jvm-overhead.min",
+		"jobmanager.memory.jvm-overhead.max",
+		"taskmanager.memory.flink.size",
+		"taskmanager.memory.process.size",
+		"taskmanager.memory.jvm-metaspace.size",
+		"taskmanager.memory.jvm-overhead.fraction",
+		"taskmanager.memory.jvm-overhead.min",
+		"taskmanager.memory.jvm-overhead.max",
+	} {
+		input = upsertFlinkConfigurationEntry(input, key, entries[key])
+	}
+	return input
+}
+
+func ensureFlinkConfigurationBlock(input string) string {
+	for _, line := range strings.Split(input, "\n") {
+		if flinkYAMLIndent(line) == 2 && strings.TrimSpace(line) == "flinkConfiguration:" {
+			return input
+		}
+	}
+	lines := strings.Split(input, "\n")
+	for index, line := range lines {
+		if flinkYAMLIndent(line) == 2 && strings.TrimSpace(line) == "podTemplate:" {
+			lines = append(lines[:index], append([]string{"  flinkConfiguration:"}, lines[index:]...)...)
+			return strings.Join(lines, "\n")
+		}
+	}
+	return strings.TrimRight(input, "\n") + "\n  flinkConfiguration:"
+}
+
 // renderFlinkDeploymentTemplate keeps the long-standing positional arguments
 // used by runtime_templates, while treating resource placeholders as managed
 // fields. The templates are stored as fmt-style strings, so adding resource
@@ -53,9 +206,11 @@ func renderResourceMemory(value string) string {
 // Resource placeholders are therefore protected before formatting and the
 // four resource fields are normalized after formatting.
 func renderFlinkDeploymentTemplate(template string, resources domain.ResourceSpec, args ...any) string {
+	resources = normalizeFlinkRuntimeResources(resources)
 	protected := protectFlinkDeploymentResourcePlaceholders(template)
 	rendered := fmt.Sprintf(protected, args...)
-	return normalizeFlinkDeploymentResourceLines(rendered, resources)
+	rendered = normalizeFlinkDeploymentResourceLines(rendered, resources)
+	return normalizeFlinkDeploymentMemoryConfiguration(rendered, resources)
 }
 
 const (

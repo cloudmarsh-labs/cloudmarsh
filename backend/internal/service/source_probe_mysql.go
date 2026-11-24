@@ -186,6 +186,46 @@ func (p mysqlSourceProbe) openDatabase(databaseName string) (*sql.DB, error) {
 	cfg.Params = map[string]string{
 		"charset": "utf8mb4",
 	}
+	options, err := parseMySQLConnectionOptions(p.source.ConnectionOptions)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range options.values {
+		switch key {
+		case "charset":
+			cfg.Params["charset"] = value
+		case "parseTime":
+			cfg.ParseTime = strings.EqualFold(value, "true")
+		case "loc":
+			location, err := time.LoadLocation(value)
+			if err != nil {
+				return nil, fmt.Errorf("invalid MySQL loc option: %w", err)
+			}
+			cfg.Loc = location
+		case "timeout":
+			duration, err := time.ParseDuration(value)
+			if err != nil {
+				return nil, fmt.Errorf("invalid MySQL timeout option: %w", err)
+			}
+			cfg.Timeout = duration
+		case "readTimeout":
+			duration, err := time.ParseDuration(value)
+			if err != nil {
+				return nil, fmt.Errorf("invalid MySQL readTimeout option: %w", err)
+			}
+			cfg.ReadTimeout = duration
+		case "writeTimeout":
+			duration, err := time.ParseDuration(value)
+			if err != nil {
+				return nil, fmt.Errorf("invalid MySQL writeTimeout option: %w", err)
+			}
+			cfg.WriteTimeout = duration
+		case "tls":
+			cfg.TLSConfig = value
+		case "allowCleartextPasswords":
+			cfg.AllowCleartextPasswords = strings.EqualFold(value, "true")
+		}
+	}
 
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {

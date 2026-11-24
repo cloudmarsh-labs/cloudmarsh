@@ -25,6 +25,11 @@ type clickHouseSourceProbe struct {
 	defaultDatabaseName string
 }
 
+type postgreSQLSourceProbe struct {
+	source              domain.SourceInstance
+	defaultDatabaseName string
+}
+
 type noDeadlineContext struct {
 	context.Context
 }
@@ -41,6 +46,10 @@ func newSourceProbeWithDefault(source domain.SourceInstance, defaultDatabaseName
 	switch source.Type {
 	case domain.SourceTypeMySQL:
 		return mysqlSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
+	case domain.SourceTypePostgreSQL:
+		return postgreSQLSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
+	case domain.SourceTypeKafka:
+		return kafkaSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
 	case domain.SourceTypeClickHouse:
 		return clickHouseSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
 	case domain.SourceTypeMongoDB:

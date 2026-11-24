@@ -404,6 +404,54 @@ func TestBuildGeneratedUserSQLOverwriteIgnoresIncrementalWindowConditions(t *tes
 	}
 }
 
+func TestBuildGeneratedUserSQLMySQLOverwriteDisablesUpsert(t *testing.T) {
+	service := &ArtifactTemplateService{}
+	job := domain.SyncJob{
+		ID:             "job-mysql-overwrite",
+		SourceID:       "src-mysql",
+		SourceTableID:  "tbl-orders",
+		TargetCatalog:  "lakehouse",
+		TargetDatabase: "mysql_sync_sample",
+		TargetTable:    "orders_snapshot",
+		SyncMode:       domain.SyncModeOverwrite,
+		SQLMode:        domain.SQLModeTemplate,
+	}
+	source := domain.SourceInstance{Type: domain.SourceTypeMySQL, DatabaseName: "sample"}
+	table := domain.SourceTable{
+		TableName: "orders",
+		Columns: []domain.SourceColumn{
+			{Name: "id", DataType: "bigint(20)"},
+			{Name: "updated_at", DataType: "datetime"},
+		},
+	}
+
+	sql, err := service.buildSQL(job, source, table)
+	if err != nil {
+		t.Fatalf("buildSQL() error = %v", err)
+	}
+	if !strings.Contains(sql, "INSERT OVERWRITE orders_snapshot") {
+		t.Fatalf("overwrite SQL missing INSERT OVERWRITE:\n%s", sql)
+	}
+	if !strings.Contains(sql, "ALTER TABLE orders_snapshot SET ('write.upsert.enabled' = 'false');") {
+		t.Fatalf("overwrite SQL should disable an existing table upsert setting:\n%s", sql)
+	}
+	if strings.Contains(sql, "'write.upsert.enabled' = 'true'") {
+		t.Fatalf("MySQL overwrite SQL must not enable upsert:\n%s", sql)
+	}
+	createStart := strings.Index(sql, "CREATE TABLE IF NOT EXISTS orders_snapshot")
+	if createStart < 0 {
+		t.Fatalf("overwrite SQL missing target CREATE TABLE statement:\n%s", sql)
+	}
+	createEnd := strings.Index(sql[createStart:], "\n);\n")
+	if createEnd < 0 {
+		t.Fatalf("overwrite SQL target CREATE TABLE statement is incomplete:\n%s", sql)
+	}
+	createSQL := sql[createStart : createStart+createEnd]
+	if strings.Contains(createSQL, "write.upsert.enabled") {
+		t.Fatalf("overwrite CREATE TABLE config must not contain upsert:\n%s", createSQL)
+	}
+}
+
 func TestBuildGeneratedUserSQLInjectsSourceColumnCommentsAsMetadataBlock(t *testing.T) {
 	service := &ArtifactTemplateService{}
 	job := domain.SyncJob{

@@ -8,6 +8,7 @@ import { CloudUploadOutlined } from '@ant-design/icons-vue';
 import {
   api,
   type CreateSourcePayload,
+  type KafkaSecurityProtocol,
   type LakehouseSource,
   type LakehouseSourceType,
   type SourceTable,
@@ -55,10 +56,14 @@ const sourceForm = reactive<CreateSourcePayload>({
   password: '',
   connectionUri: '',
   connectionOptions: '',
+  brokers: '',
+  topic: '',
+  consumerGroup: '',
+  securityProtocol: 'PLAINTEXT' as KafkaSecurityProtocol,
 });
 
 const editorTitle = computed(() => (editingSourceId.value ? '编辑数据源' : '新增数据源'));
-const sourceTypeLabel: Record<string, string> = { mysql: 'MySQL', clickhouse: 'ClickHouse', mongodb: 'MongoDB', excel: 'Excel' };
+const sourceTypeLabel: Record<string, string> = { mysql: 'MySQL', postgresql: 'PostgreSQL', clickhouse: 'ClickHouse', kafka: 'Kafka', mongodb: 'MongoDB', excel: 'Excel' };
 const sourceColumns = [
   { title: '名称', key: 'name', width: 240 },
   { title: '类型', key: 'type', width: 120 },
@@ -75,7 +80,7 @@ const tableColumns = [
 ];
 
 function resetForm() {
-  Object.assign(sourceForm, { name: '', type: 'mysql', protocol: undefined, host: '', port: 3306, databaseName: '', username: '', password: '', connectionUri: '', connectionOptions: '' });
+  Object.assign(sourceForm, { name: '', type: 'mysql', protocol: undefined, host: '', port: 3306, databaseName: '', username: '', password: '', connectionUri: '', connectionOptions: '', brokers: '', topic: '', consumerGroup: '', securityProtocol: 'PLAINTEXT' as KafkaSecurityProtocol });
 }
 
 function sourceColor(source: LakehouseSource) {
@@ -249,7 +254,9 @@ async function openEdit(source: LakehouseSource) {
   try {
     const detail = await api.getSource(source.id);
     editingSourceId.value = source.id;
-    Object.assign(sourceForm, { name: detail.name, type: detail.type as LakehouseSourceType, protocol: detail.protocol, host: detail.host ?? '', port: detail.port ?? 3306, databaseName: detail.databaseName ?? '', username: detail.username ?? '', password: '', connectionUri: '', connectionOptions: detail.connectionOptions ?? '' });
+    const detailType = detail.type as LakehouseSourceType;
+    const defaultPort = detailType === 'postgresql' ? 5432 : detailType === 'clickhouse' ? 8123 : detailType === 'kafka' ? 9092 : detailType === 'mongodb' ? 0 : 3306;
+    Object.assign(sourceForm, { name: detail.name, type: detailType, protocol: detailType === 'clickhouse' ? (detail.protocol || 'http') : detail.protocol, host: detail.host ?? '', port: detail.port ?? defaultPort, databaseName: detail.databaseName ?? (detailType === 'kafka' ? 'kafka' : ''), username: detail.username ?? '', password: '', connectionUri: '', connectionOptions: detail.connectionOptions ?? '', brokers: detail.brokers ?? detail.host ?? '', topic: detail.topic ?? '', consumerGroup: detail.consumerGroup ?? '', securityProtocol: (detail.securityProtocol ?? 'PLAINTEXT') as KafkaSecurityProtocol });
     editorOpen.value = true;
   } catch (cause) {
     message.error(cause instanceof Error ? cause.message : '数据源详情加载失败');
@@ -263,7 +270,13 @@ function closeEditor() {
 }
 
 function validateForm() {
-  if (!sourceForm.name.trim() || !sourceForm.databaseName.trim()) return '请填写数据源名称和默认数据库';
+  if (!sourceForm.name.trim()) return '请填写数据源名称';
+  if (sourceForm.type === 'kafka') {
+    if (!sourceForm.brokers?.trim() || !sourceForm.topic?.trim() || !sourceForm.consumerGroup?.trim()) return '请填写 Kafka Brokers、Topic 和 Consumer Group';
+    if (!sourceForm.securityProtocol) return '请选择 Kafka 安全协议';
+    return '';
+  }
+  if (!sourceForm.databaseName.trim()) return '请填写数据源名称和默认数据库';
   if (sourceForm.type === 'mongodb') {
     if (!editingSourceId.value && !sourceForm.connectionUri?.trim()) return '请输入 MongoDB URI';
     return '';
@@ -280,7 +293,11 @@ async function submitSource() {
   saving.value = true;
   const editing = Boolean(editingSourceId.value);
   try {
-    const payload: CreateSourcePayload | UpdateSourcePayload = { ...sourceForm, name: sourceForm.name.trim(), host: sourceForm.host.trim(), databaseName: sourceForm.databaseName.trim(), username: sourceForm.username.trim(), password: sourceForm.password.trim(), connectionUri: sourceForm.connectionUri?.trim(), connectionOptions: sourceForm.connectionOptions?.trim() };
+    const kafkaBroker = sourceForm.brokers?.split(',')[0]?.trim() ?? '';
+    const kafkaPortSeparator = kafkaBroker.lastIndexOf(':');
+    const kafkaPortCandidate = kafkaPortSeparator > 0 ? Number(kafkaBroker.slice(kafkaPortSeparator + 1)) : Number.NaN;
+    const kafkaHost = kafkaPortSeparator > 0 && Number.isFinite(kafkaPortCandidate) ? kafkaBroker.slice(0, kafkaPortSeparator).replace(/^\[|\]$/g, '') : kafkaBroker;
+    const payload: CreateSourcePayload | UpdateSourcePayload = { ...sourceForm, name: sourceForm.name.trim(), host: sourceForm.type === 'kafka' ? kafkaHost : sourceForm.host.trim(), port: sourceForm.type === 'kafka' ? (Number.isFinite(kafkaPortCandidate) && kafkaPortCandidate > 0 ? kafkaPortCandidate : 9092) : sourceForm.port, databaseName: sourceForm.type === 'kafka' ? (sourceForm.databaseName.trim() || 'kafka') : sourceForm.databaseName.trim(), username: sourceForm.username.trim(), password: sourceForm.password.trim(), connectionUri: sourceForm.connectionUri?.trim(), connectionOptions: sourceForm.connectionOptions?.trim(), brokers: sourceForm.brokers?.trim(), topic: sourceForm.topic?.trim(), consumerGroup: sourceForm.consumerGroup?.trim(), securityProtocol: sourceForm.securityProtocol };
     const source = editing ? await api.updateSource(editingSourceId.value!, payload) : await api.createSource(payload as CreateSourcePayload);
     message.success(editing ? `数据源已更新：${source.name}` : '数据源已创建');
     closeEditor();
@@ -367,10 +384,26 @@ watch(() => sourceForm.type, (type) => {
   if (type === 'mongodb') {
     sourceForm.protocol = 'mongodb'; sourceForm.host = ''; sourceForm.port = 0; sourceForm.username = '';
   } else if (type === 'clickhouse') {
-    sourceForm.protocol = sourceForm.protocol || 'http'; if (sourceForm.port === 0 || sourceForm.port === 3306) sourceForm.port = 8123;
+    sourceForm.protocol = ['http', 'https', 'native'].includes(sourceForm.protocol ?? '') ? sourceForm.protocol : 'http';
+    if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(sourceForm.port)) sourceForm.port = clickHouseDefaultPort(sourceForm.protocol);
+  } else if (type === 'postgresql') {
+    sourceForm.protocol = undefined; if (sourceForm.port === 0 || sourceForm.port === 3306 || sourceForm.port === 8123) sourceForm.port = 5432;
+  } else if (type === 'kafka') {
+    sourceForm.protocol = undefined; sourceForm.host = ''; sourceForm.port = 9092; sourceForm.databaseName = sourceForm.databaseName || 'kafka'; sourceForm.securityProtocol = sourceForm.securityProtocol || 'PLAINTEXT';
   } else {
     sourceForm.protocol = undefined; if (sourceForm.port === 0 || sourceForm.port === 8123) sourceForm.port = 3306;
   }
+});
+
+function clickHouseDefaultPort(protocol?: string) {
+  if (protocol === 'https') return 8443;
+  if (protocol === 'native') return 9000;
+  return 8123;
+}
+
+watch(() => sourceForm.protocol, (protocol, previousProtocol) => {
+  if (sourceForm.type !== 'clickhouse' || protocol === previousProtocol) return;
+  if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(sourceForm.port)) sourceForm.port = clickHouseDefaultPort(protocol);
 });
 
 onMounted(loadSources);
@@ -396,10 +429,10 @@ onMounted(loadSources);
           <template v-if="column.key === 'name'"><div class="font-medium">{{ record.name }}</div><div class="text-xs text-muted-foreground">{{ record.id }}</div></template>
           <template v-else-if="column.key === 'type'"><Tag color="blue">{{ sourceTypeLabel[record.type] ?? record.type }}</Tag></template>
           <template v-else-if="column.key === 'connection'">
-            <div class="font-mono text-xs">{{ record.host ? `${record.host}:${record.port ?? '-'}` : record.protocol ?? '-' }}</div>
+            <div class="font-mono text-xs">{{ record.type === 'kafka' ? (record.brokers || record.host || '-') : (record.host ? `${record.host}:${record.port ?? '-'}` : record.protocol ?? '-') }}</div>
             <div class="mt-1 text-xs text-muted-foreground">
-              默认库 {{ record.databaseName || '-' }}
-              <span v-if="record.databases?.length"> · 已探测 {{ record.databases.length }} 个库</span>
+              {{ record.type === 'kafka' ? `Topic ${record.topic || '-'} · Group ${record.consumerGroup || '-'}` : `默认库 ${record.databaseName || '-'}` }}
+              <span v-if="record.type !== 'kafka' && record.databases?.length"> · 已探测 {{ record.databases.length }} 个库</span>
             </div>
           </template>
           <template v-else-if="column.key === 'status'">
@@ -414,15 +447,21 @@ onMounted(loadSources);
     <a-modal :confirm-loading="saving" :open="editorOpen" :title="editorTitle" width="720px" @cancel="closeEditor" @ok="submitSource">
       <a-form layout="vertical"><div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <a-form-item label="数据源名称" required><a-input v-model:value="sourceForm.name" placeholder="orders-mysql" /></a-form-item>
-        <a-form-item label="类型" required><a-select v-model:value="sourceForm.type"><a-select-option value="mysql">MySQL</a-select-option><a-select-option value="clickhouse">ClickHouse</a-select-option><a-select-option value="mongodb">MongoDB</a-select-option></a-select></a-form-item>
+        <a-form-item label="类型" required><a-select v-model:value="sourceForm.type"><a-select-option value="mysql">MySQL</a-select-option><a-select-option value="postgresql">PostgreSQL</a-select-option><a-select-option value="clickhouse">ClickHouse</a-select-option><a-select-option value="kafka">Kafka</a-select-option><a-select-option value="mongodb">MongoDB</a-select-option></a-select></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'kafka'" class="md:col-span-2" label="Kafka Brokers" required><a-input v-model:value="sourceForm.brokers" placeholder="broker-1:9092,broker-2:9092" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'kafka'" label="Topic" required><a-input v-model:value="sourceForm.topic" placeholder="orders.events" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'kafka'" label="Consumer Group" required><a-input v-model:value="sourceForm.consumerGroup" placeholder="lakehouse-sync" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'kafka'" label="安全协议" required><a-select v-model:value="sourceForm.securityProtocol"><a-select-option value="PLAINTEXT">PLAINTEXT</a-select-option><a-select-option value="SSL">SSL</a-select-option><a-select-option value="SASL_PLAINTEXT">SASL_PLAINTEXT</a-select-option><a-select-option value="SASL_SSL">SASL_SSL</a-select-option></a-select></a-form-item>
         <a-form-item v-if="sourceForm.type === 'mongodb'" class="md:col-span-2" label="MongoDB URI" required><a-textarea v-model:value="sourceForm.connectionUri" :auto-size="{ minRows: 3, maxRows: 5 }" placeholder="mongodb://user:password@host:27017/admin" /></a-form-item>
-        <a-form-item v-if="sourceForm.type === 'clickhouse'" label="协议" required><a-select v-model:value="sourceForm.protocol"><a-select-option value="http">HTTP</a-select-option><a-select-option value="native">Native</a-select-option></a-select></a-form-item>
-        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="主机" required><a-input v-model:value="sourceForm.host" placeholder="db.example.local" /></a-form-item>
-        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="端口" required><a-input-number v-model:value="sourceForm.port" :max="65535" :min="1" class="w-full" /></a-form-item>
-        <a-form-item label="默认数据库" required><a-input v-model:value="sourceForm.databaseName" placeholder="orders" /></a-form-item>
-        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="用户名" required><a-input v-model:value="sourceForm.username" placeholder="readonly" /></a-form-item>
-        <a-form-item v-if="sourceForm.type !== 'mongodb'" label="密码" :required="!editingSourceId"><a-input-password v-model:value="sourceForm.password" :placeholder="editingSourceId ? '留空则保持不变' : '请输入密码'" /></a-form-item>
-        <a-form-item v-if="sourceForm.type === 'clickhouse'" class="md:col-span-2" label="连接参数"><a-textarea v-model:value="sourceForm.connectionOptions" :auto-size="{ minRows: 2, maxRows: 4 }" placeholder="connection_timeout=60000" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'clickhouse'" label="协议" required><a-select v-model:value="sourceForm.protocol"><a-select-option value="http">HTTP（8123）</a-select-option><a-select-option value="https">HTTPS（8443）</a-select-option><a-select-option value="native">Native（9000/9440）</a-select-option></a-select></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="主机" required><a-input v-model:value="sourceForm.host" placeholder="db.example.local" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="端口" required><a-input-number v-model:value="sourceForm.port" :max="65535" :min="1" class="w-full" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'kafka'" label="默认数据库" required><a-input v-model:value="sourceForm.databaseName" placeholder="orders" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="用户名" required><a-input v-model:value="sourceForm.username" placeholder="readonly" /></a-form-item>
+        <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="密码" :required="!editingSourceId"><a-input-password v-model:value="sourceForm.password" :placeholder="editingSourceId ? '留空则保持不变' : '请输入密码'" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'kafka'" label="SASL 用户名"><a-input v-model:value="sourceForm.username" placeholder="仅 SASL 协议需要" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'kafka'" label="SASL 密码"><a-input-password v-model:value="sourceForm.password" placeholder="仅 SASL 协议需要" /></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'mysql' || sourceForm.type === 'postgresql' || sourceForm.type === 'clickhouse' || sourceForm.type === 'kafka'" class="md:col-span-2" label="连接参数"><a-textarea v-model:value="sourceForm.connectionOptions" :auto-size="{ minRows: 2, maxRows: 4 }" :placeholder="sourceForm.type === 'postgresql' ? 'sslmode=require\nconnect_timeout=10' : sourceForm.type === 'mysql' ? 'charset=utf8mb4\nparseTime=true' : sourceForm.type === 'kafka' ? 'sasl.mechanism=SCRAM-SHA-512\nauto.offset.reset=earliest' : 'connection_timeout=60000'" /></a-form-item>
       </div></a-form>
     </a-modal>
 

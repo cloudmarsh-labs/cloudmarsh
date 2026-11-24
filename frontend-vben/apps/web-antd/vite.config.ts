@@ -56,6 +56,13 @@ export default defineConfig(async () => {
           },
         },
       },
+      // Monaco registers its standalone services while its ESM modules are
+      // evaluated. Keeping it out of Vite's dependency pre-bundle preserves
+      // that registration order and avoids missing-service errors in the
+      // language contribution layer.
+      optimizeDeps: {
+        exclude: ['monaco-editor', 'monaco-sql-languages'],
+      },
     },
   };
 });

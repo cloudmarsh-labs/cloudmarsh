@@ -785,7 +785,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       <div class="mb-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <span class="text-base font-medium">任务列表</span>
-          <Tag color="blue">{{ total }} 个任务</Tag>
+          <span class="text-sm text-muted-foreground">{{ total }} 个任务</span>
         </div>
       </div>
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -854,9 +854,8 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
-            <div class="min-w-0">
-              <div class="truncate font-medium" :title="record.name">{{ record.name }}</div>
-              <div class="truncate text-xs text-muted-foreground" :title="record.id">{{ record.id }}</div>
+            <div class="min-w-0" :title="`${record.name} · ${record.id}`">
+              <div class="truncate font-medium">{{ record.name }}</div>
             </div>
           </template>
           <template v-else-if="column.key === 'target'">

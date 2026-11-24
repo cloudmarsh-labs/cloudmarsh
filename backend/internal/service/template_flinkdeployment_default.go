@@ -26,6 +26,24 @@ spec:
     execution.runtime-mode: BATCH
     parallelism.default: "1"
     table.exec.resource.default-parallelism: "1"
+    # Keep the process memory relationship explicit: Flink memory plus 256m
+    # JVM metaspace plus a derived overhead of 256m equals process memory.
+    jobmanager.memory.flink.size: "512m"
+    jobmanager.memory.process.size: "1024m"
+    jobmanager.memory.jvm-metaspace.size: "256m"
+    jobmanager.memory.jvm-overhead.fraction: "0.1"
+    jobmanager.memory.jvm-overhead.min: "192m"
+    jobmanager.memory.jvm-overhead.max: "1024m"
+    taskmanager.memory.flink.size: "768m"
+    taskmanager.memory.process.size: "1280m"
+    taskmanager.memory.jvm-metaspace.size: "256m"
+    taskmanager.memory.jvm-overhead.fraction: "0.1"
+    taskmanager.memory.jvm-overhead.min: "192m"
+    taskmanager.memory.jvm-overhead.max: "1024m"
+    # Keep Flink's embedded Pekko/Scala runtime authoritative when user
+    # libraries contain shaded Flink dependencies.
+    classloader.resolve-order: parent-first
+    classloader.parent-first-patterns.additional: org.apache.pekko.;scala.
     kubernetes.jobmanager.cpu.amount: "0.5"
     kubernetes.taskmanager.cpu.amount: "0.5"
     taskmanager.numberOfTaskSlots: "1"
@@ -110,15 +128,36 @@ spec:
               download_if_missing() {
                 target="$1"
                 url="$2"
-                if [ -f "$target" ]; then
+                marker="${target}.url"
+                if [ -f "$target" ] && [ -f "$marker" ] && [ "$(cat "$marker")" = "$url" ]; then
                   echo "Reuse cached $(basename "$target")"
-                else
-                  tmp="${target}.downloading"
-                  rm -f "$tmp"
-                  echo "Downloading $(basename "$target")"
-                  wget -O "$tmp" "$url"
-                  mv "$tmp" "$target"
+                  return 0
                 fi
+                tmp="${target}.$$.downloading"
+                rm -f "$tmp"
+                case "$url" in
+                  local://*|file://*)
+                    source_path="${url#*://}"
+                    [ -f "$source_path" ] || { echo "Missing local artifact: $source_path" >&2; exit 1; }
+                    if [ "$source_path" = "$target" ]; then
+                      echo "Using local artifact $(basename "$target")"
+                      printf '%%s' "$url" > "$marker"
+                      return 0
+                    fi
+                    echo "Copying local $(basename "$target")"
+                    cp "$source_path" "$tmp"
+                    ;;
+                  http://*|https://*)
+                    echo "Downloading $(basename "$target")"
+                    wget -O "$tmp" "$url"
+                    ;;
+                  *)
+                    echo "Unsupported artifact URL (expected local://, file://, http://, or https://): $url" >&2
+                    exit 1
+                    ;;
+                esac
+                mv "$tmp" "$target"
+                printf '%%s' "$url" > "$marker"
               }
               download_if_missing "${USRLIB_DIR}/flink-sql-runner-example.jar" "%s"
               download_if_missing "${COREJARS_DIR}/iceberg-flink-runtime.jar" "%s"

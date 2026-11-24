@@ -54,7 +54,38 @@ type ManagedUser struct {
 	SessionNeverExpires bool                    `json:"sessionNeverExpires"`
 	CreatedAt           time.Time               `json:"createdAt"`
 	Memberships         []UserMembershipSummary `json:"memberships"`
+	PermissionGroupIDs  []string                `json:"permissionGroupIds"`
 }
+
+type DataPermissionRule struct {
+	ID                string                            `json:"id"`
+	Database          string                            `json:"database"`
+	Table             string                            `json:"table"`
+	Actions           []string                          `json:"actions"`
+	Columns           []domain.DataPermissionColumn     `json:"columns,omitempty"`
+	Filter            string                            `json:"filter,omitempty"`
+	FilterEnvironment *domain.DataPermissionEnvironment `json:"filterEnvironment,omitempty"`
+}
+
+type PermissionGroup struct {
+	ID          string               `json:"id"`
+	TenantID    string               `json:"tenantId"`
+	Name        string               `json:"name"`
+	Description string               `json:"description"`
+	Rules       []DataPermissionRule `json:"rules"`
+	MemberCount int                  `json:"memberCount"`
+	CreatedAt   time.Time            `json:"createdAt"`
+	UpdatedAt   time.Time            `json:"updatedAt"`
+}
+
+type CreatePermissionGroupInput struct {
+	TenantID    string               `json:"tenantId"`
+	Name        string               `json:"name"`
+	Description string               `json:"description"`
+	Rules       []DataPermissionRule `json:"rules"`
+}
+
+type UpdatePermissionGroupInput = CreatePermissionGroupInput
 
 type MembershipInput struct {
 	TenantID string            `json:"tenantId"`
@@ -68,6 +99,7 @@ type CreateUserInput struct {
 	GlobalRole          domain.GlobalRole `json:"globalRole"`
 	SessionNeverExpires bool              `json:"sessionNeverExpires"`
 	Memberships         []MembershipInput `json:"memberships"`
+	PermissionGroupIDs  []string          `json:"permissionGroupIds"`
 }
 
 type UpdateUserInput struct {
@@ -76,6 +108,7 @@ type UpdateUserInput struct {
 	GlobalRole          domain.GlobalRole `json:"globalRole"`
 	SessionNeverExpires bool              `json:"sessionNeverExpires"`
 	Memberships         []MembershipInput `json:"memberships"`
+	PermissionGroupIDs  []string          `json:"permissionGroupIds"`
 }
 
 func NewAdminService(store *store.Repository) *AdminService {
@@ -229,7 +262,11 @@ func (s *AdminService) DeleteTenant(auth AuthContext, tenantID string) error {
 	if err != nil {
 		return err
 	}
-	if memberCount > 0 || sourceCount > 0 || jobCount > 0 {
+	permissionGroupCount, err := s.store.CountTenantPermissionGroups(tenant.ID)
+	if err != nil {
+		return err
+	}
+	if memberCount > 0 || sourceCount > 0 || jobCount > 0 || permissionGroupCount > 0 {
 		return errors.New("租户下仍有成员或资源，无法删除")
 	}
 
@@ -255,6 +292,203 @@ func (s *AdminService) ListUsers(auth AuthContext) ([]ManagedUser, error) {
 	}
 
 	return s.buildManagedUsers(auth, users)
+}
+
+func (s *AdminService) ListPermissionGroups(auth AuthContext, tenantID string) ([]PermissionGroup, error) {
+	if err := requireTenantAdmin(auth); err != nil {
+		return nil, err
+	}
+	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
+		tenantID = auth.CurrentTenantID
+	}
+	groups, err := s.store.ListPermissionGroups(strings.TrimSpace(tenantID))
+	if err != nil {
+		return nil, err
+	}
+	return permissionGroupsFromDomain(groups), nil
+}
+
+func (s *AdminService) CreatePermissionGroup(auth AuthContext, input CreatePermissionGroupInput) (PermissionGroup, error) {
+	if err := requireTenantAdmin(auth); err != nil {
+		return PermissionGroup{}, err
+	}
+	tenantID := strings.TrimSpace(input.TenantID)
+	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
+		tenantID = auth.CurrentTenantID
+	}
+	if _, err := s.store.GetTenant(tenantID); err != nil {
+		return PermissionGroup{}, err
+	}
+	group, err := normalizePermissionGroupInput(tenantID, input)
+	if err != nil {
+		return PermissionGroup{}, err
+	}
+	group.CreatedBy = auth.User.ID
+	created, err := s.store.CreatePermissionGroup(group)
+	if err != nil {
+		return PermissionGroup{}, err
+	}
+	return permissionGroupFromDomain(created), nil
+}
+
+func (s *AdminService) UpdatePermissionGroup(auth AuthContext, id string, input UpdatePermissionGroupInput) (PermissionGroup, error) {
+	if err := requireTenantAdmin(auth); err != nil {
+		return PermissionGroup{}, err
+	}
+	current, err := s.store.GetPermissionGroup(auth.CurrentTenantID, id)
+	if auth.GlobalRole == domain.GlobalRoleSuperAdmin {
+		current, err = s.store.GetPermissionGroup(strings.TrimSpace(input.TenantID), id)
+		if strings.TrimSpace(input.TenantID) == "" {
+			current, err = s.store.GetPermissionGroup("", id)
+		}
+	}
+	if err != nil {
+		return PermissionGroup{}, err
+	}
+	group, err := normalizePermissionGroupInput(current.TenantID, input)
+	if err != nil {
+		return PermissionGroup{}, err
+	}
+	group.ID = current.ID
+	group.CreatedAt = current.CreatedAt
+	group.UpdatedAt = time.Now()
+	updated, err := s.store.UpdatePermissionGroup(group)
+	if err != nil {
+		return PermissionGroup{}, err
+	}
+	return permissionGroupFromDomain(updated), nil
+}
+
+func (s *AdminService) DeletePermissionGroup(auth AuthContext, id string) error {
+	if err := requireTenantAdmin(auth); err != nil {
+		return err
+	}
+	tenantID := auth.CurrentTenantID
+	if auth.GlobalRole == domain.GlobalRoleSuperAdmin {
+		group, err := s.store.GetPermissionGroup("", id)
+		if err != nil {
+			return err
+		}
+		tenantID = group.TenantID
+	}
+	return s.store.DeletePermissionGroup(tenantID, id)
+}
+
+func normalizePermissionGroupInput(tenantID string, input CreatePermissionGroupInput) (domain.PermissionGroup, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" {
+		return domain.PermissionGroup{}, errors.New("权限组必须归属租户")
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return domain.PermissionGroup{}, errors.New("权限组名称不能为空")
+	}
+	if len(input.Rules) == 0 {
+		return domain.PermissionGroup{}, errors.New("权限组至少需要一条库表规则")
+	}
+	allowedActions := map[string]bool{"select": true, "insert": true, "update": true, "delete": true, "drop": true}
+	now := time.Now()
+	rules := make([]domain.DataPermissionRule, 0, len(input.Rules))
+	seen := make(map[string]struct{}, len(input.Rules))
+	for _, rule := range input.Rules {
+		database := strings.TrimSpace(rule.Database)
+		table := strings.TrimSpace(rule.Table)
+		if database == "" || table == "" {
+			return domain.PermissionGroup{}, errors.New("权限规则缺少 database 或 table")
+		}
+		key := database + "\x00" + table
+		if _, ok := seen[key]; ok {
+			return domain.PermissionGroup{}, errors.New("权限组不能重复配置同一库表")
+		}
+		seen[key] = struct{}{}
+		actions := make([]string, 0, len(rule.Actions))
+		actionSeen := map[string]struct{}{}
+		for _, action := range rule.Actions {
+			action = strings.ToLower(strings.TrimSpace(action))
+			if !allowedActions[action] {
+				return domain.PermissionGroup{}, fmt.Errorf("不支持的权限操作: %s", action)
+			}
+			if _, ok := actionSeen[action]; !ok {
+				actionSeen[action] = struct{}{}
+				actions = append(actions, action)
+			}
+		}
+		if len(actions) == 0 {
+			return domain.PermissionGroup{}, errors.New("权限规则至少需要一个操作")
+		}
+		columns := make([]domain.DataPermissionColumn, 0, len(rule.Columns))
+		columnSeen := make(map[string]struct{}, len(rule.Columns))
+		for _, column := range rule.Columns {
+			column.Name = strings.TrimSpace(column.Name)
+			if column.Name == "" {
+				return domain.PermissionGroup{}, errors.New("列权限缺少列名")
+			}
+			if _, exists := columnSeen[column.Name]; exists {
+				return domain.PermissionGroup{}, fmt.Errorf("权限规则不能重复配置列: %s", column.Name)
+			}
+			columnSeen[column.Name] = struct{}{}
+			column.Mask = strings.TrimSpace(column.Mask)
+			if column.Allow != nil && !*column.Allow && column.Mask != "" {
+				return domain.PermissionGroup{}, fmt.Errorf("列 %s 不能同时隐藏和脱敏", column.Name)
+			}
+			if column.MaskEnvironment != nil {
+				column.MaskEnvironment.User = strings.TrimSpace(column.MaskEnvironment.User)
+				if column.MaskEnvironment.User == "" {
+					column.MaskEnvironment = nil
+				}
+			}
+			columns = append(columns, column)
+		}
+		filter := strings.TrimSpace(rule.Filter)
+		filterEnvironment := rule.FilterEnvironment
+		if filterEnvironment != nil {
+			filterEnvironment.User = strings.TrimSpace(filterEnvironment.User)
+			if filterEnvironment.User == "" {
+				filterEnvironment = nil
+			}
+		}
+		typedActions := make([]domain.DataPermissionAction, 0, len(actions))
+		for _, action := range actions {
+			typedActions = append(typedActions, domain.DataPermissionAction(action))
+		}
+		rules = append(rules, domain.DataPermissionRule{
+			ID: store.NewID("perm-rule"), Database: database, Table: table, Actions: typedActions,
+			Columns: columns, Filter: filter, FilterEnvironment: filterEnvironment,
+		})
+	}
+	group := domain.PermissionGroup{ID: store.NewID("perm-group"), TenantID: tenantID, CreatedBy: "", Name: name, Description: strings.TrimSpace(input.Description), Rules: rules, CreatedAt: now, UpdatedAt: now}
+	return group, nil
+}
+
+func permissionGroupFromDomain(group domain.PermissionGroup) PermissionGroup {
+	rules := make([]DataPermissionRule, 0, len(group.Rules))
+	for _, rule := range group.Rules {
+		actions := make([]string, 0, len(rule.Actions))
+		for _, action := range rule.Actions {
+			actions = append(actions, string(action))
+		}
+		rules = append(rules, DataPermissionRule{ID: rule.ID, Database: rule.Database, Table: rule.Table, Actions: actions, Columns: rule.Columns, Filter: rule.Filter, FilterEnvironment: rule.FilterEnvironment})
+	}
+	return PermissionGroup{ID: group.ID, TenantID: group.TenantID, Name: group.Name, Description: group.Description, Rules: rules, MemberCount: group.MemberCount, CreatedAt: group.CreatedAt, UpdatedAt: group.UpdatedAt}
+}
+
+func permissionGroupsFromDomain(groups []domain.PermissionGroup) []PermissionGroup {
+	result := make([]PermissionGroup, 0, len(groups))
+	for _, group := range groups {
+		result = append(result, permissionGroupFromDomain(group))
+	}
+	return result
+}
+
+func (s *AdminService) replaceUserPermissionGroups(auth AuthContext, userID string, memberships []MembershipInput, groupIDs []string) error {
+	allowedTenants := make(map[string]struct{}, len(memberships))
+	for _, membership := range memberships {
+		allowedTenants[strings.TrimSpace(membership.TenantID)] = struct{}{}
+	}
+	if auth.GlobalRole != domain.GlobalRoleSuperAdmin {
+		return s.store.ReplaceUserPermissionGroups(userID, auth.CurrentTenantID, groupIDs)
+	}
+	return s.store.ReplaceAllUserPermissionGroups(userID, allowedTenants, groupIDs)
 }
 
 func (s *AdminService) CreateUser(auth AuthContext, input CreateUserInput) (ManagedUser, error) {
@@ -311,6 +545,9 @@ func (s *AdminService) CreateUser(auth AuthContext, input CreateUserInput) (Mana
 	}
 
 	if err := s.store.ReplaceUserMemberships(user.ID, membershipsToDomain(user.ID, memberships)); err != nil {
+		return ManagedUser{}, err
+	}
+	if err := s.replaceUserPermissionGroups(auth, user.ID, memberships, input.PermissionGroupIDs); err != nil {
 		return ManagedUser{}, err
 	}
 
@@ -380,6 +617,9 @@ func (s *AdminService) UpdateUser(auth AuthContext, userID string, input UpdateU
 		if err := s.store.ReplaceUserMemberships(user.ID, membershipsToDomain(user.ID, memberships)); err != nil {
 			return ManagedUser{}, err
 		}
+		if err := s.replaceUserPermissionGroups(auth, user.ID, memberships, input.PermissionGroupIDs); err != nil {
+			return ManagedUser{}, err
+		}
 	} else {
 		role := domain.TenantRoleMember
 		for _, membership := range input.Memberships {
@@ -389,6 +629,9 @@ func (s *AdminService) UpdateUser(auth AuthContext, userID string, input UpdateU
 			}
 		}
 		if err := s.store.UpdateUserMembership(user.ID, auth.CurrentTenantID, role); err != nil {
+			return ManagedUser{}, err
+		}
+		if err := s.store.ReplaceUserPermissionGroups(user.ID, auth.CurrentTenantID, input.PermissionGroupIDs); err != nil {
 			return ManagedUser{}, err
 		}
 	}
@@ -478,6 +721,10 @@ func (s *AdminService) buildManagedUsers(auth AuthContext, users []domain.AppUse
 			Role:       membership.Role,
 		})
 	}
+	permissionGroupMap, err := s.store.ListUserPermissionGroupIDsByTenant(userIDs, auth.CurrentTenantID, auth.GlobalRole == domain.GlobalRoleSuperAdmin)
+	if err != nil {
+		return nil, err
+	}
 
 	result := make([]ManagedUser, 0, len(users))
 	for _, user := range users {
@@ -497,6 +744,7 @@ func (s *AdminService) buildManagedUsers(auth AuthContext, users []domain.AppUse
 			SessionNeverExpires: user.SessionNeverExpires,
 			CreatedAt:           user.CreatedAt,
 			Memberships:         visibleMemberships,
+			PermissionGroupIDs:  permissionGroupMap[user.ID],
 		})
 	}
 

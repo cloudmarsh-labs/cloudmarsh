@@ -44,6 +44,8 @@ func migrate(db *gorm.DB) error {
 		&domain.AppUser{},
 		&domain.Tenant{},
 		&domain.UserTenantMembership{},
+		&domain.PermissionGroup{},
+		&domain.UserPermissionGroup{},
 		&domain.SourceInstance{},
 		&domain.SourceTable{},
 		&domain.ExcelSheetData{},

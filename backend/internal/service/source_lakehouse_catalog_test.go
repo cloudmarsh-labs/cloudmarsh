@@ -120,6 +120,36 @@ func TestListLakehouseCatalogTablesUsesIcebergREST(t *testing.T) {
 	}
 }
 
+func TestListLakehouseCatalogTablesUsesConfiguredCatalogPrefix(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/config":
+			writeJSON(t, w, map[string]any{"overrides": map[string]any{"prefix": "catalogs/catalog"}})
+		case "/v1/catalogs/catalog/namespaces":
+			if r.URL.Query().Get("parent") != "" {
+				writeJSON(t, w, map[string]any{"namespaces": []any{}})
+				return
+			}
+			writeJSON(t, w, map[string]any{"namespaces": []any{[]any{"ods"}}})
+		case "/v1/catalogs/catalog/namespaces/ods/tables":
+			writeJSON(t, w, map[string]any{"identifiers": []any{map[string]any{"name": "orders"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	svc := &SourceService{cfg: config.Config{AmoroRestURI: server.URL, AmoroWarehouse: "catalog"}}
+	tables, err := svc.ListLakehouseCatalogTables(AuthContext{})
+	if err != nil {
+		t.Fatalf("ListLakehouseCatalogTables() error = %v", err)
+	}
+	if len(tables) != 1 || tables[0].Database != "ods" || tables[0].Table != "orders" {
+		t.Fatalf("tables = %#v", tables)
+	}
+}
+
 func TestListLakehouseCatalogTablesFallsBackToNoPrefix(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -165,6 +195,70 @@ func TestListLakehouseCatalogTablesFallsBackToNoPrefix(t *testing.T) {
 	}
 	if tables[0].Catalog != "lakehouse" || tables[0].Database != "ods" || tables[0].Table != "ods_users" {
 		t.Fatalf("unexpected table: %#v", tables[0])
+	}
+}
+
+func TestListLakehouseCatalogTablesFallsBackToCatalogsPrefix(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/config", "/v1/catalog/namespaces":
+			http.NotFound(w, r)
+		case "/v1/catalogs/catalog/namespaces":
+			writeJSON(t, w, map[string]any{"namespaces": []any{[]any{"ods"}}})
+		case "/v1/catalogs/catalog/namespaces/ods/tables":
+			writeJSON(t, w, map[string]any{"identifiers": []any{map[string]any{"name": "orders"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	svc := &SourceService{cfg: config.Config{AmoroRestURI: server.URL, AmoroWarehouse: "catalog"}}
+	tables, err := svc.ListLakehouseCatalogTables(AuthContext{})
+	if err != nil {
+		t.Fatalf("ListLakehouseCatalogTables() error = %v", err)
+	}
+	if len(tables) != 1 || tables[0].Database != "ods" || tables[0].Table != "orders" {
+		t.Fatalf("tables = %#v", tables)
+	}
+}
+
+func TestGetLakehouseCatalogGroupsTablesByDatabase(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/config":
+			writeJSON(t, w, map[string]any{"overrides": map[string]any{"prefix": "catalog-amoro"}})
+		case "/v1/catalog-amoro/namespaces":
+			if r.URL.Query().Get("parent") != "" {
+				writeJSON(t, w, map[string]any{"namespaces": []any{}})
+				return
+			}
+			writeJSON(t, w, map[string]any{"namespaces": []any{[]any{"ods"}, []any{"ads"}}})
+		case "/v1/catalog-amoro/namespaces/ods/tables":
+			writeJSON(t, w, map[string]any{"identifiers": []any{"orders", "customers", "orders"}})
+		case "/v1/catalog-amoro/namespaces/ads/tables":
+			writeJSON(t, w, map[string]any{"identifiers": []any{map[string]any{"name": "daily"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	svc := &SourceService{cfg: config.Config{AmoroRestURI: server.URL, AmoroWarehouse: "catalog-amoro"}}
+	catalog, err := svc.GetLakehouseCatalog(AuthContext{})
+	if err != nil {
+		t.Fatalf("GetLakehouseCatalog() error = %v", err)
+	}
+	if catalog.Catalog != "lakehouse" || len(catalog.Databases) != 2 {
+		t.Fatalf("catalog = %#v", catalog)
+	}
+	if catalog.Databases[0].Name != "ads" || strings.Join(catalog.Databases[0].Tables, ",") != "daily" {
+		t.Fatalf("first database = %#v", catalog.Databases[0])
+	}
+	if catalog.Databases[1].Name != "ods" || strings.Join(catalog.Databases[1].Tables, ",") != "customers,orders" {
+		t.Fatalf("second database = %#v", catalog.Databases[1])
 	}
 }
 

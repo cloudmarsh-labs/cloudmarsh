@@ -386,7 +386,7 @@ func normalizeResourceSpec(resources domain.ResourceSpec) domain.ResourceSpec {
 		resources.JobManagerMemory = "1024m"
 	}
 	if resources.TaskManagerMemory == "" {
-		resources.TaskManagerMemory = "1024m"
+		resources.TaskManagerMemory = "1280m"
 	}
 	if resources.TaskManagerReplicas < 1 {
 		resources.TaskManagerReplicas = 1

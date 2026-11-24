@@ -64,10 +64,13 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
 		"  'write.distribution-mode' = 'hash'",
 	}
 	overwritePreparation := ""
-	if excelOverwrite {
-		overwritePreparation = fmt.Sprintf("ALTER TABLE %s SET ('write.upsert.enabled' = 'false');", job.TargetTable)
-	} else {
+	if job.SyncMode == domain.SyncModeIncremental {
 		tableProperties = append(tableProperties, "  'write.upsert.enabled' = 'true'")
+	} else if excelOverwrite || job.SyncMode == domain.SyncModeOverwrite {
+		// INSERT OVERWRITE cannot target an Iceberg table with upsert enabled.
+		// Reset the property as well so a table previously used by an incremental
+		// job can be reused for a full overwrite.
+		overwritePreparation = fmt.Sprintf("ALTER TABLE %s SET ('write.upsert.enabled' = 'false');", job.TargetTable)
 	}
 
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (

@@ -1,5 +1,6 @@
-export type SourceType = 'mysql' | 'clickhouse' | 'excel' | 'mongodb'
-export type ClickHouseProtocol = 'http' | 'native'
+export type SourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb'
+export type ClickHouseProtocol = 'http' | 'https' | 'native'
+export type KafkaSecurityProtocol = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL'
 export type MongoDBProtocol = 'mongodb' | 'mongodb+srv'
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc'
 export type SQLMode = 'template' | 'custom'
@@ -21,6 +22,10 @@ export interface SourceInstance {
   databases?: string[]
   username?: string
   connectionOptions?: string
+  brokers?: string
+  topic?: string
+  consumerGroup?: string
+  securityProtocol?: KafkaSecurityProtocol | string
   status: string
   lastTestedAt?: string
   createdAt: string
@@ -87,6 +92,21 @@ export interface ClickHouseSinkConfig {
 
 export type CDCStartupMode = 'initial' | 'earliest-offset' | 'latest-offset' | 'specific-offset' | 'timestamp'
 
+export interface KafkaField {
+  name: string
+  dataType: string
+  nullable: boolean
+  isPrimaryKey?: boolean
+  comment?: string
+}
+
+export interface KafkaJobConfig {
+  consumerGroup?: string
+  startupMode?: 'earliest-offset' | 'latest-offset' | 'group-offsets' | string
+  jsonSchema?: string
+  fields?: KafkaField[]
+}
+
 export interface CDCConfig {
   enabled: boolean
   startupMode: CDCStartupMode
@@ -96,6 +116,7 @@ export interface CDCConfig {
   serverId?: string
   serverTimeZone?: string
   upgradeMode?: 'savepoint' | 'last-state' | 'stateless'
+  kafka?: KafkaJobConfig
 }
 
 export type CdcYamlRouteMode = 'same-name' | 'database-prefix' | 'custom'
@@ -157,6 +178,7 @@ export interface SyncJob {
   clickHouseSink?: ClickHouseSinkConfig
   incremental?: IncrementalConfig
   cdc?: CDCConfig
+  kafka?: KafkaJobConfig
   cdcYaml?: CdcYamlJobConfig
   sqlOverride?: string
   flinkDeploymentOverride?: string

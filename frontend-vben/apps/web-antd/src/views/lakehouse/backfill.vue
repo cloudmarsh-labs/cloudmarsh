@@ -171,9 +171,6 @@ const instanceColumns = [
   { title: '执行时间', key: 'time', width: 230 },
 ];
 
-const sensorPageCount = computed(() => Math.max(1, Math.ceil(sensorTotal.value / sensorPageSize.value)));
-const batchPageCount = computed(() => Math.max(1, Math.ceil(batchTotal.value / batchPageSize.value)));
-
 async function openCreateSensor() {
   editingSensor.value = null;
   sensorDrawerOpen.value = true;
@@ -616,10 +613,11 @@ onBeforeUnmount(() => {
 
 <template>
   <Page title="回溯与补数">
+    <div class="backfill-workspace">
     <a-tabs v-model:active-key="activeTab">
       <a-tab-pane key="manual" tab="手动补数">
         <div class="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
-          <Card :bordered="false">
+          <Card :bordered="false" class="backfill-panel backfill-panel--primary">
             <div class="mb-4">
               <div class="text-base font-medium">发起手动补数</div>
             </div>
@@ -742,23 +740,23 @@ onBeforeUnmount(() => {
             </div>
           </Card>
 
-          <Card :bordered="false" title="执行预览">
+          <Card :bordered="false" class="backfill-panel backfill-panel--preview" title="执行预览">
             <template #extra><Tag color="blue">{{ slotCount }} 个实例</Tag></template>
             <div class="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <div class="text-muted-foreground text-xs">补数对象</div>
+                <div class="text-muted-foreground">补数对象</div>
                 <div class="mt-1 truncate font-medium" :title="selectedTarget?.name">{{ selectedTarget?.name || '-' }}</div>
               </div>
               <div>
-                <div class="text-muted-foreground text-xs">指定分区</div>
+                <div class="text-muted-foreground">指定分区</div>
                 <div class="mt-1">{{ slotCount }} 个{{ manualForm.selectionMode === 'range' ? '连续分片' : '离散分区' }}</div>
               </div>
               <div>
-                <div class="text-muted-foreground text-xs">预计节点运行</div>
+                <div class="text-muted-foreground">预计节点运行</div>
                 <div class="mt-1">{{ nodeRunCount }} 次</div>
               </div>
               <div>
-                <div class="text-muted-foreground text-xs">运行并发</div>
+                <div class="text-muted-foreground">运行并发</div>
                 <div class="mt-1">{{ manualForm.concurrency }}</div>
               </div>
             </div>
@@ -774,7 +772,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="mt-4">
               <div class="mb-2 text-sm font-medium">运行变量</div>
-              <table class="w-full text-xs">
+              <table class="w-full text-sm">
                 <thead>
                   <tr class="text-muted-foreground">
                     <th class="pb-2 text-left font-normal">变量</th>
@@ -799,7 +797,7 @@ onBeforeUnmount(() => {
       </a-tab-pane>
 
       <a-tab-pane key="sensors" tab="自动感知">
-        <Card :bordered="false">
+        <Card :bordered="false" class="backfill-panel">
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <Space wrap><a-input-search v-model:value="keyword" allow-clear placeholder="搜索任务、表名、时间字段" style="width: 300px" @search="loadSensors(1)" /><a-select v-model:value="sensorStatus" allow-clear placeholder="状态" style="width: 130px"><a-select-option value="active">运行中</a-select-option><a-select-option value="paused">已暂停</a-select-option><a-select-option value="error">异常</a-select-option></a-select></Space>
             <Space wrap>
@@ -809,6 +807,7 @@ onBeforeUnmount(() => {
             </Space>
           </div>
           <a-alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
+          <div class="backfill-table-shell">
           <a-table :columns="[{ title: '任务', key: 'name', width: 300 }, { title: '业务时间', key: 'businessTime', width: 190 }, { title: '感知范围', dataIndex: 'rangeSummary', key: 'range', width: 220 }, { title: '触发对象', key: 'trigger', width: 220 }, { title: '状态', key: 'status', width: 110 }, { title: '最近结果', key: 'last', width: 240 }, { title: '操作', key: 'actions', width: 250, fixed: 'right' } ]" :data-source="sensors" :loading="loading" :pagination="false" :scroll="{ x: 1500 }" row-key="id">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'name'"><div class="min-w-0"><div class="truncate font-medium" :title="record.name">{{ record.name }}</div><div class="truncate text-xs text-muted-foreground">{{ record.catalog }}.{{ record.database }}.{{ record.table }}</div></div></template>
@@ -819,14 +818,16 @@ onBeforeUnmount(() => {
               <template v-else-if="column.key === 'actions'"><Space :size="0"><a-button type="link" @click="openEditSensor(record)">编辑</a-button><a-button type="link" @click="loadEvents(record)">事件</a-button><a-button type="link" :loading="actionLoading[record.id] === 'run'" :disabled="Boolean(actionLoading[record.id])" @click="runSensor(record)">立即感知</a-button><a-button type="link" :loading="actionLoading[record.id] === 'toggle'" :disabled="Boolean(actionLoading[record.id])" @click="toggleSensor(record)">{{ record.status === 'active' ? '暂停' : '启用' }}</a-button></Space></template>
             </template>
           </a-table>
-          <div class="mt-4 flex flex-wrap items-center justify-between gap-3"><span class="text-sm text-muted-foreground">第 {{ sensorPage }} / {{ sensorPageCount }} 页 · 共 {{ sensorTotal }} 条规则</span><a-pagination :current="sensorPage" :page-size="sensorPageSize" :page-size-options="['20', '50', '100']" :show-size-changer="true" :total="sensorTotal" size="small" @change="(page: number, size: number) => { sensorPageSize = size; loadSensors(page); }" /></div>
+          </div>
+          <div class="mt-4 flex justify-end"><a-pagination :current="sensorPage" :page-size="sensorPageSize" :page-size-options="['20', '50', '100']" :show-size-changer="true" :total="sensorTotal" size="small" @change="(page: number, size: number) => { sensorPageSize = size; loadSensors(page); }" /></div>
         </Card>
       </a-tab-pane>
 
       <a-tab-pane key="records" tab="补数记录">
-        <Card :bordered="false">
+        <Card :bordered="false" class="backfill-panel">
           <div class="mb-4 flex items-center justify-between gap-3"><a-select v-model:value="batchStatus" allow-clear placeholder="状态" style="width: 140px" @change="() => { batchPage = 1; loadBatches(1); }"><a-select-option value="queued">排队中</a-select-option><a-select-option value="running">运行中</a-select-option><a-select-option value="success">成功</a-select-option><a-select-option value="failed">失败</a-select-option><a-select-option value="canceled">已取消</a-select-option></a-select><Button :loading="batchesLoading" @click="loadBatches()">刷新</Button></div>
           <a-alert v-if="batchesError" :message="batchesError" class="mb-4" show-icon type="error" />
+          <div class="backfill-table-shell">
           <a-table :columns="[{ title: '执行对象', key: 'target', width: 260 }, { title: '范围', dataIndex: 'rangeLabel', key: 'range', width: 220 }, { title: '实例数', dataIndex: 'instanceCount', key: 'instances', width: 100 }, { title: '进度', key: 'progress', width: 140 }, { title: '状态', key: 'status', width: 110 }, { title: '提交时间', key: 'submittedAt', width: 170 }, { title: '操作', key: 'actions', width: 200, fixed: 'right' } ]" :data-source="batches" :loading="batchesLoading" :pagination="false" :scroll="{ x: 1100 }" row-key="id">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'target'"><div class="font-medium">{{ record.targetName }}</div><div class="text-xs text-muted-foreground">{{ record.targetLabel }}</div></template>
@@ -836,10 +837,12 @@ onBeforeUnmount(() => {
               <template v-else-if="column.key === 'actions'"><Space :size="0"><a-button type="link" @click="openBatchDetail(record)">详情</a-button><a-button v-if="['queued', 'running'].includes(record.status)" :loading="batchActionLoading[record.id] === 'cancel'" type="link" @click="confirmCancel(record)">取消</a-button><a-button danger type="link" :loading="batchActionLoading[record.id] === 'delete'" @click="confirmDelete(record)">删除</a-button></Space></template>
             </template>
           </a-table>
-          <div class="mt-4 flex flex-wrap items-center justify-between gap-3"><span class="text-sm text-muted-foreground">第 {{ batchPage }} / {{ batchPageCount }} 页 · 共 {{ batchTotal }} 个批次</span><a-pagination :current="batchPage" :page-size="batchPageSize" :page-size-options="['20', '50', '100']" :show-size-changer="true" :total="batchTotal" size="small" @change="(page: number, size: number) => { batchPageSize = size; loadBatches(page); }" /></div>
+          </div>
+          <div class="mt-4 flex justify-end"><a-pagination :current="batchPage" :page-size="batchPageSize" :page-size-options="['20', '50', '100']" :show-size-changer="true" :total="batchTotal" size="small" @change="(page: number, size: number) => { batchPageSize = size; loadBatches(page); }" /></div>
         </Card>
       </a-tab-pane>
     </a-tabs>
+    </div>
 
     <a-drawer
       :open="batchDetailOpen"
@@ -874,9 +877,9 @@ onBeforeUnmount(() => {
 
       <a-spin :spinning="batchDetailLoading">
         <template v-if="batchDetail">
-          <div class="mb-4 grid grid-cols-2 gap-4 rounded-lg border border-border/70 p-4 md:grid-cols-4">
+          <div class="backfill-detail-summary mb-4 grid grid-cols-2 gap-4 rounded-lg border border-border/70 p-4 md:grid-cols-4">
             <div>
-              <div class="text-xs text-muted-foreground">执行对象</div>
+              <div class="text-sm text-muted-foreground">执行对象</div>
               <div class="mt-1 flex items-center gap-2">
                 <Tag :color="batchDetail.batch.targetType === 'dag' ? 'purple' : 'geekblue'">
                   {{ batchDetail.batch.targetType === 'dag' ? 'DAG' : '任务' }}
@@ -885,11 +888,11 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">补数范围</div>
+              <div class="text-sm text-muted-foreground">补数范围</div>
               <div class="mt-1 font-medium">{{ batchDetail.batch.rangeLabel }}</div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">批次状态</div>
+              <div class="text-sm text-muted-foreground">批次状态</div>
               <div class="mt-1">
                 <Tag :color="batchStatusColor(batchDetail.batch.status)">
                   {{ batchStatusLabel(batchDetail.batch.status) }}
@@ -897,26 +900,26 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">实例进度</div>
+              <div class="text-sm text-muted-foreground">实例进度</div>
               <div class="mt-1 font-medium">
                 {{ batchDetail.batch.completedCount }} / {{ batchDetail.batch.instanceCount }}
               </div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">并发数</div>
+              <div class="text-sm text-muted-foreground">并发数</div>
               <div class="mt-1 font-medium">{{ batchDetail.batch.concurrency ?? '-' }}</div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">提交信息</div>
+              <div class="text-sm text-muted-foreground">提交信息</div>
               <div class="mt-1 text-sm">{{ batchDetail.batch.submittedBy }}</div>
               <div class="text-xs text-muted-foreground">{{ formatDate(batchDetail.batch.submittedAt) }}</div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">开始时间</div>
+              <div class="text-sm text-muted-foreground">开始时间</div>
               <div class="mt-1 text-sm">{{ formatDate(batchDetail.batch.startedAt) }}</div>
             </div>
             <div>
-              <div class="text-xs text-muted-foreground">完成时间</div>
+              <div class="text-sm text-muted-foreground">完成时间</div>
               <div class="mt-1 text-sm">{{ formatDate(batchDetail.batch.finishedAt) }}</div>
             </div>
           </div>
@@ -929,7 +932,7 @@ onBeforeUnmount(() => {
             type="error"
           />
 
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="backfill-detail-section mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="font-medium">运行实例</div>
             </div>
@@ -1013,3 +1016,42 @@ onBeforeUnmount(() => {
     </a-modal>
   </Page>
 </template>
+
+<style scoped>
+.backfill-workspace :deep(.ant-tabs-nav) {
+  margin-bottom: 16px;
+}
+
+.backfill-workspace :deep(.ant-tabs-tab) {
+  padding: 9px 16px;
+  font-weight: 500;
+}
+
+.backfill-panel {
+  border: 1px solid hsl(var(--border) / 0.7);
+  border-radius: 12px;
+  box-shadow: 0 4px 16px hsl(var(--foreground) / 0.04);
+}
+
+.backfill-panel--primary {
+  border-color: hsl(var(--primary) / 0.22);
+}
+
+.backfill-panel--preview {
+  background: hsl(var(--muted) / 0.16);
+}
+
+.backfill-table-shell {
+  overflow: hidden;
+  border: 1px solid hsl(var(--border) / 0.7);
+  border-radius: 8px;
+}
+
+.backfill-detail-summary {
+  background: hsl(var(--muted) / 0.18);
+}
+
+.backfill-detail-section {
+  padding-top: 4px;
+}
+</style>

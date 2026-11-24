@@ -9,6 +9,13 @@ import type {
   DAGNode,
   DAGWorkflow,
   DashboardSummary,
+  PermissionGroup,
+  AmoroBindingScope,
+  AmoroOptimizerAudit,
+  AmoroOptimizerBinding,
+  AmoroOptimizerGroup,
+  AmoroOptimizerRun,
+  AmoroOptimizerTask,
   JobRunStatus,
   JobRunOverview,
   JobRelease,
@@ -35,16 +42,25 @@ import { buildManualBackfillRange } from '../legacy/utils/manualBackfillRange';
 const MOCK_STORAGE_KEY = 'lakehouse-platform-vben:mock-enabled';
 // Bump the local seed when the DAG topology changes so an older browser
 // snapshot cannot hide the fan-in demonstration graph or its new nodes.
-const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform-vben:mock-state-v3';
+const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform-vben:mock-state-v6';
 
 let mockStateHydrated = false;
 
 export function isLakehouseMockEnabled() {
   if (!import.meta.env.DEV) return false;
-  if (new URLSearchParams(window.location.search).get('mock') === '1') {
+  const query = new URLSearchParams(window.location.search).get('mock');
+  if (query === '1') {
     window.localStorage.setItem(MOCK_STORAGE_KEY, '1');
+    return true;
   }
-  return import.meta.env.VITE_LAKEHOUSE_MOCK === 'true' || window.localStorage.getItem(MOCK_STORAGE_KEY) === '1';
+  if (query === '0') {
+    window.localStorage.removeItem(MOCK_STORAGE_KEY);
+    return false;
+  }
+  // A previous UI regression run may have left mock=1 in localStorage. Do not
+  // let that browser state silently switch a normal local platform session to
+  // demo data; mock mode must be explicit in the URL or build environment.
+  return import.meta.env.VITE_LAKEHOUSE_MOCK === 'true';
 }
 
 export function createLakehouseMockAdapter(): AxiosAdapter {
@@ -61,13 +77,23 @@ interface SourceRecord {
   host: string;
   port: number;
   databaseName: string;
+  protocol?: string;
+  username?: string;
+  connectionUri?: string;
+  connectionOptions?: string;
+  brokers?: string;
+  topic?: string;
+  consumerGroup?: string;
+  securityProtocol?: string;
   status: string;
   createdAt: string;
 }
 
 let sources: SourceRecord[] = [
-  { id: 'src-orders-mysql', name: '订单 MySQL', type: 'mysql', host: 'mysql.demo.local', port: 3306, databaseName: 'orders', status: 'connected', createdAt: '2026-11-05T08:30:00+08:00' },
-  { id: 'src-growth-clickhouse', name: '增长 ClickHouse', type: 'clickhouse', host: 'clickhouse.demo.local', port: 8123, databaseName: 'growth', status: 'connected', createdAt: '2026-11-03T11:20:00+08:00' },
+  { id: 'src-orders-mysql', name: '订单 MySQL', type: 'mysql', host: 'mysql.demo.local', port: 3306, databaseName: 'orders', connectionOptions: 'charset=utf8mb4\nparseTime=true', status: 'connected', createdAt: '2026-11-05T08:30:00+08:00' },
+  { id: 'src-analytics-postgresql', name: '分析 PostgreSQL', type: 'postgresql', host: 'postgres.demo.local', port: 5432, databaseName: 'analytics', connectionOptions: 'sslmode=disable\nconnect_timeout=10', status: 'connected', createdAt: '2026-11-04T09:20:00+08:00' },
+  { id: 'src-growth-clickhouse', name: '增长 ClickHouse', type: 'clickhouse', protocol: 'http', host: 'clickhouse.demo.local', port: 8123, databaseName: 'growth', connectionOptions: 'connection_timeout=60000', status: 'connected', createdAt: '2026-11-03T11:20:00+08:00' },
+  { id: 'src-orders-kafka', name: '订单 Kafka', type: 'kafka', host: 'kafka-1.demo.local', port: 9092, databaseName: 'kafka', brokers: 'kafka-1.demo.local:9092,kafka-2.demo.local:9092', topic: 'orders.events', consumerGroup: 'lakehouse-orders-sync', securityProtocol: 'SASL_SSL', username: 'lakehouse-reader', connectionOptions: 'sasl.mechanism=SCRAM-SHA-512\nauto.offset.reset=earliest', status: 'connected', createdAt: '2026-11-02T12:10:00+08:00' },
   { id: 'src-profile-mongodb', name: '用户画像 MongoDB', type: 'mongodb', host: 'mongo.demo.local', port: 27017, databaseName: 'profile', status: 'observing', createdAt: '2026-10-28T16:10:00+08:00' },
 ];
 
@@ -84,6 +110,12 @@ const usableSourceTables: Record<string, UsableSourceTable[]> = {
   ],
   'src-growth-clickhouse': [
     { id: 'growth.events', databaseName: 'growth', tableName: 'events', primaryKey: 'event_id', updateColumn: 'event_time' },
+  ],
+  'src-analytics-postgresql': [
+    { id: 'analytics.public_orders', databaseName: 'analytics', tableName: 'public_orders', primaryKey: 'id', updateColumn: 'updated_at' },
+  ],
+  'src-orders-kafka': [
+    { id: 'kafka.orders.events', databaseName: 'kafka', tableName: 'orders.events', primaryKey: 'message_key', updateColumn: 'event_time' },
   ],
   'src-profile-mongodb': [
     { id: 'profile.user_profile', databaseName: 'profile', tableName: 'user_profile' },
@@ -621,10 +653,98 @@ const tenants: TenantSummary[] = [
   { id: 'tenant-retail', code: 'retail', name: '零售业务部', description: '零售数据链路', builtIn: false, memberCount: 3, sourceCount: 1, jobCount: 5 },
 ];
 
+const permissionGroups: PermissionGroup[] = [
+  {
+    id: 'perm-group-growth-analyst',
+    tenantId: 'tenant-growth',
+    name: '增长分析只读',
+    description: '增长团队查询 ODS 和 DWS 数据',
+    rules: [
+      { id: 'rule-growth-ods', database: 'ods', table: '*', actions: ['select'], columns: [{ name: 'email', mask: "substr(email, 1, 2) || '***'", maskEnvironment: { user: 'growth-analyst' } }] },
+      { id: 'rule-growth-dws', database: 'dws', table: 'growth_day', actions: ['select'] },
+    ],
+    memberCount: 1,
+    createdAt: '2026-10-12T10:00:00+08:00',
+    updatedAt: '2026-11-10T15:30:00+08:00',
+  },
+  {
+    id: 'perm-group-growth-operator',
+    tenantId: 'tenant-growth',
+    name: '增长任务运维',
+    description: '允许写入和维护增长数据表',
+    rules: [
+      { id: 'rule-growth-operator-ods', database: 'ods', table: '*', actions: ['select', 'insert'] },
+      { id: 'rule-growth-operator-dws', database: 'dws', table: 'growth_day', actions: ['select', 'insert', 'update'] },
+    ],
+    memberCount: 1,
+    createdAt: '2026-10-15T10:00:00+08:00',
+    updatedAt: '2026-11-11T09:30:00+08:00',
+  },
+  {
+    id: 'perm-group-retail-reader',
+    tenantId: 'tenant-retail',
+    name: '零售数据查看',
+    description: '零售业务只读访问订单表',
+    rules: [{ id: 'rule-retail-orders', database: 'ods', table: 'orders', actions: ['select'] }],
+    memberCount: 1,
+    createdAt: '2026-10-20T10:00:00+08:00',
+    updatedAt: '2026-11-09T16:00:00+08:00',
+  },
+];
+
+const amoroCatalog = {
+  catalog: 'lakehouse',
+  databases: [
+    { name: 'ods', tables: ['orders', 'order_items', 'profile'] },
+    { name: 'dws', tables: ['growth_day'] },
+    { name: 'ads', tables: ['growth_report', 'order_metrics'] },
+  ],
+};
+
+let amoroGroups: AmoroOptimizerGroup[] = [
+  { id: 'amoro-group-growth', tenantId: 'tenant-growth', name: '增长明细优化组', description: '负责增长域 ODS 与 DWS 表的文件合并和重写', status: 'running', bindingCount: 4, optimizerCount: 2, lastRunAt: '2026-11-23T09:42:00+08:00', nextRunAt: '2026-11-23T10:00:00+08:00', createdAt: '2026-10-18T09:00:00+08:00', updatedAt: '2026-11-23T09:42:00+08:00' },
+  { id: 'amoro-group-ads', tenantId: 'tenant-growth', name: '广告报表优化组', description: '保障广告报表查询性能和小文件数量', status: 'degraded', bindingCount: 2, optimizerCount: 1, lastRunAt: '2026-11-23T09:20:00+08:00', nextRunAt: '2026-11-23T10:20:00+08:00', createdAt: '2026-10-21T14:30:00+08:00', updatedAt: '2026-11-23T09:20:00+08:00' },
+  { id: 'amoro-group-retail', tenantId: 'tenant-retail', name: '零售数据治理', description: '零售业务表按日执行 Major Compaction', status: 'paused', bindingCount: 1, optimizerCount: 1, lastRunAt: '2026-11-22T18:30:00+08:00', nextRunAt: undefined, createdAt: '2026-10-28T11:00:00+08:00', updatedAt: '2026-11-22T18:30:00+08:00' },
+];
+
+let amoroBindings: AmoroOptimizerBinding[] = [
+  { id: 'amoro-binding-1', groupId: 'amoro-group-growth', scope: 'database', catalog: 'lakehouse', database: 'ods', displayName: 'lakehouse.ods', status: 'active', createdAt: '2026-10-18T09:10:00+08:00' },
+  { id: 'amoro-binding-2', groupId: 'amoro-group-growth', scope: 'table', catalog: 'lakehouse', database: 'dws', table: 'growth_day', displayName: 'lakehouse.dws.growth_day', status: 'active', createdAt: '2026-10-18T09:12:00+08:00' },
+  { id: 'amoro-binding-3', groupId: 'amoro-group-growth', scope: 'table', catalog: 'lakehouse', database: 'ods', table: 'orders', displayName: 'lakehouse.ods.orders', status: 'active', createdAt: '2026-10-20T10:00:00+08:00' },
+  { id: 'amoro-binding-4', groupId: 'amoro-group-growth', scope: 'table', catalog: 'lakehouse', database: 'ods', table: 'order_items', displayName: 'lakehouse.ods.order_items', status: 'paused', createdAt: '2026-10-20T10:20:00+08:00' },
+  { id: 'amoro-binding-5', groupId: 'amoro-group-ads', scope: 'table', catalog: 'lakehouse', database: 'ads', table: 'growth_report', displayName: 'lakehouse.ads.growth_report', status: 'active', createdAt: '2026-10-21T14:40:00+08:00' },
+  { id: 'amoro-binding-6', groupId: 'amoro-group-ads', scope: 'table', catalog: 'lakehouse', database: 'ads', table: 'order_metrics', displayName: 'lakehouse.ads.order_metrics', status: 'active', createdAt: '2026-10-21T14:42:00+08:00' },
+  { id: 'amoro-binding-7', groupId: 'amoro-group-retail', scope: 'database', catalog: 'lakehouse', database: 'retail', displayName: 'lakehouse.retail', status: 'paused', createdAt: '2026-10-28T11:10:00+08:00' },
+];
+
+let amoroTasks: AmoroOptimizerTask[] = [
+  { id: 'amoro-task-orders-minor', groupId: 'amoro-group-growth', groupName: '增长明细优化组', catalog: 'lakehouse', database: 'ods', table: 'orders', type: 'minor_compaction', status: 'running', schedule: '每 30 分钟', lastRunAt: '2026-11-23T09:42:00+08:00', nextRunAt: '2026-11-23T10:12:00+08:00', lastDurationMs: 182000, lastMessage: '正在合并 38 个增量文件', runCount: 218, updatedAt: '2026-11-23T09:43:00+08:00' },
+  { id: 'amoro-task-growth-major', groupId: 'amoro-group-growth', groupName: '增长明细优化组', catalog: 'lakehouse', database: 'dws', table: 'growth_day', type: 'major_compaction', status: 'success', schedule: '每天 03:00', lastRunAt: '2026-11-23T03:00:00+08:00', nextRunAt: '2026-11-24T03:00:00+08:00', lastDurationMs: 642000, lastMessage: '已完成 1,240 个数据文件重写', runCount: 32, updatedAt: '2026-11-23T03:12:00+08:00' },
+  { id: 'amoro-task-growth-rewrite', groupId: 'amoro-group-growth', groupName: '增长明细优化组', catalog: 'lakehouse', database: 'ods', table: 'order_items', type: 'rewrite', status: 'queued', schedule: '每天 04:00', nextRunAt: '2026-11-24T04:00:00+08:00', runCount: 17, updatedAt: '2026-11-23T09:00:00+08:00' },
+  { id: 'amoro-task-ads-major', groupId: 'amoro-group-ads', groupName: '广告报表优化组', catalog: 'lakehouse', database: 'ads', table: 'growth_report', type: 'major_compaction', status: 'failed', schedule: '每天 02:00', lastRunAt: '2026-11-23T02:00:00+08:00', nextRunAt: '2026-11-24T02:00:00+08:00', lastDurationMs: 93000, lastMessage: '目标表存在 2 个不可读数据文件', runCount: 14, updatedAt: '2026-11-23T02:02:00+08:00' },
+  { id: 'amoro-task-ads-rewrite', groupId: 'amoro-group-ads', groupName: '广告报表优化组', catalog: 'lakehouse', database: 'ads', table: 'order_metrics', type: 'rewrite', status: 'success', schedule: '每 6 小时', lastRunAt: '2026-11-23T06:00:00+08:00', nextRunAt: '2026-11-23T12:00:00+08:00', lastDurationMs: 338000, lastMessage: '已完成分区重写', runCount: 47, updatedAt: '2026-11-23T06:06:00+08:00' },
+  { id: 'amoro-task-retail-major', groupId: 'amoro-group-retail', groupName: '零售数据治理', catalog: 'lakehouse', database: 'retail', table: 'orders', type: 'major_compaction', status: 'paused', schedule: '每天 01:00', lastRunAt: '2026-11-22T01:00:00+08:00', runCount: 8, updatedAt: '2026-11-22T01:04:00+08:00' },
+];
+
+let amoroRuns: AmoroOptimizerRun[] = [
+  { id: 'amoro-run-1', taskId: 'amoro-task-orders-minor', groupId: 'amoro-group-growth', status: 'running', startedAt: '2026-11-23T09:42:00+08:00', summary: '正在合并 38 个增量文件', inputFiles: 38, outputFiles: 11 },
+  { id: 'amoro-run-2', taskId: 'amoro-task-growth-major', groupId: 'amoro-group-growth', status: 'success', startedAt: '2026-11-23T03:00:00+08:00', finishedAt: '2026-11-23T03:10:42+08:00', durationMs: 642000, summary: '已完成 1,240 个数据文件重写', inputFiles: 1240, outputFiles: 86 },
+  { id: 'amoro-run-3', taskId: 'amoro-task-ads-major', groupId: 'amoro-group-ads', status: 'failed', startedAt: '2026-11-23T02:00:00+08:00', finishedAt: '2026-11-23T02:01:33+08:00', durationMs: 93000, summary: '目标表存在 2 个不可读数据文件', inputFiles: 188, outputFiles: 0 },
+  { id: 'amoro-run-4', taskId: 'amoro-task-ads-rewrite', groupId: 'amoro-group-ads', status: 'success', startedAt: '2026-11-23T06:00:00+08:00', finishedAt: '2026-11-23T06:05:38+08:00', durationMs: 338000, summary: '已完成分区重写', inputFiles: 420, outputFiles: 34 },
+  { id: 'amoro-run-5', taskId: 'amoro-task-retail-major', groupId: 'amoro-group-retail', status: 'paused', startedAt: '2026-11-22T01:00:00+08:00', finishedAt: '2026-11-22T01:04:00+08:00', durationMs: 240000, summary: '任务已暂停', inputFiles: 0, outputFiles: 0 },
+];
+
+let amoroAudits: AmoroOptimizerAudit[] = [
+  { id: 'amoro-audit-1', groupId: 'amoro-group-growth', taskId: 'amoro-task-orders-minor', action: '启动优化任务', resourceType: 'optimizer_run', resourceId: 'amoro-run-1', operator: 'growth-operator', status: 'success', detail: '手动触发 orders Minor Compaction', createdAt: '2026-11-23T09:42:00+08:00' },
+  { id: 'amoro-audit-2', groupId: 'amoro-group-ads', taskId: 'amoro-task-ads-major', action: '任务失败', resourceType: 'optimizer_run', resourceId: 'amoro-run-3', operator: 'optimizer-worker', status: 'failed', detail: '目标表存在 2 个不可读数据文件', createdAt: '2026-11-23T02:01:33+08:00' },
+  { id: 'amoro-audit-3', groupId: 'amoro-group-growth', action: '新增绑定', resourceType: 'optimizer_binding', resourceId: 'amoro-binding-3', operator: 'admin', status: 'success', detail: '绑定 lakehouse.ods.orders', createdAt: '2026-11-20T10:00:00+08:00' },
+  { id: 'amoro-audit-4', groupId: 'amoro-group-retail', action: '暂停优化组', resourceType: 'optimizer_group', resourceId: 'amoro-group-retail', operator: 'admin', status: 'success', detail: '零售数据治理进入暂停状态', createdAt: '2026-11-22T18:30:00+08:00' },
+];
+
 const users: ManagedUser[] = [
-  { id: 'user-admin', username: 'admin', displayName: '平台管理员', globalRole: 'super_admin', sessionNeverExpires: true, createdAt: '2026-01-01T09:00:00+08:00', lastLoginAt: '2026-11-11T09:01:00+08:00', memberships: tenants.map((tenant) => ({ tenantId: tenant.id, tenantCode: tenant.code, tenantName: tenant.name, role: 'admin' as const })) },
-  { id: 'user-growth', username: 'growth-operator', displayName: '增长运营', globalRole: 'user', sessionNeverExpires: false, createdAt: '2026-02-12T09:00:00+08:00', lastLoginAt: '2026-11-10T18:20:00+08:00', memberships: [{ tenantId: 'tenant-growth', tenantCode: 'growth', tenantName: '增长业务部', role: 'admin' }] },
-  { id: 'user-retail', username: 'retail-viewer', displayName: '零售观察员', globalRole: 'user', sessionNeverExpires: false, createdAt: '2026-03-20T09:00:00+08:00', lastLoginAt: '2026-11-09T16:00:00+08:00', memberships: [{ tenantId: 'tenant-retail', tenantCode: 'retail', tenantName: '零售业务部', role: 'member' }] },
+  { id: 'user-admin', username: 'admin', displayName: '平台管理员', globalRole: 'super_admin', sessionNeverExpires: true, createdAt: '2026-01-01T09:00:00+08:00', lastLoginAt: '2026-11-11T09:01:00+08:00', memberships: tenants.map((tenant) => ({ tenantId: tenant.id, tenantCode: tenant.code, tenantName: tenant.name, role: 'admin' as const })), permissionGroupIds: permissionGroups.map((group) => group.id) },
+  { id: 'user-growth', username: 'growth-operator', displayName: '增长运营', globalRole: 'user', sessionNeverExpires: false, createdAt: '2026-02-12T09:00:00+08:00', lastLoginAt: '2026-11-10T18:20:00+08:00', memberships: [{ tenantId: 'tenant-growth', tenantCode: 'growth', tenantName: '增长业务部', role: 'admin' }], permissionGroupIds: ['perm-group-growth-operator'] },
+  { id: 'user-retail', username: 'retail-viewer', displayName: '零售观察员', globalRole: 'user', sessionNeverExpires: false, createdAt: '2026-03-20T09:00:00+08:00', lastLoginAt: '2026-11-09T16:00:00+08:00', memberships: [{ tenantId: 'tenant-retail', tenantCode: 'retail', tenantName: '零售业务部', role: 'member' }], permissionGroupIds: ['perm-group-retail-reader'] },
 ];
 
 const audits: OperationAudit[] = Array.from({ length: 28 }, (_, index) => ({
@@ -963,6 +1083,12 @@ interface PersistedMockState {
   batchValues?: Array<[string, string[]]>;
   tenants?: TenantSummary[];
   users?: ManagedUser[];
+  permissionGroups?: PermissionGroup[];
+  amoroGroups?: AmoroOptimizerGroup[];
+  amoroBindings?: AmoroOptimizerBinding[];
+  amoroTasks?: AmoroOptimizerTask[];
+  amoroRuns?: AmoroOptimizerRun[];
+  amoroAudits?: AmoroOptimizerAudit[];
   mockSensorDetails?: Array<[string, Record<string, unknown>]>;
 }
 
@@ -1016,6 +1142,24 @@ function ensureMockStateHydrated() {
     if (Array.isArray(persisted.users)) {
       users.splice(0, users.length, ...persisted.users);
     }
+    if (Array.isArray(persisted.permissionGroups)) {
+      permissionGroups.splice(0, permissionGroups.length, ...persisted.permissionGroups);
+    }
+    if (Array.isArray(persisted.amoroGroups)) {
+      amoroGroups = persisted.amoroGroups;
+    }
+    if (Array.isArray(persisted.amoroBindings)) {
+      amoroBindings = persisted.amoroBindings;
+    }
+    if (Array.isArray(persisted.amoroTasks)) {
+      amoroTasks = persisted.amoroTasks;
+    }
+    if (Array.isArray(persisted.amoroRuns)) {
+      amoroRuns = persisted.amoroRuns;
+    }
+    if (Array.isArray(persisted.amoroAudits)) {
+      amoroAudits = persisted.amoroAudits;
+    }
     if (Array.isArray(persisted.mockSensorDetails)) {
       mockSensorDetails.clear();
       for (const [key, value] of persisted.mockSensorDetails) {
@@ -1042,6 +1186,12 @@ function persistMockState() {
     batchValues: Array.from(batchValues.entries()),
     tenants,
     users,
+    permissionGroups,
+    amoroGroups,
+    amoroBindings,
+    amoroTasks,
+    amoroRuns,
+    amoroAudits,
     mockSensorDetails: Array.from(mockSensorDetails.entries()),
   };
   try {
@@ -1081,6 +1231,13 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
     data = { token: 'vben-demo-token', accessToken: 'vben-demo-token', expiresAt: '2099-01-01T00:00:00Z', tokenType: 'Bearer', user: { id: 'user-admin', username: body.username || 'admin', displayName: '平台管理员' }, globalRole: 'super_admin', currentTenantId: 'tenant-growth', currentTenantCode: 'growth', currentTenantName: '增长业务部', currentTenantRole: 'admin', tenants: tenants.map((tenant) => ({ id: tenant.id, code: tenant.code, name: tenant.name, role: 'admin' as const })) };
   } else if (path === '/auth/me') {
     data = { user: { id: 'user-admin', username: 'admin', displayName: '平台管理员' }, globalRole: 'super_admin', currentTenantRole: 'admin', currentTenantId: 'tenant-growth' };
+  } else if (path === '/features' && method === 'GET') {
+    data = {
+      dsh: { enabled: import.meta.env.VITE_DSH_ENABLED === 'true' },
+      // Keep the local mock fail-closed by default. Set VITE_AI_ENABLED=true
+      // when intentionally previewing AI-only routes in the mock build.
+      ai: { enabled: import.meta.env.VITE_AI_ENABLED === 'true' },
+    };
   } else if (path === '/dashboard') {
     const visibleJobs = jobs.filter((job) => !tenantHeader || job.tenantId === tenantHeader);
     data = { sourceCount: sources.length, tableCount: assets.length, jobCount: visibleJobs.length, releaseCount: 12, publishedJobs: visibleJobs.filter((job) => job.status === 'published').length, scheduledJobs: visibleJobs.filter((job) => job.schedule?.enabled).length, aiUsageCount: 6 } satisfies DashboardSummary;
@@ -1108,18 +1265,33 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
   else if (path === '/sources' && method === 'POST') {
     const id = `src-${Date.now()}`;
     const now = new Date().toISOString();
+    const type = String(body.type ?? 'mysql');
+    const brokers = String(body.brokers ?? '').trim();
+    const primaryBroker = brokers.split(',')[0]?.trim() ?? '';
+    const brokerSeparator = primaryBroker.lastIndexOf(':');
+    const brokerPort = brokerSeparator > 0 ? Number(primaryBroker.slice(brokerSeparator + 1)) : Number.NaN;
     const created: SourceRecord = {
       id,
       name: String(body.name ?? '未命名数据源').trim(),
-      type: String(body.type ?? 'mysql'),
-      host: String(body.host ?? ''),
-      port: Number(body.port ?? 3306),
-      databaseName: String(body.databaseName ?? ''),
+      type,
+      protocol: body.protocol ? String(body.protocol) : undefined,
+      host: String(body.host ?? (type === 'kafka' ? (brokerSeparator > 0 ? primaryBroker.slice(0, brokerSeparator) : primaryBroker) : '')),
+      port: Number(body.port ?? (type === 'kafka' && Number.isFinite(brokerPort) ? brokerPort : type === 'postgresql' ? 5432 : type === 'clickhouse' ? 8123 : 3306)),
+      databaseName: String(body.databaseName ?? (type === 'kafka' ? 'kafka' : '')),
+      username: body.username ? String(body.username) : undefined,
+      connectionUri: body.connectionUri ? String(body.connectionUri) : undefined,
+      connectionOptions: body.connectionOptions ? String(body.connectionOptions) : undefined,
+      brokers: type === 'kafka' ? brokers : undefined,
+      topic: type === 'kafka' ? String(body.topic ?? '').trim() : undefined,
+      consumerGroup: type === 'kafka' ? String(body.consumerGroup ?? '').trim() : undefined,
+      securityProtocol: type === 'kafka' ? String(body.securityProtocol ?? 'PLAINTEXT') : undefined,
       status: 'ready',
       createdAt: now,
     };
     sources = [created, ...sources];
-    usableSourceTables[id] = [{ id: `${created.databaseName}.sample_table`, databaseName: created.databaseName, tableName: 'sample_table', primaryKey: 'id', updateColumn: 'updated_at' }];
+    usableSourceTables[id] = type === 'kafka'
+      ? [{ id: `${created.databaseName}.${created.topic || 'topic'}`, databaseName: created.databaseName, tableName: created.topic || 'topic', primaryKey: 'message_key', updateColumn: 'event_time' }]
+      : [{ id: `${created.databaseName}.sample_table`, databaseName: created.databaseName, tableName: 'sample_table', primaryKey: 'id', updateColumn: 'updated_at' }];
     data = created;
   } else if (path.match(/^\/sources\/[^/]+\/tables$/) && method === 'GET') {
     const sourceId = path.split('/')[2] ?? '';
@@ -1167,6 +1339,13 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
   } else if (path === '/jobs' && method === 'POST') {
     const sourceTable = (usableSourceTables[String(body.sourceId)] ?? []).find((table) => table.id === body.sourceTableId);
     const now = new Date().toISOString();
+    const requestCdc = body.cdc && typeof body.cdc === 'object' ? body.cdc as Record<string, unknown> : undefined;
+    const requestKafka = body.kafka ?? requestCdc?.kafka;
+    const normalizedCdc = requestCdc
+      ? { ...requestCdc, ...(requestKafka ? { kafka: requestKafka } : {}) }
+      : requestKafka
+        ? { enabled: false, kafka: requestKafka }
+        : body.cdc;
     const created: SyncJob = {
       id: `job-${Date.now()}`,
       tenantId: tenantHeader || 'tenant-growth',
@@ -1189,7 +1368,8 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
       resources: body.resources,
       clickHouseSink: body.clickHouseSink ?? { columnsSql: '' },
       incremental: body.incremental ?? { enabled: false, conditions: [] },
-      cdc: body.cdc,
+      cdc: normalizedCdc,
+      kafka: requestKafka,
       cdcYaml: body.cdcYaml,
       sqlMode: body.sqlMode ?? 'template',
       sqlOverride: body.sqlOverride ?? '',
@@ -1220,6 +1400,120 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
   }
   else if (path === '/jobs/catalog/sources' && method === 'GET') data = sources.map((source) => ({ databaseName: source.databaseName, databases: [source.databaseName], id: source.id, name: source.name, scope: 'platform_internal', type: source.type }));
   else if (path === '/jobs/catalog/lakehouse/tables' && method === 'GET') data = lakehouseCatalogTables;
+  else if (path === '/trino/catalogs' && method === 'GET') data = ['lakehouse'];
+  else if (path === '/catalog/amoro' && method === 'GET') data = amoroCatalog;
+  else if (path === '/amoro/overview' && method === 'GET') {
+    data = {
+      catalog: amoroCatalog,
+      summary: {
+        groupCount: amoroGroups.length,
+        activeGroupCount: amoroGroups.filter((group) => group.status === 'running').length,
+        bindingCount: amoroBindings.length,
+        taskCount: amoroTasks.length,
+        runningTaskCount: amoroTasks.filter((task) => task.status === 'running').length,
+        failedTaskCount: amoroTasks.filter((task) => task.status === 'failed').length,
+      },
+      groups: amoroGroups,
+      tasks: amoroTasks,
+      audits: amoroAudits.slice(0, 8),
+    };
+  }
+  else if (path === '/amoro/groups' && method === 'GET') {
+    const tenantId = String(url.searchParams.get('tenantId') ?? '');
+    data = amoroGroups.filter((group) => !tenantId || group.tenantId === tenantId);
+  }
+  else if (path === '/amoro/groups' && method === 'POST') {
+    const now = new Date().toISOString();
+    const group: AmoroOptimizerGroup = {
+      id: `amoro-group-${Date.now()}`,
+      tenantId: String(body.tenantId ?? 'tenant-growth'),
+      name: String(body.name ?? '新建优化组').trim(),
+      description: String(body.description ?? '').trim(),
+      status: (body.status ?? 'paused') as AmoroOptimizerGroup['status'],
+      bindingCount: 0,
+      optimizerCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    amoroGroups = [group, ...amoroGroups];
+    amoroAudits = [{ id: `amoro-audit-${Date.now()}`, groupId: group.id, action: '新增优化组', resourceType: 'optimizer_group', resourceId: group.id, operator: 'admin', status: 'success', detail: `创建优化组 ${group.name}`, createdAt: now }, ...amoroAudits];
+    data = group;
+  }
+  else if (path.match(/^\/amoro\/groups\/[^/]+$/) && method === 'PUT') {
+    const id = decodeURIComponent(path.split('/').pop() ?? '');
+    const group = amoroGroups.find((item) => item.id === id);
+    if (group) {
+      Object.assign(group, { name: body.name ?? group.name, description: body.description ?? group.description, status: body.status ?? group.status, updatedAt: new Date().toISOString() });
+      data = group;
+    } else data = null;
+  }
+  else if (path.match(/^\/amoro\/groups\/[^/]+$/) && method === 'DELETE') {
+    const id = decodeURIComponent(path.split('/').pop() ?? '');
+    amoroGroups = amoroGroups.filter((group) => group.id !== id);
+    amoroBindings = amoroBindings.filter((binding) => binding.groupId !== id);
+    amoroTasks = amoroTasks.filter((task) => task.groupId !== id);
+    data = undefined;
+  }
+  else if (path === '/amoro/bindings' && method === 'GET') {
+    const groupId = String(url.searchParams.get('groupId') ?? '');
+    data = amoroBindings.filter((binding) => !groupId || binding.groupId === groupId);
+  }
+  else if (path === '/amoro/bindings' && method === 'POST') {
+    const now = new Date().toISOString();
+    const groupId = String(body.groupId ?? '');
+    const scope = (body.scope ?? 'table') as AmoroBindingScope;
+    const catalog = String(body.catalog ?? 'lakehouse');
+    const database = body.database ? String(body.database) : undefined;
+    const table = body.table ? String(body.table) : undefined;
+    const displayName = [catalog, database, table].filter(Boolean).join('.');
+    const binding: AmoroOptimizerBinding = { id: `amoro-binding-${Date.now()}`, groupId, scope, catalog, database, table, displayName, status: 'active', createdAt: now };
+    amoroBindings = [binding, ...amoroBindings];
+    const group = amoroGroups.find((item) => item.id === groupId);
+    if (group) { group.bindingCount = amoroBindings.filter((item) => item.groupId === groupId).length; group.updatedAt = now; }
+    data = binding;
+  }
+  else if (path.match(/^\/amoro\/bindings\/[^/]+$/) && method === 'PUT') {
+    const id = decodeURIComponent(path.split('/').pop() ?? '');
+    const binding = amoroBindings.find((item) => item.id === id);
+    if (binding) Object.assign(binding, { status: body.status ?? binding.status });
+    data = binding ?? null;
+  }
+  else if (path.match(/^\/amoro\/bindings\/[^/]+$/) && method === 'DELETE') {
+    const id = decodeURIComponent(path.split('/').pop() ?? '');
+    const binding = amoroBindings.find((item) => item.id === id);
+    amoroBindings = amoroBindings.filter((item) => item.id !== id);
+    const group = binding ? amoroGroups.find((item) => item.id === binding.groupId) : undefined;
+    if (group) group.bindingCount = amoroBindings.filter((item) => item.groupId === group.id).length;
+    data = undefined;
+  }
+  else if (path === '/amoro/tasks' && method === 'GET') {
+    const groupId = String(url.searchParams.get('groupId') ?? '');
+    const status = String(url.searchParams.get('status') ?? '');
+    data = amoroTasks.filter((task) => (!groupId || task.groupId === groupId) && (!status || task.status === status));
+  }
+  else if (path.match(/^\/amoro\/tasks\/[^/]+\/run$/) && method === 'POST') {
+    const id = decodeURIComponent(path.split('/')[3] ?? '');
+    const task = amoroTasks.find((item) => item.id === id);
+    if (task) {
+      const now = new Date().toISOString();
+      task.status = 'running';
+      task.lastRunAt = now;
+      task.updatedAt = now;
+      task.lastMessage = '手动触发，等待优化器领取';
+      task.runCount += 1;
+      const run: AmoroOptimizerRun = { id: `amoro-run-${Date.now()}`, taskId: task.id, groupId: task.groupId, status: 'running', startedAt: now, summary: task.lastMessage, inputFiles: 0, outputFiles: 0 };
+      amoroRuns = [run, ...amoroRuns];
+      amoroAudits = [{ id: `amoro-audit-${Date.now()}`, groupId: task.groupId, taskId: task.id, action: '启动优化任务', resourceType: 'optimizer_run', resourceId: run.id, operator: 'admin', status: 'success', detail: `手动触发 ${task.table} 优化`, createdAt: now }, ...amoroAudits];
+      data = task;
+    } else data = null;
+  }
+  else if (path.match(/^\/amoro\/tasks\/[^/]+\/runs$/) && method === 'GET') {
+    const taskId = decodeURIComponent(path.split('/')[3] ?? '');
+    data = page(amoroRuns.filter((run) => run.taskId === taskId), url);
+  }
+  else if (path === '/amoro/audits' && method === 'GET') {
+    data = page(amoroAudits, url);
+  }
   else if (path === '/jobs/catalog/lakehouse/table-structure' && method === 'GET') {
     data = lakehouseTableStructureFor(String(url.searchParams.get('catalog') ?? 'lakehouse'), String(url.searchParams.get('database') ?? 'default'), String(url.searchParams.get('table') ?? 'table'));
   }
@@ -1474,6 +1768,16 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
     const id = path.split('/').pop()!;
     jobs = jobs.map((job) => {
       if (job.id !== id) return job;
+      const requestCdc = body.cdc && typeof body.cdc === 'object' ? body.cdc as Record<string, unknown> : undefined;
+      const requestKafka = body.kafka ?? requestCdc?.kafka;
+      const hasKafka = body.kafka !== undefined || requestCdc?.kafka !== undefined;
+      const sourceType = sources.find((source) => source.id === (body.sourceId ?? job.sourceId))?.type;
+      const nextKafka = hasKafka ? requestKafka : sourceType === 'kafka' ? job.kafka : undefined;
+      const nextCdc = body.cdc === undefined
+        ? job.cdc
+        : requestCdc
+          ? { ...requestCdc, ...(nextKafka ? { kafka: nextKafka } : {}) }
+          : body.cdc;
       const nextSchedule = body.schedule === undefined ? job.schedule : body.schedule;
       const scheduleChanged = Boolean(
         job.schedule?.enabled !== nextSchedule?.enabled ||
@@ -1487,7 +1791,8 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
           : body.sourceCatalog === undefined
             ? job.sourceCatalog
             : body.sourceCatalog,
-        cdc: body.cdc === undefined ? job.cdc : body.cdc,
+        cdc: nextCdc,
+        kafka: nextKafka,
         cdcYaml: body.cdcYaml === undefined ? job.cdcYaml : body.cdcYaml,
         // The real UpdateJob API does not accept SQL mode or SQL override.
         // Those values change only through artifact/AI/release endpoints.
@@ -1743,6 +2048,10 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
   else if (path === '/admin/users' && method === 'POST') { const user = { id: `user-${Date.now()}`, ...body, createdAt: new Date().toISOString(), memberships: (body.memberships ?? []).map((membership: { tenantId: string; role: 'admin' | 'member' }) => { const tenant = tenants.find((item) => item.id === membership.tenantId); return { ...membership, tenantCode: tenant?.code ?? '', tenantName: tenant?.name ?? '' }; }) } as ManagedUser; users.push(user); data = user; }
   else if (path.match(/^\/admin\/users\/[^/]+$/) && method === 'PUT') { const user = users.find((item) => item.id === path.split('/').pop()); if (user) Object.assign(user, body); data = user; }
   else if (path.match(/^\/admin\/users\/[^/]+$/) && method === 'DELETE') { const index = users.findIndex((item) => item.id === path.split('/').pop()); if (index >= 0) users.splice(index, 1); data = undefined; }
+  else if (path === '/admin/permission-groups' && method === 'GET') { const tenantId = String(url.searchParams.get('tenantId') ?? ''); data = permissionGroups.filter((group) => !tenantId || group.tenantId === tenantId); }
+  else if (path === '/admin/permission-groups' && method === 'POST') { const group = { id: `perm-group-${Date.now()}`, ...body, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), memberCount: 0 } as PermissionGroup; permissionGroups.unshift(group); data = group; }
+  else if (path.match(/^\/admin\/permission-groups\/[^/]+$/) && method === 'PUT') { const group = permissionGroups.find((item) => item.id === path.split('/').pop()); if (group) Object.assign(group, body, { updatedAt: new Date().toISOString() }); data = group; }
+  else if (path.match(/^\/admin\/permission-groups\/[^/]+$/) && method === 'DELETE') { const id = path.split('/').pop()!; permissionGroups.splice(0, permissionGroups.length, ...permissionGroups.filter((group) => group.id !== id)); for (const user of users) user.permissionGroupIds = (user.permissionGroupIds ?? []).filter((groupId) => groupId !== id); data = undefined; }
   else if (path === '/admin/audits') {
     const keyword = String(url.searchParams.get('q') ?? '').trim().toLowerCase();
     const methodFilter = String(url.searchParams.get('method') ?? '').trim().toUpperCase();

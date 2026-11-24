@@ -660,7 +660,7 @@ func TestNormalizeCDCYAMLTransformKeepsSourcePartitionKeyWithoutExpression(t *te
 	}
 }
 
-func TestGeneratedCDCYAMLFlinkDeploymentUsesLibClasspathForCDCDist(t *testing.T) {
+func TestGeneratedCDCYAMLFlinkDeploymentUsesSharedLibClasspathForCDCDist(t *testing.T) {
 	service := &ArtifactTemplateService{cfg: config.Config{
 		KubernetesNamespace:           "lakehouse",
 		KubernetesFlinkImage:          "flink:1.20",
@@ -701,10 +701,20 @@ func TestGeneratedCDCYAMLFlinkDeploymentUsesLibClasspathForCDCDist(t *testing.T)
 	for _, want := range []string{
 		`download_if_missing "${COREJARS_DIR}/flink-cdc-dist.jar" "cdc-dist.jar"`,
 		`marker="${target}.url"`,
+		`local://*|file://*`,
+		`http://*|https://*`,
+		`Unsupported artifact URL (expected local://, file://, http://, or https://)`,
 		`printf '%s' "$url" > "$marker"`,
 		`mountPath: /opt/flink/lib/flink-cdc-dist.jar`,
 		`subPath: corejars/flink-cdc-dist.jar`,
-		`jarURI: local:///opt/flink/lib/flink-cdc-dist.jar`,
+		`jarURI: file:///opt/flink/lib/flink-cdc-dist.jar`,
+		`classloader.resolve-order: parent-first`,
+		`jobmanager.memory.flink.size: "512m"`,
+		`jobmanager.memory.process.size: "1024m"`,
+		`taskmanager.memory.flink.size: "768m"`,
+		`taskmanager.memory.process.size: "1280m"`,
+		`memory: "1024m"`,
+		`memory: "1280m"`,
 	} {
 		if !strings.Contains(yaml, want) {
 			t.Fatalf("generated CDC YAML FlinkDeployment missing %q:\n%s", want, yaml)
@@ -712,8 +722,8 @@ func TestGeneratedCDCYAMLFlinkDeploymentUsesLibClasspathForCDCDist(t *testing.T)
 	}
 	for _, forbidden := range []string{
 		`USRLIB_DIR=`,
-		`/opt/flink/usrlib/flink-cdc-dist.jar`,
-		`mountPath: /opt/flink/usrlib`,
+		`mountPath: /opt/flink/usrlib
+              subPath: corejars`,
 	} {
 		if strings.Contains(yaml, forbidden) {
 			t.Fatalf("generated CDC YAML FlinkDeployment should not contain %q:\n%s", forbidden, yaml)

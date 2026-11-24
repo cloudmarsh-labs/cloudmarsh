@@ -87,6 +87,89 @@ func TestNormalizeFlinkDeploymentResourceLinesOverridesLegacyValues(t *testing.T
 	}
 }
 
+func TestNormalizeFlinkRuntimeResourcesEnsuresMemoryEnvelope(t *testing.T) {
+	got := normalizeFlinkRuntimeResources(domain.ResourceSpec{
+		JobManagerMemory:  "768m",
+		TaskManagerMemory: "768m",
+	})
+	if got.JobManagerMemory != "1024m" || got.TaskManagerMemory != "1280m" {
+		t.Fatalf("normalized low memory = %+v, want JM 1024m and TM 1280m", got)
+	}
+
+	got = normalizeFlinkRuntimeResources(domain.ResourceSpec{
+		JobManagerMemory:  "2g",
+		TaskManagerMemory: "2048Mi",
+	})
+	if got.JobManagerMemory != "2g" || got.TaskManagerMemory != "2048Mi" {
+		t.Fatalf("normalization should preserve larger memory values, got %+v", got)
+	}
+
+	got = normalizeFlinkRuntimeResources(domain.ResourceSpec{})
+	if got.JobManagerMemory != "1024m" || got.TaskManagerMemory != "1280m" {
+		t.Fatalf("normalization should replace missing memory values, got %+v", got)
+	}
+}
+
+func TestConfiguredMemoryMBAndFlinkMemoryForProcess(t *testing.T) {
+	cases := map[string]int{
+		"1024m":  1024,
+		"1280Mi": 1280,
+		"2g":     2048,
+		"1.5Gi":  1536,
+	}
+	for input, want := range cases {
+		got, ok := configuredMemoryMB(input)
+		if !ok || got != want {
+			t.Errorf("configuredMemoryMB(%q) = (%d, %t), want (%d, true)", input, got, ok, want)
+		}
+	}
+	if got, ok := configuredMemoryMB("invalid"); ok || got != 0 {
+		t.Fatalf("configuredMemoryMB(invalid) = (%d, %t), want (0, false)", got, ok)
+	}
+	for input, want := range map[string]string{"1024m": "512m", "1280m": "768m", "2g": "1536m", "4g": "3430m"} {
+		if got := flinkMemoryForProcess(input); got != want {
+			t.Errorf("flinkMemoryForProcess(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestNormalizeFlinkDeploymentMemoryConfigurationAddsMissingConfigurationBlock(t *testing.T) {
+	got := normalizeFlinkDeploymentMemoryConfiguration(`apiVersion: flink.apache.org/v1beta1
+spec:
+  podTemplate:
+`, domain.ResourceSpec{})
+	if !strings.Contains(got, "  flinkConfiguration:\n") || !strings.Contains(got, `jobmanager.memory.process.size: "1024m"`) {
+		t.Fatalf("normalized deployment did not create a valid Flink configuration block:\n%s", got)
+	}
+}
+
+func TestNormalizeFlinkDeploymentMemoryConfigurationKeepsJVMOverheadInRange(t *testing.T) {
+	input := `apiVersion: flink.apache.org/v1beta1
+spec:
+  flinkConfiguration:
+    execution.runtime-mode: BATCH
+  podTemplate:
+`
+	got := normalizeFlinkDeploymentMemoryConfiguration(input, domain.ResourceSpec{
+		JobManagerMemory:  "2g",
+		TaskManagerMemory: "4g",
+	})
+	for _, want := range []string{
+		`jobmanager.memory.flink.size: "1536m"`,
+		`jobmanager.memory.process.size: "2g"`,
+		`jobmanager.memory.jvm-metaspace.size: "256m"`,
+		`jobmanager.memory.jvm-overhead.fraction: "0.1"`,
+		`jobmanager.memory.jvm-overhead.min: "192m"`,
+		`jobmanager.memory.jvm-overhead.max: "1024m"`,
+		`taskmanager.memory.flink.size: "3430m"`,
+		`taskmanager.memory.process.size: "4g"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("normalized memory configuration missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestRenderResourceCPUDefaultsAndConvertsMilliCPU(t *testing.T) {
 	cases := map[string]string{
 		"":      "0.1",
@@ -163,6 +246,19 @@ func TestGeneratedFlinkDeploymentVariantsRenderResourceConfig(t *testing.T) {
 		}
 		if strings.Contains(got, `cpu: "0.1"`) || strings.Contains(got, `cpu: "0.25"`) || strings.Contains(got, "%!") {
 			t.Errorf("%s FlinkDeployment has invalid CPU type or format error:\n%s", name, got)
+		}
+		for _, want := range []string{
+			`jobmanager.memory.flink.size: "1536m"`,
+			`jobmanager.memory.process.size: "2048m"`,
+			`taskmanager.memory.flink.size: "3430m"`,
+			`taskmanager.memory.process.size: "4096m"`,
+			`jobmanager.memory.jvm-overhead.fraction: "0.1"`,
+			`jobmanager.memory.jvm-overhead.min: "192m"`,
+			`taskmanager.memory.jvm-overhead.max: "1024m"`,
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s FlinkDeployment missing %q:\n%s", name, want, got)
+			}
 		}
 	}
 }

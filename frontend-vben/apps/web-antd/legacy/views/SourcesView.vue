@@ -132,7 +132,11 @@ const form = reactive<UpdateSourcePayload>({
   username: '',
   password: '',
   connectionUri: '',
-  connectionOptions: ''
+  connectionOptions: '',
+  brokers: '',
+  topic: '',
+  consumerGroup: '',
+  securityProtocol: 'PLAINTEXT'
 })
 
 function resetForm() {
@@ -146,7 +150,11 @@ function resetForm() {
     username: '',
     password: '',
     connectionUri: '',
-    connectionOptions: ''
+    connectionOptions: '',
+    brokers: '',
+    topic: '',
+    consumerGroup: '',
+    securityProtocol: 'PLAINTEXT'
   })
 }
 
@@ -203,13 +211,17 @@ async function openEditModal(source: SourceInstance) {
     name: detail.name,
     type: detail.type,
     protocol: detail.type === 'clickhouse' ? (detail.protocol ?? 'http') : detail.type === 'mongodb' ? (detail.protocol ?? 'mongodb') : undefined,
-    host: detail.type === 'mongodb' ? '' : detail.host,
-    port: detail.type === 'mongodb' ? 0 : detail.port,
+    host: detail.type === 'mongodb' || detail.type === 'kafka' ? '' : detail.host,
+    port: detail.type === 'mongodb' ? 0 : detail.type === 'kafka' ? (detail.port || 9092) : detail.port,
     databaseName: detail.databaseName,
     username: detail.type === 'mongodb' ? '' : detail.username,
     password: '',
     connectionUri: '',
-    connectionOptions: detail.connectionOptions ?? ''
+    connectionOptions: detail.connectionOptions ?? '',
+    brokers: detail.brokers ?? detail.host ?? '',
+    topic: detail.topic ?? '',
+    consumerGroup: detail.consumerGroup ?? '',
+    securityProtocol: detail.securityProtocol ?? 'PLAINTEXT'
   })
   createOpen.value = true
 }

@@ -55,6 +55,10 @@ type CreateSourceInput struct {
 	Username          string            `json:"username"`
 	Password          string            `json:"password"`
 	ConnectionURI     string            `json:"connectionUri"`
+	Brokers           string            `json:"brokers"`
+	Topic             string            `json:"topic"`
+	ConsumerGroup     string            `json:"consumerGroup"`
+	SecurityProtocol  string            `json:"securityProtocol"`
 	ConnectionOptions string            `json:"connectionOptions"`
 }
 
@@ -68,6 +72,10 @@ type UpdateSourceInput struct {
 	Username          string            `json:"username"`
 	Password          string            `json:"password"`
 	ConnectionURI     string            `json:"connectionUri"`
+	Brokers           string            `json:"brokers"`
+	Topic             string            `json:"topic"`
+	ConsumerGroup     string            `json:"consumerGroup"`
+	SecurityProtocol  string            `json:"securityProtocol"`
 	ConnectionOptions string            `json:"connectionOptions"`
 }
 
@@ -182,6 +190,10 @@ func (s *SourceService) Create(auth AuthContext, input CreateSourceInput) (domai
 		DiscoveredDatabases: normalizeDatabaseNameList(nil, input.DatabaseName),
 		Username:            input.Username,
 		Password:            input.Password,
+		Brokers:             input.Brokers,
+		Topic:               input.Topic,
+		ConsumerGroup:       input.ConsumerGroup,
+		SecurityProtocol:    input.SecurityProtocol,
 		ConnectionOptions:   input.ConnectionOptions,
 		Status:              "draft",
 		CreatedAt:           now,
@@ -223,6 +235,10 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	} else if input.Password != "" {
 		source.Password = input.Password
 	}
+	source.Brokers = input.Brokers
+	source.Topic = input.Topic
+	source.ConsumerGroup = input.ConsumerGroup
+	source.SecurityProtocol = input.SecurityProtocol
 	source.ConnectionOptions = input.ConnectionOptions
 	source.Status = "draft"
 	source.LastTestedAt = nil
@@ -469,17 +485,27 @@ func normalizeSourceProtocol(sourceType domain.SourceType, protocol string) stri
 	if sourceType == domain.SourceTypeMongoDB {
 		return normalizeMongoDBProtocol(protocol)
 	}
+	if sourceType == domain.SourceTypeKafka {
+		// Kafka broker traffic is always TCP. HTTP/HTTPS may be used by an
+		// external listener or REST Proxy, but those are not broker protocols.
+		return "tcp"
+	}
 	if sourceType != domain.SourceTypeClickHouse {
 		return ""
 	}
 
-	switch domain.ClickHouseProtocol(protocol) {
+	switch domain.ClickHouseProtocol(strings.ToLower(strings.TrimSpace(protocol))) {
 	case domain.ClickHouseProtocolHTTP:
 		return string(domain.ClickHouseProtocolHTTP)
+	case domain.ClickHouseProtocolHTTPS:
+		return string(domain.ClickHouseProtocolHTTPS)
 	case domain.ClickHouseProtocolNative:
 		return string(domain.ClickHouseProtocolNative)
 	default:
-		return ""
+		// HTTP is the safe default for ClickHouse installations exposed by the
+		// bundled/local Service (8123). Native TCP (9000/9440) must be selected
+		// explicitly so an omitted protocol can never silently switch interfaces.
+		return string(domain.ClickHouseProtocolHTTP)
 	}
 }
 
@@ -549,7 +575,9 @@ func mergeDatabaseNames(fallback string, groups ...[]string) []string {
 
 func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, error) {
 	switch input.Type {
-	case domain.SourceTypeMySQL, domain.SourceTypeClickHouse:
+	case domain.SourceTypeKafka:
+		return normalizeKafkaCreateInput(input)
+	case domain.SourceTypeMySQL, domain.SourceTypePostgreSQL, domain.SourceTypeClickHouse:
 		input.Name = strings.TrimSpace(input.Name)
 		input.Host = strings.TrimSpace(input.Host)
 		input.DatabaseName = strings.TrimSpace(input.DatabaseName)
@@ -559,6 +587,18 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
 		if input.Type == domain.SourceTypeClickHouse {
 			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
+			if err != nil {
+				return input, err
+			}
+			input.ConnectionOptions = options.normalizedInput
+		} else if input.Type == domain.SourceTypePostgreSQL {
+			options, err := parsePostgreSQLConnectionOptions(input.ConnectionOptions)
+			if err != nil {
+				return input, err
+			}
+			input.ConnectionOptions = options.normalizedInput
+		} else {
+			options, err := parseMySQLConnectionOptions(input.ConnectionOptions)
 			if err != nil {
 				return input, err
 			}
@@ -574,7 +614,9 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 
 func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSourceInput) (UpdateSourceInput, error) {
 	switch input.Type {
-	case domain.SourceTypeMySQL, domain.SourceTypeClickHouse:
+	case domain.SourceTypeKafka:
+		return normalizeKafkaUpdateInput(existing, input)
+	case domain.SourceTypeMySQL, domain.SourceTypePostgreSQL, domain.SourceTypeClickHouse:
 		input.Name = strings.TrimSpace(input.Name)
 		input.Host = strings.TrimSpace(input.Host)
 		input.DatabaseName = strings.TrimSpace(input.DatabaseName)
@@ -588,8 +630,18 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 				return input, err
 			}
 			input.ConnectionOptions = options.normalizedInput
+		} else if input.Type == domain.SourceTypePostgreSQL {
+			options, err := parsePostgreSQLConnectionOptions(input.ConnectionOptions)
+			if err != nil {
+				return input, err
+			}
+			input.ConnectionOptions = options.normalizedInput
 		} else {
-			input.ConnectionOptions = ""
+			options, err := parseMySQLConnectionOptions(input.ConnectionOptions)
+			if err != nil {
+				return input, err
+			}
+			input.ConnectionOptions = options.normalizedInput
 		}
 		return input, nil
 	case domain.SourceTypeMongoDB:

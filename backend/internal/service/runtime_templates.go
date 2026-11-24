@@ -25,6 +25,10 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 	if err != nil {
 		return fmt.Errorf("load runtime templates: %w", err)
 	}
+	flinkDeploymentTemplate, err = s.normalizeFlinkDeploymentFetchDepsTemplate(repo, flinkDeploymentTemplate)
+	if err != nil {
+		return err
+	}
 	baseFlinkDeploymentContent := flinkDeploymentTemplate.Content
 	if strings.TrimSpace(baseFlinkDeploymentContent) == "" {
 		baseFlinkDeploymentContent = defaultFlinkDeploymentTemplate()
@@ -41,6 +45,10 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 	})
 	if err != nil {
 		return fmt.Errorf("load lakehouse runtime templates: %w", err)
+	}
+	lakehouseFlinkDeploymentTemplate, err = s.normalizeFlinkDeploymentFetchDepsTemplate(repo, lakehouseFlinkDeploymentTemplate)
+	if err != nil {
+		return err
 	}
 	lakehouseFlinkDeploymentTemplate, err = s.normalizeLakehouseFlinkDeploymentTemplate(repo, lakehouseFlinkDeploymentTemplate, baseFlinkDeploymentContent)
 	if err != nil {
@@ -59,11 +67,55 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 	if err != nil {
 		return fmt.Errorf("load cdc yaml runtime templates: %w", err)
 	}
+	cdcYAMLFlinkDeploymentTemplate, err = s.normalizeFlinkDeploymentFetchDepsTemplate(repo, cdcYAMLFlinkDeploymentTemplate)
+	if err != nil {
+		return err
+	}
+	cdcYAMLFlinkDeploymentTemplate, err = s.normalizeCDCYAMLFlinkDeploymentTemplate(repo, cdcYAMLFlinkDeploymentTemplate)
+	if err != nil {
+		return err
+	}
 
 	s.flinkDeploymentTemplate = baseFlinkDeploymentContent
 	s.lakehouseFlinkDeploymentTemplate = lakehouseFlinkDeploymentTemplate.Content
 	s.cdcYAMLFlinkDeploymentTemplate = cdcYAMLFlinkDeploymentTemplate.Content
 	return nil
+}
+
+// normalizeFlinkDeploymentFetchDepsTemplate upgrades the persisted fetch
+// helper created by older local installs. Those templates passed local:// and
+// file:// artifact URLs to busybox wget. Keep the rest of an operator-edited
+// template intact while making cache reuse and local artifact handling safe.
+func (s *ArtifactTemplateService) normalizeFlinkDeploymentFetchDepsTemplate(repo *store.Repository, template domain.RuntimeTemplate) (domain.RuntimeTemplate, error) {
+	normalized := normalizeFlinkDeploymentFetchDepsTemplate(template.Content)
+	if normalized == template.Content {
+		return template, nil
+	}
+	template.Content = normalized
+	if err := repo.UpdateRuntimeTemplateContent(template.ID, template.Content); err != nil {
+		return domain.RuntimeTemplate{}, fmt.Errorf("normalize fetch-deps runtime template: %w", err)
+	}
+	return template, nil
+}
+
+func (s *ArtifactTemplateService) normalizeCDCYAMLFlinkDeploymentTemplate(repo *store.Repository, template domain.RuntimeTemplate) (domain.RuntimeTemplate, error) {
+	content := template.Content
+	// Older local installs put the CDC distribution in usrlib while the
+	// pipeline connector factories stayed in lib.  Their ServiceLoader path
+	// can then load a connector without seeing DataSinkFactory from the
+	// distribution JAR.  Rehydrate the known old shapes so persisted runtime
+	// templates use one parent classpath for the official CDC components.
+	legacyClasspath := strings.Contains(content, "mountPath: /opt/flink/usrlib/flink-cdc-dist.jar") ||
+		strings.Contains(content, "jarURI: file:///opt/flink/usrlib/flink-cdc-dist.jar")
+	legacyJarURI := strings.Contains(content, "jarURI: local:///opt/flink/lib/flink-cdc-dist.jar")
+	if !legacyClasspath && !legacyJarURI {
+		return template, nil
+	}
+	template.Content = defaultCDCYAMLFlinkDeploymentTemplate()
+	if err := repo.UpdateRuntimeTemplateContent(template.ID, template.Content); err != nil {
+		return domain.RuntimeTemplate{}, fmt.Errorf("normalize cdc yaml runtime template: %w", err)
+	}
+	return template, nil
 }
 
 func (s *ArtifactTemplateService) normalizeLakehouseFlinkDeploymentTemplate(repo *store.Repository, template domain.RuntimeTemplate, replacementContent string) (domain.RuntimeTemplate, error) {
@@ -118,12 +170,13 @@ func (s *ArtifactTemplateService) runtimeTemplateFormat(templateType domain.Runt
 	if s.runtimeTemplateRepo != nil {
 		template, err := s.runtimeTemplateRepo.GetDefaultRuntimeTemplate(templateType)
 		if err == nil && strings.TrimSpace(template.Content) != "" {
-			*cache = template.Content
-			return template.Content
+			*cache = normalizeFlinkDeploymentFetchDepsTemplate(template.Content)
+			return *cache
 		}
 	}
 	if strings.TrimSpace(*cache) == "" {
-		return fallback
+		return normalizeFlinkDeploymentFetchDepsTemplate(fallback)
 	}
+	*cache = normalizeFlinkDeploymentFetchDepsTemplate(*cache)
 	return *cache
 }
