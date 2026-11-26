@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
@@ -58,13 +58,16 @@ const releaseColumns = [
 const jobSources = ref<any[]>([]);
 const flink = ref<FlinkRuntimeSummary | null>(null);
 const logsLoading = ref(false);
-const runtimeLogsRefreshing = ref(false);
 const logsCopied = ref(false);
+let detailActive = true;
 let logsTimer: number | undefined;
+let runtimeLogsController: AbortController | undefined;
+const runtimeLogsUnavailable = ref(false);
 let copiedTimer: number | undefined;
 const runtimeLogRef = ref<HTMLElement | null>(null);
 const runtimeLogFollowTail = ref(true);
 const RUNTIME_LOG_TAIL_THRESHOLD_PX = 48;
+const LOGS_REFRESH_INTERVAL_MS = 10_000;
 const logAiOpen = ref(false);
 const logAiLoading = ref(false);
 const logAiError = ref('');
@@ -188,10 +191,7 @@ async function loadJob() {
 
 async function loadMonitor() {
   if (!job.value) return;
-  const isBatch =
-    job.value.jobType !== 'doris_sync' &&
-    job.value.jobType !== 'cdc_yaml' &&
-    job.value.syncMode !== 'cdc';
+  const isBatch = job.value.jobType !== 'cdc_yaml' && job.value.syncMode !== 'cdc';
   const terminalRun = new Set<JobRunStatus>(['success', 'failed', 'canceled', 'offline']);
   // Batch Flink resources are intentionally destroyed after a terminal run.
   // Keep the monitor tab available, but do not ask for a live dashboard that
@@ -225,38 +225,82 @@ async function restoreRuntimeLogScroll(followTail: boolean, preservedScrollTop: 
   preview.scrollTop = followTail ? preview.scrollHeight : Math.min(preservedScrollTop, preview.scrollHeight);
 }
 
-async function loadRuntimeLogs(silent = false, forceTail = false) {
-  if (!job.value) return;
-  if (runtimeLogsRefreshing.value) return;
-  runtimeLogsRefreshing.value = true;
-  const followTail = forceTail || runtimeLogFollowTail.value;
+async function loadRuntimeLogs(silent = false) {
+  const id = job.value?.id;
+  if (!id || !isRuntimeLogsActive() || runtimeLogsController) return;
+  const controller = new AbortController();
+  runtimeLogsController = controller;
+  const followTail = runtimeLogFollowTail.value;
   const preservedScrollTop = runtimeLogRef.value?.scrollTop ?? 0;
   if (!silent) logsLoading.value = true;
   try {
-    runtimeLogs.value = await api.getJobRuntimeLogs(job.value.id);
+    const snapshot = await api.getJobRuntimeLogs(id, controller.signal);
+    if (controller.signal.aborted || job.value?.id !== id) return;
+    if (!snapshot) {
+      runtimeLogsUnavailable.value = true;
+      runtimeLogs.value = null;
+      stopLogsRefresh();
+      return;
+    }
+    runtimeLogs.value = snapshot;
     await restoreRuntimeLogScroll(followTail, preservedScrollTop);
   } catch (cause) {
-    if (!silent) {
-      message.error(cause instanceof Error ? cause.message : '运行日志加载失败');
+    if (!controller.signal.aborted && !silent) {
+      message.error(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : '运行日志加载失败',
+      );
     }
   } finally {
-    runtimeLogsRefreshing.value = false;
-    if (!silent) logsLoading.value = false;
+    if (runtimeLogsController === controller) {
+      runtimeLogsController = undefined;
+      logsLoading.value = false;
+    }
   }
 }
 
 function startLogsRefresh() {
-  stopLogsRefresh();
+  if (logsTimer || !isRuntimeLogsActive()) return;
   logsTimer = window.setInterval(() => {
-    if (activeKey.value === 'logs' && document.visibilityState === 'visible') {
-      void loadRuntimeLogs(true);
-    }
-  }, 10_000);
+    void loadRuntimeLogs(true);
+  }, LOGS_REFRESH_INTERVAL_MS);
 }
 
 function stopLogsRefresh() {
   if (logsTimer) window.clearInterval(logsTimer);
   logsTimer = undefined;
+}
+
+function pauseRuntimeLogs(cancel = true) {
+  stopLogsRefresh();
+  if (cancel) {
+    runtimeLogsController?.abort();
+    runtimeLogsController = undefined;
+    logsLoading.value = false;
+  }
+}
+
+function isRuntimeLogsActive() {
+  return (
+    detailActive &&
+    activeKey.value === 'logs' &&
+    document.visibilityState === 'visible' &&
+    route.name === 'LakehouseJobDetail' &&
+    String(route.params.id ?? '') === job.value?.id &&
+    !runtimeLogsUnavailable.value
+  );
+}
+
+function resumeRuntimeLogs() {
+  if (!isRuntimeLogsActive() || logsTimer) return;
+  startLogsRefresh();
+  void loadRuntimeLogs(true);
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') resumeRuntimeLogs();
+  else pauseRuntimeLogs();
 }
 
 async function copyRuntimeLogs() {
@@ -593,7 +637,6 @@ function targetSourceLabel() {
 function modeLabel() {
   if (!job.value) return '-';
   if (job.value.cloneKind === 'manual_backfill') return '补数';
-  if (job.value.jobType === 'doris_sync') return 'Doris 同步';
   if (job.value.jobType === 'acceleration') return '数据加速';
   if (job.value.jobType === 'cdc_yaml') return 'CDC YAML';
   return { overwrite: '全量覆盖', incremental: '增量同步', cdc: 'CDC 实时' }[job.value.syncMode] ?? job.value.syncMode;
@@ -653,10 +696,10 @@ function activateDetailTab(nextKey: JobDetailTab) {
   if (nextKey === 'monitor' && !flink.value && !monitorLoading.value) void loadMonitor();
   if (nextKey === 'lineage' && !lineageEdges.value.length && !lineageLoading.value) void loadLineage();
   if (nextKey === 'logs') {
-    if (!runtimeLogs.value && !logsLoading.value) void loadRuntimeLogs();
+    if (!runtimeLogs.value) void loadRuntimeLogs();
     startLogsRefresh();
   } else {
-    stopLogsRefresh();
+    pauseRuntimeLogs();
   }
   if (nextKey === 'releases' && !releases.value.length && !releasesLoading.value) {
     void loadReleases();
@@ -682,21 +725,36 @@ function handleBrowserHistoryChange() {
 
 onMounted(() => {
   window.addEventListener('popstate', handleBrowserHistoryChange);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+});
+
+onActivated(() => {
+  detailActive = true;
+  resumeRuntimeLogs();
+});
+
+onDeactivated(() => {
+  detailActive = false;
+  pauseRuntimeLogs();
 });
 
 onBeforeUnmount(() => {
+  detailActive = false;
   window.removeEventListener('popstate', handleBrowserHistoryChange);
-  stopLogsRefresh();
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  pauseRuntimeLogs(false);
   if (copiedTimer) window.clearTimeout(copiedTimer);
 });
 
 watch(
   () => route.params.id,
   (id) => {
+    pauseRuntimeLogs();
     if (!id) return;
     activeKey.value = routeDetailTab();
     flink.value = null;
     runtimeLogs.value = null;
+    runtimeLogsUnavailable.value = false;
     runtimeLogFollowTail.value = true;
     lineageFullMap.value = null;
     lineageEdges.value = [];
@@ -852,7 +910,7 @@ watch(
         <a-tab-pane key="logs" tab="日志">
           <Card :bordered="false" title="运行日志">
             <template #extra>
-              <Space>
+              <Space v-if="!runtimeLogsUnavailable">
                 <Tag :color="runtimeLogFollowTail ? 'processing' : 'default'">
                   {{ runtimeLogFollowTail ? '跟随底部' : '已暂停跟随' }}
                 </Tag>
@@ -861,7 +919,13 @@ watch(
               </Space>
             </template>
             <a-spin :spinning="logsLoading">
-              <div v-if="runtimeLogs" class="relative">
+              <a-alert
+                v-if="runtimeLogsUnavailable"
+                message="任务已不存在，已停止刷新日志"
+                show-icon
+                type="warning"
+              />
+              <div v-else-if="runtimeLogs" class="relative">
                 <div class="mb-2 text-xs text-muted-foreground">{{ runtimeLogs.podName }} · {{ runtimeLogs.container }} · {{ formatDate(runtimeLogs.collectedAt) }}</div>
                 <pre ref="runtimeLogRef" class="max-h-[560px] overflow-auto rounded bg-slate-950 p-4 pr-28 text-xs leading-5 text-slate-100" @scroll="handleRuntimeLogScroll">{{ runtimeLogs.content || '暂无日志输出' }}</pre>
                 <div class="absolute right-3 bottom-3 z-10">

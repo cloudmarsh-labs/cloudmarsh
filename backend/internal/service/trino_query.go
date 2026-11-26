@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -24,7 +25,17 @@ type TrinoQueryService struct {
 	cfg    config.Config
 	auth   *AuthService
 	client *http.Client
+
+	cancelMu   sync.Mutex
+	cancels    map[uint64]*trinoStatementAbort
+	nextCancel uint64
 }
+
+type trinoStatementAbort struct {
+	cancel context.CancelFunc
+}
+
+type trinoQueueContextKey struct{}
 
 type TrinoQueryInput struct {
 	SQL     string `json:"sql"`
@@ -74,13 +85,25 @@ func NewTrinoQueryService(cfg config.Config, auth *AuthService) *TrinoQueryServi
 		timeout = 60 * time.Second
 	}
 	return &TrinoQueryService{
-		cfg:    cfg,
-		auth:   auth,
-		client: &http.Client{Timeout: timeout},
+		cfg:     cfg,
+		auth:    auth,
+		client:  &http.Client{Timeout: timeout},
+		cancels: make(map[uint64]*trinoStatementAbort),
 	}
 }
 
 func (s *TrinoQueryService) Query(ctx context.Context, authContext AuthContext, input TrinoQueryInput) (TrinoQueryResult, error) {
+	// Nested calls from the queue share this request's cancellation while a
+	// direct synchronous query still enforces its configured time limit.
+	if _, ok := ctx.Value(trinoQueueContextKey{}).(bool); !ok {
+		timeout := time.Duration(s.cfg.TrinoQueryTimeoutSeconds) * time.Second
+		if timeout <= 0 {
+			timeout = 60 * time.Second
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	if s == nil || s.auth == nil {
 		return TrinoQueryResult{}, errors.New("Trino 查询服务未初始化")
 	}
@@ -110,13 +133,7 @@ func (s *TrinoQueryService) Query(ctx context.Context, authContext AuthContext, 
 		return TrinoQueryResult{}, fmt.Errorf("签发 Trino 访问凭证: %w", err)
 	}
 
-	timeout := time.Duration(s.cfg.TrinoQueryTimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 60 * time.Second
-	}
-	queryCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
+	queryCtx := ctx
 	startedAt := time.Now()
 	if strings.TrimSpace(input.Catalog) == "" {
 		input.Catalog = s.cfg.TrinoCatalog
@@ -167,6 +184,38 @@ func (s *TrinoQueryService) Query(ctx context.Context, authContext AuthContext, 
 // authorizationMode controls the staged migration from the platform's legacy
 // SQL pre-check to Trino's native access-control rules. Unknown or empty values
 // intentionally keep the safer compatibility mode.
+func (s *TrinoQueryService) trackQueuedStatement(cancel context.CancelFunc) uint64 {
+	s.cancelMu.Lock()
+	defer s.cancelMu.Unlock()
+	if s.cancels == nil {
+		s.cancels = make(map[uint64]*trinoStatementAbort)
+	}
+	s.nextCancel++
+	s.cancels[s.nextCancel] = &trinoStatementAbort{cancel: cancel}
+	return s.nextCancel
+}
+
+func (s *TrinoQueryService) releaseQueuedStatement(id uint64) {
+	s.cancelMu.Lock()
+	delete(s.cancels, id)
+	s.cancelMu.Unlock()
+}
+
+// CancelQueuedStatement cancels exactly one active queued query. Other
+// requests using the same service continue normally.
+func (s *TrinoQueryService) CancelQueuedStatement(id uint64) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.cancelMu.Lock()
+	abort, ok := s.cancels[id]
+	delete(s.cancels, id)
+	s.cancelMu.Unlock()
+	if ok && abort.cancel != nil {
+		abort.cancel()
+	}
+}
+
 func (s *TrinoQueryService) authorizationMode() string {
 	mode := strings.ToLower(strings.TrimSpace(s.cfg.TrinoAuthorizationMode))
 	switch mode {

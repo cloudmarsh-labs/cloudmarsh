@@ -67,6 +67,19 @@
       "notes": "Official PostgreSQL JDBC driver required by the Flink runtime image."
     },
     {
+      "name": "flink-sql-connector-postgres-cdc",
+      "path": "official/flink-sql-connector-postgres-cdc-3.7.0-1.20.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-postgres-cdc/3.7.0-1.20/flink-sql-connector-postgres-cdc-3.7.0-1.20.jar",
+      "coordinates": "org.apache.flink:flink-sql-connector-postgres-cdc:3.7.0-1.20",
+      "status": "official",
+      "provenance": "Apache Flink CDC Maven Central",
+      "sha256": "77da8221c16f3f49e5569c391c6e3134086ae93ab185ec900efa4fd14017b6b1",
+      "license": "Apache-2.0",
+      "sizeBytes": 20014761,
+      "targetFilename": "flink-sql-connector-postgres-cdc-3.7.0-1.20.jar",
+      "notes": "Official PostgreSQL CDC SQL connector for Flink 1.20; Maven Central SHA1 af1e79abaab62f2961f881992283fe4c588f6205 verified before locking SHA256."
+    },
+    {
       "name": "clickhouse-jdbc",
       "path": "official/clickhouse-jdbc-0.6.0.jar",
       "url": "https://repo.maven.apache.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar",
@@ -164,18 +177,6 @@
       "license": "Apache-2.0",
       "sizeBytes": 5602516,
       "targetFilename": "flink-sql-connector-kafka.jar"
-    },
-    {
-      "name": "flink-doris-connector",
-      "path": "official/flink-doris-connector-1.20-26.3.0.jar",
-      "url": "https://repo.maven.apache.org/maven2/org/apache/doris/flink-doris-connector-1.20/26.3.0/flink-doris-connector-1.20-26.3.0.jar",
-      "coordinates": "org.apache.doris:flink-doris-connector-1.20:26.3.0",
-      "status": "official",
-      "provenance": "Apache Doris Maven Central",
-      "sha256": "e7192eba69aae34f5033b63f19cd108156464de4bb4c8d57df401b3edadda988",
-      "license": "Apache-2.0",
-      "sizeBytes": 49814634,
-      "targetFilename": "flink-doris-connector.jar"
     },
     {
       "name": "flink-sql-connector-mysql-cdc",

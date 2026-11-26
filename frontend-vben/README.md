@@ -32,7 +32,7 @@ pnpm --filter @lakehouse-platform/web run typecheck
 pnpm --filter @lakehouse-platform/web run build
 ```
 
-Kubernetes 和 Compose 的镜像构建入口都是 `apps/web-antd/Dockerfile.k8s`。项目根目录的 `docker-compose.yml` 已默认使用 Vben 前端；旧版 `../frontend` 仅作为迁移期间的回退实现保留。
+Kubernetes 和 Compose 的镜像构建入口都是 `apps/web-antd/Dockerfile.k8s`，Docker build context 为 `lakehouse-platform` 根目录。文档站会一并编入前端镜像，部署后从 Web 的 `/guide/` 打开；`/docs/` 仍为 Swagger。项目根目录的 `docker-compose.yml` 已默认使用 Vben 前端；旧版 `../frontend` 仅作为迁移期间的回退实现保留。
 
 ## Migration order
 

@@ -44,7 +44,7 @@ func newSourceProbe(source domain.SourceInstance) (sourceProbe, error) {
 
 func newSourceProbeWithDefault(source domain.SourceInstance, defaultDatabaseName string) (sourceProbe, error) {
 	switch source.Type {
-	case domain.SourceTypeMySQL, domain.SourceTypeDoris:
+	case domain.SourceTypeMySQL:
 		return mysqlSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil
 	case domain.SourceTypePostgreSQL:
 		return postgreSQLSourceProbe{source: source, defaultDatabaseName: defaultDatabaseName}, nil

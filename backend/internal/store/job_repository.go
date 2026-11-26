@@ -40,7 +40,6 @@ var jobListColumns = []string{
 	"status",
 	"schedule",
 	"resources",
-	"doris_sink",
 	"incremental",
 	"cdc",
 	"component_metrics_enabled",

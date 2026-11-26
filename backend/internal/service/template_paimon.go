@@ -69,7 +69,7 @@ func (s *ArtifactTemplateService) paimonAdapterDeployment(job domain.SyncJob, ad
 	if err != nil {
 		return "", err
 	}
-	template := replaceFlinkSQLRunnerJarNames(s.flinkDeploymentTemplateFormat(), runnerJarName)
+	template := replaceFlinkSQLRunnerJarNames(withoutBuiltinBatchTuning(s.flinkDeploymentTemplateFormat()), runnerJarName)
 	deployment := s.buildGeneratedFlinkDeploymentWithTemplateAndRunner(job, template, adapter.AdapterRunnerJarURL)
 	if !strings.Contains(deployment, "org.apache.flink.examples.SqlRunner") {
 		return "", fmt.Errorf("Paimon 适配器 FlinkDeployment 需要默认 SQL Runner 模板结构")

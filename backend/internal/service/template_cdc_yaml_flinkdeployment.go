@@ -8,7 +8,7 @@ import (
 
 func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domain.SyncJob) string {
 	resources := s.ResourceRefs(job)
-	runtimeResources := normalizeFlinkRuntimeResources(job.Resources)
+	runtimeResources := job.Resources
 	template := s.cdcYAMLFlinkDeploymentTemplateFormat()
 	args := []any{
 		resources.FlinkDeploymentName,
@@ -49,14 +49,21 @@ func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domai
 	if strings.Contains(template, "upgradeMode: %s") {
 		args = append(args, string(normalizeCDCUpgradeMode(job.CDC.UpgradeMode)))
 	}
-	rendered := renderFlinkDeploymentTemplate(template, runtimeResources, args...)
+	tuneMemory := false
+	for _, line := range strings.Split(template, "\n") {
+		if strings.HasPrefix(line, "    jobmanager.memory.") || strings.HasPrefix(line, "    taskmanager.memory.") {
+			tuneMemory = true
+			break
+		}
+	}
+	rendered := renderFlinkDeploymentTemplateWithMemoryTuning(template, runtimeResources, tuneMemory, args...)
 	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {
 		rendered = stripFlinkSharedArtifacts(rendered)
 	}
 	return rendered
 }
 
-func defaultCDCYAMLFlinkDeploymentTemplate() string {
+func defaultCDCYAMLFlinkDeploymentYAMLTemplate() string {
 	return `apiVersion: flink.apache.org/v1beta1
 kind: FlinkDeployment
 metadata:
@@ -109,9 +116,8 @@ spec:
     slot.request.timeout: "5 min"
     jobmanager.scheduler: Default
     env.java.opts.all: "-Duser.timezone=Asia/Shanghai"
-    high-availability:
-      type: kubernetes
-      storageDir: %s
+    high-availability.type: kubernetes
+    high-availability.storageDir: %s
     state.checkpoints.dir: %s
     state.savepoints.dir: %s
     execution.checkpointing.interval: "%s"

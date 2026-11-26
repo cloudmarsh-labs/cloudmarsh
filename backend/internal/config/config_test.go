@@ -35,18 +35,13 @@ func TestNormalizeTrinoBaseURLPreservesHTTPAndHTTPS(t *testing.T) {
 	}
 }
 
-func TestLoadFlinkArtifactModesAndDorisDefaults(t *testing.T) {
+func TestLoadFlinkArtifactModes(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/lakehouse")
 	t.Setenv("FLINK_ARTIFACT_MODE", "image")
 	t.Setenv("FLINK_JARS_PVC", "stale-user-setting")
-	t.Setenv("DORIS_DRIVER_JAR_URL", "")
-	t.Setenv("DORIS_FLINK_CONNECTOR_JAR_URL", "")
 	image := Load()
 	if image.FlinkArtifactMode != "image" || image.FlinkJarsPVC != "" {
 		t.Fatalf("image-mode config = mode %q, PVC %q; want image with no PVC", image.FlinkArtifactMode, image.FlinkJarsPVC)
-	}
-	if image.DorisDriverJarURL != "local:///opt/flink/lib/mysql-connector-j.jar" || image.DorisFlinkConnectorJarURL != "local:///opt/flink/lib/flink-doris-connector.jar" {
-		t.Fatalf("Doris image-mode URLs = driver %q connector %q", image.DorisDriverJarURL, image.DorisFlinkConnectorJarURL)
 	}
 	for name, value := range map[string]string{
 		"runner": image.FlinkRunnerJarURL, "iceberg": image.IcebergRuntimeJarURL,

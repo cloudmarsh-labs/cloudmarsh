@@ -23,8 +23,18 @@ func TestAccelerationFlinkDeploymentTemplateFromBaseRewritesPartialRenderBlock(t
 	if !strings.Contains(got, "/sql-template/statements.sql > /rendered-sql/statements.sql") {
 		t.Fatalf("normalized acceleration template missing statements render block:\n%s", got)
 	}
-	if !strings.Contains(got, "cat /rendered-sql/config.yaml") || !strings.Contains(got, "cat /rendered-sql/statements.sql") {
-		t.Fatalf("normalized acceleration template missing rendered file diagnostics:\n%s", got)
+	for _, forbidden := range []string{
+		"cat /rendered-sql/config.yaml",
+		"cat /rendered-sql/statements.sql",
+		"set -eux",
+		"set -x",
+	} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("acceleration rendered artifacts must not be written to logs (%q):\n%s", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, `echo "Rendered acceleration config and SQL into /rendered-sql"`) {
+		t.Fatalf("acceleration template missing fixed render status:\n%s", got)
 	}
 	if !strings.Contains(got, "args:\n      - /rendered-sql/config.yaml") {
 		t.Fatalf("normalized acceleration template missing config entry arg:\n%s", got)

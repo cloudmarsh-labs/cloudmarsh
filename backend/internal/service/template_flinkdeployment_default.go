@@ -10,6 +10,7 @@ metadata:
 %s
 spec:
   image: %s
+  imagePullPolicy: IfNotPresent
   flinkVersion: v1_20
   serviceAccount: %s
   jobManager:
@@ -26,38 +27,22 @@ spec:
     execution.runtime-mode: BATCH
     parallelism.default: "1"
     table.exec.resource.default-parallelism: "1"
-    # Keep the process memory relationship explicit: Flink memory plus 256m
-    # JVM metaspace plus a derived overhead of 256m equals process memory.
-    jobmanager.memory.flink.size: "512m"
-    jobmanager.memory.process.size: "1024m"
-    jobmanager.memory.jvm-metaspace.size: "256m"
-    jobmanager.memory.jvm-overhead.fraction: "0.1"
-    jobmanager.memory.jvm-overhead.min: "192m"
-    jobmanager.memory.jvm-overhead.max: "1024m"
-    taskmanager.memory.flink.size: "768m"
-    taskmanager.memory.process.size: "1280m"
-    taskmanager.memory.jvm-metaspace.size: "256m"
-    taskmanager.memory.jvm-overhead.fraction: "0.1"
-    taskmanager.memory.jvm-overhead.min: "192m"
-    taskmanager.memory.jvm-overhead.max: "1024m"
-    # Keep Flink's embedded Pekko/Scala runtime authoritative when user
-    # libraries contain shaded Flink dependencies.
-    classloader.resolve-order: parent-first
-    classloader.parent-first-patterns.additional: org.apache.pekko.;scala.
     kubernetes.jobmanager.cpu.amount: "0.5"
     kubernetes.taskmanager.cpu.amount: "0.5"
     taskmanager.numberOfTaskSlots: "1"
     taskmanager.slot.timeout: "5 min"
     slot.request.timeout: "5 min"
+    classloader.resolve-order: parent-first
+    classloader.parent-first-patterns.additional: org.apache.pekko.;scala.
     jobmanager.scheduler: Default
     execution.batch.adaptive.auto-parallelism.enabled: "false"
     env.java.opts.all: "-Duser.timezone=Asia/Shanghai"
-    high-availability:
-      type: kubernetes
-      storageDir: %s
+    high-availability.type: kubernetes
+    high-availability.storageDir: %s
     state.checkpoints.dir: %s
     state.savepoints.dir: %s
     execution.checkpointing.interval: "%s"
+    # The renderer derives Flink and JVM memory sizes from resource.memory.
     s3.endpoint: %s
     s3.path.style.access: "%s"
     s3.access-key: %s
@@ -89,7 +74,14 @@ spec:
           command: ["/bin/sh", "-lc"]
           args:
             - |
-              set -eux
+              set -eu
+
+              NOW="$(date '+%%Y-%%m-%%d %%H:%%M:%%S')"
+
+              BACKFILL_TIME="${BACKFILL_TIME_OVERRIDE:-${NOW}}"
+              LATEST_TIME="${LATEST_TIME_OVERRIDE:-${NOW}}"
+              LAST_FILL_TIME="${LAST_FILL_TIME_OVERRIDE:-${NOW}}"
+
               WINDOW_END_TS="$(date +%%s)"
               WINDOW_START_TS="$((WINDOW_END_TS - 3600))"
               WINDOW_END="$(date -D '%%s' -d "${WINDOW_END_TS}" '+%%Y-%%m-%%d %%H:%%M:%%S')"
@@ -98,11 +90,25 @@ spec:
               sed \
                 -e "s|\${WINDOW_START}|${WINDOW_START}|g" \
                 -e "s|\${WINDOW_END}|${WINDOW_END}|g" \
-                /sql-template/statements.sql > /rendered-sql/statements.sql
+                -e "s|\${window_start}|${WINDOW_START}|g" \
+                -e "s|\${window_end}|${WINDOW_END}|g" \
+                -e "s|\${backfill_time}|${BACKFILL_TIME}|g" \
+                -e "s|\${latest_time}|${LATEST_TIME}|g" \
+                -e "s|\${last_fill_time}|${LAST_FILL_TIME}|g" \
+                -e "s|{{window_start}}|${WINDOW_START}|g" \
+                -e "s|{{window_end}}|${WINDOW_END}|g" \
+                -e "s|{{backfill_time}}|${BACKFILL_TIME}|g" \
+                -e "s|{{latest_time}}|${LATEST_TIME}|g" \
+                -e "s|{{last_fill_time}}|${LAST_FILL_TIME}|g" \
+                /sql-template/statements.sql \
+                > /rendered-sql/statements.sql
 
               echo "WINDOW_START=${WINDOW_START}"
               echo "WINDOW_END=${WINDOW_END}"
-              cat /rendered-sql/statements.sql
+              echo "BACKFILL_TIME=${BACKFILL_TIME}"
+              echo "LATEST_TIME=${LATEST_TIME}"
+              echo "LAST_FILL_TIME=${LAST_FILL_TIME}"
+              echo "Rendered SQL into /rendered-sql/statements.sql"
           volumeMounts:
             - name: sql-template
               mountPath: /sql-template
@@ -118,7 +124,7 @@ spec:
           command: ["/bin/sh","-lc"]
           args:
             - |
-              set -eux
+              set -eu
               SHARED_ROOT=/shared
               USRLIB_DIR=${SHARED_ROOT}/usrlib
               COREJARS_DIR=${SHARED_ROOT}/corejars

@@ -17,7 +17,6 @@ type ArtifactTemplateService struct {
 	lakehouseFlinkDeploymentTemplate    string
 	accelerationFlinkDeploymentTemplate string
 	cdcYAMLFlinkDeploymentTemplate      string
-	dorisFlinkDeploymentTemplate        string
 }
 
 func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {
@@ -55,26 +54,16 @@ func (s *ArtifactTemplateService) buildArtifactPreview(job domain.SyncJob, sql s
 	resources := s.ResourceRefs(job)
 
 	flinkDeploymentYAML := s.buildGeneratedFlinkDeployment(job)
-	if isDorisSyncJob(job) {
-		flinkDeploymentYAML = s.buildDorisFlinkDeployment(job)
-	}
 	if override := strings.TrimSpace(job.FlinkDeploymentOverride); override != "" &&
-		(!isAccelerationJob(job) || !isLegacyAccelerationFlinkDeployment(override)) &&
-		!isCustomDorisFlinkDeployment(job) {
+		(!isAccelerationJob(job) || !isLegacyAccelerationFlinkDeployment(override)) {
 		flinkDeploymentYAML = override
 	}
 
 	cronJobYAML := s.buildGeneratedCronJob(job)
-	if isDorisSyncJob(job) {
-		cronJobYAML = s.buildDorisCronJob(job)
-	}
 	if isCDCYAMLJob(job) {
 		cronJobYAML = "# CDC YAML tasks run as a long-lived FlinkDeployment; CronJob disabled."
 	} else if isAccelerationJob(job) {
 		cronJobYAML = "# Acceleration tasks require ClickHouse preparation before each run; CronJob disabled."
-	}
-	if isDorisSyncJob(job) && job.SQLMode != domain.SQLModeTemplate {
-		cronJobYAML = "# Doris custom SQL does not use the managed Stream Load sink; CronJob disabled."
 	}
 	if !isAccelerationJob(job) && job.Schedule.Enabled && shouldUseCronJobOverride(job.CronJobOverride) {
 		cronJobYAML = job.CronJobOverride
@@ -94,25 +83,12 @@ func isLegacyAccelerationFlinkDeployment(value string) bool {
 		strings.Contains(value, "/rendered-sql/config.yaml")
 }
 
-// A Doris task with a user-managed SQL statement cannot be generated into the
-// platform's Stream Load sink. Its custom FlinkDeployment must therefore remain
-// the artifact authored in the task detail view.
-func isCustomDorisFlinkDeployment(job domain.SyncJob) bool {
-	return isDorisSyncJob(job) && job.SQLMode == domain.SQLModeCustom
-}
-
 func (s *ArtifactTemplateService) buildPrimaryArtifact(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
 	if isCDCYAMLJob(job) {
 		return s.buildCDCYAML(job, source, table)
 	}
 	if isAccelerationJob(job) {
 		return s.buildAccelerationSQL(job, source, table)
-	}
-	if isDorisSyncJob(job) {
-		if job.SQLMode == domain.SQLModeCustom {
-			return stripManagedBootstrapSQL(strings.TrimSpace(job.SQLOverride)), nil
-		}
-		return s.buildLakehouseToDorisSQL(job)
 	}
 	return s.buildSQL(job, source, table)
 }
@@ -155,9 +131,6 @@ func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.Sou
 		return s.buildPaimonToIcebergSQL(job, source, table)
 	}
 	if !isLakehouseEndpoint(job.TargetSourceID) {
-		if isDorisSyncJob(job) {
-			return s.buildLakehouseToDorisSQL(job)
-		}
 		return s.buildLakehouseToClickHouseSQL(job, source, table)
 	}
 	if job.SQLMode == domain.SQLModeCustom && job.SQLOverride != "" {

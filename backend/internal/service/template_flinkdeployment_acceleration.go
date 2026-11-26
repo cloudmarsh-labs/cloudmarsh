@@ -81,7 +81,7 @@ func accelerationRenderSQLInitContainer() string {
           command: ["/bin/sh", "-lc"]
           args:
             - |
-              set -eux
+              set -eu
               # Acceleration artifacts do not rely on rolling batch windows.
               # Keep the placeholders populated with a stable current timestamp
               # and avoid GNU date flags that are not portable across images.
@@ -100,8 +100,7 @@ func accelerationRenderSQLInitContainer() string {
 
               echo "WINDOW_START=${WINDOW_START}"
               echo "WINDOW_END=${WINDOW_END}"
-              cat /rendered-sql/config.yaml
-              cat /rendered-sql/statements.sql
+              echo "Rendered acceleration config and SQL into /rendered-sql"
           volumeMounts:
             - name: sql-template
               mountPath: /sql-template

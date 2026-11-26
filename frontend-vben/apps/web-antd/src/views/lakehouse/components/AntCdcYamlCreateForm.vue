@@ -1,7 +1,7 @@
 <template>
   <div class="cdc-yaml-create">
     <div class="cdc-yaml-create-head">
-      <a-button v-if="showBack" type="link" class="cdc-yaml-back" @click="$emit('back')">重新选择任务类型</a-button>
+      <a-button v-if="showBack" type="link" class="cdc-yaml-back" @click="$emit('back')">{{ backLabel }}</a-button>
       <span v-else />
       <a-tag color="blue">{{ sourceTypeLabel }} → {{ targetTypeLabel }}</a-tag>
     </div>
@@ -18,6 +18,7 @@
           <a-form-item label="同步源">
             <a-select
               v-model:value="form.sourceId"
+              :disabled="props.sourceLocked"
               :options="sourceOptions"
               :filter-option="filterSelectOption"
               placeholder="请选择 CDC 数据源"
@@ -257,6 +258,8 @@ const props = defineProps<{
   tableRuleLoadingIds?: ReadonlyArray<string>
   saving?: boolean
   showBack?: boolean
+  backLabel?: string
+  sourceLocked?: boolean
   submitLabel?: string
 }>()
 
@@ -265,6 +268,7 @@ const selectedTables = computed(() => props.selectedTables ?? [])
 const tableDetails = computed(() => props.tableDetails ?? {})
 const tableRuleLoadingIds = computed(() => props.tableRuleLoadingIds ?? [])
 const targetDatabaseOptions = computed(() => props.targetDatabaseOptions ?? [])
+const backLabel = props.backLabel ?? '重新选择任务类型'
 const submitLabel = props.submitLabel ?? '保存任务'
 const sourceType = computed(() => props.sourceType ?? 'unknown')
 const targetType = computed(() => props.targetType ?? 'lakehouse')

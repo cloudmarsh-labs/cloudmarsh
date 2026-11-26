@@ -86,7 +86,6 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 			"  'driver' = 'org.postgresql.Driver'",
 			"  'scan.fetch-size' = '2000'",
 		)
-	case domain.SourceTypeDoris:
 		options = append(options,
 			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
 			"  'scan.fetch-size' = '2000'",

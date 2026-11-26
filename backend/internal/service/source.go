@@ -18,13 +18,12 @@ type SourceService struct {
 }
 
 type UsableSource struct {
-	ID                 string            `json:"id"`
-	Name               string            `json:"name"`
-	Type               domain.SourceType `json:"type"`
-	DatabaseName       string            `json:"databaseName"`
-	StreamLoadHTTPPort int               `json:"streamLoadHttpPort,omitempty"`
-	Databases          []string          `json:"databases,omitempty"`
-	Scope              string            `json:"scope"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Type         domain.SourceType `json:"type"`
+	DatabaseName string            `json:"databaseName"`
+	Databases    []string          `json:"databases,omitempty"`
+	Scope        string            `json:"scope"`
 }
 
 type UsableSourceTable struct {
@@ -47,39 +46,37 @@ type UsableSourceTableDetail struct {
 }
 
 type CreateSourceInput struct {
-	Name               string            `json:"name"`
-	Type               domain.SourceType `json:"type"`
-	Protocol           string            `json:"protocol"`
-	Host               string            `json:"host"`
-	Port               int               `json:"port"`
-	StreamLoadHTTPPort int               `json:"streamLoadHttpPort"`
-	DatabaseName       string            `json:"databaseName"`
-	Username           string            `json:"username"`
-	Password           string            `json:"password"`
-	ConnectionURI      string            `json:"connectionUri"`
-	Brokers            string            `json:"brokers"`
-	Topic              string            `json:"topic"`
-	ConsumerGroup      string            `json:"consumerGroup"`
-	SecurityProtocol   string            `json:"securityProtocol"`
-	ConnectionOptions  string            `json:"connectionOptions"`
+	Name              string            `json:"name"`
+	Type              domain.SourceType `json:"type"`
+	Protocol          string            `json:"protocol"`
+	Host              string            `json:"host"`
+	Port              int               `json:"port"`
+	DatabaseName      string            `json:"databaseName"`
+	Username          string            `json:"username"`
+	Password          string            `json:"password"`
+	ConnectionURI     string            `json:"connectionUri"`
+	Brokers           string            `json:"brokers"`
+	Topic             string            `json:"topic"`
+	ConsumerGroup     string            `json:"consumerGroup"`
+	SecurityProtocol  string            `json:"securityProtocol"`
+	ConnectionOptions string            `json:"connectionOptions"`
 }
 
 type UpdateSourceInput struct {
-	Name               string            `json:"name"`
-	Type               domain.SourceType `json:"type"`
-	Protocol           string            `json:"protocol"`
-	Host               string            `json:"host"`
-	Port               int               `json:"port"`
-	StreamLoadHTTPPort int               `json:"streamLoadHttpPort"`
-	DatabaseName       string            `json:"databaseName"`
-	Username           string            `json:"username"`
-	Password           string            `json:"password"`
-	ConnectionURI      string            `json:"connectionUri"`
-	Brokers            string            `json:"brokers"`
-	Topic              string            `json:"topic"`
-	ConsumerGroup      string            `json:"consumerGroup"`
-	SecurityProtocol   string            `json:"securityProtocol"`
-	ConnectionOptions  string            `json:"connectionOptions"`
+	Name              string            `json:"name"`
+	Type              domain.SourceType `json:"type"`
+	Protocol          string            `json:"protocol"`
+	Host              string            `json:"host"`
+	Port              int               `json:"port"`
+	DatabaseName      string            `json:"databaseName"`
+	Username          string            `json:"username"`
+	Password          string            `json:"password"`
+	ConnectionURI     string            `json:"connectionUri"`
+	Brokers           string            `json:"brokers"`
+	Topic             string            `json:"topic"`
+	ConsumerGroup     string            `json:"consumerGroup"`
+	SecurityProtocol  string            `json:"securityProtocol"`
+	ConnectionOptions string            `json:"connectionOptions"`
 }
 
 type DiscoverSourceInput struct {
@@ -136,23 +133,6 @@ func (s *SourceService) Get(auth AuthContext, id string) (domain.SourceInstance,
 	return sources[0], nil
 }
 
-func normalizeDorisStreamLoadHTTPPort(port int) (int, error) {
-	if port == 0 {
-		return 8030, nil
-	}
-	if port < 1 || port > 65535 {
-		return 0, errors.New("Doris FE HTTP 端口必须在 1 到 65535 之间")
-	}
-	return port, nil
-}
-
-func normalizeSourceStreamLoadHTTPPort(sourceType domain.SourceType, port int) (int, error) {
-	if sourceType != domain.SourceTypeDoris {
-		return 0, nil
-	}
-	return normalizeDorisStreamLoadHTTPPort(port)
-}
-
 func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 	sources, err := s.store.ListUsableSources(auth.CurrentTenantID)
 	if err != nil {
@@ -171,13 +151,12 @@ func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 			scope = "平台托管"
 		}
 		result = append(result, UsableSource{
-			ID:                 source.ID,
-			Name:               source.Name,
-			Type:               source.Type,
-			DatabaseName:       source.DatabaseName,
-			StreamLoadHTTPPort: source.StreamLoadHTTPPort,
-			Databases:          sourceDatabases[source.ID],
-			Scope:              scope,
+			ID:           source.ID,
+			Name:         source.Name,
+			Type:         source.Type,
+			DatabaseName: source.DatabaseName,
+			Databases:    sourceDatabases[source.ID],
+			Scope:        scope,
 		})
 	}
 	return result, nil
@@ -210,7 +189,6 @@ func (s *SourceService) Create(auth AuthContext, input CreateSourceInput) (domai
 		Protocol:            normalizeSourceProtocol(input.Type, input.Protocol),
 		Host:                input.Host,
 		Port:                input.Port,
-		StreamLoadHTTPPort:  input.StreamLoadHTTPPort,
 		DatabaseName:        input.DatabaseName,
 		DiscoveredDatabases: normalizeDatabaseNameList(nil, input.DatabaseName),
 		Username:            input.Username,
@@ -255,7 +233,6 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	source.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
 	source.Host = input.Host
 	source.Port = input.Port
-	source.StreamLoadHTTPPort = input.StreamLoadHTTPPort
 	source.DatabaseName = input.DatabaseName
 	source.DiscoveredDatabases = normalizeDatabaseNameList(nil, source.DatabaseName)
 	source.Username = input.Username
@@ -303,11 +280,6 @@ func (s *SourceService) Test(auth AuthContext, id string) (domain.SourceInstance
 	defer cancel()
 	if err := probe.Ping(ctx); err != nil {
 		return domain.SourceInstance{}, err
-	}
-	if source.Type == domain.SourceTypeDoris {
-		if err := probeDorisStreamLoad(ctx, source); err != nil {
-			return domain.SourceInstance{}, err
-		}
 	}
 	if databases, err := probe.DiscoverDatabases(ctx); err == nil {
 		source.DiscoveredDatabases = mergeDatabaseNames(source.DatabaseName, source.DiscoveredDatabases, databases)
@@ -611,7 +583,7 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 	switch input.Type {
 	case domain.SourceTypeKafka:
 		return normalizeKafkaCreateInput(input)
-	case domain.SourceTypeMySQL, domain.SourceTypePostgreSQL, domain.SourceTypeClickHouse, domain.SourceTypeDoris:
+	case domain.SourceTypeMySQL, domain.SourceTypePostgreSQL, domain.SourceTypeClickHouse:
 		input.Name = strings.TrimSpace(input.Name)
 		input.Host = strings.TrimSpace(input.Host)
 		input.DatabaseName = strings.TrimSpace(input.DatabaseName)
@@ -621,13 +593,6 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 		input.Host = strings.TrimSuffix(strings.TrimPrefix(input.Host, "https://"), "/")
 		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
 		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
-		if input.Type != domain.SourceTypePaimon {
-			port, err := normalizeSourceStreamLoadHTTPPort(input.Type, input.StreamLoadHTTPPort)
-			if err != nil {
-				return input, err
-			}
-			input.StreamLoadHTTPPort = port
-		}
 		if input.Type == domain.SourceTypeClickHouse {
 			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
 			if err != nil {
@@ -659,7 +624,7 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 	switch input.Type {
 	case domain.SourceTypeKafka:
 		return normalizeKafkaUpdateInput(existing, input)
-	case domain.SourceTypeMySQL, domain.SourceTypePostgreSQL, domain.SourceTypeClickHouse, domain.SourceTypeDoris:
+	case domain.SourceTypeMySQL, domain.SourceTypePostgreSQL, domain.SourceTypeClickHouse:
 		input.Name = strings.TrimSpace(input.Name)
 		input.Host = strings.TrimSpace(input.Host)
 		input.DatabaseName = strings.TrimSpace(input.DatabaseName)
@@ -669,14 +634,6 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 		input.Host = strings.TrimSuffix(strings.TrimPrefix(input.Host, "https://"), "/")
 		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
 		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
-		if input.Type == domain.SourceTypeDoris && input.StreamLoadHTTPPort == 0 && existing.Type == domain.SourceTypeDoris {
-			input.StreamLoadHTTPPort = existing.StreamLoadHTTPPort
-		}
-		port, err := normalizeSourceStreamLoadHTTPPort(input.Type, input.StreamLoadHTTPPort)
-		if err != nil {
-			return input, err
-		}
-		input.StreamLoadHTTPPort = port
 		if input.Type == domain.SourceTypeClickHouse {
 			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
 			if err != nil {
@@ -689,7 +646,7 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 				return input, err
 			}
 			input.ConnectionOptions = options.normalizedInput
-		} else {
+		} else if input.Type != domain.SourceTypePaimon {
 			options, err := parseMySQLConnectionOptions(input.ConnectionOptions)
 			if err != nil {
 				return input, err

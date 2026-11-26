@@ -1,25 +1,29 @@
 <script lang="ts" setup>
-import type { AnalysisOverviewItem } from '@vben/common-ui';
 import type { EchartsUIType } from '@vben/plugins/echarts';
 
-import { computed, markRaw, nextTick, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRouter } from 'vue-router';
 
-import {
-  AnalysisChartCard,
-  AnalysisChartsTabs,
-  AnalysisOverview,
-  Page,
-} from '@vben/common-ui';
+import { AnalysisChartCard, Page } from '@vben/common-ui';
 import { useAntdDesignTokens } from '@vben/hooks';
-import {
-  SvgBellIcon,
-  SvgCakeIcon,
-  SvgCardIcon,
-  SvgDownloadIcon,
-} from '@vben/icons';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
-import { Card, CardContent, CardHeader, CardTitle } from '@vben-core/shadcn-ui';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@vben-core/shadcn-ui';
 import { Alert, Button, Skeleton, Space, Tag } from 'ant-design-vue';
 
 import {
@@ -29,13 +33,25 @@ import {
   type SyncJob,
 } from '#/lakehouse-api';
 
-type StatusKey = 'running' | 'failed' | 'success' | 'draft' | 'paused';
+import ArchitectureModel from './components/data-flow-3d/ArchitectureModel.vue';
+
+type StatusKey = 'running' | 'failed' | 'success' | 'draft' | 'paused' | 'other';
+type OverviewMetric = {
+  title: string;
+  totalTitle: string;
+  totalValue: number;
+  value: number;
+};
 
 const router = useRouter();
+const isDarkTheme = ref(false);
+const activeChartTab = ref<'status' | 'trend'>('trend');
+const readoutTitle = (text: string) => text.replace(' (%)', '');
 const { tokens } = useAntdDesignTokens();
 
-const loading = ref(true);
+const loading = ref(false);
 const error = ref('');
+let summaryPending = false;
 const jobs = ref<SyncJob[]>([]);
 const runTrend = ref<DashboardRunTrend>({ points: [] });
 const summary = ref<DashboardSummary>({
@@ -61,6 +77,7 @@ const statusCounts = computed<Record<StatusKey, number>>(() => {
   const counts: Record<StatusKey, number> = {
     draft: 0,
     failed: 0,
+    other: 0,
     paused: 0,
     running: 0,
     success: 0,
@@ -76,13 +93,18 @@ const statusCounts = computed<Record<StatusKey, number>>(() => {
       continue;
     }
 
+    // Only an actual running/failed/success last run belongs to those states.
+    // Missing runs, deploying, canceled and offline jobs stay in the "other"
+    // bucket.
     const runStatus = job.lastRun?.status;
-    if (runStatus === 'running' || runStatus === 'deploying') {
+    if (runStatus === 'running') {
       counts.running += 1;
     } else if (runStatus === 'failed') {
       counts.failed += 1;
-    } else {
+    } else if (runStatus === 'success') {
       counts.success += 1;
+    } else {
+      counts.other += 1;
     }
   }
 
@@ -92,6 +114,7 @@ const statusCounts = computed<Record<StatusKey, number>>(() => {
 const publishedCount = computed(() =>
   Math.max(
     summary.value.publishedJobs,
+    jobs.value.filter((job) => job.status === 'published').length,
     statusCounts.value.running +
       statusCounts.value.failed +
       statusCounts.value.success,
@@ -114,41 +137,32 @@ const healthColor = computed(() => {
   return healthPercent.value >= 90 ? 'green' : 'blue';
 });
 
-const overviewItems = computed<AnalysisOverviewItem[]>(() => [
+const overviewItems = computed<OverviewMetric[]>(() => [
   {
-    icon: markRaw(SvgCardIcon),
     title: '同步任务',
     totalTitle: '已发布任务',
     totalValue: summary.value.publishedJobs,
     value: summary.value.jobCount,
   },
   {
-    icon: markRaw(SvgCakeIcon),
     title: '运行中',
     totalTitle: '最近成功',
     totalValue: statusCounts.value.success,
     value: statusCounts.value.running,
   },
   {
-    icon: markRaw(SvgBellIcon),
     title: '成功率 (%)',
     totalTitle: '最近失败',
     totalValue: statusCounts.value.failed,
     value: healthPercent.value,
   },
   {
-    icon: markRaw(SvgDownloadIcon),
     title: '发布版本',
     totalTitle: '启用调度',
     totalValue: summary.value.scheduledJobs,
     value: summary.value.releaseCount,
   },
 ]);
-
-const chartTabs = [
-  { label: '运行趋势', value: 'trend' },
-  { label: '任务状态', value: 'status' },
-];
 
 const recentJobs = computed(() =>
   [...jobs.value]
@@ -164,17 +178,25 @@ const recentJobs = computed(() =>
     .slice(0, 6),
 );
 
-const chartColors = computed(() => ({
-  border: tokens.colorBorder || 'hsl(var(--border))',
-  elevated: tokens.colorBgElevated || 'hsl(var(--popover))',
-  error: tokens.colorError || 'hsl(var(--destructive))',
-  primary: tokens.colorPrimary || 'hsl(var(--primary))',
-  success: tokens.colorSuccess || 'hsl(var(--success))',
-  text: tokens.colorTextBase || 'hsl(var(--foreground))',
-  warning: tokens.colorWarning || 'hsl(var(--warning))',
-}));
+function chartColors() {
+  const styles = getComputedStyle(document.documentElement);
+  const color = (name: string) => `hsl(${styles.getPropertyValue(name).trim()})`;
+  return {
+    border: color('--border'),
+    elevated: color('--popover'),
+    error: color('--destructive'),
+    primary: color('--primary'),
+    success: color('--success'),
+    text: color('--foreground'),
+    warning: color('--warning'),
+  };
+}
 
-function chartTooltip(colors: { elevated: string; border: string; text: string }) {
+function chartTooltip(colors: {
+  elevated: string;
+  border: string;
+  text: string;
+}) {
   return {
     appendToBody: true,
     backgroundColor: colors.elevated,
@@ -189,7 +211,11 @@ function chartTooltip(colors: { elevated: string; border: string; text: string }
   };
 }
 
-function pieTooltip(colors: { elevated: string; border: string; text: string }) {
+function pieTooltip(colors: {
+  elevated: string;
+  border: string;
+  text: string;
+}) {
   return {
     ...chartTooltip(colors),
     confine: true,
@@ -198,7 +224,11 @@ function pieTooltip(colors: { elevated: string; border: string; text: string }) 
   };
 }
 
-function trendTooltip(colors: { elevated: string; border: string; text: string }) {
+function trendTooltip(colors: {
+  elevated: string;
+  border: string;
+  text: string;
+}) {
   return {
     axisPointer: { lineStyle: { color: colors.border, width: 1 } },
     backgroundColor: colors.elevated,
@@ -279,7 +309,10 @@ function syncModeLabel(mode: SyncJob['syncMode']) {
   ];
 }
 
-function syncModeColor(name: string, colors: { primary: string; success: string; warning: string }) {
+function syncModeColor(
+  name: string,
+  colors: { primary: string; success: string; warning: string },
+) {
   return name === '全量覆盖'
     ? colors.primary
     : name === '增量同步'
@@ -292,9 +325,11 @@ function pushJob(job: SyncJob) {
 }
 
 function renderCharts() {
-  const colors = chartColors.value;
+  // Only render mounted charts; the active tab mounts lazily after loading.
+  if (loading.value) return;
+  const colors = chartColors();
 
-  renderTrendChart({
+  if (activeChartTab.value === 'trend' && trendChartRef.value) renderTrendChart({
     grid: { bottom: 20, containLabel: true, left: 18, right: 18, top: 38 },
     legend: {
       data: ['成功', '运行中', '失败'],
@@ -309,7 +344,11 @@ function renderCharts() {
         emphasis: {
           areaStyle: { color: colors.success, opacity: 0.12 },
           focus: 'none' as const,
-          itemStyle: { borderColor: colors.elevated, borderWidth: 2, color: colors.success },
+          itemStyle: {
+            borderColor: colors.elevated,
+            borderWidth: 2,
+            color: colors.success,
+          },
           lineStyle: { color: colors.success, width: 3 },
         },
         itemStyle: { color: colors.success },
@@ -325,7 +364,11 @@ function renderCharts() {
         data: trendData.value.running,
         emphasis: {
           focus: 'none' as const,
-          itemStyle: { borderColor: colors.elevated, borderWidth: 2, color: colors.primary },
+          itemStyle: {
+            borderColor: colors.elevated,
+            borderWidth: 2,
+            color: colors.primary,
+          },
           lineStyle: { color: colors.primary, width: 3 },
         },
         itemStyle: { color: colors.primary },
@@ -341,7 +384,11 @@ function renderCharts() {
         data: trendData.value.failed,
         emphasis: {
           focus: 'none' as const,
-          itemStyle: { borderColor: colors.elevated, borderWidth: 2, color: colors.error },
+          itemStyle: {
+            borderColor: colors.elevated,
+            borderWidth: 2,
+            color: colors.error,
+          },
           lineStyle: { color: colors.error, width: 3 },
         },
         itemStyle: { color: colors.error },
@@ -373,7 +420,7 @@ function renderCharts() {
     },
   });
 
-  renderStatusChart({
+  if (activeChartTab.value === 'status' && statusChartRef.value) renderStatusChart({
     legend: {
       bottom: 0,
       left: 'center',
@@ -383,10 +430,30 @@ function renderCharts() {
       {
         color: [colors.success, colors.primary, colors.error, colors.warning],
         data: [
-          { emphasis: { itemStyle: { color: colors.success } }, itemStyle: { color: colors.success }, name: '成功', value: statusCounts.value.success },
-          { emphasis: { itemStyle: { color: colors.primary } }, itemStyle: { color: colors.primary }, name: '运行中', value: statusCounts.value.running },
-          { emphasis: { itemStyle: { color: colors.error } }, itemStyle: { color: colors.error }, name: '失败', value: statusCounts.value.failed },
-          { emphasis: { itemStyle: { color: colors.warning } }, itemStyle: { color: colors.warning }, name: '草稿', value: statusCounts.value.draft },
+          {
+            emphasis: { itemStyle: { color: colors.success } },
+            itemStyle: { color: colors.success },
+            name: '成功',
+            value: statusCounts.value.success,
+          },
+          {
+            emphasis: { itemStyle: { color: colors.primary } },
+            itemStyle: { color: colors.primary },
+            name: '运行中',
+            value: statusCounts.value.running,
+          },
+          {
+            emphasis: { itemStyle: { color: colors.error } },
+            itemStyle: { color: colors.error },
+            name: '失败',
+            value: statusCounts.value.failed,
+          },
+          {
+            emphasis: { itemStyle: { color: colors.warning } },
+            itemStyle: { color: colors.warning },
+            name: '草稿',
+            value: statusCounts.value.draft,
+          },
         ].filter((item) => item.value > 0),
         blur: { itemStyle: { opacity: 1 } },
         emphasis: {
@@ -408,7 +475,7 @@ function renderCharts() {
     tooltip: pieTooltip(colors),
   });
 
-  renderModeChart({
+  if (modeChartRef.value) renderModeChart({
     legend: {
       bottom: 0,
       left: 'center',
@@ -445,7 +512,7 @@ function renderCharts() {
     tooltip: pieTooltip(colors),
   });
 
-  renderAssetsChart({
+  if (assetsChartRef.value) renderAssetsChart({
     grid: { bottom: 20, containLabel: true, left: 12, right: 18, top: 12 },
     series: [
       {
@@ -492,6 +559,8 @@ function renderCharts() {
 }
 
 async function loadSummary() {
+  if (summaryPending) return;
+  summaryPending = true;
   loading.value = true;
   error.value = '';
   try {
@@ -503,17 +572,43 @@ async function loadSummary() {
     summary.value = dashboard;
     jobs.value = jobList;
     runTrend.value = trend;
-    await nextTick();
-    renderCharts();
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '概览数据加载失败';
   } finally {
     loading.value = false;
+    summaryPending = false;
+    await nextTick();
+    if (!loading.value) renderCharts();
   }
 }
 
 watch(
+  activeChartTab,
+  async () => {
+    await nextTick();
+    if (!loading.value) renderCharts();
+  },
+  { flush: 'post' },
+);
+
+// Tabs mount their EchartsUI lazily, so draw once the refs exist after the
+// post-flush DOM update instead of rendering while the tab is still detached.
+watch(
+  [trendChartRef, statusChartRef],
+  () => {
+    if (loading.value) return;
+    nextTick(() => {
+      if (!loading.value) renderCharts();
+    });
+  },
+  { flush: 'post' },
+);
+
+watch(
   () => [
+    tokens.colorBorder,
+    tokens.colorBgElevated,
+    tokens.colorTextBase,
     tokens.colorPrimary,
     tokens.colorSuccess,
     tokens.colorError,
@@ -524,40 +619,146 @@ watch(
   },
 );
 
-onMounted(loadSummary);
+// Watch the actual class used by Vben's theme manager. The page can be mounted
+// before a refreshed tenant preference is applied to the root document.
+const darkModeObserver = new MutationObserver(() => {
+  isDarkTheme.value = document.documentElement.classList.contains('dark');
+});
+watch(isDarkTheme, () => {
+  if (!loading.value) renderCharts();
+});
+onBeforeUnmount(() => darkModeObserver.disconnect());
+
+onMounted(() => {
+  darkModeObserver.observe(document.documentElement, {
+    attributeFilter: ['class'],
+    attributes: true,
+  });
+  isDarkTheme.value = document.documentElement.classList.contains('dark');
+  void loadSummary();
+});
 </script>
 
 <template>
   <Page title="运行概览">
     <template #extra>
-      <Space>
+      <Space wrap>
         <Tag :color="healthColor">{{ healthLabel }}</Tag>
+        <Button @click="router.push('/lakehouse/dags')">DAG 编排</Button>
         <Button :loading="loading" @click="loadSummary">刷新数据</Button>
       </Space>
     </template>
 
-    <Alert v-if="error" class="mb-5" :message="error" show-icon type="error" />
+    <div class="overview-shell" :class="{ 'is-dark': isDarkTheme }">
+      <div class="overview-hero">
+      <div class="overview-arch" aria-label="湖仓平台架构模型">
+        <ArchitectureModel :dark="isDarkTheme" />
+      </div>
+      <div class="overview-metrics" aria-label="运行指标">
+        <div v-if="loading" class="overview-readouts">
+          <div v-for="index in 4" :key="index" class="overview-readout">
+            <Skeleton active :paragraph="{ rows: 2 }" />
+          </div>
+        </div>
+        <dl v-else class="overview-readouts">
+          <div
+            v-for="(item, index) in overviewItems"
+            :key="item.title"
+            class="overview-readout"
+          >
+            <dt>
+              <span class="overview-readout-icon" aria-hidden="true">
+                <svg
+                  v-if="index === 0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 7h13m0 0-3-3m3 3-3 3M20 17H7m0 0 3-3m-3 3 3 3" />
+                </svg>
+                <svg
+                  v-else-if="index === 1"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+                </svg>
+                <svg
+                  v-else-if="index === 2"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="12" cy="12" r="8.5" />
+                  <path d="m8.5 12.2 2.4 2.4 4.6-5" />
+                </svg>
+                <svg
+                  v-else
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+                  <path d="M4 7.5 12 12l8-4.5M12 12v9" />
+                </svg>
+              </span>
+              <span>{{ readoutTitle(item.title) }}</span>
+            </dt>
+            <dd>
+              <span class="overview-readout-main">
+                <strong>{{ item.value }}</strong>
+                <em v-if="item.title === '成功率 (%)'">%</em>
+              </span>
+              <small>
+                <span>{{ item.totalTitle }}</span>
+                <b>{{ item.totalValue }}</b>
+              </small>
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+
+    <Alert v-if="error" class="mt-4" :message="error" show-icon type="error" />
 
     <template v-if="loading">
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card v-for="index in 4" :key="index">
-          <CardContent class="pt-6"><Skeleton active :paragraph="{ rows: 2 }" /></CardContent>
-        </Card>
-      </div>
-      <Card class="mt-5"><CardContent class="pt-6"><Skeleton active :paragraph="{ rows: 8 }" /></CardContent></Card>
+      <Card class="mt-4">
+        <CardContent class="pt-6">
+          <Skeleton active :paragraph="{ rows: 8 }" />
+        </CardContent>
+      </Card>
     </template>
 
     <template v-else>
-      <AnalysisOverview :items="overviewItems" />
-
-      <AnalysisChartsTabs :tabs="chartTabs" class="mt-5">
-        <template #trend>
-          <EchartsUI ref="trendChartRef" height="320px" />
-        </template>
-        <template #status>
-          <EchartsUI ref="statusChartRef" height="320px" />
-        </template>
-      </AnalysisChartsTabs>
+      <Card class="mt-4">
+        <CardContent class="pt-4">
+          <Tabs v-model="activeChartTab">
+            <TabsList class="overview-tabs-list">
+              <TabsTrigger class="overview-tab" value="trend"
+                >运行趋势</TabsTrigger
+              >
+              <TabsTrigger class="overview-tab" value="status"
+                >任务状态</TabsTrigger
+              >
+            </TabsList>
+            <TabsContent value="trend" class="overview-tab-panel pt-4">
+              <EchartsUI ref="trendChartRef" height="320px" />
+            </TabsContent>
+            <TabsContent value="status" class="overview-tab-panel pt-4">
+              <EchartsUI ref="statusChartRef" height="320px" />
+            </TabsContent>
+          </Tabs>
+        </CardContent>
+      </Card>
 
       <div class="mt-4 grid w-full grid-cols-1 gap-4 xl:grid-cols-2">
         <AnalysisChartCard title="同步模式">
@@ -569,15 +770,21 @@ onMounted(loadSummary);
       </div>
 
       <Card class="mt-4">
-        <CardHeader class="flex flex-row items-center justify-between space-y-0">
+        <CardHeader
+          class="flex flex-row items-center justify-between space-y-0"
+        >
           <CardTitle class="text-xl">任务清单</CardTitle>
-          <Button type="link" @click="router.push('/lakehouse/jobs')">查看全部</Button>
+          <Button type="link" @click="router.push('/lakehouse/jobs')"
+            >查看全部</Button
+          >
         </CardHeader>
         <CardContent>
           <div class="overflow-x-auto">
             <table class="w-full min-w-[760px] text-sm">
               <thead>
-                <tr class="border-b border-border text-left text-xs text-muted-foreground">
+                <tr
+                  class="border-b border-border text-left text-xs text-muted-foreground"
+                >
                   <th class="px-3 py-3 font-medium">任务</th>
                   <th class="px-3 py-3 font-medium">同步模式</th>
                   <th class="px-3 py-3 font-medium">最近运行</th>
@@ -587,15 +794,40 @@ onMounted(loadSummary);
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="job in recentJobs" :key="job.id" class="border-b border-border/60 last:border-0">
+                <tr
+                  v-for="job in recentJobs"
+                  :key="job.id"
+                  class="border-b border-border/60 last:border-0"
+                >
                   <td class="px-3 py-3">
-                    <div class="max-w-[260px] truncate font-medium" :title="job.name">{{ job.name }}</div>
+                    <div
+                      class="max-w-[260px] truncate font-medium"
+                      :title="job.name"
+                    >
+                      {{ job.name }}
+                    </div>
                   </td>
-                  <td class="px-3 py-3"><Tag>{{ syncModeLabel(job.syncMode) }}</Tag></td>
-                  <td class="px-3 py-3"><Tag :color="runStatusColor(job.lastRun?.status)">{{ job.lastRun ? runStatusLabel(job.lastRun.status) : jobStatusLabel(job.status) }}</Tag></td>
-                  <td class="px-3 py-3 text-xs">{{ job.schedule?.enabled ? job.schedule.cron : '未启用' }}</td>
-                  <td class="text-muted-foreground px-3 py-3 text-xs">{{ formatDate(job.updatedAt || job.lastRun?.triggeredAt) }}</td>
-                  <td class="px-3 py-3 text-right"><Button size="small" type="link" @click="pushJob(job)">详情</Button></td>
+                  <td class="px-3 py-3">
+                    <Tag>{{ syncModeLabel(job.syncMode) }}</Tag>
+                  </td>
+                  <td class="px-3 py-3">
+                    <Tag :color="runStatusColor(job.lastRun?.status)">{{
+                      job.lastRun
+                        ? runStatusLabel(job.lastRun.status)
+                        : jobStatusLabel(job.status)
+                    }}</Tag>
+                  </td>
+                  <td class="px-3 py-3 text-xs">
+                    {{ job.schedule?.enabled ? job.schedule.cron : '未启用' }}
+                  </td>
+                  <td class="text-muted-foreground px-3 py-3 text-xs">
+                    {{ formatDate(job.updatedAt || job.lastRun?.triggeredAt) }}
+                  </td>
+                  <td class="px-3 py-3 text-right">
+                    <Button size="small" type="link" @click="pushJob(job)"
+                      >详情</Button
+                    >
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -603,5 +835,213 @@ onMounted(loadSummary);
         </CardContent>
       </Card>
     </template>
+    </div>
   </Page>
 </template>
+
+<style scoped>
+.overview-shell {
+  position: relative;
+  padding: 16px;
+  overflow: hidden;
+  background-color: #f3f7fc;
+  background-image:
+    radial-gradient(circle at 8% 4%, rgb(37 99 235 / 14%), transparent 40%),
+    radial-gradient(circle at 88% 2%, rgb(13 148 136 / 13%), transparent 38%),
+    radial-gradient(circle at 50% 100%, rgb(217 119 6 / 10%), transparent 44%),
+    radial-gradient(hsl(215 35% 45% / 15%) 0.8px, transparent 0.8px),
+    linear-gradient(180deg, #fbfdff 0%, #edf3fb 100%);
+  background-size: auto, auto, auto, 22px 22px, auto;
+  border: 1px solid hsl(var(--border) / 72%);
+  border-radius: calc(var(--radius) + 4px);
+}
+.overview-shell.is-dark {
+  background-color: #0b1220;
+  background-image:
+    radial-gradient(circle at 8% 4%, rgb(37 99 235 / 22%), transparent 40%),
+    radial-gradient(circle at 88% 2%, rgb(13 148 136 / 18%), transparent 38%),
+    radial-gradient(circle at 50% 100%, rgb(217 119 6 / 10%), transparent 44%),
+    radial-gradient(hsl(215 35% 70% / 12%) 0.8px, transparent 0.8px),
+    linear-gradient(180deg, #0b1220 0%, #111b2e 100%);
+  background-size: auto, auto, auto, 22px 22px, auto;
+  border-color: hsl(var(--border) / 80%);
+}
+.overview-shell :deep(.bg-card) {
+  background-color: transparent;
+  border-color: hsl(var(--border) / 55%);
+  box-shadow: none;
+}
+.overview-shell.is-dark :deep(.bg-card) {
+  border-color: hsl(var(--border) / 72%);
+}
+.overview-hero {
+  overflow: hidden;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.overview-arch {
+  min-width: 0;
+}
+.overview-metrics {
+  position: relative;
+  min-width: 0;
+  background: transparent;
+  padding: 0 0 4px;
+}
+.overview-readouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(12px, 2vw, 36px);
+  width: 100%;
+  margin: 0;
+  padding: 18px 24px 10px;
+}
+.overview-readout {
+  min-width: 0;
+  padding: 0;
+}
+.overview-readout dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+}
+.overview-readout-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: hsl(var(--muted-foreground) / 82%);
+}
+.overview-readout-icon svg {
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.5;
+}
+.overview-readout dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 7px 0 0;
+}
+.overview-readout-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-size: clamp(26px, 2.1vw, 34px);
+  white-space: nowrap;
+}
+.overview-readout strong {
+  color: hsl(var(--foreground));
+  font-size: 1em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.overview-readout em {
+  color: hsl(var(--foreground) / 68%);
+  font-size: 0.55em;
+  font-style: normal;
+  font-weight: 650;
+  line-height: 1;
+}
+.overview-readout small {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  line-height: 1.35;
+}
+.overview-readout small b {
+  color: hsl(var(--foreground) / 78%);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.overview-tabs-list,
+.overview-shell :deep(.overview-tabs-list) {
+  display: flex;
+  justify-content: flex-start;
+  gap: 26px;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.overview-shell :deep(.overview-tab) {
+  position: relative;
+  padding: 3px 1px 11px;
+  color: hsl(var(--muted-foreground));
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  transition: color 0.18s ease;
+}
+.overview-shell :deep(.overview-tab:hover) {
+  color: hsl(var(--foreground));
+}
+.overview-shell :deep(.overview-tab[data-state='active']) {
+  color: hsl(var(--foreground));
+  background: transparent;
+  box-shadow: none;
+}
+.overview-shell :deep(.overview-tab[data-state='active'])::after {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  left: 1px;
+  height: 2px;
+  content: '';
+  background: linear-gradient(
+    90deg,
+    hsl(var(--primary)),
+    hsl(var(--primary) / 42%)
+  );
+  border-radius: 999px;
+}
+.overview-shell :deep(.overview-tab:focus-visible) {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.overview-shell :deep(.overview-tab-panel) {
+  margin-top: 0;
+}
+@media (max-width: 720px) {
+  .overview-readouts {
+    gap: 14px 16px;
+    padding: 15px 20px 8px;
+  }
+}
+@media (max-width: 520px) {
+  .overview-readouts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 14px 16px 8px;
+  }
+  .overview-readout-main {
+    font-size: 26px;
+  }
+  .overview-readout small {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 360px) {
+  .overview-readouts {
+    gap: 12px;
+    padding: 12px;
+  }
+}
+</style>

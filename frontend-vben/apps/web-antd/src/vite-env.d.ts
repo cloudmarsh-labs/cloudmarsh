@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 declare const __APP_BUILD_VERSION__: string
+declare module 'three';
 
 declare module 'monaco-sql-languages/esm/languages/trino/trino.contribution';
 declare module 'monaco-editor/esm/vs/editor/editor.main' {

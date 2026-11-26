@@ -57,9 +57,6 @@ type Config struct {
 	IcebergRuntimeJarURL                 string
 	IcebergAWSBundleJarURL               string
 	MySQLDriverJarURL                    string
-	DorisDriverJarURL                    string
-	DorisStreamLoadProps                 string
-	DorisFlinkConnectorJarURL            string
 	PostgreSQLDriverJarURL               string
 	ClickHouseDriverJarURL               string
 	ClickHouseFlinkJarURL                string
@@ -105,6 +102,10 @@ type Config struct {
 	TrinoQueryTimeoutSeconds             int
 	TrinoQueryMaxRows                    int
 	TrinoQueryReadOnly                   bool
+	TrinoQueryResourceGroupsJSON         string
+	TrinoQueryQueueDefaultGroup          string
+	TrinoQueryQueueHistoryLimit          int
+	TrinoQueryResourceGroups             []TrinoQueryResourceGroupConfig
 	TrinoAuthorizationMode               string
 	TrinoAccessControlBaseRulesFile      string
 	TrinoAccessControlConfigMapName      string
@@ -167,9 +168,6 @@ func Load() Config {
 	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/iceberg-flink-runtime.jar", "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-flink-runtime/1.10.1/iceberg-flink-runtime-1.10.1.jar"))
 	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/iceberg-aws-bundle.jar", "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.10.1/iceberg-aws-bundle-1.10.1.jar"))
 	mySQLDriverJarURL := firstNonEmpty(os.Getenv("MYSQL_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/mysql-connector-j.jar", "https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar"))
-	dorisDriverJarURL := firstNonEmpty(os.Getenv("DORIS_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/mysql-connector-j.jar", "local:///shared/corejars/mysql-connector-j.jar"))
-	dorisStreamLoadProps := firstNonEmpty(os.Getenv("DORIS_STREAM_LOAD_PROPS"), "format=json,read_json_by_line=true,strict_mode=true,partial_columns=true")
-	dorisFlinkConnectorJarURL := firstNonEmpty(os.Getenv("DORIS_FLINK_CONNECTOR_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-doris-connector.jar", "local:///shared/corejars/flink-doris-connector.jar"))
 	postgreSQLDriverJarURL := firstNonEmpty(os.Getenv("POSTGRESQL_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/postgresql.jar", "https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar"))
 	clickHouseDriverJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/clickhouse-jdbc.jar", "https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar"))
 	// The JDBC ClickHouse dialect used by the current SQL templates is kept in
@@ -186,7 +184,7 @@ func Load() Config {
 	flinkKafkaConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_KAFKA_CONNECTOR_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-kafka.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar"))
 	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-mysql-cdc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.7.0-1.20/flink-sql-connector-mysql-cdc-3.7.0-1.20.jar"))
 	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-mongodb-cdc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.7.0-1.20/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar"))
-	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-dist.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar"))
+	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), flinkArtifactDefault("file:///opt/flink/lib/flink-cdc-dist.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar"))
 	flinkCDCPipelineMySQLJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_MYSQL_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-pipeline-connector-mysql.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.7.0-1.20/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar"))
 	flinkCDCPipelineIcebergJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_ICEBERG_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-pipeline-connector-iceberg.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.7.0-1.20/flink-cdc-pipeline-connector-iceberg-3.7.0-1.20.jar"))
 	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/httpcore5.jar", "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5/5.4.2/httpcore5-5.4.2.jar"))
@@ -219,6 +217,9 @@ func Load() Config {
 	trinoQueryTimeoutSeconds := envInt("TRINO_QUERY_TIMEOUT_SECONDS", 60)
 	trinoQueryMaxRows := envInt("TRINO_QUERY_MAX_ROWS", 5000)
 	trinoQueryReadOnly := !strings.EqualFold(strings.TrimSpace(os.Getenv("TRINO_QUERY_READ_ONLY")), "false")
+	trinoQueryResourceGroupsJSON := firstNonEmpty(os.Getenv("TRINO_QUERY_RESOURCE_GROUPS_JSON"), DefaultTrinoQueryResourceGroups)
+	trinoQueryQueueDefaultGroup := strings.TrimSpace(os.Getenv("TRINO_QUERY_QUEUE_DEFAULT_GROUP"))
+	trinoQueryQueueHistoryLimit := envInt("TRINO_QUERY_QUEUE_HISTORY_LIMIT", 200)
 	trinoAuthorizationMode := firstNonEmpty(os.Getenv("TRINO_AUTHORIZATION_MODE"), "both")
 	trinoAccessControlBaseRulesFile := strings.TrimSpace(firstNonEmpty(
 		os.Getenv("TRINO_ACCESS_CONTROL_BASE_RULES_FILE"),
@@ -227,6 +228,13 @@ func Load() Config {
 	trinoAccessControlConfigMapName := strings.TrimSpace(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_NAME"))
 	trinoAccessControlConfigMapNamespace := strings.TrimSpace(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_NAMESPACE"))
 	trinoAccessControlConfigMapKey := firstNonEmpty(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_KEY"), "access-control.json")
+
+	cfg := Config{
+		TrinoQueryResourceGroupsJSON: trinoQueryResourceGroupsJSON,
+		TrinoQueryQueueDefaultGroup:  trinoQueryQueueDefaultGroup,
+		TrinoQueryQueueHistoryLimit:  trinoQueryQueueHistoryLimit,
+	}
+	cfg.NormalizeTrinoQueryQueue()
 
 	paimonToIceberg := PaimonToIcebergConfig{
 		Warehouse:           firstNonEmpty(os.Getenv("PAIMON_WAREHOUSE"), "s3://lakehouse/paimon"),
@@ -292,9 +300,6 @@ func Load() Config {
 			IcebergRuntimeJarURL:                 icebergRuntimeJarURL,
 			IcebergAWSBundleJarURL:               icebergAWSBundleJarURL,
 			MySQLDriverJarURL:                    mySQLDriverJarURL,
-			DorisDriverJarURL:                    dorisDriverJarURL,
-			DorisStreamLoadProps:                 dorisStreamLoadProps,
-			DorisFlinkConnectorJarURL:            dorisFlinkConnectorJarURL,
 			PostgreSQLDriverJarURL:               postgreSQLDriverJarURL,
 			ClickHouseDriverJarURL:               clickHouseDriverJarURL,
 			ClickHouseFlinkJarURL:                clickHouseFlinkJarURL,
@@ -340,6 +345,10 @@ func Load() Config {
 			TrinoQueryTimeoutSeconds:             trinoQueryTimeoutSeconds,
 			TrinoQueryMaxRows:                    trinoQueryMaxRows,
 			TrinoQueryReadOnly:                   trinoQueryReadOnly,
+			TrinoQueryResourceGroupsJSON:         trinoQueryResourceGroupsJSON,
+			TrinoQueryQueueDefaultGroup:          cfg.TrinoQueryQueueDefaultGroup,
+			TrinoQueryQueueHistoryLimit:          trinoQueryQueueHistoryLimit,
+			TrinoQueryResourceGroups:             cfg.TrinoQueryResourceGroups,
 			TrinoAuthorizationMode:               trinoAuthorizationMode,
 			TrinoAccessControlBaseRulesFile:      trinoAccessControlBaseRulesFile,
 			TrinoAccessControlConfigMapName:      trinoAccessControlConfigMapName,
@@ -444,6 +453,10 @@ func Load() Config {
 		TrinoQueryTimeoutSeconds:             trinoQueryTimeoutSeconds,
 		TrinoQueryMaxRows:                    trinoQueryMaxRows,
 		TrinoQueryReadOnly:                   trinoQueryReadOnly,
+		TrinoQueryResourceGroupsJSON:         trinoQueryResourceGroupsJSON,
+		TrinoQueryQueueDefaultGroup:          cfg.TrinoQueryQueueDefaultGroup,
+		TrinoQueryQueueHistoryLimit:          trinoQueryQueueHistoryLimit,
+		TrinoQueryResourceGroups:             cfg.TrinoQueryResourceGroups,
 		TrinoAuthorizationMode:               trinoAuthorizationMode,
 		TrinoAccessControlBaseRulesFile:      trinoAccessControlBaseRulesFile,
 		TrinoAccessControlConfigMapName:      trinoAccessControlConfigMapName,

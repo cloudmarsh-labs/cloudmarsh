@@ -50,8 +50,8 @@ services:
 
   frontend:
     build:
-      context: ./frontend-vben
-      dockerfile: apps/web-antd/Dockerfile.k8s
+      context: .
+      dockerfile: frontend-vben/apps/web-antd/Dockerfile.k8s
     container_name: lakehouse-platform-frontend
     restart: unless-stopped
     depends_on:

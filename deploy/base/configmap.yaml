@@ -36,6 +36,7 @@ data:
   TRINO_QUERY_TIMEOUT_SECONDS: "60"
   TRINO_QUERY_MAX_ROWS: "5000"
   TRINO_QUERY_READ_ONLY: "true"
+  TRINO_QUERY_QUEUE_HISTORY_LIMIT: "200"
   TRINO_AUTHORIZATION_MODE: both
   # Optional local-file fallback. Prefer TRINO_ACCESS_CONTROL_CONFIGMAP_* below
   # to read the Helm-managed Trino ConfigMap directly.
@@ -60,7 +61,7 @@ data:
   ADMIN_USERNAME: admin
   ADMIN_DISPLAY_NAME: 管理员
   K8S_RELEASE_NAMESPACE: lakehouse
-  K8S_FLINK_IMAGE: docker.io/cloudmarsh/lakehouse-flink-runtime:1.20.3-cdc-3.7.0
+  K8S_FLINK_IMAGE: docker.io/cloudmarsh/lakehouse-flink-runtime:1.20.3-cdc-3.7.0-postgresql
   K8S_KUBECTL_IMAGE: bitnami/kubectl:latest
   K8S_DAG_RUNNER_IMAGE: lakehouse-platform/backend:latest
   K8S_RELEASE_SERVICE_ACCOUNT: lakehouse-platform-runtime
@@ -105,7 +106,6 @@ data:
   # Image-mode URLs are image-relative paths; the JARs are already in /opt/flink
   # and are not copied through a PVC. Override them with /shared/... only when
   # switching this ConfigMap to FLINK_ARTIFACT_MODE=pvc.
-  DORIS_STREAM_LOAD_PROPS: format=json,read_json_by_line=true,strict_mode=true,partial_columns=true
   # Paimon adapter artifacts are intentionally unset: stock Flink runtime does
   # not contain the Paimon connector or the platform runner. Configure all three
   # values only after mounting/baking the exact JARs into the runtime image.
@@ -126,7 +126,7 @@ data:
   FLINK_PARQUET_JAR_URL: local:///opt/flink/lib/flink-parquet.jar
   FLINK_JDBC_CONNECTOR_JAR_URL: local:///opt/flink/lib/flink-connector-jdbc.jar
   FLINK_KAFKA_CONNECTOR_JAR_URL: local:///opt/flink/lib/flink-sql-connector-kafka.jar
-  FLINK_CDC_DIST_JAR_URL: local:///opt/flink/lib/flink-cdc-dist.jar
+  FLINK_CDC_DIST_JAR_URL: file:///opt/flink/lib/flink-cdc-dist.jar
   FLINK_CDC_PIPELINE_MYSQL_JAR_URL: local:///opt/flink/lib/flink-cdc-pipeline-connector-mysql.jar
   FLINK_CDC_PIPELINE_ICEBERG_JAR_URL: local:///opt/flink/lib/flink-cdc-pipeline-connector-iceberg.jar
   FLINK_MONGODB_CDC_JAR_URL: local:///opt/flink/lib/flink-sql-connector-mongodb-cdc.jar

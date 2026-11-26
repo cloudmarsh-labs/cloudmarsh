@@ -1,3 +1,5 @@
+import type { AxiosResponse } from 'axios';
+
 import { requestClient } from '#/api/request';
 
 export interface DashboardSummary {
@@ -38,6 +40,74 @@ export interface TrinoQueryResult {
   elapsedMs: number;
 }
 
+export type QueryQueueStatus =
+  | 'cancelled'
+  | 'failed'
+  | 'queued'
+  | 'running'
+  | 'success';
+
+export interface QueryResourceGroup {
+  available: boolean;
+  concurrency: number;
+  cpuCores: number;
+  description: string;
+  estimatedWaitSeconds: number;
+  id: string;
+  maxRuntimeSeconds: number;
+  memoryGb: number;
+  name: string;
+  running: number;
+  tags: string[];
+  waiting: number;
+}
+
+export interface QueryQueueEntry {
+  catalog?: string;
+  durationMs?: number;
+  errorSummary?: string;
+  finishedAt?: string;
+  queuedMs?: number;
+  groupId: string;
+  groupName: string;
+  id: string;
+  owner: string;
+  position?: number;
+  priority: 'interactive' | 'normal';
+  queryId?: string;
+  rowCount?: number;
+  sqlPreview: string;
+  startedAt?: string;
+  status: QueryQueueStatus;
+  submittedAt: string;
+  submitter: string;
+}
+
+export interface QueryQueueOverview {
+  active: QueryQueueEntry[];
+  recent: QueryQueueEntry[];
+  refreshedAt: string;
+  resources: {
+    groups: QueryResourceGroup[];
+    refreshedAt: string;
+    stats: {
+      p95WaitSeconds: number;
+      running: number;
+      successToday: number;
+      waiting: number;
+    };
+  };
+}
+
+export interface SubmitQueryQueuePayload {
+  catalog?: string;
+  groupId: string;
+  priority: 'interactive' | 'normal';
+  schema?: string;
+  sql: string;
+}
+
+
 export type KafkaSecurityProtocol = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL';
 
 export interface LakehouseSource {
@@ -46,7 +116,6 @@ export interface LakehouseSource {
   type: string;
   host?: string;
   port?: number;
-  streamLoadHttpPort?: number;
   databaseName?: string;
   databases?: string[];
   protocol?: string;
@@ -61,7 +130,7 @@ export interface LakehouseSource {
   createdAt?: string;
 }
 
-export type LakehouseSourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb' | 'doris';
+export type LakehouseSourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb';
 
 export interface CreateSourcePayload {
   name: string;
@@ -69,7 +138,6 @@ export interface CreateSourcePayload {
   protocol?: string;
   host: string;
   port: number;
-  streamLoadHttpPort?: number;
   databaseName: string;
   username: string;
   password: string;
@@ -109,7 +177,6 @@ export interface UsableSource {
   name: string;
   type: string;
   databaseName: string;
-  streamLoadHttpPort?: number;
   databases?: string[];
   scope?: string;
 }
@@ -500,22 +567,13 @@ export interface GrafanaEmbedURL {
   expiresAt?: string;
 }
 
-export interface DorisSyncEndpoint {
-  name?: string;
-  sourceCatalog: string;
-  sourceDatabase: string;
-  sourceTable: string;
-  incrementalField?: string;
-  columnsSql: string;
-}
-
 export interface SyncJob {
   id: string;
   name: string;
   tenantId?: string;
   runtimeName?: string;
   cloneSourceJobId?: string;
-  jobType?: 'sql_sync' | 'cdc_yaml' | 'acceleration' | 'doris_sync';
+  jobType?: 'sql_sync' | 'cdc_yaml' | 'acceleration';
   cloneKind?: string;
   targetSourceId: string;
   sourceId?: string;
@@ -540,18 +598,6 @@ export interface SyncJob {
   };
   clickHouseSink?: {
     columnsSql: string;
-  };
-  dorisSink?: {
-    fenodes?: string;
-    username?: string;
-    secretName?: string;
-    columnsSql?: string;
-    incrementalField?: string;
-    lookbackHours?: number;
-    scheduleHours?: number;
-    completionMarginMinutes?: number;
-    endpoints?: DorisSyncEndpoint[];
-    multiEndpointEnabled?: boolean;
   };
   incremental?: { enabled: boolean; conditions: Array<{ field: string; logic?: 'AND' | 'OR' }> };
   cdc?: Record<string, unknown>;
@@ -590,7 +636,6 @@ export interface UpdateJobPayload {
   schedule: { enabled: boolean; cron: string };
   resources: NonNullable<SyncJob['resources']>;
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
-  dorisSink?: NonNullable<SyncJob['dorisSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
   cdc?: Record<string, unknown>;
   kafka?: KafkaJobConfig;
@@ -619,7 +664,6 @@ export interface CreateJobPayload {
   schedule: { enabled: boolean; cron: string };
   resources: NonNullable<SyncJob['resources']>;
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
-  dorisSink?: NonNullable<SyncJob['dorisSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
   cdc?: Record<string, unknown>;
   kafka?: KafkaJobConfig;
@@ -1241,6 +1285,36 @@ export const api = {
   getTrinoCatalogs() {
     return requestClient.get<string[]>('/trino/catalogs');
   },
+  getQueryQueue(resourceGroup: string, limit = 20) {
+    const params = new URLSearchParams({
+      group: resourceGroup,
+      limit: String(limit),
+    });
+    return requestClient.get<QueryQueueOverview>(
+      `/trino/query-queue?${params.toString()}`,
+    );
+  },
+  submitQueryQueue(payload: SubmitQueryQueuePayload) {
+    return requestClient.post<QueryQueueEntry>(
+      '/trino/query-queue',
+      payload,
+    );
+  },
+  getQueryQueueEntry(id: string) {
+    return requestClient.get<QueryQueueEntry>(
+      `/trino/query-queue/${encodeURIComponent(id)}`,
+    );
+  },
+  getQueryQueueResult(id: string) {
+    return requestClient.get<TrinoQueryResult>(
+      `/trino/query-queue/${encodeURIComponent(id)}/result`,
+    );
+  },
+  cancelQueryQueueEntry(id: string) {
+    return requestClient.post<QueryQueueEntry>(
+      `/trino/query-queue/${encodeURIComponent(id)}/cancel`,
+    );
+  },
   getSources() {
     return requestClient.get<LakehouseSource[]>('/sources');
   },
@@ -1354,11 +1428,22 @@ export const api = {
       `/jobs/${encodeURIComponent(id)}/schedule/sync`,
     );
   },
-  getJobRuntimeLogs(id: string) {
-    return requestClient.get<RuntimeLogSnapshot>(
+  async getJobRuntimeLogs(id: string, signal?: AbortSignal): Promise<RuntimeLogSnapshot | null> {
+    const response = await requestClient.get<AxiosResponse<RuntimeLogSnapshot | { error?: string }>>(
       `/jobs/${encodeURIComponent(id)}/runtime-logs`,
-      { timeout: 20_000 },
+      {
+        responseReturn: 'raw',
+        signal,
+        timeout: 20_000,
+        validateStatus: (status) => status === 404 || (status >= 200 && status < 300),
+      },
     );
+    if (response.status === 404) {
+      const error = (response.data as { error?: string } | null)?.error;
+      if (error === 'job not found') return null;
+      throw new Error(error || '运行日志加载失败');
+    }
+    return response.data as RuntimeLogSnapshot;
   },
   previewJob(id: string) {
     return requestClient.post<ArtifactPreview>(`/jobs/${encodeURIComponent(id)}/preview`);

@@ -8,7 +8,7 @@
     @finishFailed="handleFinishFailed"
   >
     <div v-if="showTaskKindBack" class="ant-job-config-create-head">
-      <a-button type="link" class="ant-job-config-back" @click="$emit('back')">重新选择任务类型</a-button>
+      <a-button type="link" class="ant-job-config-back" @click="$emit('back')">{{ taskBackLabel }}</a-button>
       <a-tag color="green">{{ taskKindLabel }}</a-tag>
     </div>
 
@@ -25,6 +25,7 @@
           <a-form-item v-if="isDraft" label="同步源" name="sourceId" :rules="requiredRule('请选择同步源')">
             <a-select
               v-model:value="form.sourceId"
+              :disabled="sourceLocked"
               :filter-option="filterSelectOption"
               :options="sourceOptions"
               placeholder="请选择同步源"
@@ -83,13 +84,17 @@
               />
             </a-form-item>
 
-            <a-form-item label="源表" name="sourceTableId" :rules="requiredRule('请选择源表')">
+            <a-form-item
+              :label="isKafkaSource ? 'Topic' : '源表'"
+              name="sourceTableId"
+              :rules="requiredRule(isKafkaSource ? '请选择 Topic' : '请选择源表')"
+            >
               <a-select
                 v-model:value="form.sourceTableId"
                 :disabled="!form.sourceDatabase"
                 :filter-option="filterSelectOption"
                 :options="tableOptions"
-                placeholder="请选择源表"
+                :placeholder="isKafkaSource ? '请选择 Topic' : '请选择源表'"
                 show-search
                 @change="$emit('source-table-change', $event)"
               />
@@ -445,6 +450,8 @@ const props = withDefaults(
     saving?: boolean
     showTaskKindBack?: boolean
     taskKindLabel?: string
+    taskBackLabel?: string
+    sourceLocked?: boolean
     readonlySourceLabel?: string
     customSqlPlaceholder?: string
     showKafkaConfig?: boolean
@@ -459,6 +466,7 @@ const props = withDefaults(
     saving: false,
     showTaskKindBack: false,
     taskKindLabel: 'SQL 加工',
+    taskBackLabel: '重新选择任务类型',
     cdcStartupModeOptions: () => [],
     cdcSourceType: 'unknown',
     sourceLakehouseOptions: () => ({ catalogs: [], databases: [], tables: [] }),

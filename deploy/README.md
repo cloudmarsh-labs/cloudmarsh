@@ -107,9 +107,11 @@ docker buildx build \
   -f ./frontend-vben/apps/web-antd/Dockerfile.k8s \
   --build-arg BUILD_VERSION=$(date +%Y%m%d%H%M%S) \
   -t harbor-dc.example.invalid/lakehouse/lakehouse-platform-frontend-vben:<tag> \
-  ./frontend-vben \
+  ./ \
   --push
 ```
+
+构建 context 是 `lakehouse-platform` 根目录，镜像中包含平台 Web 和部署文档。部署后从平台的 `/guide/` 打开文档，`/docs/` 仍是 Swagger。已有旧镜像需重新构建；若镜像 tag 已存在，请换用新 tag。文档开发仍可在 `docs-site` 中运行 `npm run dev` 独立预览。
 
 The Vben image defaults to `VITE_DSH_ENABLED=false`. Keep that default when
 the DSH Agent is not part of the installation; the backend capability check

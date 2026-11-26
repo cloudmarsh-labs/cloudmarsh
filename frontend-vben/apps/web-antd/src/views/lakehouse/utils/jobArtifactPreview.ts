@@ -230,22 +230,31 @@ export function patchFlinkDeploymentYaml(yaml: string, resources?: FormResourceV
   if (!document || !resources) return yaml;
   const parallelism = positiveInteger(resources.parallelism, 1);
   const taskManagerReplicas = positiveInteger(resources.taskManagerReplicas, 1);
+  // The form parallelism is an explicit job-level value. Batch templates use
+  // -1 in these two configuration keys to let AdaptiveBatch choose operator
+  // parallelism; replacing it with the job value disables that production
+  // tuning. Streaming deployments continue to mirror the form value.
+  const runtimeMode = String(
+    document.getIn(['spec', 'flinkConfiguration', 'execution.runtime-mode']) ?? '',
+  ).trim().replace(/^["']|["']$/g, '').toLowerCase();
   setScalar(document, ['spec', 'job', 'parallelism'], parallelism);
-  setScalar(document, ['spec', 'flinkConfiguration', 'parallelism.default'], String(parallelism));
-  setScalar(document, ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'], String(parallelism));
+  if (runtimeMode !== 'batch') {
+    setScalar(document, ['spec', 'flinkConfiguration', 'parallelism.default'], String(parallelism));
+    setScalar(document, ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'], String(parallelism));
+  }
   setScalar(document, ['spec', 'taskManager', 'replicas'], taskManagerReplicas);
   setOptionalCpuScalar(document, ['spec', 'jobManager', 'resource', 'cpu'], resources.jobManagerCpu);
   setOptionalScalar(document, ['spec', 'jobManager', 'resource', 'memory'], resources.jobManagerMemory);
   setOptionalCpuScalar(document, ['spec', 'taskManager', 'resource', 'cpu'], resources.taskManagerCpu);
   setOptionalScalar(document, ['spec', 'taskManager', 'resource', 'memory'], resources.taskManagerMemory);
-  setOptionalScalar(
+  setOptionalConfigCpu(
     document,
-    ['spec', 'flinkConfiguration', 'kubernetes.jobmanager.cpu.amount'],
+    'kubernetes.jobmanager.cpu.amount',
     resources.jobManagerCpu,
   );
-  setOptionalScalar(
+  setOptionalConfigCpu(
     document,
-    ['spec', 'flinkConfiguration', 'kubernetes.taskmanager.cpu.amount'],
+    'kubernetes.taskmanager.cpu.amount',
     resources.taskManagerCpu,
   );
   const rendered = document.toString();
@@ -280,6 +289,15 @@ function setOptionalCpuScalar(document: YAML.Document, path: Array<string | numb
   const normalized = normalizeCpuQuantity(value);
   if (normalized === undefined) return;
   setScalar(document, path, normalized);
+}
+
+function setOptionalConfigCpu(document: YAML.Document, key: string, value?: string) {
+  const normalized = normalizeCpuQuantity(value);
+  if (normalized === undefined) return;
+  const path = ['spec', 'flinkConfiguration', key];
+  if (document.getIn(path) !== undefined) {
+    setScalar(document, path, String(normalized));
+  }
 }
 
 function normalizeCpuQuantity(value?: string) {

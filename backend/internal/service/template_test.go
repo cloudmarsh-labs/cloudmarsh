@@ -819,6 +819,17 @@ func TestGeneratedFlinkDeploymentSetsBusyBoxTimezoneAndWindowScript(t *testing.T
 	if strings.Contains(yaml, "1970-01-01 00:00:00") || strings.Contains(yaml, "2099-12-31 23:59:59") {
 		t.Fatalf("generated FlinkDeployment should not keep static window defaults:\n%s", yaml)
 	}
+	if !strings.Contains(yaml, `echo "WINDOW_END=${WINDOW_END}"`) || !strings.Contains(yaml, `echo "WINDOW_START=${WINDOW_START}"`) {
+		t.Fatalf("generated FlinkDeployment should retain the window logs:\n%s", yaml)
+	}
+	for _, forbidden := range []string{"cat /rendered-sql/statements.sql", "set -eux", "set -x"} {
+		if strings.Contains(yaml, forbidden) {
+			t.Fatalf("generated FlinkDeployment should not write the rendered SQL or shell trace to logs (%q):\n%s", forbidden, yaml)
+		}
+	}
+	if !strings.Contains(yaml, `echo "Rendered SQL into /rendered-sql/statements.sql"`) {
+		t.Fatalf("generated FlinkDeployment missing fixed render status:\n%s", yaml)
+	}
 	if count := strings.Count(yaml, `value: "CST-8"`); count != 2 {
 		t.Fatalf("generated FlinkDeployment should set CST-8 on both busybox init containers, got %d:\n%s", count, yaml)
 	}
@@ -976,13 +987,14 @@ func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) 
 	defaultTemplate := defaultFlinkDeploymentTemplate()
 	lakehouseTemplate := strings.Replace(
 		defaultTemplate,
-		`restart-strategy.fixed-delay.delay: "10s"`,
-		`restart-strategy.fixed-delay.delay: "66s"`,
+		`taskmanager.slot.timeout: "5 min"`,
+		`taskmanager.slot.timeout: "66 min"`,
 		1,
 	)
 	if lakehouseTemplate == defaultTemplate {
 		t.Fatal("test template marker was not applied")
 	}
+	lakehouseBatchTemplate := withFlinkBatchTuning(lakehouseTemplate)
 	service := &ArtifactTemplateService{cfg: config.Config{
 		KubernetesNamespace:       "lakehouse",
 		KubernetesFlinkImage:      "flink:1.20",
@@ -1008,7 +1020,7 @@ func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) 
 		HTTPCore5JarURL:           "httpcore5.jar",
 		HTTPClient5JarURL:         "httpclient5.jar",
 		HTTPCore5H2JarURL:         "httpcore5-h2.jar",
-	}, flinkDeploymentTemplate: defaultTemplate, lakehouseFlinkDeploymentTemplate: lakehouseTemplate}
+	}, flinkDeploymentTemplate: defaultTemplate, lakehouseFlinkDeploymentTemplate: lakehouseBatchTemplate}
 	lakehouseJob := domain.SyncJob{
 		ID:             "job-lakehouse",
 		Name:           "dwd-to-ads",
@@ -1040,10 +1052,10 @@ func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) 
 			t.Fatalf("lakehouse FlinkDeployment missing %q:\n%s", part, lakehouseYAML)
 		}
 	}
-	if !strings.Contains(lakehouseYAML, `restart-strategy.fixed-delay.delay: "66s"`) {
+	if !strings.Contains(lakehouseYAML, `taskmanager.slot.timeout: "66 min"`) {
 		t.Fatalf("lakehouse FlinkDeployment should use dedicated template content:\n%s", lakehouseYAML)
 	}
-	if strings.Contains(lakehouseYAML, `restart-strategy.fixed-delay.delay: "10s"`) {
+	if strings.Contains(lakehouseYAML, `taskmanager.slot.timeout: "5 min"`) {
 		t.Fatalf("lakehouse FlinkDeployment should not use default template marker:\n%s", lakehouseYAML)
 	}
 
@@ -1053,10 +1065,10 @@ func TestLakehouseToLakehouseUsesDedicatedFlinkDeploymentTemplate(t *testing.T) 
 			t.Fatalf("default FlinkDeployment missing %q:\n%s", part, defaultYAML)
 		}
 	}
-	if !strings.Contains(defaultYAML, `restart-strategy.fixed-delay.delay: "10s"`) {
+	if !strings.Contains(defaultYAML, `taskmanager.slot.timeout: "5 min"`) {
 		t.Fatalf("default FlinkDeployment should keep original template content:\n%s", defaultYAML)
 	}
-	if strings.Contains(defaultYAML, `restart-strategy.fixed-delay.delay: "66s"`) {
+	if strings.Contains(defaultYAML, `taskmanager.slot.timeout: "66 min"`) {
 		t.Fatalf("default FlinkDeployment should not use lakehouse template marker:\n%s", defaultYAML)
 	}
 }

@@ -149,23 +149,21 @@ spec:
 
 func TestImageModeBundledRuntimePathsOmitLegacyArtifactBlocks(t *testing.T) {
 	cfg := config.Config{
-		KubernetesNamespace:       "lakehouse",
-		KubernetesFlinkImage:      "registry.example/flink-runtime:v1",
-		FlinkArtifactMode:         "image",
-		FlinkJarsPVC:              "flink-jars-pvc",
-		FlinkRunnerJarURL:         "local:///opt/flink/usrlib/flink-sql-runner-example.jar",
-		IcebergRuntimeJarURL:      "local:///opt/flink/lib/iceberg-flink-runtime.jar",
-		IcebergAWSBundleJarURL:    "local:///opt/flink/lib/iceberg-aws-bundle.jar",
-		MySQLDriverJarURL:         "local:///opt/flink/lib/mysql-connector-j.jar",
-		ClickHouseDriverJarURL:    "local:///opt/flink/lib/clickhouse-jdbc.jar",
-		ClickHouseFlinkJarURL:     "local:///opt/flink/lib/flink-connector-jdbc-clickhouse.jar",
-		FlinkJDBCConnectorJarURL:  "local:///opt/flink/lib/flink-connector-jdbc.jar",
-		DorisDriverJarURL:         "local:///opt/flink/lib/mysql-connector-j.jar",
-		DorisFlinkConnectorJarURL: "local:///opt/flink/lib/flink-doris-connector.jar",
-		PostgreSQLDriverJarURL:    "local:///opt/flink/lib/postgresql.jar",
-		FlinkStateRoot:            "s3://flink-state/flink",
-		S3Endpoint:                "http://lakehouse-minio:9000",
-		S3PathStyleAccess:         "true",
+		KubernetesNamespace:      "lakehouse",
+		KubernetesFlinkImage:     "registry.example/flink-runtime:v1",
+		FlinkArtifactMode:        "image",
+		FlinkJarsPVC:             "flink-jars-pvc",
+		FlinkRunnerJarURL:        "local:///opt/flink/usrlib/flink-sql-runner-example.jar",
+		IcebergRuntimeJarURL:     "local:///opt/flink/lib/iceberg-flink-runtime.jar",
+		IcebergAWSBundleJarURL:   "local:///opt/flink/lib/iceberg-aws-bundle.jar",
+		MySQLDriverJarURL:        "local:///opt/flink/lib/mysql-connector-j.jar",
+		ClickHouseDriverJarURL:   "local:///opt/flink/lib/clickhouse-jdbc.jar",
+		ClickHouseFlinkJarURL:    "local:///opt/flink/lib/flink-connector-jdbc-clickhouse.jar",
+		FlinkJDBCConnectorJarURL: "local:///opt/flink/lib/flink-connector-jdbc.jar",
+		PostgreSQLDriverJarURL:   "local:///opt/flink/lib/postgresql.jar",
+		FlinkStateRoot:           "s3://flink-state/flink",
+		S3Endpoint:               "http://lakehouse-minio:9000",
+		S3PathStyleAccess:        "true",
 	}
 	for _, test := range []struct {
 		name string
@@ -175,7 +173,6 @@ func TestImageModeBundledRuntimePathsOmitLegacyArtifactBlocks(t *testing.T) {
 		{name: "cdc-yaml", job: domain.SyncJob{JobType: domain.JobTypeCDCYAML}},
 		{name: "kafka", job: domain.SyncJob{SyncMode: domain.SyncModeCDC, Kafka: &domain.KafkaJobConfig{ConsumerGroup: "group-a"}}},
 		{name: "cdc", job: domain.SyncJob{SyncMode: domain.SyncModeCDC}},
-		{name: "doris-template", job: domain.SyncJob{JobType: domain.JobTypeDorisSync, SyncMode: domain.SyncModeIncremental, SQLMode: domain.SQLModeTemplate}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := NewArtifactTemplateService(cfg).buildGeneratedFlinkDeployment(test.job)
@@ -283,11 +280,13 @@ func TestImageModeGeneratedFlinkDeploymentVariantsOmitLegacyArtifacts(t *testing
 				"image: registry.example.com/lakehouse/flink-runtime:v1",
 				"s3.endpoint: http://minio:9000",
 				"s3.path.style.access: \"true\"",
-				"state.checkpoints.dir: s3://flink-state/flink",
 			} {
 				if !strings.Contains(yaml, want) {
 					t.Fatalf("image-mode %s FlinkDeployment lost %q:\n%s", name, want, yaml)
 				}
+			}
+			if !strings.Contains(yaml, "s3://flink-state/flink/checkpoints/lakehouse-job-") {
+				t.Fatalf("image-mode %s FlinkDeployment lost checkpoint location:\n%s", name, yaml)
 			}
 		})
 	}

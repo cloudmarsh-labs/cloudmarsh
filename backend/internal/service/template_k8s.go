@@ -75,11 +75,29 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJ
 }
 
 func (s *ArtifactTemplateService) buildGeneratedDefaultFlinkDeployment(job domain.SyncJob) string {
-	return s.buildGeneratedFlinkDeploymentWithTemplate(job, s.flinkDeploymentTemplateFormat())
+	template := s.flinkDeploymentTemplateFormat()
+	if isKafkaJob(job) || isCDCJob(job) || isAccelerationJob(job) {
+		template = withoutBuiltinBatchTuning(template)
+	} else if isLegacyBatchTemplate(template) {
+		template = withFlinkBatchTuning(defaultFlinkDeploymentTemplate())
+	}
+	return s.buildGeneratedFlinkDeploymentWithTemplate(job, template)
 }
 
 func (s *ArtifactTemplateService) buildGeneratedLakehouseFlinkDeployment(job domain.SyncJob) string {
-	return s.buildGeneratedFlinkDeploymentWithTemplate(job, s.lakehouseFlinkDeploymentTemplateFormat())
+	template := s.lakehouseFlinkDeploymentTemplateFormat()
+	if isLegacyBatchTemplate(template) {
+		template = defaultLakehouseFlinkDeploymentTemplate()
+	}
+	return s.buildGeneratedFlinkDeploymentWithTemplate(job, template)
+}
+
+func withoutBuiltinBatchTuning(template string) string {
+	builtin := withFlinkBatchTuning(defaultFlinkDeploymentTemplate())
+	if template == builtin || template == normalizeFlinkDeploymentFetchDepsTemplate(builtin) {
+		return defaultFlinkDeploymentTemplate()
+	}
+	return template
 }
 
 func (s *ArtifactTemplateService) buildGeneratedAccelerationFlinkDeployment(job domain.SyncJob) string {

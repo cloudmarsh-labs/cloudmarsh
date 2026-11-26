@@ -1,0 +1,35 @@
+# The build context is the lakehouse-platform root. Only the Vben workspace
+# and documentation sources needed by Dockerfile.k8s are copied into it.
+**
+!frontend-vben/
+frontend-vben/**
+!frontend-vben/package.json
+!frontend-vben/pnpm-lock.yaml
+!frontend-vben/pnpm-workspace.yaml
+!frontend-vben/turbo.json
+!frontend-vben/internal/
+!frontend-vben/internal/**
+!frontend-vben/packages/
+!frontend-vben/packages/**
+!frontend-vben/scripts/
+!frontend-vben/scripts/**
+!frontend-vben/apps/
+!frontend-vben/apps/web-antd/
+!frontend-vben/apps/web-antd/**
+!docs-site/
+docs-site/**
+!docs-site/package.json
+!docs-site/package-lock.json
+!docs-site/index.html
+!docs-site/public/
+!docs-site/public/**
+!docs-site/src/
+!docs-site/src/**
+**/node_modules/
+**/dist/
+**/.turbo/
+**/artifacts/
+**/.env
+**/.env.*
+**/*.key
+**/*.pem

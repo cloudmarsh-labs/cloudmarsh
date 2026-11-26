@@ -25,6 +25,7 @@ type Handler struct {
 	flinkSQLAgent    *service.FlinkSQLAgentService
 	consoleArtifacts *service.ConsoleArtifactService
 	trinoQueries     *service.TrinoQueryService
+	trinoQueryQueue  *service.TrinoQueryQueue
 	trinoAccess      *service.TrinoAccessControlService
 	amoro            *service.AmoroService
 	repo             *store.Repository
@@ -47,6 +48,7 @@ func NewRouter(
 	consoleArtifacts *service.ConsoleArtifactService,
 	trinoQueries *service.TrinoQueryService,
 	trinoAccess *service.TrinoAccessControlService,
+	trinoQueryQueue *service.TrinoQueryQueue,
 	repo *store.Repository,
 	amoroServices ...*service.AmoroService,
 ) *gin.Engine {
@@ -71,6 +73,7 @@ func NewRouter(
 		consoleArtifacts: consoleArtifacts,
 		trinoQueries:     trinoQueries,
 		trinoAccess:      trinoAccess,
+		trinoQueryQueue:  trinoQueryQueue,
 		amoro:            amoro,
 		repo:             repo,
 	}
@@ -107,6 +110,11 @@ func NewRouter(
 		secured.POST("/auth/trino-token", handler.trinoToken)
 		secured.GET("/trino/catalogs", handler.trinoCatalogs)
 		secured.POST("/trino/query", handler.trinoQuery)
+		secured.GET("/trino/query-queue", handler.listTrinoQueryQueue)
+		secured.POST("/trino/query-queue", handler.submitTrinoQueryQueue)
+		secured.GET("/trino/query-queue/:id", handler.getTrinoQueryQueueEntry)
+		secured.GET("/trino/query-queue/:id/result", handler.getTrinoQueryQueueResult)
+		secured.POST("/trino/query-queue/:id/cancel", handler.cancelTrinoQueryQueueEntry)
 		secured.GET("/dashboard", handler.dashboard)
 		secured.GET("/dashboard/run-trend", handler.dashboardRunTrend)
 		secured.GET("/lineage/map", handler.lineageMap)

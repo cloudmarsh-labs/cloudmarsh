@@ -1,6 +1,7 @@
 import YAML from 'yaml'
 import type { UsableSourceTable } from '../api/client'
 import type { CdcYamlCaptureScope, CdcYamlRouteMode, CdcYamlTableTransform } from '../types/domain'
+import { patchYamlScalarPath } from './yamlScalarPatch'
 
 export type CdcYamlUpgradeMode = 'savepoint' | 'last-state' | 'stateless'
 
@@ -43,12 +44,10 @@ export function patchCdcYamlPreview(
   artifacts: CdcYamlPreviewArtifacts,
   context: CdcYamlPreviewContext
 ): CdcYamlPreviewArtifacts {
-  if (!pipelineMatchesEndpoints(artifacts.sql, context)) {
-    return artifacts
-  }
+  const matches = pipelineMatchesEndpoints(artifacts.sql, context)
   return {
-    sql: patchPipelineYaml(artifacts.sql, context),
-    flinkDeploymentYaml: patchFlinkDeploymentYaml(artifacts.flinkDeploymentYaml, context)
+    sql: matches ? patchPipelineYaml(artifacts.sql, context) : artifacts.sql,
+    flinkDeploymentYaml: patchFlinkDeploymentResources(artifacts.flinkDeploymentYaml, context.form)
   }
 }
 
@@ -90,17 +89,26 @@ function patchPipelineYaml(yaml: string, context: CdcYamlPreviewContext) {
   })
 }
 
-function patchFlinkDeploymentYaml(yaml: string, context: CdcYamlPreviewContext) {
-  return updateYamlDocument(yaml, (document) => {
-    const { form } = context
-    const parallelism = positiveInteger(form.parallelism, 1)
-    setScalar(document, ['spec', 'job', 'parallelism'], parallelism)
-    setScalar(document, ['spec', 'job', 'upgradeMode'], form.upgradeMode)
-    setScalar(document, ['spec', 'flinkConfiguration', 'parallelism.default'], String(parallelism))
-    setScalar(document, ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'], String(parallelism))
-    setScalar(document, ['spec', 'flinkConfiguration', 'execution.checkpointing.interval'], form.checkpointInterval)
-    setScalar(document, ['spec', 'taskManager', 'replicas'], positiveInteger(form.taskManagerReplicas, 1))
-  })
+function patchFlinkDeploymentResources(yaml: string, form: CdcYamlPreviewForm) {
+  let next = yaml
+  const pathValue = (path: string[], value: string | number) => {
+    next = patchYamlScalarPath(next, path, value)
+  }
+  // Apply the managed runtime fields directly to the current FlinkDeployment
+  // while keeping all other flinkConfiguration and pod settings unchanged.
+  // CPU and memory are not form-managed here, so their YAML scalar types stay
+  // unchanged. In particular, do not rewrite a process-size total without
+  // updating Flink's derived memory settings.
+  pathValue(['spec', 'job', 'parallelism'], positiveInteger(form.parallelism, 1))
+  pathValue(['spec', 'job', 'upgradeMode'], form.upgradeMode)
+  pathValue(['spec', 'flinkConfiguration', 'parallelism.default'], String(positiveInteger(form.parallelism, 1)))
+  pathValue(
+    ['spec', 'flinkConfiguration', 'table.exec.resource.default-parallelism'],
+    String(positiveInteger(form.parallelism, 1))
+  )
+  pathValue(['spec', 'flinkConfiguration', 'execution.checkpointing.interval'], form.checkpointInterval)
+  pathValue(['spec', 'taskManager', 'replicas'], positiveInteger(form.taskManagerReplicas, 1))
+  return next
 }
 
 function updateStartupOptions(document: YAML.Document, form: CdcYamlPreviewForm) {

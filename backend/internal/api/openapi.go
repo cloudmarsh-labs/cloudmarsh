@@ -330,6 +330,8 @@ func openAPIJSONBody(description string, schema gin.H) gin.H {
 func openAPIQueryParameters(route swaggerRoute) []gin.H {
 	path := route.pattern
 	switch {
+	case path == "/api/v1/trino/query-queue":
+		return []gin.H{openAPIQuery("group", "string", "adhoc", "查询资源分组"), openAPIQuery("limit", "integer", 20, "最近完成记录数量")}
 	case strings.HasSuffix(path, "/dashboard/run-trend"):
 		return []gin.H{openAPIQuery("days", "integer", 7, "时间范围（天）")}
 	case strings.HasSuffix(path, "/jobs/page"), strings.HasSuffix(path, "/dags/page"):

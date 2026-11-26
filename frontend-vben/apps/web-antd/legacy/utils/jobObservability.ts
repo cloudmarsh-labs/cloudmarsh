@@ -46,7 +46,7 @@ export function isLakehouseEndpoint(sourceId?: string) {
 }
 
 /**
- * 按批次非 CDC 同步的数据任务（SQL 加工、Doris、数据加速、补数克隆）暂不接入实时看板。
+ * 按批次非 CDC 同步的数据任务（SQL 加工、数据加速、补数克隆）暂不接入实时看板。
  * 历史任务可能没有 jobType，用 syncMode 兜底判断 CDC。
  */
 export function isStreamMonitoringJob(job: Pick<SyncJob, 'jobType' | 'syncMode' | 'cloneKind'>) {
@@ -174,14 +174,12 @@ export function jobTypeLabel(job: Pick<SyncJob, 'jobType' | 'syncMode' | 'cloneK
   if (job.cloneKind === 'manual_backfill') return '补数任务'
   if (job.jobType === 'acceleration') return '数据加速任务'
   if (job.jobType === 'cdc_yaml') return 'CDC YAML 任务'
-  if (job.jobType === 'doris_sync') return 'Doris 同步任务'
   return 'SQL 加工任务'
 }
 
 export function jobTypeTagColor(job: Pick<SyncJob, 'jobType' | 'syncMode' | 'cloneKind'>) {
   if (job.cloneKind === 'manual_backfill') return 'volcano'
   if (job.jobType === 'acceleration') return 'gold'
-  if (job.jobType === 'doris_sync') return 'geekblue'
   if (job.jobType === 'cdc_yaml' || job.syncMode === 'cdc') return 'purple'
   return 'blue'
 }
@@ -189,7 +187,6 @@ export function jobTypeTagColor(job: Pick<SyncJob, 'jobType' | 'syncMode' | 'clo
 export function syncModeLabel(job: Pick<SyncJob, 'syncMode' | 'jobType' | 'cloneKind'>) {
   if (job.cloneKind === 'manual_backfill') return '补数'
   if (job.jobType === 'acceleration') return '常驻加速'
-  if (job.jobType === 'doris_sync') return job.syncMode === 'incremental' ? '周期增量' : '全量一次'
   if (job.jobType === 'cdc_yaml' || job.syncMode === 'cdc') return 'CDC 实时'
   if (job.syncMode === 'incremental') return '增量'
   return '全量'

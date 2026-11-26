@@ -1,19 +1,14 @@
 <script lang="ts" setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 
 import JobAccelerationForm from './job-acceleration-form.vue';
-import JobDorisForm from './job-doris-form.vue';
 import JobCdcYamlForm from './job-cdc-yaml-form.vue';
 import JobSqlForm from './job-sql-form.vue';
 import { patchFlinkDeploymentComponentMetrics } from './utils/flinkComponentMetrics';
 import JobConfigPanel from './job-config-panel.vue';
-import {
-  NEW_JOB_RESOURCE_DEFAULTS,
-  resourceValuesForCreate,
-} from './utils/jobResourceDefaults';
 
 import { authState } from '#/auth';
 
@@ -21,14 +16,10 @@ import { Button, Card, Checkbox, Modal, Space, Tag, message } from 'ant-design-v
 
 import {
   api,
-  type CreateJobPayload,
   type LakehouseSource,
   type JobRunStatus,
   type SyncJob,
   type SyncMode,
-  type UsableSourceTable,
-  type LakehouseCatalogTable,
-  type LakehouseTableStructure,
 } from '#/lakehouse-api';
 
 const router = useRouter();
@@ -44,13 +35,11 @@ const search = ref('');
 const syncMode = ref<SyncMode | undefined>();
 const lastRunStatus = ref<JobRunStatus | undefined>();
 const sources = ref<LakehouseSource[]>([]);
-const sourceTables = ref<UsableSourceTable[]>([]);
-const sourceTablesLoading = ref(false);
 const metricsTogglingJobId = ref('');
 const hasLoadedJobs = ref(false);
 const createOpen = ref(false);
-const createLoading = ref(false);
 const createError = ref('');
+const createSourcesLoading = ref(false);
 const actionLoading = reactive<Record<string, boolean>>({});
 const batchMode = ref(false);
 const selectedJobIds = ref<string[]>([]);
@@ -58,379 +47,71 @@ const cloneOpen = ref(false);
 const cloneSource = ref<SyncJob | null>(null);
 const cloneName = ref('');
 const cloneOptions = reactive({ copySqlOverride: true, copyFlinkDeploymentOverride: true, copyCronJobOverride: true });
-const createKind = ref<'picker' | 'sql_sync' | 'cdc_yaml' | 'acceleration' | 'doris_sync'>('picker');
-const catalogTables = ref<LakehouseCatalogTable[]>([]);
-const catalogLoading = ref(false);
-const tableStructure = ref<LakehouseTableStructure | null>(null);
-const createForm = reactive({
-  name: '',
-  sourceId: '',
-  sourceDatabase: '',
-  sourceTableId: '',
-  targetSourceId: '__lakehouse__',
-  targetCatalog: 'lakehouse',
-  targetDatabase: '',
-  targetTable: '',
-  syncMode: 'overwrite' as SyncMode,
-  scheduleEnabled: false,
-  cron: '0 0 * * *',
-  ...NEW_JOB_RESOURCE_DEFAULTS,
-  taskManagerReplicas: 1,
-  parallelism: 1,
-  componentMetricsEnabled: false,
-  incrementalEnabled: false,
-  incrementalConditions: [] as Array<{ field: string; logic: 'AND' | 'OR' }>,
-  sqlMode: 'template' as 'custom' | 'template',
-  sqlOverride: '',
-  captureScope: 'table' as 'database' | 'table',
-  routeMode: 'same-name',
-  sourceTableIds: [] as string[],
-  tableTransforms: [] as any[],
-  cdcStartupMode: 'initial',
-  cdcStartupTimestamp: '',
-  cdcStartupOffsetFile: '',
-  cdcStartupOffsetPos: '',
-  cdcServerId: '',
-  cdcServerTimeZone: 'Asia/Shanghai',
-  cdcSchemaEvolution: 'lenient',
-  cdcIcebergVersion: '2',
-});
-const accelerationForm = reactive({
-  name: '',
-  sourceCatalog: 'lakehouse',
-  sourceDatabase: '',
-  sourceTable: '',
-  targetSourceId: '',
-  transferMode: 'full' as 'full' | 'incremental',
-  cursorFields: [] as string[],
-  parallelism: 1,
-  taskManagerReplicas: 1,
-});
-const createCdcSourceIsMongo = computed(
-  () => sources.value.find((source) => source.id === createForm.sourceId)?.type === 'mongodb',
-);
-function selectedSource() {
-  return sources.value.find((source) => source.id === createForm.sourceId);
-}
-
-function selectedTable() {
-  return sourceTables.value.find((table) => table.id === createForm.sourceTableId);
-}
+const createKind = ref<'picker' | 'realtime_source' | 'realtime_kafka' | 'realtime_cdc' | 'sql_sync' | 'acceleration'>('picker');
+const createSourceId = ref<string>();
+const createTitles = {
+  picker: '新建任务',
+  realtime_source: '新建实时同步任务',
+  realtime_kafka: '新建实时同步任务',
+  realtime_cdc: '新建实时同步任务',
+  sql_sync: '新建同步任务',
+  acceleration: '新建数据加速任务',
+};
 
 async function loadCreateSources() {
+  if (createSourcesLoading.value) return;
+  createSourcesLoading.value = true;
+  createError.value = '';
   try {
-    sources.value = (await api.getUsableSources()) as typeof sources.value;
-    const allowedIds = createKind.value === 'cdc_yaml' ? cdcSourceOptions.value.map((option) => option.value) : sources.value.map((source) => source.id);
-    if (!allowedIds.includes(createForm.sourceId)) createForm.sourceId = allowedIds[0] ?? '';
+    sources.value = await api.getUsableSources();
+    if (!realtimeSources.value.some((source) => source.id === createSourceId.value)) {
+      createSourceId.value = undefined;
+    }
   } catch (cause) {
     createError.value = cause instanceof Error ? cause.message : '数据源加载失败';
-  }
-}
-
-async function loadCatalogTables() {
-  catalogLoading.value = true;
-  try {
-    catalogTables.value = await api.getLakehouseCatalogTables();
-    if (!accelerationForm.targetSourceId) accelerationForm.targetSourceId = accelerationTargetOptions.value[0]?.value ?? '';
-    const first = catalogTables.value[0];
-    if (first && !accelerationForm.sourceDatabase) {
-      accelerationForm.sourceCatalog = first.catalog;
-      accelerationForm.sourceDatabase = first.database;
-      accelerationForm.sourceTable = first.table;
-    }
-    await loadAccelerationStructure();
-  } catch (cause) {
-    createError.value = cause instanceof Error ? cause.message : '湖仓表目录加载失败';
   } finally {
-    catalogLoading.value = false;
-  }
-}
-
-async function loadAccelerationStructure() {
-  if (!accelerationForm.sourceDatabase || !accelerationForm.sourceTable) {
-    tableStructure.value = null;
-    return;
-  }
-  try {
-    tableStructure.value = await api.getLakehouseTableStructure(accelerationForm.sourceCatalog, accelerationForm.sourceDatabase, accelerationForm.sourceTable);
-    if (accelerationForm.transferMode === 'incremental' && accelerationForm.cursorFields.length === 0) {
-      accelerationForm.cursorFields = tableStructure.value.fields.filter((field) => !field.nullable).map((field) => field.name).slice(0, 1);
-    }
-  } catch (cause) {
-    tableStructure.value = null;
-    createError.value = cause instanceof Error ? cause.message : '湖仓表结构加载失败';
-  }
-}
-
-async function loadCreateTables() {
-  sourceTables.value = [];
-  createForm.sourceTableId = '';
-  if (!createForm.sourceId) return;
-  sourceTablesLoading.value = true;
-  try {
-    sourceTables.value = await api.getUsableSourceTables(createForm.sourceId);
-    const first = sourceTables.value[0];
-    if (first) {
-      createForm.sourceTableId = first.id;
-      createForm.targetDatabase = first.databaseName;
-      createForm.targetTable = first.tableName;
-      if (createKind.value === 'cdc_yaml' && !createForm.sourceTableIds.length) {
-        createForm.sourceTableIds = [first.id];
-      }
-      createForm.sourceDatabase = first.databaseName;
-    }
-  } catch (cause) {
-    createError.value = cause instanceof Error ? cause.message : '源表加载失败';
-  } finally {
-    sourceTablesLoading.value = false;
+    createSourcesLoading.value = false;
   }
 }
 
 function openCreate() {
-  createError.value = '';
-  createForm.name = '';
-  createForm.targetSourceId = '__lakehouse__';
-  createForm.targetCatalog = 'lakehouse';
-  createForm.targetDatabase = '';
-  createForm.targetTable = '';
-  createForm.syncMode = 'overwrite';
-  createForm.scheduleEnabled = false;
-  createForm.cron = '0 0 * * *';
-  Object.assign(createForm, resourceValuesForCreate());
-  createForm.taskManagerReplicas = 1;
-  createForm.parallelism = 1;
-  createForm.componentMetricsEnabled = false;
-  createForm.incrementalEnabled = false;
-  createForm.incrementalConditions = [];
-  createForm.sqlMode = 'template';
-  createForm.sqlOverride = '';
-  createForm.captureScope = 'table';
-  createForm.sourceTableIds = [];
-  createForm.tableTransforms = [];
-  createForm.cdcStartupMode = 'initial';
-  createForm.cdcStartupTimestamp = '';
-  createForm.cdcStartupOffsetFile = '';
-  createForm.cdcStartupOffsetPos = '';
-  createForm.cdcServerId = '';
-  createForm.cdcServerTimeZone = 'Asia/Shanghai';
-  createForm.cdcSchemaEvolution = 'lenient';
-  createForm.cdcIcebergVersion = '2';
-  createKind.value = 'picker';
-  Object.assign(accelerationForm, { name: '', sourceCatalog: 'lakehouse', sourceDatabase: '', sourceTable: '', targetSourceId: '', transferMode: 'full', cursorFields: [], parallelism: 1, taskManagerReplicas: 1 });
-  catalogTables.value = [];
-  tableStructure.value = null;
+  resetCreateKind();
   createOpen.value = true;
-  if (!sources.value.length) void loadCreateSources();
-  else void loadCreateTables();
 }
 
-function selectCreateKind(kind: Exclude<typeof createKind.value, 'picker'>) {
+function selectCreateKind(kind: 'acceleration' | 'realtime_source' | 'sql_sync') {
   createKind.value = kind;
-  createError.value = '';
-  if (kind === 'doris_sync') return;
-  if (kind === 'acceleration') {
-    void loadCatalogTables();
-    return;
-  }
-  if (kind === 'cdc_yaml') {
-    const first = cdcSourceOptions.value[0];
-    createForm.sourceId = first?.value ?? '';
-    createForm.syncMode = 'cdc';
-    createForm.scheduleEnabled = false;
-  }
-  void loadCreateTables();
+  if (kind === 'realtime_source') void loadCreateSources();
 }
 
 function resetCreateKind() {
-  if (!createLoading.value) createKind.value = 'picker';
+  createKind.value = 'picker';
+  createSourceId.value = undefined;
+  createError.value = '';
+}
+
+function backFromCreateForm() {
+  if (createKind.value === 'realtime_kafka' || createKind.value === 'realtime_cdc') {
+    createKind.value = 'realtime_source';
+    return;
+  }
+  resetCreateKind();
+}
+
+function selectRealtimeSource() {
+  const source = realtimeSources.value.find((item) => item.id === createSourceId.value);
+  if (!source) return;
+  createKind.value = source.type === 'kafka' ? 'realtime_kafka' : 'realtime_cdc';
 }
 
 function closeCreate() {
-  if (!createLoading.value) createOpen.value = false;
+  createOpen.value = false;
 }
 
-async function handleCreateSqlSaved() {
-  createOpen.value = false;
+async function handleCreateSaved() {
+  closeCreate();
   await loadJobs(1);
 }
-
-async function handleCreateAccelerationSaved() {
-  createOpen.value = false;
-  await loadJobs(1);
-}
-
-async function handleCreateDorisSaved() {
-  createOpen.value = false;
-  await loadJobs(1);
-}
-
-async function handleCreateCdcSaved() {
-  createOpen.value = false;
-  await loadJobs(1);
-}
-async function submitCreate() {
-  if (createKind.value === 'picker') return;
-  if (createKind.value === 'acceleration') {
-    if (!accelerationForm.targetSourceId || !accelerationForm.sourceDatabase || !accelerationForm.sourceTable) {
-      createError.value = '请补全湖仓表、ClickHouse 目标和任务名';
-      return;
-    }
-    createLoading.value = true;
-    createError.value = '';
-    try {
-      await api.createJob({
-        jobType: 'acceleration',
-        name: accelerationForm.name.trim() || `${accelerationForm.sourceTable}-加速`,
-        sourceId: '__lakehouse__',
-        sourceTableId: '',
-        sourceCatalog: accelerationForm.sourceCatalog,
-        sourceDatabase: accelerationForm.sourceDatabase,
-        sourceTable: accelerationForm.sourceTable,
-        targetSourceId: accelerationForm.targetSourceId,
-        targetCatalog: '',
-        targetDatabase: accelerationForm.sourceDatabase,
-        targetTable: accelerationForm.sourceTable,
-        syncMode: accelerationForm.transferMode === 'incremental' ? 'incremental' : 'overwrite',
-        sqlMode: 'template',
-        schedule: { enabled: false, cron: '' },
-        resources: resourceValuesForCreate({
-          taskManagerReplicas: Math.max(1, Number(accelerationForm.taskManagerReplicas) || 1),
-          parallelism: Math.max(1, Number(accelerationForm.parallelism) || 1),
-        }),
-        incremental: accelerationForm.transferMode === 'incremental' ? { enabled: true, conditions: accelerationForm.cursorFields.map((field) => ({ field })) } : { enabled: false, conditions: [] },
-      });
-      message.success('数据加速任务已创建');
-      createOpen.value = false;
-      await loadJobs(1);
-    } catch (cause) {
-      createError.value = cause instanceof Error ? cause.message : '创建数据加速任务失败';
-    } finally {
-      createLoading.value = false;
-    }
-    return;
-  }
-  const table = selectedTable();
-  const source = selectedSource();
-  const cdcDatabaseScope =
-    createKind.value === 'cdc_yaml' && createForm.captureScope === 'database';
-  if (!source || !createForm.name.trim() || (createKind.value === 'cdc_yaml' ? !createForm.sourceDatabase : !table)) {
-    createError.value = createKind.value === 'cdc_yaml' ? '请补全任务名、同步源和源库' : '请补全任务名、同步源和源表';
-    return;
-  }
-  if (createKind.value === 'cdc_yaml' && !cdcDatabaseScope && !createForm.sourceTableIds.length) {
-    createError.value = '请选择至少一张源表';
-    return;
-  }
-  const cdcNeedsTargetTable =
-    createKind.value === 'cdc_yaml' &&
-    createForm.captureScope === 'table' &&
-    createForm.sourceTableIds.length === 1;
-  if (!createForm.targetDatabase.trim() || (createKind.value !== 'cdc_yaml' && !createForm.targetTable.trim()) || (cdcNeedsTargetTable && !createForm.targetTable.trim())) {
-    createError.value = '请补全目标库和目标表';
-    return;
-  }
-  if (createForm.syncMode !== 'cdc' && createForm.scheduleEnabled && !createForm.cron.trim()) {
-    createError.value = '启用调度后请输入 Cron 表达式';
-    return;
-  }
-  if (
-    (createKind.value === 'cdc_yaml' || createForm.syncMode === 'cdc') &&
-    createForm.cdcStartupMode === 'timestamp' &&
-    !createForm.cdcStartupTimestamp
-  ) {
-    createError.value = 'CDC 按时间点启动时必须选择开始消费时间';
-    return;
-  }
-  if (
-    !createCdcSourceIsMongo.value &&
-    createForm.cdcStartupMode === 'specific-offset' &&
-    (!createForm.cdcStartupOffsetFile.trim() || !createForm.cdcStartupOffsetPos.trim())
-  ) {
-    createError.value = 'CDC 指定 binlog 位点时必须填写 binlog 文件和 pos';
-    return;
-  }
-  createLoading.value = true;
-  createError.value = '';
-  const payload: CreateJobPayload = {
-    jobType: createKind.value === 'cdc_yaml' ? 'cdc_yaml' : 'sql_sync',
-    name: createForm.name.trim(),
-    sourceId: source.id,
-    sourceTableId: cdcDatabaseScope ? '' : (table?.id ?? createForm.sourceTableIds[0] ?? ''),
-    sourceCatalog: source.type,
-    sourceDatabase: createForm.sourceDatabase || table?.databaseName || '',
-    sourceTable: cdcDatabaseScope ? '*' : (table?.tableName ?? ''),
-    targetSourceId: createForm.targetSourceId,
-    targetCatalog: createForm.targetSourceId === '__lakehouse__' ? (createForm.targetCatalog.trim() || 'lakehouse') : '',
-    targetDatabase: createForm.targetDatabase.trim(),
-    targetTable:
-      createKind.value === 'cdc_yaml'
-        ? cdcNeedsTargetTable
-          ? createForm.targetTable.trim()
-          : '*'
-        : createForm.targetTable.trim(),
-    syncMode: createKind.value === 'cdc_yaml' ? 'cdc' : createForm.syncMode,
-    sqlMode: createForm.sqlMode,
-    sqlOverride: createForm.sqlMode === 'custom' ? createForm.sqlOverride : '',
-    schedule: {
-      enabled: createForm.syncMode !== 'cdc' && createForm.scheduleEnabled,
-      cron: createForm.syncMode !== 'cdc' && createForm.scheduleEnabled ? createForm.cron.trim() : '',
-    },
-    resources: {
-      ...resourceValuesForCreate({
-        jobManagerCpu: createForm.jobManagerCpu.trim(),
-        jobManagerMemory: createForm.jobManagerMemory.trim(),
-        taskManagerCpu: createForm.taskManagerCpu.trim(),
-        taskManagerMemory: createForm.taskManagerMemory.trim(),
-      }),
-      taskManagerReplicas: Math.max(1, Number(createForm.taskManagerReplicas) || 1),
-      parallelism: Math.max(1, Number(createForm.parallelism) || 1),
-    },
-    componentMetricsEnabled: createForm.componentMetricsEnabled,
-    incremental: {
-      conditions: createForm.incrementalConditions
-        .filter((item) => item.field.trim())
-        .map((item) => ({ field: item.field.trim(), logic: item.logic })),
-      enabled: createForm.incrementalEnabled && createForm.syncMode !== 'overwrite',
-    },
-    cdc: {
-      enabled: createKind.value === 'cdc_yaml' || createForm.syncMode === 'cdc',
-      serverId: createForm.cdcServerId.trim(),
-      serverTimeZone: createForm.cdcServerTimeZone.trim() || 'Asia/Shanghai',
-      startupMode: createForm.cdcStartupMode,
-      startupOffsetFile: createForm.cdcStartupOffsetFile.trim(),
-      startupOffsetPos: createForm.cdcStartupOffsetPos.trim(),
-      startupTimestampMillis: createForm.cdcStartupTimestamp,
-      upgradeMode: 'savepoint',
-    },
-    cdcYaml: createKind.value === 'cdc_yaml' ? { captureScope: createForm.captureScope, sourceTableIds: createForm.captureScope === 'database' ? [] : createForm.sourceTableIds, targetCatalog: createForm.targetCatalog || 'lakehouse', targetDatabase: createForm.targetDatabase, targetTable: cdcNeedsTargetTable ? createForm.targetTable.trim() : '', routeMode: cdcNeedsTargetTable ? createForm.routeMode : 'same-name', startupMode: createForm.cdcStartupMode, schemaEvolution: createForm.cdcSchemaEvolution, icebergFormatVersion: createForm.cdcIcebergVersion, tableTransforms: createForm.tableTransforms } : undefined,
-  };
-  try {
-    await api.createJob(payload);
-    message.success('任务已创建');
-    createOpen.value = false;
-    await loadJobs(1);
-  } catch (cause) {
-    createError.value = cause instanceof Error ? cause.message : '创建任务失败';
-  } finally {
-    createLoading.value = false;
-  }
-}
-
-watch(() => createForm.sourceId, () => {
-  if (createOpen.value) void loadCreateTables();
-});
-
-watch(() => createForm.syncMode, (mode) => {
-  if (mode === 'cdc') createForm.scheduleEnabled = false;
-});
-
-watch(() => createForm.sqlMode, (mode) => {
-  if (mode !== 'custom' || createForm.sqlOverride.trim()) return;
-  const table = selectedTable();
-  const source = selectedSource();
-  if (!table || !source) return;
-  createForm.sqlOverride = `INSERT INTO ${createForm.targetCatalog || 'lakehouse'}.${createForm.targetDatabase || table.databaseName}.${createForm.targetTable || table.tableName}\nSELECT *\nFROM ${source.type || 'source'}.${table.databaseName}.${table.tableName};\n`;
-});
 
 onMounted(() => {
   void loadJobs();
@@ -447,15 +128,17 @@ const emptyDescription = computed(() => {
     ? `空间“${tenant}”没有符合筛选条件的同步任务`
     : `空间“${tenant}”还没有同步任务`;
 });
-const cdcSourceOptions = computed(() =>
-  sources.value
-    .filter((source) => source.type === 'mysql' || source.type === 'mongodb')
-    .map((source) => ({ label: `${source.name}（${source.type}）`, value: source.id })),
-);
-const accelerationTargetOptions = computed(() =>
-  sources.value
-    .filter((source) => source.type === 'clickhouse')
-    .map((source) => ({ label: `${source.name}（ClickHouse）`, value: source.id })),
+const realtimeSourceTypes = new Map([
+  ['kafka', 'Kafka'],
+  ['mysql', 'MySQL'],
+  ['mongodb', 'MongoDB'],
+]);
+const realtimeSources = computed(() => sources.value.filter((source) => realtimeSourceTypes.has(source.type)));
+const realtimeSourceOptions = computed(() =>
+  realtimeSources.value.map((source) => ({
+    label: `${source.name}（${realtimeSourceTypes.get(source.type)}）`,
+    value: source.id,
+  })),
 );
 const columns = [
   { title: '任务名', key: 'name', width: 280 },
@@ -509,7 +192,6 @@ function targetColor(job: SyncJob) {
 }
 
 function modeLabel(job: SyncJob) {
-  if (job.jobType === 'doris_sync') return 'Doris 同步';
   if (job.jobType === 'acceleration') return '数据加速';
   if (job.jobType === 'cdc_yaml') return 'CDC YAML';
   return { cdc: 'CDC 实时', incremental: '增量', overwrite: '全量' }[job.syncMode] ?? job.syncMode;
@@ -517,7 +199,6 @@ function modeLabel(job: SyncJob) {
 
 function modeColor(job: SyncJob) {
   if (job.jobType === 'acceleration') return 'gold';
-  if (job.jobType === 'doris_sync') return 'purple';
   return { cdc: 'purple', incremental: 'green', overwrite: 'blue' }[job.syncMode] ?? 'default';
 }
 
@@ -1012,60 +693,63 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
     </Card>
 
     <a-modal
-      :confirm-loading="createLoading"
       :open="createOpen"
-      :footer="createKind === 'picker' ? undefined : null"
-      :title="createKind === 'picker' ? '新建任务' : createKind === 'cdc_yaml' ? '新建 CDC YAML 任务' : createKind === 'acceleration' ? '新建数据加速任务' : createKind === 'doris_sync' ? '新建 Doris 同步任务' : '新建同步任务'"
+      :footer="null"
+      :title="createTitles[createKind]"
       :body-style="{ maxHeight: '68vh', overflowY: 'auto' }"
       centered
       :width="720"
+      destroy-on-close
       @cancel="closeCreate"
-      @ok="submitCreate"
     >
-      <a-alert v-if="createError" :message="createError" class="mb-4" show-icon type="error" />
-      <div v-if="createKind === 'picker'" class="grid grid-cols-1 gap-4 md:grid-cols-4">
+      <div v-if="createKind === 'picker'" class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <a-card hoverable class="cursor-pointer" @click="selectCreateKind('sql_sync')"><template #title>SQL 加工任务</template><div class="text-sm text-muted-foreground">批入湖、跑批和常规建模任务</div></a-card>
-        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('cdc_yaml')"><template #title>CDC YAML 任务</template><div class="text-sm text-muted-foreground">MySQL / MongoDB 实时同步到湖仓</div></a-card>
+        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('realtime_source')"><template #title>实时同步</template><div class="text-sm text-muted-foreground">Kafka / MySQL / MongoDB 实时同步到湖仓</div></a-card>
         <a-card hoverable class="cursor-pointer" @click="selectCreateKind('acceleration')"><template #title>数据加速任务</template><div class="text-sm text-muted-foreground">湖仓表同步到 ClickHouse</div></a-card>
-        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('doris_sync')"><template #title>Doris 同步任务</template><div class="text-sm text-muted-foreground">湖仓表按配置周期写入 Doris</div></a-card>
       </div>
-
-
-      <JobDorisForm
-        v-if="createKind === 'doris_sync'"
-        mode="create"
-        show-back
-        @back="resetCreateKind"
-        @cancel="closeCreate"
-        @saved="handleCreateDorisSaved"
-      />
+      <div v-else-if="createKind === 'realtime_source'" class="space-y-4">
+        <Button type="link" class="px-0" @click="resetCreateKind">重新选择任务类型</Button>
+        <a-alert v-if="createSourcesLoading" :message="sources.length ? '正在刷新数据源' : '正在加载数据源'" show-icon type="info" />
+        <a-alert v-else-if="createError" :message="createError" show-icon type="error">
+          <template #action><Button size="small" @click="loadCreateSources">重试</Button></template>
+        </a-alert>
+        <a-form v-else-if="realtimeSourceOptions.length" layout="vertical">
+          <a-form-item label="同步源">
+            <a-select v-model:value="createSourceId" :options="realtimeSourceOptions" option-filter-prop="label" placeholder="请选择数据源" show-search />
+          </a-form-item>
+          <div class="flex justify-end gap-2">
+            <Button @click="closeCreate">取消</Button>
+            <Button :disabled="!createSourceId" type="primary" @click="selectRealtimeSource">下一步</Button>
+          </div>
+        </a-form>
+        <a-empty v-else description="暂无 Kafka、MySQL 或 MongoDB 数据源" />
+      </div>
       <JobAccelerationForm
         v-else-if="createKind === 'acceleration'"
         mode="create"
         show-back
-        @back="resetCreateKind"
+        @back="backFromCreateForm"
         @cancel="closeCreate"
-        @saved="handleCreateAccelerationSaved"
+        @saved="handleCreateSaved"
       />
-
       <JobCdcYamlForm
-        v-else-if="createKind === 'cdc_yaml'"
+        v-else-if="createKind === 'realtime_cdc'"
+        :initial-source-id="createSourceId"
         mode="create"
         show-back
-        @back="resetCreateKind"
+        @back="backFromCreateForm"
         @cancel="closeCreate"
-        @saved="handleCreateCdcSaved"
+        @saved="handleCreateSaved"
       />
-
       <JobSqlForm
-        v-else-if="createKind === 'sql_sync'"
+        v-else-if="createKind === 'sql_sync' || createKind === 'realtime_kafka'"
+        :initial-source-id="createKind === 'realtime_kafka' ? createSourceId : ''"
         mode="create"
         show-back
-        @back="resetCreateKind"
+        @back="backFromCreateForm"
         @cancel="closeCreate"
-        @saved="handleCreateSqlSaved"
+        @saved="handleCreateSaved"
       />
-
     </a-modal>
 
     <a-drawer

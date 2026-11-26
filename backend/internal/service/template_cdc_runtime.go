@@ -3,7 +3,7 @@ package service
 import "strings"
 
 func (s *ArtifactTemplateService) patchCDCDeploymentRuntime(yaml string) string {
-	yaml = strings.ReplaceAll(yaml, "execution.runtime-mode: BATCH", "execution.runtime-mode: STREAMING")
+	yaml = upsertFlinkConfigurationEntry(yaml, "execution.runtime-mode", "STREAMING")
 	yaml = s.injectMySQLCDCConnectorJar(yaml)
 	yaml = s.injectMongoDBCDCConnectorJar(yaml)
 	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {

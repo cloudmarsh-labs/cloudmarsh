@@ -18,7 +18,9 @@ func stripFlinkSharedArtifacts(input string) string {
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 		trimmed := strings.TrimSpace(line)
 		if skipIndent >= 0 {
-			if indent == skipIndent && strings.HasPrefix(trimmed, "- name:") {
+			if trimmed == "" {
+				continue
+			} else if indent == skipIndent && strings.HasPrefix(trimmed, "- name:") {
 				skipIndent = -1
 			} else if indent < skipIndent {
 				skipIndent = -1

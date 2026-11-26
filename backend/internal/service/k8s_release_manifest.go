@@ -91,9 +91,8 @@ func (s *KubernetesReleaseService) applyManifest(ctx context.Context, manifest s
 		}
 
 		obj.SetResourceVersion(existing.GetResourceVersion())
-		// Creation time belongs to the existing object and is used by the
-		// Doris scheduler to distinguish an unreleased update from an idle
-		// deployment. Preserve it when a preview manifest is re-applied.
+		// Creation time belongs to the existing object. Preserve it when a
+		// preview manifest is re-applied.
 		obj.SetCreationTimestamp(existing.GetCreationTimestamp())
 		obj.SetUID(existing.GetUID())
 		if annotations := existing.GetAnnotations(); len(annotations) > 0 {

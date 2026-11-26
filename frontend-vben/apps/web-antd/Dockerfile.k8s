@@ -10,24 +10,43 @@ FROM ${NODE_BUILDER_IMAGE} AS builder
 ARG VITE_DSH_ENABLED
 ENV VITE_DSH_ENABLED=${VITE_DSH_ENABLED}
 
-WORKDIR /app
+WORKDIR /app/frontend-vben
 
 RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
-COPY internal ./internal
-COPY packages ./packages
-COPY scripts ./scripts
-COPY apps/web-antd ./apps/web-antd
+COPY --link frontend-vben/package.json frontend-vben/pnpm-lock.yaml frontend-vben/pnpm-workspace.yaml frontend-vben/turbo.json ./
+COPY --link frontend-vben/internal ./internal
+COPY --link frontend-vben/packages ./packages
+COPY --link frontend-vben/scripts ./scripts
+COPY --link frontend-vben/apps/web-antd ./apps/web-antd
 
 RUN pnpm install --frozen-lockfile --ignore-scripts
 RUN pnpm --filter @vben/node-utils run stub
 RUN pnpm --filter @vben/vite-config run stub
+# Vben reads the API origin from a dotenv file when generating its runtime
+# config. Set the public container defaults without taking a checkout's .env.
+RUN printf '%s\n' \
+    'VITE_APP_TITLE=湖仓中台' \
+    'VITE_APP_NAMESPACE=lakehouse-platform-vben' \
+    'VITE_GLOB_API_URL=/api/v1' \
+    'VITE_ROUTER_HISTORY=html5' > apps/web-antd/.env.production
 RUN pnpm --filter @lakehouse-platform/web run build
+
+# The documentation site is part of the managed frontend image and has its
+# own npm lockfile. A relative base keeps its assets inside /guide/ when the
+# platform is served beneath a different public port or host.
+WORKDIR /app/docs-site
+COPY --link docs-site/package.json docs-site/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY --link docs-site/index.html ./
+COPY --link docs-site/public ./public
+COPY --link docs-site/src ./src
+RUN npm run build -- --base=./
 
 FROM ${NGINX_BASE_IMAGE}
 
-COPY apps/web-antd/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder /app/apps/web-antd/dist /usr/share/nginx/html
+COPY --link frontend-vben/apps/web-antd/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/frontend-vben/apps/web-antd/dist /usr/share/nginx/html
+COPY --from=builder /app/docs-site/dist /usr/share/nginx/html/guide
 
 EXPOSE 80

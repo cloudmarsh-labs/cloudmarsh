@@ -209,10 +209,15 @@ func ensureFlinkConfigurationBlock(input string) string {
 // used by runtime_templates. Resource placeholders are managed separately, so
 // their omissions do not affect image, path, and secret positions.
 func renderFlinkDeploymentFormat(template string, resources domain.ResourceSpec, args ...any) string {
-	protected := fmt.Sprintf(template, append(args, flinkJobManagerCPUPlaceholder, flinkJobManagerMemoryPlaceholder, flinkTaskManagerCPUPlaceholder, flinkTaskManagerMemoryPlaceholder)...)
-	if end := strings.LastIndex(protected, "%!(EXTRA "); end >= 0 {
-		protected = protected[:end]
+	formatArgs := append(args, flinkJobManagerCPUPlaceholder, flinkJobManagerMemoryPlaceholder, flinkTaskManagerCPUPlaceholder, flinkTaskManagerMemoryPlaceholder)
+	protected := template
+	if looksLikeFlinkDeploymentFormat(template) {
+		protected = fmt.Sprintf(template, formatArgs...)
+		if end := strings.LastIndex(protected, "%!(EXTRA "); end >= 0 {
+			protected = protected[:end]
+		}
 	}
+	protected = normalizeRenderSQLLogCommands(protected)
 	return strings.NewReplacer(
 		flinkJobManagerCPUPlaceholder, renderResourceCPU(resources.JobManagerCPU),
 		flinkJobManagerMemoryPlaceholder, renderResourceMemory(resources.JobManagerMemory),
@@ -221,12 +226,47 @@ func renderFlinkDeploymentFormat(template string, resources domain.ResourceSpec,
 	).Replace(protected)
 }
 
+// looksLikeFlinkDeploymentFormat only opts in to format processing for YAML
+// templates. A pasted complete deployment must remain byte-for-byte intact,
+// including percent-escaped URL components.
+func looksLikeFlinkDeploymentFormat(template string) bool {
+	if !strings.Contains(template, "%") {
+		return false
+	}
+	hasFormat := false
+	for _, line := range strings.Split(template, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "apiVersion:") || strings.HasPrefix(trimmed, "kind:") {
+			continue
+		}
+		if strings.Contains(trimmed, "%d") || strings.Contains(trimmed, "%q") ||
+			strings.Contains(trimmed, "%v") || strings.Contains(trimmed, "%t") {
+			hasFormat = true
+		}
+	}
+	return hasFormat
+}
+
 func renderFlinkDeploymentTemplate(template string, resources domain.ResourceSpec, args ...any) string {
-	resources = normalizeFlinkRuntimeResources(resources)
+	return renderFlinkDeploymentTemplateWithMemoryTuning(template, resources, true, args...)
+}
+
+func renderFlinkDeploymentTemplateWithMemoryTuning(template string, resources domain.ResourceSpec, tuneMemory bool, args ...any) string {
+	if tuneMemory {
+		resources = normalizeFlinkRuntimeResources(resources)
+	}
+	// Upgrade the exact HA block emitted by the older built-in templates.
+	// The Flink Operator requires a string map and cannot accept a nested map.
+	template = strings.ReplaceAll(template,
+		"    high-availability:\n      type: kubernetes\n      storageDir: %s\n",
+		"    high-availability.type: kubernetes\n    high-availability.storageDir: %s\n")
 	protected := protectFlinkDeploymentResourcePlaceholders(template)
 	rendered := renderFlinkDeploymentFormat(protected, resources, args...)
 	rendered = normalizeFlinkDeploymentResourceLines(rendered, resources)
-	return normalizeFlinkDeploymentMemoryConfiguration(rendered, resources)
+	if tuneMemory {
+		return normalizeFlinkDeploymentMemoryConfiguration(rendered, resources)
+	}
+	return rendered
 }
 
 const (

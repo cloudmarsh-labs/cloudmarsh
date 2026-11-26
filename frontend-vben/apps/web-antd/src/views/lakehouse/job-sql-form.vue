@@ -25,6 +25,7 @@ const props = defineProps<{
   mode: 'create' | 'edit';
   saving?: boolean;
   showBack?: boolean;
+  initialSourceId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -42,6 +43,9 @@ const catalogTables = ref<Array<{ catalog: string; database: string; table: stri
 const catalogLoading = ref(false);
 const catalogError = ref('');
 const saving = ref(false);
+const initialCreateSourceId = props.mode === 'create'
+  ? props.initialSourceId?.trim() ?? ''
+  : '';
 let resolveReady!: () => void;
 const ready = new Promise<void>((resolve) => {
   resolveReady = resolve;
@@ -525,9 +529,20 @@ async function initialize() {
     if (props.mode === 'edit' && props.job) {
       applyJob(props.job);
     } else {
-      const first = sources.value[0];
-      form.sourceId = first?.id ?? '';
-      form.sourceDatabase = first?.databaseName ?? '';
+      const selectedKafka = sources.value.find(
+        (item) =>
+          item.id === initialCreateSourceId &&
+          normalizeType(item.type) === 'kafka',
+      );
+      const source = initialCreateSourceId
+        ? selectedKafka
+        : sources.value[0];
+      if (initialCreateSourceId && !source) {
+        message.error('所选数据源已不可用，请返回重新选择');
+        return;
+      }
+      form.sourceId = source?.id ?? '';
+      form.sourceDatabase = source?.databaseName ?? '';
     }
     if (isKafkaSource.value) {
       form.kafka.consumerGroup = form.kafka.consumerGroup || '';
@@ -946,9 +961,12 @@ defineExpose({ applyArtifact, form, ready, saving, submit, syncArtifactFromForm 
     :saving="saving || Boolean(props.saving)"
     :show-incremental-config="showIncrementalConfig"
     :show-task-kind-back="showBack ?? false"
+    :task-back-label="props.initialSourceId ? '返回数据源选择' : '重新选择任务类型'"
+    :task-kind-label="initialCreateSourceId ? '实时同步' : 'SQL 加工'"
     :source-database-options="sourceDatabaseOptions"
     :source-is-lakehouse="sourceIsLakehouse"
     :source-lakehouse-options="sourceLakehouseOptions"
+    :source-locked="Boolean(initialCreateSourceId)"
     :source-options="sourceOptions"
     :sql-mode-options="sqlModeOptions"
     :sync-mode-options="syncModeOptions"

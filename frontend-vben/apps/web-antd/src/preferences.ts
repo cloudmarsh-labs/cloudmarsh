@@ -22,6 +22,7 @@ export const overridesPreferences = defineOverridesPreferences({
     defaultHomePath: '/lakehouse/overview',
     enableCheckUpdates: false,
     enablePreferences: true,
+    defaultAvatar: '/brand/lakehouse-user.svg',
   },
   logo: {
     source: '/brand/logo.svg',

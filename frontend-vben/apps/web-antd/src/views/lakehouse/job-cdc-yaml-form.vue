@@ -21,6 +21,7 @@ const props = defineProps<{
   mode: 'create' | 'edit';
   saving?: boolean;
   showBack?: boolean;
+  initialSourceId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -36,6 +37,9 @@ const sourceTablesLoading = ref(false);
 const tableDetails = ref<Record<string, any>>({});
 const tableRuleLoadingIds = ref<string[]>([]);
 const saving = ref(false);
+const initialCreateSourceId = props.mode === 'create'
+  ? props.initialSourceId?.trim() ?? ''
+  : '';
 let resolveReady!: () => void;
 const ready = new Promise<void>((resolve) => {
   resolveReady = resolve;
@@ -463,9 +467,19 @@ async function initialize() {
     if (props.mode === 'edit' && props.job) {
       applyJob(props.job);
     } else {
-      const first = sources.value[0];
-      form.sourceId = first?.id ?? '';
-      form.sourceDatabase = first?.databaseName ?? '';
+      const source = initialCreateSourceId
+        ? sources.value.find(
+            (item) =>
+              item.id === initialCreateSourceId &&
+              (item.type === 'mysql' || item.type === 'mongodb'),
+          )
+        : sources.value[0];
+      if (initialCreateSourceId && !source) {
+        message.error('所选数据源已不可用，请返回重新选择');
+        return;
+      }
+      form.sourceId = source?.id ?? '';
+      form.sourceDatabase = source?.databaseName ?? '';
     }
     await loadSourceTables();
     syncSourceSelection();
@@ -802,7 +816,9 @@ defineExpose({ applyArtifact, form, ready, saving, submit, syncArtifactFromForm 
     :form="(form as any)"
     :saving="saving || Boolean(props.saving)"
     :show-back="showBack ?? false"
+    :back-label="props.initialSourceId ? '返回数据源选择' : '重新选择任务类型'"
     :source-database-options="sourceDatabaseOptions"
+    :source-locked="Boolean(initialCreateSourceId)"
     :source-options="sourceOptions"
     :source-type="sourceType"
     :table-details="tableDetails"
