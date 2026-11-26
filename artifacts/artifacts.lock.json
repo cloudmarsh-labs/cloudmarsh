@@ -54,6 +54,19 @@
       "targetFilename": "mysql-connector-j.jar"
     },
     {
+      "name": "postgresql-driver",
+      "path": "official/postgresql-42.7.4.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar",
+      "coordinates": "org.postgresql:postgresql:42.7.4",
+      "status": "official",
+      "provenance": "PostgreSQL JDBC Maven Central",
+      "sha256": "188976721ead8e8627eb6d8389d500dccc0c9bebd885268a3047180274a6031e",
+      "license": "BSD-2-Clause",
+      "sizeBytes": 1086687,
+      "targetFilename": "postgresql.jar",
+      "notes": "Official PostgreSQL JDBC driver required by the Flink runtime image."
+    },
+    {
       "name": "clickhouse-jdbc",
       "path": "official/clickhouse-jdbc-0.6.0.jar",
       "url": "https://repo.maven.apache.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar",
@@ -139,6 +152,30 @@
       "sizeBytes": 444657,
       "targetFilename": "flink-connector-jdbc.jar",
       "notes": "Current official Flink JDBC connector for Flink 1.20."
+    },
+    {
+      "name": "flink-sql-connector-kafka",
+      "path": "official/flink-sql-connector-kafka-3.4.0-1.20.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar",
+      "coordinates": "org.apache.flink:flink-sql-connector-kafka:3.4.0-1.20",
+      "status": "official",
+      "provenance": "Apache Flink Maven Central",
+      "sha256": "b860724fd97d7da0901bfc3859680442f4c1aa2b35ab944407558b393a1cf93e",
+      "license": "Apache-2.0",
+      "sizeBytes": 5602516,
+      "targetFilename": "flink-sql-connector-kafka.jar"
+    },
+    {
+      "name": "flink-doris-connector",
+      "path": "official/flink-doris-connector-1.20-26.3.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/apache/doris/flink-doris-connector-1.20/26.3.0/flink-doris-connector-1.20-26.3.0.jar",
+      "coordinates": "org.apache.doris:flink-doris-connector-1.20:26.3.0",
+      "status": "official",
+      "provenance": "Apache Doris Maven Central",
+      "sha256": "e7192eba69aae34f5033b63f19cd108156464de4bb4c8d57df401b3edadda988",
+      "license": "Apache-2.0",
+      "sizeBytes": 49814634,
+      "targetFilename": "flink-doris-connector.jar"
     },
     {
       "name": "flink-sql-connector-mysql-cdc",

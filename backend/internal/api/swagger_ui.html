@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lakehouse-platform API</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.18.2/swagger-ui.css" />
+    <style>
+      body { margin: 0; }
+      .swagger-ui .topbar { display: none; }
+      .docs-banner { padding: 18px 32px; border-bottom: 1px solid #dfe3ec; background: #f8f9fd; color: #1f2937; font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .docs-banner strong { display: block; margin-bottom: 4px; color: #111827; font-size: 16px; }
+      .docs-banner p { margin: 0; }
+      .docs-banner code { padding: 2px 5px; border-radius: 4px; background: #eef2ff; color: #3730a3; }
+      .docs-banner details { margin-top: 7px; }
+      .docs-banner summary { cursor: pointer; color: #4338ca; font-weight: 600; }
+      .docs-banner ol { margin: 8px 0 0; padding-left: 22px; }
+    </style>
+  </head>
+  <body>
+    <aside class="docs-banner">
+      <strong>lakehouse-platform API 文档</strong>
+      <p>受保护接口使用 Bearer Token。<code>POST /api/v1/auth/login</code> 登录后，点击右上角 <b>Authorize</b> 填写 token。</p>
+      <details><summary>如何使用 Try it out</summary><ol><li>先展开「认证」中的登录接口，填写用户名和密码并点击 Execute。</li><li>复制响应中的 token，在右上角 Authorize 对话框粘贴 <code>Bearer &lt;token&gt;</code> 中的 token 内容。</li><li>展开目标接口点击 Try it out；生产环境写操作会直接影响业务。</li></ol></details>
+    </aside>
+    <div id="swagger-ui"></div>
+    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.18.2/swagger-ui-bundle.js"></script>
+    <script>
+      window.ui = SwaggerUIBundle({
+        url: '/docs/openapi.json',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        persistAuthorization: true,
+        displayRequestDuration: true,
+        filter: true,
+        tryItOutEnabled: true,
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+        layout: 'StandaloneLayout',
+      });
+    </script>
+  </body>
+</html>

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"lakehouse-platform/backend/internal/alert"
 	"lakehouse-platform/backend/internal/domain"
 	"lakehouse-platform/backend/internal/store"
@@ -59,11 +61,13 @@ type CreateJobInput struct {
 	TargetCatalog  string                      `json:"targetCatalog"`
 	TargetDatabase string                      `json:"targetDatabase"`
 	TargetTable    string                      `json:"targetTable"`
+	TargetHTTPPort int                         `json:"targetHttpPort"`
 	SyncMode       domain.SyncMode             `json:"syncMode"`
 	SQLMode        domain.SQLMode              `json:"sqlMode"`
 	Schedule       domain.ScheduleSpec         `json:"schedule"`
 	Resources      domain.ResourceSpec         `json:"resources"`
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	DorisSink      domain.DorisSinkConfig      `json:"dorisSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	CDC            domain.CDCConfig            `json:"cdc"`
 	Kafka          domain.KafkaJobConfig       `json:"kafka,omitempty"`
@@ -85,10 +89,12 @@ type UpdateJobInput struct {
 	TargetCatalog  string                      `json:"targetCatalog"`
 	TargetDatabase string                      `json:"targetDatabase"`
 	TargetTable    string                      `json:"targetTable"`
+	TargetHTTPPort int                         `json:"targetHttpPort"`
 	SyncMode       domain.SyncMode             `json:"syncMode"`
 	Schedule       domain.ScheduleSpec         `json:"schedule"`
 	Resources      domain.ResourceSpec         `json:"resources"`
 	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	DorisSink      domain.DorisSinkConfig      `json:"dorisSink"`
 	Incremental    domain.IncrementalConfig    `json:"incremental"`
 	CDC            domain.CDCConfig            `json:"cdc"`
 	Kafka          domain.KafkaJobConfig       `json:"kafka,omitempty"`
@@ -225,6 +231,12 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
 	input = normalizeCreateJobInput(input)
 	jobType := normalizeJobType(input.JobType)
+	input.DorisSink = normalizeDorisSinkDefaults(jobType, input.DorisSink)
+	endpoints, err := normalizeDorisSyncEndpoints(input.DorisSink.MultiEndpointEnabled, input.DorisSink.Endpoints)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	input.DorisSink.Endpoints = endpoints
 	if jobType == domain.JobTypeAcceleration {
 		input.SourceID = domain.LakehouseSourceID
 		input.SourceTableID = ""
@@ -237,6 +249,9 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		input.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
 		input.CDC = domain.CDCConfig{}
 	}
+	if jobType == domain.JobTypeDorisSync {
+		input.Resources = normalizeResourceSpec(input.Resources)
+	}
 	if jobType == domain.JobTypeCDCYAML {
 		var err error
 		input, err = s.normalizeCDCYAMLCreateInput(auth, input)
@@ -244,7 +259,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 			return domain.SyncJob{}, err
 		}
 	}
-	if jobType != domain.JobTypeCDCYAML {
+	if jobType != domain.JobTypeCDCYAML && !isLakehouseEndpoint(input.SourceID) {
 		if table, ok, err := s.resolveExternalSourceTable(auth, input.SourceID, input.SourceTableID, input.TargetSourceID); err != nil {
 			return domain.SyncJob{}, err
 		} else if ok {
@@ -259,7 +274,6 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		return domain.SyncJob{}, err
 	}
 	var cdc domain.CDCConfig
-	var err error
 	if jobType == domain.JobTypeCDCYAML {
 		cdc = input.CDC
 	} else {
@@ -315,6 +329,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		Schedule:                schedule,
 		Resources:               input.Resources,
 		ClickHouseSink:          normalizeClickHouseSinkInput(input.ClickHouseSink),
+		DorisSink:               preserveDorisSinkCredentials(normalizeDorisSinkInput(input.DorisSink, input.TargetHTTPPort), domain.DorisSinkConfig{}),
 		Incremental:             incremental,
 		CDC:                     cdc,
 		Kafka:                   cdc.Kafka,
@@ -323,6 +338,11 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		CronJobOverride:         "",
 		CreatedAt:               now,
 		UpdatedAt:               now,
+	}
+	if jobType == domain.JobTypeDorisSync {
+		applyFirstDorisEndpoint(&job)
+		job.Schedule = domain.ScheduleSpec{Enabled: true, Cron: dorisScheduleCron(normalizedDorisScheduleHours(job))}
+		job.Resources = normalizeResourceSpec(job.Resources)
 	}
 	if jobType == domain.JobTypeCDCYAML {
 		job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
@@ -381,7 +401,23 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 		input.CDC = domain.CDCConfig{}
 	}
 
+	input.JobType = normalizeJobType(job.JobType)
+	input.DorisSink = normalizeDorisSinkDefaults(job.JobType, input.DorisSink)
+	endpoints, err := normalizeDorisSyncEndpoints(input.DorisSink.MultiEndpointEnabled, input.DorisSink.Endpoints)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	input.DorisSink.Endpoints = endpoints
 	nextSchedule := normalizeSchedule(input.Schedule)
+	if isDorisSyncJob(job) {
+		scheduleHours := normalizedDorisScheduleHours(job)
+		if input.DorisSink.ScheduleHours != 0 {
+			scheduleHours = input.DorisSink.ScheduleHours
+		}
+		if scheduleHours == 24 || scheduleHours == 12 {
+			nextSchedule = domain.ScheduleSpec{Enabled: true, Cron: dorisScheduleCron(scheduleHours)}
+		}
+	}
 	scheduleChanged := job.Schedule.Enabled != nextSchedule.Enabled || job.Schedule.Cron != nextSchedule.Cron
 	sourceID := job.SourceID
 	sourceTableID := job.SourceTableID
@@ -422,6 +458,10 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 		sourceTable = table.TableName
 	}
 	clickHouseSink := normalizeClickHouseSinkInput(input.ClickHouseSink)
+	dorisSink := normalizeDorisSinkInput(input.DorisSink, input.TargetHTTPPort)
+	if strings.TrimSpace(dorisSink.IncrementalField) != "" {
+		dorisSink.IncrementalField = strings.TrimSpace(dorisSink.IncrementalField)
+	}
 	if err := s.validateJobEndpoints(auth, normalizeJobType(job.JobType), sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
@@ -478,9 +518,25 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 		}
 	}
 	job.Schedule = nextSchedule
+	if isDorisSyncJob(job) && dorisSink.MultiEndpointEnabled {
+		job.DorisSink.Endpoints = endpoints
+		applyFirstDorisEndpoint(&job)
+	}
 	job.Resources = input.Resources
 	job.ClickHouseSink = clickHouseSink
 	job.Incremental = incremental
+	if input.SyncMode == domain.SyncModeOverwrite {
+		job.SQLMode = domain.SQLModeTemplate
+		job.SQLOverride = ""
+		job.FlinkDeploymentOverride = ""
+		job.CronJobOverride = ""
+	}
+	if normalizeJobType(job.JobType) == domain.JobTypeDorisSync {
+		if input.SyncMode == domain.SyncModeOverwrite {
+			job.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
+		}
+		job.DorisSink = preserveDorisSinkCredentials(dorisSink, job.DorisSink)
+	}
 	job.CDC = cdc
 	job.Kafka = cdc.Kafka
 	if scheduleChanged {
@@ -524,13 +580,33 @@ func (s *JobService) Preview(auth AuthContext, id string) (domain.ArtifactPrevie
 	return s.buildPreview(auth, job)
 }
 
+type templateSourceTableLoader func(AuthContext, string, string) (domain.SourceInstance, domain.SourceTable, error)
+
 func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
+	return s.buildPreviewContext(context.Background(), auth, job)
+}
+
+func (s *JobService) buildPreviewContext(ctx context.Context, auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
+	return s.buildPreviewWithSourceTableLoaderContext(ctx, auth, job, s.loadUsableSourceTableForTemplate)
+}
+
+func (s *JobService) buildPreviewWithSourceTableLoader(auth AuthContext, job domain.SyncJob, loadSourceTable templateSourceTableLoader) (domain.ArtifactPreview, error) {
+	return s.buildPreviewWithSourceTableLoaderContext(context.Background(), auth, job, loadSourceTable)
+}
+
+func (s *JobService) buildPreviewWithSourceTableLoaderContext(ctx context.Context, auth AuthContext, job domain.SyncJob, loadSourceTable templateSourceTableLoader) (domain.ArtifactPreview, error) {
 	if isCDCYAMLJob(job) {
 		return s.buildCDCYAMLPreview(auth, job)
+	}
+	if isDorisSyncJob(job) {
+		return s.buildDorisPreviewForRuntime(auth, job)
 	}
 	if isAccelerationJob(job) {
 		target, sourceTable, _, err := s.loadAccelerationTemplateInputs(auth.CurrentTenantID, job)
 		if err != nil {
+			return domain.ArtifactPreview{}, err
+		}
+		if err := s.prepareIcebergWriteTargetForPreview(ctx, job, sourceTable); err != nil {
 			return domain.ArtifactPreview{}, err
 		}
 		return s.templates.Build(job, target, sourceTable)
@@ -539,8 +615,11 @@ func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.
 		if isLakehouseEndpoint(job.SourceID) {
 			return s.templates.Build(job, domain.SourceInstance{}, domain.SourceTable{})
 		}
-		source, table, err := s.loadUsableSourceTableForTemplate(auth, job.SourceID, job.SourceTableID)
+		source, table, err := loadSourceTable(auth, job.SourceID, job.SourceTableID)
 		if err != nil {
+			return domain.ArtifactPreview{}, err
+		}
+		if err := s.prepareIcebergWriteTargetForPreview(ctx, job, table); err != nil {
 			return domain.ArtifactPreview{}, err
 		}
 		return s.templates.Build(job, source, table)
@@ -556,6 +635,23 @@ func (s *JobService) buildPreview(auth AuthContext, job domain.SyncJob) (domain.
 	return s.templates.Build(job, target, targetTable)
 }
 
+func (s *JobService) prepareIcebergWriteTargetForPreview(ctx context.Context, job domain.SyncJob, table domain.SourceTable) error {
+	if !requiresIcebergKeyedWrite(job, table) {
+		return nil
+	}
+	scope, ok := ctx.Value(icebergKeyedWriteScopeKey{}).(*icebergKeyedWriteScope)
+	if !ok || scope == nil {
+		scope = &icebergKeyedWriteScope{checked: make(map[string]bool)}
+		ctx = withIcebergKeyedWriteScope(ctx, scope)
+	}
+	if isIcebergKeyedWriteTargetChecked(ctx, job) {
+		return nil
+	}
+	return prepareIcebergKeyedWriteTarget(ctx, s.templates.cfg, job, table, func(ctx context.Context, _, database, table string) (LakehouseTableStructure, error) {
+		return InspectIcebergTarget(ctx, s.templates.cfg, domain.SyncJob{TargetDatabase: database, TargetTable: table})
+	})
+}
+
 func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJobArtifactsInput) (domain.ArtifactPreview, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
@@ -568,6 +664,13 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if isCDCYAMLJob(job) {
 		cleanSQL = strings.TrimSpace(input.SQL)
 	}
+	if isDorisSyncJob(job) {
+		prepared, prepareErr := s.prepareDorisJobForArtifact(auth, job)
+		if prepareErr != nil {
+			return domain.ArtifactPreview{}, prepareErr
+		}
+		job.DorisSink = prepared.DorisSink
+	}
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = cleanSQL
 	job.FlinkDeploymentOverride = input.FlinkDeploymentYAML
@@ -577,7 +680,8 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	preview, err := s.buildPreview(auth, job)
+	previewCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
+	preview, err := s.buildPreviewContext(previewCtx, auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -607,7 +711,8 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	preview, err := s.buildPreview(auth, job)
+	previewCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
+	preview, err := s.buildPreviewContext(previewCtx, auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -637,7 +742,8 @@ func (s *JobService) PublishFlinkSQL(auth AuthContext, id, sql string) (domain.J
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.JobRelease{}, err
 	}
-	preview, err := s.buildPreview(auth, job)
+	previewCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
+	preview, err := s.buildPreviewContext(previewCtx, auth, job)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -683,16 +789,15 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 	}
 	if isAccelerationJob(job) {
 		job, err = s.prepareAccelerationJobForRelease(context.Background(), job)
+		if err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
-	if err != nil {
-		return domain.JobRelease{}, err
+	if isDorisSyncJob(job) {
+		return s.createDorisRelease(auth, job, applySync)
 	}
-	var preview domain.ArtifactPreview
-	if isAccelerationJob(job) {
-		preview, err = s.buildPreview(auth, job)
-	} else {
-		preview, err = s.Preview(auth, id)
-	}
+	releaseCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
+	preview, err := s.buildPreviewContext(releaseCtx, auth, job)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -740,10 +845,26 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 	return savedRelease, nil
 }
 
+func (s *JobService) buildDorisPreviewForRuntime(auth AuthContext, job domain.SyncJob) (domain.ArtifactPreview, error) {
+	prepared, err := s.prepareDorisJobForArtifact(auth, job)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	preview, err := s.templates.Build(prepared, domain.SourceInstance{}, domain.SourceTable{})
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	preview.SecretYAML = buildDorisSecretYAML(prepared, s.templates.cfg.KubernetesNamespace)
+	return preview, nil
+}
+
 func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string, variables map[string]string) (domain.JobRelease, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
+	}
+	if isDorisSyncJob(job) {
+		return domain.JobRelease{}, errors.New("Doris 增量任务由完成感知的 Cron 独立调度，不能作为回溯感知触发对象")
 	}
 	if isAccelerationJob(job) && job.SyncMode == domain.SyncModeIncremental {
 		if err := s.commitAccelerationCursor(context.Background(), job); err != nil {
@@ -756,6 +877,9 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 	}
 	if isAccelerationJob(job) {
 		job, err = s.prepareAccelerationJobForRelease(context.Background(), job)
+		if err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
 	if job.Schedule.Enabled && !isAccelerationJob(job) {
 		return domain.JobRelease{}, errors.New("启用独立调度的任务不能直接作为回溯感知触发对象，请关闭任务调度或通过 DAG 触发")
@@ -764,12 +888,8 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
-	var preview domain.ArtifactPreview
-	if isAccelerationJob(job) {
-		preview, err = s.buildPreview(auth, job)
-	} else {
-		preview, err = s.Preview(auth, id)
-	}
+	releaseCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
+	preview, err := s.buildPreviewContext(releaseCtx, auth, job)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -809,7 +929,6 @@ func (s *JobService) SyncSchedule(auth AuthContext, id string) (domain.ArtifactP
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-
 	preview, err := s.buildPreview(auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
@@ -915,7 +1034,8 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = cleanSQL
 	job.UpdatedAt = time.Now()
-	preview, err := s.buildPreview(auth, job)
+	previewCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
+	preview, err := s.buildPreviewContext(previewCtx, auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -1107,6 +1227,16 @@ func (s *JobService) Delete(auth AuthContext, id string) error {
 
 	if err := s.releaser.Delete(context.Background(), s.templates.ResourceRefs(job)); err != nil {
 		return err
+	}
+	if isDorisSyncJob(job) {
+		if err := s.releaser.deleteIfExists(
+			context.Background(),
+			schema.GroupVersionResource{Group: "", Version: "v1", Resource: "secrets"},
+			s.templates.cfg.KubernetesNamespace,
+			buildDorisSecretName(job.ID),
+		); err != nil {
+			return fmt.Errorf("delete Doris connection secret: %w", err)
+		}
 	}
 
 	if err := normalizeStoreNotFound(s.store.DeleteJob(id), "job"); err != nil {
@@ -1307,6 +1437,9 @@ func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
 	input.TargetDatabase = strings.TrimSpace(input.TargetDatabase)
 	input.TargetTable = strings.TrimSpace(input.TargetTable)
 	input.ClickHouseSink = normalizeClickHouseSinkInput(input.ClickHouseSink)
+	if strings.TrimSpace(input.DorisSink.IncrementalField) != "" {
+		input.DorisSink.IncrementalField = strings.TrimSpace(input.DorisSink.IncrementalField)
+	}
 	input.Resources = normalizeResourceSpec(input.Resources)
 	if isLakehouseEndpoint(input.SourceID) {
 		input.SourceTableID = ""
@@ -1417,6 +1550,44 @@ func (s *JobService) validateJobEndpoints(auth AuthContext, jobType domain.JobTy
 		}
 		_, err := s.store.GetUsableSource(auth.CurrentTenantID, targetSourceID)
 		return err
+	}
+	if normalizeJobType(jobType) == domain.JobTypeDorisSync {
+		if !sourceIsLakehouse {
+			return errors.New("Doris 同步任务的同步源必须是湖仓表")
+		}
+		if targetIsLakehouse {
+			return errors.New("Doris 同步任务的同步目标必须是 Doris 数据源")
+		}
+		if sourceCatalog == "" || sourceDatabase == "" || sourceTable == "" {
+			return errors.New("Doris 同步任务请选择湖仓 Catalog、库和表")
+		}
+		if !strings.EqualFold(sourceCatalog, lakehouseFlinkCatalogName) {
+			return fmt.Errorf("Doris 同步任务当前仅支持湖仓 Catalog %q", lakehouseFlinkCatalogName)
+		}
+		if auth.GlobalRole != domain.GlobalRoleSuperAdmin && strings.TrimSpace(auth.User.ID) != "" {
+			groups, err := s.store.ListPermissionGroupsForUserTenant(auth.User.ID, auth.CurrentTenantID)
+			if err != nil {
+				return fmt.Errorf("读取 SQL 权限组: %w", err)
+			}
+			ref := trinoTableReference{Catalog: strings.ToLower(sourceCatalog), Database: strings.ToLower(sourceDatabase), Table: strings.ToLower(sourceTable)}
+			if !hasTrinoPermission(groups, ref, domain.DataPermissionActionSelect) {
+				return fmt.Errorf("无权同步湖仓表：%s.%s.%s", sourceCatalog, sourceDatabase, sourceTable)
+			}
+		}
+		if targetDatabase == "" || targetTable == "" {
+			return errors.New("请填写 Doris 目标库和目标表")
+		}
+		target, err := s.store.GetUsableSource(auth.CurrentTenantID, targetSourceID)
+		if err != nil {
+			return err
+		}
+		if target.Type != domain.SourceTypeDoris {
+			return errors.New("Doris 同步任务的同步目标必须是 Doris 数据源")
+		}
+		if (target.StreamLoadHTTPPort <= 0 || target.StreamLoadHTTPPort > 65535) && (target.Port <= 0 || target.Port > 65535) {
+			return errors.New("Doris 数据源请配置有效的 Stream Load HTTP 端口")
+		}
+		return nil
 	}
 	if normalizeJobType(jobType) == domain.JobTypeAcceleration {
 		if !sourceIsLakehouse {

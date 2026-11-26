@@ -11,6 +11,8 @@ const (
 	SourceTypeClickHouse SourceType = "clickhouse"
 	SourceTypeExcel      SourceType = "excel"
 	SourceTypeMongoDB    SourceType = "mongodb"
+	SourceTypeDoris      SourceType = "doris"
+	SourceTypePaimon     SourceType = "paimon"
 )
 
 const PlatformTenantID = "tenant-platform"
@@ -74,6 +76,7 @@ const (
 	JobTypeSQLSync      JobType = "sql_sync"
 	JobTypeCDCYAML      JobType = "cdc_yaml"
 	JobTypeAcceleration JobType = "acceleration"
+	JobTypeDorisSync    JobType = "doris_sync"
 )
 
 const LakehouseSourceID = "__lakehouse__"
@@ -184,29 +187,32 @@ type UserPermissionGroup struct {
 }
 
 type SourceInstance struct {
-	ID                  string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
-	TenantID            string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
-	ResourceScope       ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
-	CreatedBy           string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
-	Name                string        `gorm:"type:varchar(128);not null" json:"name"`
-	Type                SourceType    `gorm:"type:varchar(32);index;not null" json:"type"`
-	Protocol            string        `gorm:"type:varchar(32)" json:"protocol,omitempty"`
-	Host                string        `gorm:"type:text;not null" json:"host"`
-	Port                int           `gorm:"not null" json:"port"`
-	DatabaseName        string        `gorm:"type:varchar(128);not null" json:"databaseName"`
-	DiscoveredDatabases []string      `gorm:"type:jsonb;serializer:json" json:"-"`
-	Databases           []string      `gorm:"-" json:"databases,omitempty"`
-	Username            string        `gorm:"type:varchar(128);not null" json:"username,omitempty"`
-	Password            string        `gorm:"type:text;not null" json:"-"`
-	Brokers             string        `gorm:"type:text" json:"brokers,omitempty"`
-	Topic               string        `gorm:"type:varchar(255)" json:"topic,omitempty"`
-	ConsumerGroup       string        `gorm:"type:varchar(255)" json:"consumerGroup,omitempty"`
-	SecurityProtocol    string        `gorm:"type:varchar(32)" json:"securityProtocol,omitempty"`
-	ConnectionOptions   string        `gorm:"type:text" json:"connectionOptions,omitempty"`
-	Status              string        `gorm:"type:varchar(32);not null" json:"status"`
-	LastTestedAt        *time.Time    `json:"lastTestedAt,omitempty"`
-	CreatedAt           time.Time     `json:"createdAt"`
-	UpdatedAt           time.Time     `json:"updatedAt"`
+	ID            string        `gorm:"primaryKey;type:varchar(64)" json:"id"`
+	TenantID      string        `gorm:"type:varchar(64);index;not null;default:tenant-platform" json:"tenantId"`
+	ResourceScope ResourceScope `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
+	CreatedBy     string        `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
+	Name          string        `gorm:"type:varchar(128);not null" json:"name"`
+	Type          SourceType    `gorm:"type:varchar(32);index;not null" json:"type"`
+	Protocol      string        `gorm:"type:varchar(32)" json:"protocol,omitempty"`
+	Host          string        `gorm:"type:text;not null" json:"host"`
+	Port          int           `gorm:"not null" json:"port"`
+	// Doris exposes MySQL SQL and HTTP Stream Load through different ports.
+	// Keep them separate so saving the SQL connection port cannot break loads.
+	StreamLoadHTTPPort  int        `gorm:"not null;default:0" json:"streamLoadHttpPort"`
+	DatabaseName        string     `gorm:"type:varchar(128);not null" json:"databaseName"`
+	DiscoveredDatabases []string   `gorm:"type:jsonb;serializer:json" json:"-"`
+	Databases           []string   `gorm:"-" json:"databases,omitempty"`
+	Username            string     `gorm:"type:varchar(128);not null" json:"username,omitempty"`
+	Password            string     `gorm:"type:text;not null" json:"-"`
+	Brokers             string     `gorm:"type:text" json:"brokers,omitempty"`
+	Topic               string     `gorm:"type:varchar(255)" json:"topic,omitempty"`
+	ConsumerGroup       string     `gorm:"type:varchar(255)" json:"consumerGroup,omitempty"`
+	SecurityProtocol    string     `gorm:"type:varchar(32)" json:"securityProtocol,omitempty"`
+	ConnectionOptions   string     `gorm:"type:text" json:"connectionOptions,omitempty"`
+	Status              string     `gorm:"type:varchar(32);not null" json:"status"`
+	LastTestedAt        *time.Time `json:"lastTestedAt,omitempty"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	UpdatedAt           time.Time  `json:"updatedAt"`
 }
 
 type SourceColumn struct {
@@ -324,6 +330,32 @@ type ResourceSpec struct {
 
 type ClickHouseSinkConfig struct {
 	ColumnsSQL string `json:"columnsSql"`
+}
+
+// DorisSyncEndpoint is one independently refreshed source-to-target mapping in
+// a Doris task. A nil endpoint list keeps the original single-table behavior.
+type DorisSyncEndpoint struct {
+	Name             string `json:"name,omitempty"`
+	SourceCatalog    string `json:"sourceCatalog"`
+	SourceDatabase   string `json:"sourceDatabase"`
+	SourceTable      string `json:"sourceTable"`
+	IncrementalField string `json:"incrementalField,omitempty"`
+	ColumnsSQL       string `json:"columnsSql"`
+}
+
+type DorisSinkConfig struct {
+	FENodes                 string              `json:"feNodes,omitempty"`
+	Username                string              `json:"username,omitempty"`
+	Password                string              `json:"-"`
+	SourcePasswordDigest    string              `json:"-"`
+	SecretName              string              `json:"secretName,omitempty"`
+	ColumnsSQL              string              `json:"columnsSql,omitempty"`
+	IncrementalField        string              `json:"incrementalField,omitempty"`
+	LookbackHours           int                 `json:"lookbackHours,omitempty"`
+	ScheduleHours           int                 `json:"scheduleHours,omitempty"`
+	CompletionMarginMinutes int                 `json:"completionMarginMinutes,omitempty"`
+	Endpoints               []DorisSyncEndpoint `gorm:"type:jsonb;serializer:json" json:"endpoints,omitempty"`
+	MultiEndpointEnabled    bool                `gorm:"not null;default:false" json:"multiEndpointEnabled,omitempty"`
 }
 
 type CDCStartupMode string
@@ -472,12 +504,14 @@ type SyncJob struct {
 	TargetCatalog           string               `gorm:"type:varchar(64);not null" json:"targetCatalog"`
 	TargetDatabase          string               `gorm:"type:varchar(128);not null" json:"targetDatabase"`
 	TargetTable             string               `gorm:"type:varchar(128);not null" json:"targetTable"`
+	TargetHTTPPort          int                  `gorm:"-" json:"targetHttpPort,omitempty"`
 	SyncMode                SyncMode             `gorm:"type:varchar(32);not null" json:"syncMode"`
 	SQLMode                 SQLMode              `gorm:"type:varchar(32);not null" json:"sqlMode"`
 	Status                  JobStatus            `gorm:"type:varchar(32);not null" json:"status"`
 	Schedule                ScheduleSpec         `gorm:"type:jsonb;serializer:json" json:"schedule"`
 	Resources               ResourceSpec         `gorm:"type:jsonb;serializer:json" json:"resources"`
 	ClickHouseSink          ClickHouseSinkConfig `gorm:"type:jsonb;serializer:json" json:"clickHouseSink,omitempty"`
+	DorisSink               DorisSinkConfig      `gorm:"type:jsonb;serializer:json" json:"dorisSink,omitempty"`
 	Incremental             IncrementalConfig    `gorm:"type:jsonb;serializer:json" json:"incremental"`
 	CDC                     CDCConfig            `gorm:"type:jsonb;serializer:json" json:"cdc"`
 	Kafka                   *KafkaJobConfig      `gorm:"-" json:"kafka,omitempty"`
@@ -645,6 +679,7 @@ type ArtifactPreview struct {
 	CronJobYAML         string            `json:"cronJobYaml"`
 	Resources           ArtifactResources `json:"resources"`
 	AdditionalFiles     map[string]string `json:"-"`
+	SecretYAML          string            `json:"-"`
 }
 
 type AISQLSuggestion struct {
@@ -688,6 +723,7 @@ type JobRelease struct {
 	SQL                 string        `gorm:"type:text;not null" json:"sql"`
 	FlinkDeploymentYAML string        `gorm:"type:text;not null" json:"flinkDeploymentYaml"`
 	CronJobYAML         string        `gorm:"type:text;not null" json:"cronJobYaml"`
+	SecretYAML          string        `gorm:"type:text;not null;default:''" json:"-"`
 	CreatedAt           time.Time     `json:"createdAt"`
 }
 
@@ -742,6 +778,7 @@ const (
 	RuntimeTemplateTypeAccelerationFlinkDeployment RuntimeTemplateType = "acceleration_flink_deployment"
 	RuntimeTemplateTypeLakehouseFlinkDeployment    RuntimeTemplateType = "lakehouse_flink_deployment"
 	RuntimeTemplateTypeCDCYAMLFlinkDeployment      RuntimeTemplateType = "cdc_yaml_flink_deployment"
+	RuntimeTemplateTypeDorisFlinkDeployment        RuntimeTemplateType = "doris_flink_deployment"
 )
 
 type RuntimeTemplate struct {

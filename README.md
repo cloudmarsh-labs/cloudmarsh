@@ -76,6 +76,10 @@
 - `GET /api/v1/jobs/{id}/grafana-embed-url`
 - `GET /api/v1/jobs/{id}/flink-summary`
 
+Swagger UI：`http://localhost:8080/docs/`；OpenAPI 文档：`http://localhost:8080/docs/openapi.json`。
+
+Swagger 页面展示控制面 API 方法、路径和认证方式。登录接口返回 Bearer Token；点击页面右上角「Authorize」填入 Token 后，可在「Try it out」里直接调用接口。POST/PUT 接口的请求体按 JSON 编辑；文件上传使用 `multipart/form-data`。Swagger UI 的脚本和样式通过 jsDelivr 加载，离线环境请使用已缓存的 Swagger UI 资源。
+
 ## 前端
 
 默认前端地址：`http://localhost:5173`

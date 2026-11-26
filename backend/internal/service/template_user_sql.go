@@ -64,13 +64,16 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
 		"  'write.distribution-mode' = 'hash'",
 	}
 	overwritePreparation := ""
+	sinkDefs := sinkColumnDefs(table)
 	if job.SyncMode == domain.SyncModeIncremental {
-		tableProperties = append(tableProperties, "  'write.upsert.enabled' = 'true'")
+		tableProperties = icebergKeyedWriteMode()
+		keys := icebergKeyedWritePrimaryKeys(primaryKeyColumns(table))
+		sinkDefs = append(sinkDefs, "  PRIMARY KEY ("+quoteColumnList(keys)+") NOT ENFORCED")
 	} else if excelOverwrite || job.SyncMode == domain.SyncModeOverwrite {
 		// INSERT OVERWRITE cannot target an Iceberg table with upsert enabled.
 		// Reset the property as well so a table previously used by an incremental
 		// job can be reused for a full overwrite.
-		overwritePreparation = fmt.Sprintf("ALTER TABLE %s SET ('write.upsert.enabled' = 'false');", job.TargetTable)
+		overwritePreparation = "ALTER TABLE " + quoteColumn(job.TargetTable) + " SET ('write.upsert.enabled' = 'false');"
 	}
 
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
@@ -87,7 +90,7 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQL(job domain.SyncJob, sour
 %s
 );
 
-	%s
+%s
 
 	%s %s
 	WITH snap AS (
@@ -110,7 +113,7 @@ SELECT
 FROM snap;
 `,
 		job.TargetTable,
-		strings.Join(sinkColumnDefs(table), ",\n"),
+		strings.Join(sinkDefs, ",\n"),
 		strings.Join(tableProperties, ",\n"),
 		overwritePreparation,
 		modeVerb,

@@ -6,6 +6,9 @@ func (s *ArtifactTemplateService) patchCDCDeploymentRuntime(yaml string) string 
 	yaml = strings.ReplaceAll(yaml, "execution.runtime-mode: BATCH", "execution.runtime-mode: STREAMING")
 	yaml = s.injectMySQLCDCConnectorJar(yaml)
 	yaml = s.injectMongoDBCDCConnectorJar(yaml)
+	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {
+		yaml = stripFlinkSharedArtifacts(yaml)
+	}
 	return yaml
 }
 

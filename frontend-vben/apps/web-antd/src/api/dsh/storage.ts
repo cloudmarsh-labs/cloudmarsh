@@ -2,7 +2,10 @@ import { authState, clearSession } from '#/auth'
 import { isLakehouseMockEnabled } from '#/mock-api'
 import { useAppConfig } from '@vben/hooks'
 
+import { apiBaseURLWithPageOverride, buildApiRequestURL, normalizeApiBaseURL } from '../api-url'
+
 const { apiURL: API_BASE } = useAppConfig(import.meta.env, import.meta.env.PROD)
+const apiBaseURL = normalizeApiBaseURL(apiBaseURLWithPageOverride(API_BASE))
 const MOCK_STORE_KEY = 'lakehouse-platform:dsh-console:mock:v1'
 
 export interface StoredConversation {
@@ -87,7 +90,7 @@ function nowIso() {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(buildApiRequestURL(apiBaseURL, path), {
     ...options,
     headers: {
       ...Object.fromEntries(headers()),

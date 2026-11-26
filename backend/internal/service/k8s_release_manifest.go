@@ -3,11 +3,13 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -39,6 +41,43 @@ func (s *KubernetesReleaseService) applyManifest(ctx context.Context, manifest s
 			return err
 		}
 
+		if obj.GetKind() == "Secret" && s.core != nil {
+			secretYAML, err := obj.MarshalJSON()
+			if err != nil {
+				return err
+			}
+			var secret corev1.Secret
+			if err := json.Unmarshal(secretYAML, &secret); err != nil {
+				return err
+			}
+			secrets := s.core.CoreV1().Secrets(obj.GetNamespace())
+			existing, err := secrets.Get(ctx, obj.GetName(), metav1.GetOptions{})
+			if k8serrors.IsNotFound(err) {
+				if _, err := secrets.Create(ctx, &secret, metav1.CreateOptions{}); err != nil {
+					return err
+				}
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			// This Secret is also writable by namespace users outside the
+			// platform. Preserve their labels/annotations and server-managed
+			// metadata when refreshing the platform-owned connection fields.
+			secret.ResourceVersion = existing.ResourceVersion
+			secret.CreationTimestamp = existing.CreationTimestamp
+			secret.UID = existing.UID
+			if secret.Labels == nil {
+				secret.Labels = existing.Labels
+			}
+			if secret.Annotations == nil {
+				secret.Annotations = existing.Annotations
+			}
+			if _, err := secrets.Update(ctx, &secret, metav1.UpdateOptions{}); err != nil {
+				return err
+			}
+			continue
+		}
 		resource := s.client.Resource(gvr).Namespace(obj.GetNamespace())
 		existing, err := resource.Get(ctx, obj.GetName(), metav1.GetOptions{})
 		if k8serrors.IsNotFound(err) {
@@ -52,6 +91,23 @@ func (s *KubernetesReleaseService) applyManifest(ctx context.Context, manifest s
 		}
 
 		obj.SetResourceVersion(existing.GetResourceVersion())
+		// Creation time belongs to the existing object and is used by the
+		// Doris scheduler to distinguish an unreleased update from an idle
+		// deployment. Preserve it when a preview manifest is re-applied.
+		obj.SetCreationTimestamp(existing.GetCreationTimestamp())
+		obj.SetUID(existing.GetUID())
+		if annotations := existing.GetAnnotations(); len(annotations) > 0 {
+			merged := obj.GetAnnotations()
+			if merged == nil {
+				merged = make(map[string]string, len(annotations))
+			}
+			for key, value := range annotations {
+				if _, exists := merged[key]; !exists {
+					merged[key] = value
+				}
+			}
+			obj.SetAnnotations(merged)
+		}
 		if _, err := resource.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
@@ -108,6 +164,8 @@ func gvrFor(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
 	switch {
 	case gvk.Group == "" && gvk.Version == "v1" && gvk.Kind == "ConfigMap":
 		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"}, nil
+	case gvk.Group == "" && gvk.Version == "v1" && gvk.Kind == "Secret":
+		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "secrets"}, nil
 	case gvk.Group == "batch" && gvk.Version == "v1" && gvk.Kind == "CronJob":
 		return schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"}, nil
 	case gvk.Group == "flink.apache.org" && gvk.Version == "v1beta1" && gvk.Kind == "FlinkDeployment":

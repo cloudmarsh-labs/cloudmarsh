@@ -54,6 +54,9 @@ func sinkSelect(column domain.SourceColumn, source domain.SourceInstance) string
 }
 
 func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTable) []string {
+	if source.Type == domain.SourceTypeExcel {
+		return nil
+	}
 	if source.Type == domain.SourceTypeKafka {
 		return kafkaSourceConnectorOptions(source, table)
 	}
@@ -81,6 +84,11 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 	case domain.SourceTypePostgreSQL:
 		options = append(options,
 			"  'driver' = 'org.postgresql.Driver'",
+			"  'scan.fetch-size' = '2000'",
+		)
+	case domain.SourceTypeDoris:
+		options = append(options,
+			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
 			"  'scan.fetch-size' = '2000'",
 		)
 	default:

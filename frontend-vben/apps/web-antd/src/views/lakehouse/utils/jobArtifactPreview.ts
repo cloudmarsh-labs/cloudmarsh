@@ -225,7 +225,7 @@ function pathOf(catalog: string | undefined, database: string | undefined, table
   return path || fallback;
 }
 
-function patchFlinkDeploymentYaml(yaml: string, resources?: FormResourceValues) {
+export function patchFlinkDeploymentYaml(yaml: string, resources?: FormResourceValues) {
   const document = parseYaml(yaml);
   if (!document || !resources) return yaml;
   const parallelism = positiveInteger(resources.parallelism, 1);

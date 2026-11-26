@@ -76,10 +76,48 @@ func (s *ArtifactTemplateService) LoadRuntimeTemplates(repo *store.Repository) e
 		return err
 	}
 
+	dorisFlinkDeploymentTemplate, err := repo.EnsureDefaultRuntimeTemplate(domain.RuntimeTemplate{
+		ID:        store.NewID("rtpl"),
+		Type:      domain.RuntimeTemplateTypeDorisFlinkDeployment,
+		Name:      "湖仓到 Doris FlinkDeployment 模板",
+		Content:   defaultFlinkDeploymentTemplate(),
+		Enabled:   true,
+		IsDefault: true,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		return fmt.Errorf("load doris runtime templates: %w", err)
+	}
+	dorisFlinkDeploymentTemplate, err = s.normalizeFlinkDeploymentFetchDepsTemplate(repo, dorisFlinkDeploymentTemplate)
+	if err != nil {
+		return err
+	}
+	dorisFlinkDeploymentTemplate, err = s.normalizeDorisFlinkDeploymentTemplate(repo, dorisFlinkDeploymentTemplate)
+	if err != nil {
+		return err
+	}
+
 	s.flinkDeploymentTemplate = baseFlinkDeploymentContent
 	s.lakehouseFlinkDeploymentTemplate = lakehouseFlinkDeploymentTemplate.Content
 	s.cdcYAMLFlinkDeploymentTemplate = cdcYAMLFlinkDeploymentTemplate.Content
+	s.dorisFlinkDeploymentTemplate = dorisFlinkDeploymentTemplate.Content
 	return nil
+}
+
+func (s *ArtifactTemplateService) normalizeDorisFlinkDeploymentTemplate(repo *store.Repository, template domain.RuntimeTemplate) (domain.RuntimeTemplate, error) {
+	content := template.Content
+	if strings.TrimSpace(content) == "" || strings.Contains(content, "/acceleration.yaml") ||
+		strings.Contains(content, "com.lakehouse.flink.acceleration") ||
+		strings.Contains(content, "%!(EXTRA") {
+		template.Content = defaultFlinkDeploymentTemplate()
+	}
+	if template.Content != content {
+		if err := repo.UpdateRuntimeTemplateContent(template.ID, template.Content); err != nil {
+			return domain.RuntimeTemplate{}, fmt.Errorf("normalize doris runtime template: %w", err)
+		}
+	}
+	return template, nil
 }
 
 // normalizeFlinkDeploymentFetchDepsTemplate upgrades the persisted fetch

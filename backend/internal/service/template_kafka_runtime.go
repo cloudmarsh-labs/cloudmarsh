@@ -7,7 +7,11 @@ func (s *ArtifactTemplateService) patchKafkaDeploymentRuntime(yaml string) strin
 	// omit it entirely. Upsert the managed setting instead of replacing one
 	// exact spelling so every generated Kafka deployment is streaming.
 	yaml = upsertFlinkConfigurationEntry(yaml, "execution.runtime-mode", "STREAMING")
-	return s.injectKafkaConnectorJar(yaml)
+	yaml = s.injectKafkaConnectorJar(yaml)
+	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {
+		yaml = stripFlinkSharedArtifacts(yaml)
+	}
+	return yaml
 }
 
 func (s *ArtifactTemplateService) injectKafkaConnectorJar(yaml string) string {

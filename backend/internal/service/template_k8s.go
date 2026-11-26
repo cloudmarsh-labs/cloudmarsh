@@ -3,15 +3,24 @@ package service
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"lakehouse-platform/backend/internal/domain"
 )
 
 func (s *ArtifactTemplateService) BuildConfigMapYAML(job domain.SyncJob, preview domain.ArtifactPreview) string {
-	artifactName := "statements.sql"
+	files := map[string]string{"statements.sql": preview.SQL}
 	if isCDCYAMLJob(job) {
-		artifactName = "pipeline.yaml"
+		files = map[string]string{"pipeline.yaml": preview.SQL}
+	}
+	for name, content := range preview.AdditionalFiles {
+		if strings.TrimSpace(name) != "" {
+			files[name] = content
+		}
+	}
+	if isPaimonJob(job) && strings.TrimSpace(preview.SQL) != "" {
+		files["statements.sql"] = preview.SQL
 	}
 	return fmt.Sprintf(`apiVersion: v1
 kind: ConfigMap
@@ -21,15 +30,29 @@ metadata:
   labels:
 %s
 data:
-  %s: |
 %s
 `,
 		preview.Resources.ConfigMapName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),
-		artifactName,
-		indentYAML(preview.SQL, 4),
+		artifactConfigMapDataYAML(files),
 	)
+}
+
+func artifactConfigMapDataYAML(files map[string]string) string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var output strings.Builder
+	for _, name := range names {
+		if output.Len() > 0 {
+			output.WriteByte('\n')
+		}
+		fmt.Fprintf(&output, "  %s: |\n%s", name, indentYAML(strings.TrimRight(files[name], "\r\n"), 4))
+	}
+	return strings.TrimRight(output.String(), "\n")
 }
 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJob) string {
@@ -143,12 +166,20 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRu
 		s.cfg.HTTPClient5JarURL,
 		s.cfg.HTTPCore5H2JarURL,
 		runtimeResources.Parallelism)
-	return ensurePostgreSQLDriverArtifacts(rendered, s.cfg.PostgreSQLDriverJarURL)
+	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {
+		rendered = stripFlinkSharedArtifacts(rendered)
+	} else {
+		rendered = ensurePostgreSQLDriverArtifacts(rendered, s.cfg.PostgreSQLDriverJarURL)
+	}
+	return rendered
 }
 
 func ensurePostgreSQLDriverArtifacts(rendered, driverURL string) string {
 	driverURL = strings.TrimSpace(driverURL)
 	if rendered == "" || driverURL == "" || strings.Contains(rendered, "corejars/postgresql.jar") {
+		return rendered
+	}
+	if strings.HasPrefix(driverURL, "local:///opt/flink/") {
 		return rendered
 	}
 	downloadMarker := `              download_if_missing "${COREJARS_DIR}/clickhouse-jdbc.jar" `

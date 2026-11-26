@@ -1,17 +1,21 @@
 import path from 'node:path'
 import process from 'node:process'
 
+import { publicConfig } from './service-guard.mjs'
+
 function integer(value, fallback) {
   const parsed = Number.parseInt(String(value ?? ''), 10)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
 export function loadConfig(env = process.env) {
+  const serviceToken = String(env.SERVICE_TOKEN || '').trim()
+  if (!serviceToken) throw new Error('SERVICE_TOKEN is required')
   const workspaceRoot = path.resolve(env.WORKSPACE_ROOT || '/tmp/lakehouse-dsh-workspaces')
   return {
     port: integer(env.PORT, 8080),
     host: env.HOST || '0.0.0.0',
-    serviceToken: env.SERVICE_TOKEN || '',
+    serviceToken,
     dshBin: env.DSH_BIN || 'dsh',
     dshProfile: env.DSH_AGENT_PROFILE || 'acp',
     dshHome: path.resolve(env.DSH_HOME || '/tmp/lakehouse-dsh-home'),
@@ -21,7 +25,6 @@ export function loadConfig(env = process.env) {
     agentTimeoutMs: integer(env.AGENT_TIMEOUT_MS, 180000),
     dshTransport: String(env.DSH_TRANSPORT || 'acp').trim().toLowerCase(),
     dshWebPort: integer(env.DSH_WEB_PORT, 39876),
-    platformApiUrl: String(env.PLATFORM_API_URL || 'http://lakehouse-platform-api:8080/api/v1').replace(/\/+$/, ''),
     artifactDir: String(env.ARTIFACT_DIR || 'artifacts').replace(/^\/+|\/+$/g, ''),
     platformApiUrl: String(env.LAKEHOUSE_API_URL || 'http://lakehouse-platform-api:8080/api/v1').replace(/\/+$/, ''),
     credentialsDir: path.resolve(env.LAKEHOUSE_CREDENTIALS_DIR || '/var/run/lakehouse/credentials'),
@@ -34,19 +37,4 @@ export function loadConfig(env = process.env) {
   }
 }
 
-export function publicConfig(config) {
-  return {
-    dshBin: config.dshBin,
-    dshProfile: config.dshProfile,
-    dshHome: config.dshHome,
-    dshReasoningEffort: config.dshReasoningEffort,
-    dshTransport: config.dshTransport,
-    dshWebPort: config.dshWebPort,
-    artifactDir: config.artifactDir,
-    workspaceRoot: config.workspaceRoot,
-    skillsDir: config.skillsDir,
-    agentTimeoutMs: config.agentTimeoutMs,
-    platformProxyPort: config.platformProxyPort,
-    credentialsDir: config.credentialsDir
-  }
-}
+export { publicConfig }

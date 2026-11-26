@@ -19,9 +19,11 @@ import { useAuthStore } from '#/store';
 import { authState } from '#/auth';
 import { createLakehouseMockAdapter, isLakehouseMockEnabled } from '#/mock-api';
 
+import { apiBaseURLWithPageOverride, normalizeApiBaseURL } from './api-url';
 import { refreshTokenApi } from './core';
 
 const { apiURL } = useAppConfig(import.meta.env, import.meta.env.PROD);
+const apiBaseURL = normalizeApiBaseURL(apiBaseURLWithPageOverride(apiURL));
 
 function createRequestClient(baseURL: string, options?: RequestClientOptions) {
   const mockEnabled = isLakehouseMockEnabled();
@@ -114,12 +116,12 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
   return client;
 }
 
-export const requestClient = createRequestClient(apiURL, {
+export const requestClient = createRequestClient(apiBaseURL, {
   responseReturn: 'body',
 });
 
 export const baseRequestClient = new RequestClient({
-  baseURL: apiURL,
+  baseURL: apiBaseURL,
   timeout: 60_000,
   responseReturn: 'body',
 });

@@ -87,6 +87,36 @@ func TestNormalizeFlinkDeploymentResourceLinesOverridesLegacyValues(t *testing.T
 	}
 }
 
+func TestNormalizeFlinkDeploymentResourceLinesDoesNotSkipTaskManagerResource(t *testing.T) {
+	input := `apiVersion: flink.apache.org/v1beta1
+spec:
+  jobManager:
+    resource:
+      cpu: 1
+      memory: "2g"
+  taskManager:
+    replicas: 2
+    resource:
+      cpu: 1
+      memory: "2g"
+`
+	got := normalizeFlinkDeploymentResourceLines(input, domain.ResourceSpec{
+		JobManagerCPU:       "200m",
+		JobManagerMemory:    "1536m",
+		TaskManagerCPU:      "300m",
+		TaskManagerMemory:   "2048m",
+		TaskManagerReplicas: 2,
+	})
+	for _, want := range []string{
+		"  jobManager:\n    resource:\n      cpu: 0.2\n      memory: \"1536m\"",
+		"  taskManager:\n    replicas: 2\n    resource:\n      cpu: 0.3\n      memory: \"2048m\"",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("normalized resources missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestNormalizeFlinkRuntimeResourcesEnsuresMemoryEnvelope(t *testing.T) {
 	got := normalizeFlinkRuntimeResources(domain.ResourceSpec{
 		JobManagerMemory:  "768m",

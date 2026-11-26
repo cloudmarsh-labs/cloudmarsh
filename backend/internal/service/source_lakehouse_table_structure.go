@@ -34,12 +34,10 @@ func (c *icebergRESTCatalogClient) LoadTableStructure(database string, table str
 }
 
 func (c *icebergRESTCatalogClient) loadTableStructureWithCurrentPrefix(namespace []string, table string) (LakehouseTableStructure, error) {
-	path := c.catalogPath("namespaces", encodeIcebergNamespace(namespace), "tables", url.PathEscape(strings.TrimSpace(table)))
-	body, err := c.getJSONWithNumbers(path, nil)
+	metadata, err := c.loadTableMetadataWithCurrentPrefix(namespace, table)
 	if err != nil {
 		return LakehouseTableStructure{}, err
 	}
-	metadata := tableMetadataBody(body)
 	defaultDataFileFormat := ""
 	if properties, ok := metadata["properties"].(map[string]any); ok {
 		defaultDataFileFormat = stringMapValue(properties, "write.format.default")
@@ -48,7 +46,17 @@ func (c *icebergRESTCatalogClient) loadTableStructureWithCurrentPrefix(namespace
 		Columns:               icebergColumns(metadata),
 		PartitionFields:       icebergPartitionFields(metadata),
 		DefaultDataFileFormat: defaultDataFileFormat,
+		FormatVersion:         intValue(metadata["format-version"]),
 	}, nil
+}
+
+func (c *icebergRESTCatalogClient) loadTableMetadataWithCurrentPrefix(namespace []string, table string) (map[string]any, error) {
+	path := c.catalogPath("namespaces", encodeIcebergNamespace(namespace), "tables", url.PathEscape(strings.TrimSpace(table)))
+	body, err := c.getJSONWithNumbers(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return tableMetadataBody(body), nil
 }
 
 func icebergPartitionFields(metadata map[string]any) []lakehousePartitionField {

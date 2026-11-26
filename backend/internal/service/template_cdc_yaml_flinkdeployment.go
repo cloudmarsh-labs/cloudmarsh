@@ -49,7 +49,11 @@ func (s *ArtifactTemplateService) buildGeneratedCDCYAMLFlinkDeployment(job domai
 	if strings.Contains(template, "upgradeMode: %s") {
 		args = append(args, string(normalizeCDCUpgradeMode(job.CDC.UpgradeMode)))
 	}
-	return renderFlinkDeploymentTemplate(template, runtimeResources, args...)
+	rendered := renderFlinkDeploymentTemplate(template, runtimeResources, args...)
+	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {
+		rendered = stripFlinkSharedArtifacts(rendered)
+	}
+	return rendered
 }
 
 func defaultCDCYAMLFlinkDeploymentTemplate() string {

@@ -76,6 +76,7 @@ interface SourceRecord {
   type: string;
   host: string;
   port: number;
+  streamLoadHttpPort?: number;
   databaseName: string;
   protocol?: string;
   username?: string;
@@ -95,6 +96,7 @@ let sources: SourceRecord[] = [
   { id: 'src-growth-clickhouse', name: '增长 ClickHouse', type: 'clickhouse', protocol: 'http', host: 'clickhouse.demo.local', port: 8123, databaseName: 'growth', connectionOptions: 'connection_timeout=60000', status: 'connected', createdAt: '2026-11-03T11:20:00+08:00' },
   { id: 'src-orders-kafka', name: '订单 Kafka', type: 'kafka', host: 'kafka-1.demo.local', port: 9092, databaseName: 'kafka', brokers: 'kafka-1.demo.local:9092,kafka-2.demo.local:9092', topic: 'orders.events', consumerGroup: 'lakehouse-orders-sync', securityProtocol: 'SASL_SSL', username: 'lakehouse-reader', connectionOptions: 'sasl.mechanism=SCRAM-SHA-512\nauto.offset.reset=earliest', status: 'connected', createdAt: '2026-11-02T12:10:00+08:00' },
   { id: 'src-profile-mongodb', name: '用户画像 MongoDB', type: 'mongodb', host: 'mongo.demo.local', port: 27017, databaseName: 'profile', status: 'observing', createdAt: '2026-10-28T16:10:00+08:00' },
+  { id: 'src-growth-doris', name: '增长 Doris', type: 'doris', host: 'doris-fe.demo.local', port: 9030, streamLoadHttpPort: 8030, databaseName: 'growth', username: 'lakehouse_writer', status: 'connected', createdAt: '2026-11-20T11:20:00+08:00' },
 ];
 
 const usableSourceTables: Record<string, UsableSourceTable[]> = {
@@ -199,6 +201,27 @@ let jobs: SyncJob[] = [
     targetCatalog: '',
     targetTable: 'events',
     clickHouseSink: { columnsSql: 'event_id UInt64, event_time DateTime64(3), payload String' },
+  },
+  {
+    ...buildJob('job-growth-doris', '增长日报同步 Doris', 'growth', 'growth_day', 'draft', undefined, 'incremental'),
+    jobType: 'doris_sync',
+    sourceId: '__lakehouse__',
+    sourceTableId: '',
+    sourceCatalog: 'lakehouse',
+    sourceDatabase: 'dws',
+    sourceTable: 'growth_day',
+    targetSourceId: 'src-growth-doris',
+    targetCatalog: '',
+    targetDatabase: 'growth',
+    targetTable: 'growth_day',
+    schedule: { enabled: true, cron: '0 0 0,12 * * *' },
+    dorisSink: {
+      columnsSql: 'id BIGINT,\ndt DATE,\namount DECIMAL(18,2)',
+      incrementalField: 'dt',
+      lookbackHours: 24,
+      scheduleHours: 12,
+      completionMarginMinutes: 30,
+    },
   },
   {
     ...buildJob('job-growth-clickhouse-export', '增长指标导出 ClickHouse', 'ads', 'order_metrics', 'published', 'success', 'overwrite'),
@@ -884,6 +907,33 @@ function buildMockLineageFromJobs(): LineageMap {
   };
 }
 
+function mockDorisColumnNames(columnsSql: unknown) {
+  return String(columnsSql ?? '')
+    .split('\n')
+    .map((line) => line.trim().replace(/,$/, '').trim().split(/\s+/, 1)[0]?.replaceAll('`', ''))
+    .filter((name): name is string => Boolean(name));
+}
+
+function validateMockDorisEndpoints(body: Record<string, unknown>) {
+  if (body.jobType !== 'doris_sync') return;
+  const sink = body.dorisSink && typeof body.dorisSink === 'object' ? body.dorisSink as Record<string, unknown> : {};
+  if (!sink.multiEndpointEnabled) return;
+  const endpoints = Array.isArray(sink.endpoints) ? sink.endpoints as Array<Record<string, unknown>> : [];
+  if (!endpoints.length) throw new Error('Doris 多端同步至少需要一端');
+  const seen = new Set<string>();
+  for (const [index, endpoint] of endpoints.entries()) {
+    const path = [endpoint.sourceDatabase, endpoint.sourceTable].map((value) => String(value ?? '').trim().toLowerCase()).join('.');
+    if (!path || path === '.') throw new Error(`Doris 第 ${index + 1} 端请选择湖仓库和表`);
+    if (seen.has(path)) throw new Error(`Doris 第 ${index + 1} 端与前面的源表重复`);
+    seen.add(path);
+    if (index > 0 && body.syncMode === 'incremental') {
+      const first = new Set(mockDorisColumnNames(endpoints[0]?.columnsSql).map((name) => name.toLowerCase()));
+      const duplicate = mockDorisColumnNames(endpoint.columnsSql).find((name) => first.has(name.toLowerCase()));
+      if (duplicate) throw new Error(`Doris 第 ${index + 1} 端不能与第 1 端同时写入 "${duplicate}"；Stream Load 单次 schema 无法表达两端的同名列`);
+    }
+  }
+}
+
 function buildJob(id: string, name: string, database: string, table: string, status: SyncJob['status'], runStatus: JobRunStatus | undefined, syncMode: SyncJob['syncMode']): SyncJob {
   return {
     id, name, jobType: 'sql_sync', targetSourceId: '__lakehouse__', sourceId: 'src-orders-mysql', sourceTableId: `${database}.${table}`, sourceCatalog: 'mysql', sourceDatabase: database, sourceTable: table, targetCatalog: 'lakehouse', targetDatabase: database, targetTable: table, syncMode, status, schedule: { enabled: syncMode !== 'cdc', cron: syncMode !== 'cdc' ? '0 0 * * * ?' : '' }, resources: { jobManagerCpu: '500m', jobManagerMemory: '1024m', taskManagerCpu: '1', taskManagerMemory: '2048m', taskManagerReplicas: 2, parallelism: 2 }, clickHouseSink: { columnsSql: '' }, incremental: { enabled: syncMode === 'incremental', conditions: syncMode === 'incremental' ? [{ field: 'updated_at' }] : [] }, lastRun: runStatus ? { id: `${id}-run`, status: runStatus, triggeredAt: '2026-11-11T10:00:00+08:00', startedAt: '2026-11-11T10:01:00+08:00', finishedAt: runStatus === 'success' ? '2026-11-11T10:08:00+08:00' : undefined } : undefined, createdAt: '2026-10-01T09:00:00+08:00', updatedAt: '2026-11-11T10:00:00+08:00',
@@ -919,18 +969,51 @@ function buildArtifactPreview(job: SyncJob): ArtifactPreview {
     ? `\n  schedule: "${job.schedule.cron}"\n  suspend: false`
     : '\n  schedule: "0 0 * * *"\n  suspend: true';
   const incrementalWhere = buildMockIncrementalWhere(job);
+  const dorisMultiSql = job.jobType === 'doris_sync' && job.dorisSink?.multiEndpointEnabled && job.syncMode === 'incremental'
+    ? (job.dorisSink.endpoints ?? []).map((endpoint) => {
+      const columns = mockDorisColumnNames(endpoint.columnsSql);
+      const source = `\`${[endpoint.sourceCatalog, endpoint.sourceDatabase, endpoint.sourceTable].join('`.`')}\``;
+      const cursor = endpoint.incrementalField?.replaceAll('`', '``');
+      return `INSERT INTO \`${job.targetDatabase}\`.\`${job.targetTable}\`\nSELECT ${columns.map((name) => `\`${name.replaceAll('`', '``')}\``).join(', ')}\nFROM ${source}\nWHERE \`${cursor}\` >= TIMESTAMP '\${WINDOW_START}'\n  AND \`${cursor}\` < TIMESTAMP '\${WINDOW_END}';`;
+    }).join('\n') : '';
+  const dorisIncrementalField = String(job.dorisSink?.incrementalField ?? '');
+  const dorisIncrementalWhere = dorisIncrementalField
+    ? `WHERE \`${dorisIncrementalField.replaceAll('`', '``')}\` >= TIMESTAMP '\${WINDOW_START}'\n  AND \`${dorisIncrementalField.replaceAll('`', '``')}\` < TIMESTAMP '\${WINDOW_END}';`
+    : '';
+  const dorisSink = job.dorisSink;
+  const dorisColumns = String(dorisSink?.columnsSql ?? '');
   const generatedSql = job.jobType === 'cdc_yaml'
     ? buildCdcPipelineYaml(job)
-    : `INSERT INTO ${targetPath}\nSELECT *\nFROM ${sourcePath}${incrementalWhere ? `\n${incrementalWhere}` : ''};`;
+    : dorisMultiSql
+      ? dorisMultiSql
+    : job.jobType === 'doris_sync' && dorisSink?.columnsSql
+      ? `CREATE TABLE doris_stage_sink (
+${dorisColumns.split('\n').map((column) => `  ${column.trim().replace(/,$/, '')}`).join(',\n')}
+) WITH (
+  'connector' = 'doris',
+  'fenodes' = '\${DORIS_FE_NODES}',
+  'table.identifier' = '\${DORIS_DATABASE}.\${DORIS_TABLE}',
+  'username' = '\${DORIS_USERNAME}',
+  'password' = '\${DORIS_PASSWORD}',
+  'sink.properties.columns' = '${dorisColumns.split('\n').map((column) => column.trim().replace(/,$/, '').split(/\s+/, 1)[0]?.replaceAll('`', '') ?? '').filter(Boolean).join(', ')}'
+);
+
+INSERT INTO doris_stage_sink
+SELECT ${dorisColumns.split('\n').map((column) => `\`${column.trim().replace(/,$/, '').split(/\s+/, 1)[0]?.replaceAll('`', '') ?? ''}\``).filter((column) => column !== '``').join(', ')}
+FROM \`${sourcePath.split('.').join('`.`')}\`${dorisIncrementalWhere}`
+      : `INSERT INTO ${targetPath}\nSELECT *\nFROM ${sourcePath}${incrementalWhere ? `\n${incrementalWhere}` : ''};`;
   const sql = job.sqlOverride?.trim() || generatedSql;
   const generatedFlinkDeploymentYaml = `apiVersion: flink.apache.org/v1beta1\nkind: FlinkDeployment\nmetadata:\n  name: ${job.id}\nspec:\n  image: flink:1.18\n  flinkVersion: v1_18\n  flinkConfiguration:\n${metrics}    taskmanager.numberOfTaskSlots: ${resources?.taskManagerReplicas ?? 1}\n    parallelism.default: ${resources?.parallelism ?? 1}\n    table.exec.resource.default-parallelism: ${resources?.parallelism ?? 1}\n    execution.checkpointing.interval: ${String((job.cdcYaml as any)?.checkpointInterval ?? '60s')}\n  jobManager:\n    resource:\n      cpu: ${resources?.jobManagerCpu ?? '500m'}\n      memory: ${resources?.jobManagerMemory ?? '1024m'}\n    replicas: 1\n  taskManager:\n    resource:\n      cpu: ${resources?.taskManagerCpu ?? '1'}\n      memory: ${resources?.taskManagerMemory ?? '2048m'}\n    replicas: ${resources?.taskManagerReplicas ?? 1}\n  job:\n    state: running\n    parallelism: ${resources?.parallelism ?? 1}\n    upgradeMode: ${String((job.cdcYaml as any)?.upgradeMode ?? 'savepoint')}`;
   const generatedCronJobYaml = job.jobType === 'cdc_yaml'
     ? '# CDC YAML tasks run as a long-lived FlinkDeployment; CronJob disabled.'
     : job.jobType === 'acceleration'
       ? '# Acceleration tasks require ClickHouse preparation before each run; CronJob disabled.'
-      : `apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: ${job.id}-scheduler\nspec:${schedule}`;
+      : job.jobType === 'doris_sync' && job.sqlMode === 'custom'
+        ? '# Doris custom SQL does not use the managed Stream Load sink; CronJob disabled.'
+        : `apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: ${job.id}-scheduler\nspec:${schedule}`;
   const useCronOverride = job.jobType !== 'cdc_yaml' &&
     job.jobType !== 'acceleration' &&
+    !(job.jobType === 'doris_sync' && job.sqlMode === 'custom') &&
     Boolean(job.schedule?.enabled);
   return {
     sql,
@@ -1276,7 +1359,8 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
       type,
       protocol: body.protocol ? String(body.protocol) : undefined,
       host: String(body.host ?? (type === 'kafka' ? (brokerSeparator > 0 ? primaryBroker.slice(0, brokerSeparator) : primaryBroker) : '')),
-      port: Number(body.port ?? (type === 'kafka' && Number.isFinite(brokerPort) ? brokerPort : type === 'postgresql' ? 5432 : type === 'clickhouse' ? 8123 : 3306)),
+      streamLoadHttpPort: body.streamLoadHttpPort === undefined ? undefined : Number(body.streamLoadHttpPort),
+      port: Number(body.port ?? (type === 'kafka' && Number.isFinite(brokerPort) ? brokerPort : type === 'postgresql' ? 5432 : type === 'clickhouse' ? 8123 : type === 'doris' ? 9030 : 3306)),
       databaseName: String(body.databaseName ?? (type === 'kafka' ? 'kafka' : '')),
       username: body.username ? String(body.username) : undefined,
       connectionUri: body.connectionUri ? String(body.connectionUri) : undefined,
@@ -1341,6 +1425,7 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
     const now = new Date().toISOString();
     const requestCdc = body.cdc && typeof body.cdc === 'object' ? body.cdc as Record<string, unknown> : undefined;
     const requestKafka = body.kafka ?? requestCdc?.kafka;
+    validateMockDorisEndpoints(body);
     const normalizedCdc = requestCdc
       ? { ...requestCdc, ...(requestKafka ? { kafka: requestKafka } : {}) }
       : requestKafka
@@ -1364,10 +1449,17 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
       targetTable: body.targetTable ?? sourceTable?.tableName ?? '',
       syncMode: body.syncMode ?? 'overwrite',
       status: 'draft',
-      schedule: body.schedule ?? { enabled: false, cron: '' },
+      schedule: body.jobType === 'doris_sync' && body.syncMode !== 'overwrite'
+        ? { enabled: true, cron: body.dorisSink?.scheduleHours === 24 ? '0 0 0 * * *' : '0 0 0,12 * * *' }
+        : body.jobType === 'doris_sync'
+          ? { enabled: false, cron: '' }
+          : body.schedule ?? { enabled: false, cron: '' },
       resources: body.resources,
       clickHouseSink: body.clickHouseSink ?? { columnsSql: '' },
       incremental: body.incremental ?? { enabled: false, conditions: [] },
+      dorisSink: body.dorisSink
+        ? { ...body.dorisSink, fenodes: body.targetHttpPort ? `${sources.find((source) => source.id === body.targetSourceId)?.host ?? ''}:${body.targetHttpPort}` : undefined }
+        : undefined,
       cdc: normalizedCdc,
       kafka: requestKafka,
       cdcYaml: body.cdcYaml,
@@ -1400,6 +1492,15 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
   }
   else if (path === '/jobs/catalog/sources' && method === 'GET') data = sources.map((source) => ({ databaseName: source.databaseName, databases: [source.databaseName], id: source.id, name: source.name, scope: 'platform_internal', type: source.type }));
   else if (path === '/jobs/catalog/lakehouse/tables' && method === 'GET') data = lakehouseCatalogTables;
+  else if (path === '/trino/query' && method === 'POST') {
+    data = {
+      queryId: 'mock-trino-' + Date.now(),
+      columns: [{ name: 'status', type: 'VARCHAR' }],
+      rows: [['查询已执行']],
+      truncated: false,
+      elapsedMs: 42,
+    };
+  }
   else if (path === '/trino/catalogs' && method === 'GET') data = ['lakehouse'];
   else if (path === '/catalog/amoro' && method === 'GET') data = amoroCatalog;
   else if (path === '/amoro/overview' && method === 'GET') {
@@ -1778,7 +1879,16 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
         : requestCdc
           ? { ...requestCdc, ...(nextKafka ? { kafka: nextKafka } : {}) }
           : body.cdc;
-      const nextSchedule = body.schedule === undefined ? job.schedule : body.schedule;
+      validateMockDorisEndpoints(body);
+      const nextDorisSink = body.dorisSink === undefined
+        ? job.dorisSink
+        : { ...body.dorisSink, fenodes: body.targetHttpPort ? `${sources.find((source) => source.id === (body.targetSourceId ?? job.targetSourceId))?.host ?? ''}:${body.targetHttpPort}` : undefined };
+      const nextSyncMode = body.syncMode ?? job.syncMode;
+      const nextSchedule = job.jobType === 'doris_sync' && nextSyncMode !== 'overwrite'
+        ? { enabled: true, cron: nextDorisSink?.scheduleHours === 24 ? '0 0 0 * * *' : '0 0 0,12 * * *' }
+        : job.jobType === 'doris_sync'
+          ? { enabled: false, cron: '' }
+          : body.schedule === undefined ? job.schedule : body.schedule;
       const scheduleChanged = Boolean(
         job.schedule?.enabled !== nextSchedule?.enabled ||
         (nextSchedule?.enabled && job.schedule?.cron !== nextSchedule?.cron),
@@ -1804,6 +1914,8 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
         cronJobOverride: scheduleChanged ? '' : job.cronJobOverride,
         componentMetricsEnabled: body.componentMetricsEnabled === undefined ? job.componentMetricsEnabled : Boolean(body.componentMetricsEnabled),
         clickHouseSink: body.clickHouseSink === undefined ? job.clickHouseSink : body.clickHouseSink,
+        dorisSink: nextDorisSink,
+        ...(job.jobType === 'doris_sync' && body.dorisSink !== undefined ? { sqlMode: 'template' as const, sqlOverride: '' } : {}),
         updatedAt: new Date().toISOString(),
       };
     });

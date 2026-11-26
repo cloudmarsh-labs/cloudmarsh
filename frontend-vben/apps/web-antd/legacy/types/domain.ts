@@ -1,10 +1,10 @@
-export type SourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb'
+export type SourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb' | 'doris'
 export type ClickHouseProtocol = 'http' | 'https' | 'native'
 export type KafkaSecurityProtocol = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL'
 export type MongoDBProtocol = 'mongodb' | 'mongodb+srv'
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc'
 export type SQLMode = 'template' | 'custom'
-export type JobType = 'sql_sync' | 'cdc_yaml' | 'acceleration'
+export type JobType = 'sql_sync' | 'cdc_yaml' | 'acceleration' | 'doris_sync'
 export type JobStatus = 'draft' | 'published' | 'paused'
 export type JobRunStatus = 'deploying' | 'running' | 'success' | 'failed' | 'canceled' | 'offline'
 export type DAGStatus = 'draft' | 'active' | 'paused'
@@ -19,6 +19,7 @@ export interface SourceInstance {
   host: string
   port: number
   databaseName: string
+  streamLoadHttpPort?: number
   databases?: string[]
   username?: string
   connectionOptions?: string

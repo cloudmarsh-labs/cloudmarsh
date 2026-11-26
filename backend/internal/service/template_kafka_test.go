@@ -102,8 +102,10 @@ func TestBuildKafkaSQLUsesPrimaryKeyUpsertSink(t *testing.T) {
 		t.Fatalf("buildKafkaSQL() error = %v", err)
 	}
 	for _, want := range []string{
-		"PRIMARY KEY (`id`) NOT ENFORCED",
+		"'format-version' = '3'",
+		"PRIMARY KEY (`id`, `data_source`) NOT ENFORCED",
 		"'write.upsert.enabled' = 'true'",
+		"'write.merge.mode' = 'merge-on-read'",
 		"'UPSERT' AS cdc_op",
 	} {
 		if !strings.Contains(sql, want) {

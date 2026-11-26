@@ -46,6 +46,7 @@ export interface LakehouseSource {
   type: string;
   host?: string;
   port?: number;
+  streamLoadHttpPort?: number;
   databaseName?: string;
   databases?: string[];
   protocol?: string;
@@ -60,7 +61,7 @@ export interface LakehouseSource {
   createdAt?: string;
 }
 
-export type LakehouseSourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb';
+export type LakehouseSourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb' | 'doris';
 
 export interface CreateSourcePayload {
   name: string;
@@ -68,6 +69,7 @@ export interface CreateSourcePayload {
   protocol?: string;
   host: string;
   port: number;
+  streamLoadHttpPort?: number;
   databaseName: string;
   username: string;
   password: string;
@@ -107,6 +109,7 @@ export interface UsableSource {
   name: string;
   type: string;
   databaseName: string;
+  streamLoadHttpPort?: number;
   databases?: string[];
   scope?: string;
 }
@@ -497,13 +500,22 @@ export interface GrafanaEmbedURL {
   expiresAt?: string;
 }
 
+export interface DorisSyncEndpoint {
+  name?: string;
+  sourceCatalog: string;
+  sourceDatabase: string;
+  sourceTable: string;
+  incrementalField?: string;
+  columnsSql: string;
+}
+
 export interface SyncJob {
   id: string;
   name: string;
   tenantId?: string;
   runtimeName?: string;
   cloneSourceJobId?: string;
-  jobType?: 'sql_sync' | 'cdc_yaml' | 'acceleration';
+  jobType?: 'sql_sync' | 'cdc_yaml' | 'acceleration' | 'doris_sync';
   cloneKind?: string;
   targetSourceId: string;
   sourceId?: string;
@@ -514,6 +526,7 @@ export interface SyncJob {
   targetCatalog?: string;
   targetDatabase: string;
   targetTable: string;
+  targetHttpPort?: number;
   syncMode: SyncMode;
   status: JobStatus;
   schedule?: { enabled: boolean; cron: string };
@@ -527,6 +540,18 @@ export interface SyncJob {
   };
   clickHouseSink?: {
     columnsSql: string;
+  };
+  dorisSink?: {
+    fenodes?: string;
+    username?: string;
+    secretName?: string;
+    columnsSql?: string;
+    incrementalField?: string;
+    lookbackHours?: number;
+    scheduleHours?: number;
+    completionMarginMinutes?: number;
+    endpoints?: DorisSyncEndpoint[];
+    multiEndpointEnabled?: boolean;
   };
   incremental?: { enabled: boolean; conditions: Array<{ field: string; logic?: 'AND' | 'OR' }> };
   cdc?: Record<string, unknown>;
@@ -560,10 +585,12 @@ export interface UpdateJobPayload {
   targetCatalog: string;
   targetDatabase: string;
   targetTable: string;
+  targetHttpPort?: number;
   syncMode: SyncMode;
   schedule: { enabled: boolean; cron: string };
   resources: NonNullable<SyncJob['resources']>;
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
+  dorisSink?: NonNullable<SyncJob['dorisSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
   cdc?: Record<string, unknown>;
   kafka?: KafkaJobConfig;
@@ -585,12 +612,14 @@ export interface CreateJobPayload {
   targetCatalog: string;
   targetDatabase: string;
   targetTable: string;
+  targetHttpPort?: number;
   syncMode: SyncMode;
   sqlMode?: SyncJob['sqlMode'];
   sqlOverride?: string;
   schedule: { enabled: boolean; cron: string };
   resources: NonNullable<SyncJob['resources']>;
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
+  dorisSink?: NonNullable<SyncJob['dorisSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
   cdc?: Record<string, unknown>;
   kafka?: KafkaJobConfig;

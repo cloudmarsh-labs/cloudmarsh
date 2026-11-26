@@ -264,7 +264,8 @@ func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 		Password:     "secret",
 	}
 	table := domain.SourceTable{
-		TableName: "bandwidth",
+		TableName:  "bandwidth",
+		PrimaryKey: "id",
 		Columns: []domain.SourceColumn{
 			{Name: "id", DataType: "bigint(20)"},
 			{Name: "down_bandwidth", DataType: "float"},
@@ -280,6 +281,10 @@ func TestBuildGeneratedUserSQLCastsMySQLFloatIntoDoubleSink(t *testing.T) {
 		"`down_bandwidth` DOUBLE",
 		"CAST(`down_bandwidth` AS DOUBLE) AS `down_bandwidth`",
 		"'write.upsert.enabled' = 'true'",
+		"'write.merge.mode' = 'merge-on-read'",
+		"'write.update.mode' = 'merge-on-read'",
+		"'write.delete.mode' = 'merge-on-read'",
+		"PRIMARY KEY (`id`, `data_source`) NOT ENFORCED",
 	}
 	for _, part := range expectedParts {
 		if !strings.Contains(sql, part) {
@@ -432,7 +437,7 @@ func TestBuildGeneratedUserSQLMySQLOverwriteDisablesUpsert(t *testing.T) {
 	if !strings.Contains(sql, "INSERT OVERWRITE orders_snapshot") {
 		t.Fatalf("overwrite SQL missing INSERT OVERWRITE:\n%s", sql)
 	}
-	if !strings.Contains(sql, "ALTER TABLE orders_snapshot SET ('write.upsert.enabled' = 'false');") {
+	if !strings.Contains(sql, "ALTER TABLE `orders_snapshot` SET ('write.upsert.enabled' = 'false');") {
 		t.Fatalf("overwrite SQL should disable an existing table upsert setting:\n%s", sql)
 	}
 	if strings.Contains(sql, "'write.upsert.enabled' = 'true'") {
@@ -1323,7 +1328,7 @@ SELECT id, name FROM lakehouse.sync_sample_v2.origin_host_traffic_data;`,
 		"'driver' = 'com.clickhouse.jdbc.ClickHouseDriver'",
 		"'sink.buffer-flush.max-rows' = '10000'",
 		"'sink.buffer-flush.interval' = '5s'",
-		"'sink.max-retries' = '3'",
+		"'sink.max-retries' = '10'",
 		"USE CATALOG lakehouse;",
 		"USE sync_sample_v2;",
 		"INSERT INTO default_catalog.default_database.ck_job_1778140309656169969_origin_host_traffic_data_sink",

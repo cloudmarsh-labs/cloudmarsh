@@ -127,11 +127,13 @@ event: done
 data: {"conversationId":"...","sql":"...","warnings":[]}
 ```
 
-`GET /healthz` is unauthenticated for K8s probes. All other endpoints require:
+`GET /healthz` reports readiness and the active session count. `GET /readyz` returns a minimal readiness response for container probes. These two probe endpoints are the only unauthenticated routes; every API endpoint requires:
 
 ```text
 Authorization: Bearer <SERVICE_TOKEN>
 ```
+
+The bridge refuses to start when `SERVICE_TOKEN` is empty. Health responses omit internal paths and credentials. Generate the token with `openssl rand -hex 32`, and put the same value in the bridge Secret and the platform backend `DSH_AGENT_SERVICE_TOKEN`.
 
 ## Skills
 
@@ -201,7 +203,7 @@ The manifest uses:
 - emptyDir for DSH home and workspaces (POC only; sessions do not survive pod
   replacement);
 - optional `SKILL_ARCHIVE_PATH` download and refresh via internal MinIO and `mc`;
-- readiness/liveness probes on `/healthz`.
+- startup/liveness probes on the authenticated `/healthz`; readiness uses `/readyz` at the container level before DSH is ready.
 
 For production, replace the DSH home emptyDir with a PVC if sessions must survive
 restarts, and split the Deployment per tenant if skill/workspace isolation is not

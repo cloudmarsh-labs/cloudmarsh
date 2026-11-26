@@ -132,6 +132,13 @@ func (s *KubernetesReleaseService) Apply(ctx context.Context, configMapYAML stri
 	if err := s.applyManifest(ctx, configMapYAML); err != nil {
 		return fmt.Errorf("apply configmap: %w", err)
 	}
+	// Create or rotate the connection Secret before the FlinkDeployment mounts
+	// it. Applying the deployment first would start a task with stale credentials.
+	if strings.TrimSpace(preview.SecretYAML) != "" {
+		if err := s.applyManifest(ctx, preview.SecretYAML); err != nil {
+			return fmt.Errorf("apply runtime secret: %w", err)
+		}
+	}
 	if err := s.applyManifest(ctx, preview.FlinkDeploymentYAML); err != nil {
 		return fmt.Errorf("apply flinkdeployment: %w", err)
 	}

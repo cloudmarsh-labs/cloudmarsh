@@ -138,7 +138,7 @@ func clickHouseSinkConnectorOptions(source domain.SourceInstance, job domain.Syn
 		"  'driver' = 'com.clickhouse.jdbc.ClickHouseDriver'",
 		"  'sink.buffer-flush.max-rows' = '10000'",
 		"  'sink.buffer-flush.interval' = '5s'",
-		"  'sink.max-retries' = '3'",
+		"  'sink.max-retries' = '10'",
 		fmt.Sprintf("  'username' = '%s'", escapeSQLString(source.Username)),
 		fmt.Sprintf("  'password' = '%s'", escapeSQLString(source.Password)),
 	}

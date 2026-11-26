@@ -1,10 +1,11 @@
 import type { AnalyzeRuntimeLogsPayload } from '#/lakehouse-api';
 
 import { authState, clearSession } from '#/auth';
+import { api } from '#/lakehouse-api';
 import { isLakehouseMockEnabled } from '#/mock-api';
 import { useAppConfig } from '@vben/hooks';
 
-import { api } from '#/lakehouse-api';
+import { apiBaseURLWithPageOverride, buildApiRequestURL, normalizeApiBaseURL } from './api-url';
 
 interface StreamOptions {
   signal?: AbortSignal;
@@ -12,6 +13,7 @@ interface StreamOptions {
 }
 
 const { apiURL } = useAppConfig(import.meta.env, import.meta.env.PROD);
+const apiBaseURL = normalizeApiBaseURL(apiBaseURLWithPageOverride(apiURL));
 
 function headers() {
   const result = new Headers({
@@ -30,7 +32,7 @@ async function streamText(
   payload: AnalyzeRuntimeLogsPayload,
   options: StreamOptions,
 ) {
-  const response = await fetch(`${apiURL}${path}`, {
+  const response = await fetch(buildApiRequestURL(apiBaseURL, path), {
     body: JSON.stringify(payload),
     headers: headers(),
     method: 'POST',

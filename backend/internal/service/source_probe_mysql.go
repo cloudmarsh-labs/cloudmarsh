@@ -178,6 +178,10 @@ func (p mysqlSourceProbe) openDatabase(databaseName string) (*sql.DB, error) {
 	cfg.Passwd = p.source.Password
 	cfg.Net = "tcp"
 	cfg.Addr = fmt.Sprintf("%s:%d", p.source.Host, p.source.Port)
+	if p.source.Type == domain.SourceTypeDoris {
+		cfg.Params = map[string]string{"charset": "utf8mb4"}
+		cfg.AllowNativePasswords = true
+	}
 	cfg.DBName = strings.TrimSpace(databaseName)
 	cfg.ParseTime = true
 	cfg.Timeout = 5 * time.Second

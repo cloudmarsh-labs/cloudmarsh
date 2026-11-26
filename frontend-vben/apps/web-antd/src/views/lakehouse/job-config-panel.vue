@@ -5,8 +5,10 @@ import { Alert, Button, Card, Form, FormItem, Input, InputNumber, Select, Space,
 import SqlEditor from '#/components/SqlEditor.vue';
 import LegacyArtifactViewer from '../../../legacy/components/ArtifactViewer.vue';
 import JobAccelerationForm from './job-acceleration-form.vue';
+import JobDorisForm from './job-doris-form.vue';
 import JobSqlForm from './job-sql-form.vue';
 import JobCdcYamlForm from './job-cdc-yaml-form.vue';
+import { patchDorisArtifactFromForm, type DorisFormPatch } from './doris-form.helpers';
 import {
   api,
   type ArtifactPreview,
@@ -75,6 +77,12 @@ const accelerationFormRef = ref<null | {
   submit: () => void;
   transferMode?: 'full' | 'incremental';
 }>(null);
+const dorisFormRef = ref<null | {
+  form?: Record<string, unknown>;
+  syncArtifactFromForm?: (artifact: ArtifactPreview) => Partial<ArtifactPreview>;
+  saving: boolean;
+  submit: () => void;
+}>(null);
 const artifactViewerRef = ref<null | { flush?: () => void }>(null);
 
 const aiOpen = ref(false);
@@ -109,6 +117,7 @@ const accelerationForm = reactive({
 const jobType = computed(() => job.value?.jobType ?? 'sql_sync');
 const isCdcYamlJob = computed(() => jobType.value === 'cdc_yaml');
 const isAccelerationJob = computed(() => jobType.value === 'acceleration');
+const isDorisJob = computed(() => jobType.value === 'doris_sync');
 const canEditArtifact = computed(() => {
   if (!isAccelerationJob.value) return true;
   // The backend generates field-incremental acceleration artifacts from the
@@ -442,14 +451,18 @@ async function saveArtifactDraft(): Promise<boolean> {
     job.value = {
       ...job.value,
       resources: effectiveResources,
-      sqlMode: 'custom',
-      sqlOverride: artifact.value.sql ?? '',
+      ...(!isDorisJob.value ? {
+        sqlMode: 'custom',
+        sqlOverride: artifact.value.sql ?? '',
+      } : {
+        sqlMode: 'template',
+      }),
     };
     if (isCdcYamlJob.value) {
       applyCdcArtifactToForm(artifact.value);
     } else if (isAccelerationJob.value) {
       accelerationFormRef.value?.applyArtifact?.(artifact.value);
-    } else {
+    } else if (!isDorisJob.value) {
       sqlFormRef.value?.applyArtifact?.(artifact.value, { markCustom: true });
     }
     persistedArtifactSignature.value = artifactSignature(artifact.value);
@@ -513,9 +526,37 @@ async function handleSqlSaved(updated: SyncJob) {
   emit('saved', job.value ?? updated);
 }
 
+async function refreshSavedDorisArtifact(updated: SyncJob) {
+  if (artifactManualDirty.value) return;
+  try {
+    artifactRevision.value += 1;
+    // The backend renders the shared staging table and all endpoint filters.
+    // Read it back after saving instead of replacing SQL with a single-source
+    // browser-side approximation.
+    artifact.value = await api.previewJob(updated.id);
+    persistedArtifactSignature.value = artifactSignature(artifact.value);
+    artifactDirty.value = false;
+    artifactManualDirty.value = false;
+    job.value = updated;
+  } catch (cause) {
+    message.error(cause instanceof Error ? cause.message : 'Doris 产物刷新失败，请重新打开任务确认');
+  }
+}
+
+function handleActiveFormSaved(updated: SyncJob) {
+  if (isDorisJob.value) {
+    // The saved task configuration is authoritative for Doris. A remount is
+    // required because the legacy artifact viewer keeps a local draft and
+    // otherwise continues showing the SQL from before the save.
+    void refreshSavedDorisArtifact(updated);
+  }
+  emit('saved', updated);
+}
+
 const activeFormSaving = computed(() => {
   if (jobType.value === 'cdc_yaml') return Boolean(cdcFormRef.value?.saving);
   if (jobType.value === 'acceleration') return Boolean(accelerationFormRef.value?.saving);
+  if (jobType.value === 'doris_sync') return Boolean(dorisFormRef.value?.saving);
   return Boolean(sqlFormRef.value?.saving);
 });
 const activeSaveLabel = computed(() =>
@@ -529,7 +570,9 @@ const artifactDescription = computed(() =>
     ? 'pipeline.yaml / FlinkDeployment 产物在这里编辑与保存。'
     : isAccelerationJob.value
       ? '任务加速配置 / FlinkDeployment 产物在这里编辑与保存。'
-      : 'SQL / FlinkDeployment / CronJob 产物在这里编辑与保存。',
+      : isDorisJob.value
+        ? 'Doris Stream Load SQL / FlinkDeployment / 完成后调度的 CronJob 产物在这里编辑与保存。'
+        : 'SQL / FlinkDeployment / CronJob 产物在这里编辑与保存。',
 );
 const showArtifactCron = computed(
   () => !isCdcYamlJob.value && !isAccelerationJob.value,
@@ -557,6 +600,10 @@ async function submitActiveForm() {
   }
   if (jobType.value === 'acceleration') {
     accelerationFormRef.value?.submit();
+    return;
+  }
+  if (jobType.value === 'doris_sync') {
+    dorisFormRef.value?.submit();
     return;
   }
   sqlFormRef.value?.submit();
@@ -619,7 +666,9 @@ function syncArtifactFromActiveForm(options: { suppressDirty?: boolean } = {}) {
     ? cdcFormRef.value?.syncArtifactFromForm
     : isAccelerationJob.value
       ? accelerationFormRef.value?.syncArtifactFromForm
-      : sqlFormRef.value?.syncArtifactFromForm;
+      : isDorisJob.value
+        ? dorisFormRef.value?.syncArtifactFromForm
+        : sqlFormRef.value?.syncArtifactFromForm;
   if (!sync) return;
   const next = sync(artifact.value);
   // Form edits are a preview of the generated artifact. They must not turn a
@@ -627,8 +676,37 @@ function syncArtifactFromActiveForm(options: { suppressDirty?: boolean } = {}) {
   // explicit AI apply action) is allowed to set the manual-dirty flag.
   // Saving the task fields below lets the backend regenerate the preview from
   // the same persisted job configuration, just like the legacy console.
+  // Doris returns the complete SQL preview from the selected form. The legacy
+  // endpoint parser must not replace its multi-statement SQL.
   updateArtifactFromForm(next, false, options);
 }
+
+// LegacyArtifactViewer keeps its own draft. Rebuild the managed Doris preview
+// whenever anything that affects SQL changes, then remount so full loads never
+// keep a stale incremental WHERE clause on screen.
+watch(
+  () => [
+    dorisFormRef.value?.form ? 1 : 0,
+    dorisFormRef.value?.form?.sourceCatalog,
+    dorisFormRef.value?.form?.sourceDatabase,
+    dorisFormRef.value?.form?.sourceTable,
+    dorisFormRef.value?.form?.targetDatabase,
+    dorisFormRef.value?.form?.targetTable,
+    dorisFormRef.value?.form?.syncMode,
+    dorisFormRef.value?.form?.incrementalField,
+    dorisFormRef.value?.form?.lookbackHours,
+    dorisFormRef.value?.form?.columnsSql,
+  ],
+  () => {
+    if (!isDorisJob.value || artifactEditMode.value || !artifact.value) return;
+    // SQL can only be regenerated by the backend because its managed staging
+    // table may combine multiple endpoints. Keep the current SQL until save.
+    const form = dorisFormRef.value?.form as DorisFormPatch | undefined;
+    if (!form) return;
+    artifact.value = { ...artifact.value, ...patchDorisArtifactFromForm(artifact.value, form) };
+    artifactRevision.value += 1;
+  },
+);
 
 function artifactSignature(value: ArtifactPreview | null) {
   if (!value) return '';
@@ -820,6 +898,16 @@ watch(
 <template>
   <div class="job-config-panel space-y-4">
     <a-alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
+    <JobDorisForm
+      v-if="job && isDorisJob"
+      ref="dorisFormRef"
+      :job="job"
+      mode="edit"
+      @cancel="emit('close')"
+      @change="syncArtifactFromActiveForm"
+      @saved="handleActiveFormSaved"
+    />
+
     <JobAccelerationForm
       v-if="job && isAccelerationJob"
       ref="accelerationFormRef"

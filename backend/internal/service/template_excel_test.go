@@ -52,7 +52,7 @@ func TestBuildSQLForExcelSourceReadsStagedParquetWithoutTimestampLTZ(t *testing.
 		"CAST(NULLIF(TRIM(CAST(`created_at` AS STRING)), '') AS TIMESTAMP(3)) AS `created_at`",
 		"CAST(NULLIF(TRIM(CAST(`score` AS STRING)), '') AS DOUBLE) AS `score`",
 		"FROM default_catalog.default_database.job_excel_sheet1_snapshot",
-		"ALTER TABLE users_sheet SET ('write.upsert.enabled' = 'false')",
+		"ALTER TABLE `users_sheet` SET ('write.upsert.enabled' = 'false')",
 		"INSERT OVERWRITE users_sheet",
 	}
 	for _, part := range expectedParts {

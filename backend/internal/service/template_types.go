@@ -12,6 +12,9 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 	if sourceType == domain.SourceTypeClickHouse {
 		return mapClickHouseSourceType(normalized)
 	}
+	if sourceType == domain.SourceTypePaimon {
+		return mapPaimonSourceType(normalized)
+	}
 	switch {
 	case sourceType == domain.SourceTypeMySQL && strings.Contains(normalized, "tinyint(1)"):
 		return "TINYINT"
@@ -253,4 +256,43 @@ func isStringType(dataType string) bool {
 func isNumericType(dataType string) bool {
 	normalized := strings.ToLower(dataType)
 	return strings.Contains(normalized, "int") || strings.Contains(normalized, "decimal") || strings.Contains(normalized, "numeric") || strings.Contains(normalized, "double") || strings.Contains(normalized, "float")
+}
+
+func mapPaimonSourceType(dataType string) string {
+	normalized := strings.ToLower(strings.TrimSpace(dataType))
+	if strings.HasPrefix(normalized, "decimal") || strings.HasPrefix(normalized, "numeric") {
+		start := strings.Index(normalized, "(")
+		end := strings.LastIndex(normalized, ")")
+		if start >= 0 && end > start {
+			parts := strings.Split(normalized[start+1:end], ",")
+			if len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
+				return fmt.Sprintf("DECIMAL(%s, %s)", strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]))
+			}
+		}
+		return "DECIMAL(38, 18)"
+	}
+	switch {
+	case strings.Contains(normalized, "timestamp_ltz"), strings.Contains(normalized, "timestamp"):
+		return "TIMESTAMP(3)"
+	case strings.Contains(normalized, "date"):
+		return "DATE"
+	case strings.Contains(normalized, "boolean"), normalized == "bool":
+		return "BOOLEAN"
+	case strings.Contains(normalized, "tinyint"), strings.Contains(normalized, "byte"):
+		return "TINYINT"
+	case strings.Contains(normalized, "smallint"), strings.Contains(normalized, "short"):
+		return "SMALLINT"
+	case strings.Contains(normalized, "bigint"):
+		return "BIGINT"
+	case strings.Contains(normalized, "int"):
+		return "INT"
+	case strings.Contains(normalized, "float"), strings.Contains(normalized, "double"):
+		return "DOUBLE"
+	case strings.Contains(normalized, "binary"), strings.Contains(normalized, "bytes"), strings.Contains(normalized, "blob"):
+		return "BYTES"
+	case strings.Contains(normalized, "char"), strings.Contains(normalized, "string"), strings.Contains(normalized, "varchar"), strings.Contains(normalized, "text"):
+		return "STRING"
+	default:
+		return "STRING"
+	}
 }

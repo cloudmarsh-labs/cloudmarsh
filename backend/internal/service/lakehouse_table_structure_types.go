@@ -13,6 +13,7 @@ type LakehouseTableStructure struct {
 	Columns               []domain.SourceColumn
 	PartitionFields       []lakehousePartitionField
 	DefaultDataFileFormat string
+	FormatVersion         int
 }
 
 type LakehouseTableStructureField struct {

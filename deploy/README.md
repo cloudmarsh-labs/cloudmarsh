@@ -40,7 +40,7 @@
 - `base/configmap.yaml`
 - `base/backend-agent-secret.yaml`
 
-至少修改数据库、Amoro/MinIO、运行镜像和依赖 JAR 地址。默认依赖已切换到可验证的 Apache/Iceberg/Flink CDC 3.7.0-1.20 构件；ClickHouse 的 Flink JDBC 方言仍是来源未闭环的历史快照，安装器会把锁定构件发布到共享 PVC，平台默认使用 `local:///shared/corejars/flink-connector-jdbc-clickhouse.jar`，不依赖私有下载站。密码、JWT、对象存储密钥、AI key 和告警 webhook 只放在 `backend-agent-secret.yaml`，部署前请替换其中全部 `REPLACE_*` 值。
+至少修改数据库、Amoro/MinIO 和运行镜像。默认依赖已切换到可验证的 Apache/Iceberg/Flink CDC 3.7.0-1.20 构件，并打包进部署 YAML 指定的 Flink Runtime 镜像；ClickHouse 的 Flink JDBC 方言仍是来源未闭环的历史快照，当前只作为兼容构件随镜像发布，不能标记为官方构件。密码、JWT、对象存储密钥、AI key 和告警 webhook 只放在 `backend-agent-secret.yaml`，部署前请替换其中全部 `REPLACE_*` 值。
 
 管理员密码必须满足当前后端强密码规则：
 

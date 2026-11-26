@@ -50,6 +50,13 @@ func cloneJobCreateInput(job domain.SyncJob, name string, input CloneJobInput) C
 		sqlMode = domain.SQLModeCustom
 		sqlOverride = clonePrimaryArtifactOverride(job)
 	}
+	// The managed Doris sink is task configuration, not an optional SQL
+	// override. Clones must keep the target column order and incremental field
+	// even when the source uses the generated SQL template.
+	dorisSink := job.DorisSink
+	dorisSink.Password = ""
+	dorisSink.SourcePasswordDigest = ""
+	dorisSink.SecretName = ""
 
 	cdcYAML := cloneCDCYAMLConfig(job.CDCYAMLConfig)
 	cdcYAML.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
@@ -71,6 +78,7 @@ func cloneJobCreateInput(job domain.SyncJob, name string, input CloneJobInput) C
 		Schedule:            domain.ScheduleSpec{Enabled: false, Cron: ""},
 		Resources:           job.Resources,
 		ClickHouseSink:      job.ClickHouseSink,
+		DorisSink:           dorisSink,
 		Incremental:         job.Incremental,
 		CDC:                 cloneCDCConfig(job.CDC),
 		CDCYAML:             cdcYAML,

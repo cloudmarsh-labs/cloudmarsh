@@ -222,6 +222,8 @@ func NewRouter(
 		secured.POST("/ai/console/questions", handler.answerDSHConsoleQuestion)
 	}
 
+	router.GET(openAPISpecPath, serveOpenAPISpec)
+	router.GET(swaggerUIPath, serveSwaggerUI)
 	return router
 }
 

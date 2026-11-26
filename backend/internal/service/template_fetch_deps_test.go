@@ -147,6 +147,71 @@ spec:
 	}
 }
 
+func TestImageModeBundledRuntimePathsOmitLegacyArtifactBlocks(t *testing.T) {
+	cfg := config.Config{
+		KubernetesNamespace:       "lakehouse",
+		KubernetesFlinkImage:      "registry.example/flink-runtime:v1",
+		FlinkArtifactMode:         "image",
+		FlinkJarsPVC:              "flink-jars-pvc",
+		FlinkRunnerJarURL:         "local:///opt/flink/usrlib/flink-sql-runner-example.jar",
+		IcebergRuntimeJarURL:      "local:///opt/flink/lib/iceberg-flink-runtime.jar",
+		IcebergAWSBundleJarURL:    "local:///opt/flink/lib/iceberg-aws-bundle.jar",
+		MySQLDriverJarURL:         "local:///opt/flink/lib/mysql-connector-j.jar",
+		ClickHouseDriverJarURL:    "local:///opt/flink/lib/clickhouse-jdbc.jar",
+		ClickHouseFlinkJarURL:     "local:///opt/flink/lib/flink-connector-jdbc-clickhouse.jar",
+		FlinkJDBCConnectorJarURL:  "local:///opt/flink/lib/flink-connector-jdbc.jar",
+		DorisDriverJarURL:         "local:///opt/flink/lib/mysql-connector-j.jar",
+		DorisFlinkConnectorJarURL: "local:///opt/flink/lib/flink-doris-connector.jar",
+		PostgreSQLDriverJarURL:    "local:///opt/flink/lib/postgresql.jar",
+		FlinkStateRoot:            "s3://flink-state/flink",
+		S3Endpoint:                "http://lakehouse-minio:9000",
+		S3PathStyleAccess:         "true",
+	}
+	for _, test := range []struct {
+		name string
+		job  domain.SyncJob
+	}{
+		{name: "default"},
+		{name: "cdc-yaml", job: domain.SyncJob{JobType: domain.JobTypeCDCYAML}},
+		{name: "kafka", job: domain.SyncJob{SyncMode: domain.SyncModeCDC, Kafka: &domain.KafkaJobConfig{ConsumerGroup: "group-a"}}},
+		{name: "cdc", job: domain.SyncJob{SyncMode: domain.SyncModeCDC}},
+		{name: "doris-template", job: domain.SyncJob{JobType: domain.JobTypeDorisSync, SyncMode: domain.SyncModeIncremental, SQLMode: domain.SQLModeTemplate}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := NewArtifactTemplateService(cfg).buildGeneratedFlinkDeployment(test.job)
+			if strings.TrimSpace(got) == "" {
+				t.Fatal("generated FlinkDeployment is empty")
+			}
+			for _, forbidden := range []string{"shared-jars", "fetch-deps", "flink-jars-pvc", "corejars/postgresql.jar"} {
+				if strings.Contains(got, forbidden) {
+					t.Fatalf("image-mode %s deployment contains %q:\n%s", test.name, forbidden, got)
+				}
+			}
+			if !strings.Contains(got, "image: registry.example/flink-runtime:v1") {
+				t.Fatalf("image-mode %s deployment lost runtime image:\n%s", test.name, got)
+			}
+		})
+	}
+}
+
+func TestPVCPostgreSQLDriverIsStillAttached(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:    "lakehouse",
+		KubernetesFlinkImage:   "flink:1.20",
+		FlinkJarsPVC:           "flink-jars",
+		PostgreSQLDriverJarURL: "https://example.test/postgresql.jar",
+	}}
+	got := service.buildGeneratedFlinkDeployment(domain.SyncJob{ID: "job-pvc-postgresql"})
+	for _, want := range []string{
+		`download_if_missing "${COREJARS_DIR}/postgresql.jar" "https://example.test/postgresql.jar"`,
+		`mountPath: /opt/flink/lib/postgresql.jar`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("PVC deployment missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestGeneratedKafkaFlinkDeploymentUsesLocalConnectorURLWithoutWgetLocal(t *testing.T) {
 	service := &ArtifactTemplateService{cfg: config.Config{
 		KubernetesNamespace:       "lakehouse",
@@ -174,6 +239,57 @@ func TestGeneratedKafkaFlinkDeploymentUsesLocalConnectorURLWithoutWgetLocal(t *t
 		if !strings.Contains(got, want) {
 			t.Fatalf("generated Kafka FlinkDeployment missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestImageModeGeneratedFlinkDeploymentVariantsOmitLegacyArtifacts(t *testing.T) {
+	service := &ArtifactTemplateService{cfg: config.Config{
+		KubernetesNamespace:       "lakehouse",
+		KubernetesFlinkImage:      "registry.example.com/lakehouse/flink-runtime:v1",
+		KubernetesFlinkSA:         "lakehouse-runtime",
+		KubernetesCronJobSA:       "lakehouse-runtime",
+		KubernetesKubectlImage:    "bitnami/kubectl:latest",
+		FetchDepsImage:            "busybox:latest",
+		FlinkArtifactMode:         "image",
+		FlinkJarsPVC:              "flink-jars-pvc",
+		FlinkRunnerJarURL:         "https://example.test/flink-runner.jar",
+		FlinkKafkaConnectorJarURL: "https://example.test/flink-kafka.jar",
+		FlinkMySQLCDCJarURL:       "https://example.test/flink-mysql-cdc.jar",
+		FlinkStateRoot:            "s3://flink-state/flink",
+		S3Endpoint:                "http://minio:9000",
+		S3PathStyleAccess:         "true",
+		S3AccessKey:               "minioadmin",
+		S3SecretKey:               "change-me-minio",
+	}}
+
+	variants := map[string]domain.SyncJob{
+		"default":  {ID: "job-image-default"},
+		"kafka":    {ID: "job-image-kafka", SyncMode: domain.SyncModeCDC, Kafka: &domain.KafkaJobConfig{ConsumerGroup: "group-a"}},
+		"cdc":      {ID: "job-image-cdc", SyncMode: domain.SyncModeCDC},
+		"cdc-yaml": {ID: "job-image-cdc-yaml", JobType: domain.JobTypeCDCYAML},
+	}
+	for name, job := range variants {
+		t.Run(name, func(t *testing.T) {
+			yaml := service.buildGeneratedFlinkDeployment(job)
+			if strings.TrimSpace(yaml) == "" {
+				t.Fatal("generated FlinkDeployment is empty")
+			}
+			for _, forbidden := range []string{"shared-jars", "fetch-deps", "flink-jars-pvc"} {
+				if strings.Contains(yaml, forbidden) {
+					t.Fatalf("image-mode %s FlinkDeployment contains forbidden legacy artifact %q:\n%s", name, forbidden, yaml)
+				}
+			}
+			for _, want := range []string{
+				"image: registry.example.com/lakehouse/flink-runtime:v1",
+				"s3.endpoint: http://minio:9000",
+				"s3.path.style.access: \"true\"",
+				"state.checkpoints.dir: s3://flink-state/flink",
+			} {
+				if !strings.Contains(yaml, want) {
+					t.Fatalf("image-mode %s FlinkDeployment lost %q:\n%s", name, want, yaml)
+				}
+			}
+		})
 	}
 }
 

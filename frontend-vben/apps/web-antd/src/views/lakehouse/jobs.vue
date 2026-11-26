@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router';
 import { Page } from '@vben/common-ui';
 
 import JobAccelerationForm from './job-acceleration-form.vue';
+import JobDorisForm from './job-doris-form.vue';
 import JobCdcYamlForm from './job-cdc-yaml-form.vue';
 import JobSqlForm from './job-sql-form.vue';
 import { patchFlinkDeploymentComponentMetrics } from './utils/flinkComponentMetrics';
@@ -13,6 +14,8 @@ import {
   NEW_JOB_RESOURCE_DEFAULTS,
   resourceValuesForCreate,
 } from './utils/jobResourceDefaults';
+
+import { authState } from '#/auth';
 
 import { Button, Card, Checkbox, Modal, Space, Tag, message } from 'ant-design-vue';
 
@@ -44,6 +47,7 @@ const sources = ref<LakehouseSource[]>([]);
 const sourceTables = ref<UsableSourceTable[]>([]);
 const sourceTablesLoading = ref(false);
 const metricsTogglingJobId = ref('');
+const hasLoadedJobs = ref(false);
 const createOpen = ref(false);
 const createLoading = ref(false);
 const createError = ref('');
@@ -54,7 +58,7 @@ const cloneOpen = ref(false);
 const cloneSource = ref<SyncJob | null>(null);
 const cloneName = ref('');
 const cloneOptions = reactive({ copySqlOverride: true, copyFlinkDeploymentOverride: true, copyCronJobOverride: true });
-const createKind = ref<'picker' | 'sql_sync' | 'cdc_yaml' | 'acceleration'>('picker');
+const createKind = ref<'picker' | 'sql_sync' | 'cdc_yaml' | 'acceleration' | 'doris_sync'>('picker');
 const catalogTables = ref<LakehouseCatalogTable[]>([]);
 const catalogLoading = ref(false);
 const tableStructure = ref<LakehouseTableStructure | null>(null);
@@ -223,6 +227,7 @@ function openCreate() {
 function selectCreateKind(kind: Exclude<typeof createKind.value, 'picker'>) {
   createKind.value = kind;
   createError.value = '';
+  if (kind === 'doris_sync') return;
   if (kind === 'acceleration') {
     void loadCatalogTables();
     return;
@@ -250,6 +255,11 @@ async function handleCreateSqlSaved() {
 }
 
 async function handleCreateAccelerationSaved() {
+  createOpen.value = false;
+  await loadJobs(1);
+}
+
+async function handleCreateDorisSaved() {
   createOpen.value = false;
   await loadJobs(1);
 }
@@ -428,6 +438,15 @@ onMounted(() => {
 });
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
+const hasFilters = computed(
+  () => Boolean(search.value.trim() || syncMode.value || lastRunStatus.value),
+);
+const emptyDescription = computed(() => {
+  const tenant = authState.currentTenantName || '当前空间';
+  return hasFilters.value
+    ? `空间“${tenant}”没有符合筛选条件的同步任务`
+    : `空间“${tenant}”还没有同步任务`;
+});
 const cdcSourceOptions = computed(() =>
   sources.value
     .filter((source) => source.type === 'mysql' || source.type === 'mongodb')
@@ -490,6 +509,7 @@ function targetColor(job: SyncJob) {
 }
 
 function modeLabel(job: SyncJob) {
+  if (job.jobType === 'doris_sync') return 'Doris 同步';
   if (job.jobType === 'acceleration') return '数据加速';
   if (job.jobType === 'cdc_yaml') return 'CDC YAML';
   return { cdc: 'CDC 实时', incremental: '增量', overwrite: '全量' }[job.syncMode] ?? job.syncMode;
@@ -497,6 +517,7 @@ function modeLabel(job: SyncJob) {
 
 function modeColor(job: SyncJob) {
   if (job.jobType === 'acceleration') return 'gold';
+  if (job.jobType === 'doris_sync') return 'purple';
   return { cdc: 'purple', incremental: 'green', overwrite: 'blue' }[job.syncMode] ?? 'default';
 }
 
@@ -531,6 +552,13 @@ function applyFilters() {
   void loadJobs(1);
 }
 
+function clearFilters() {
+  search.value = '';
+  syncMode.value = undefined;
+  lastRunStatus.value = undefined;
+  void loadJobs(1);
+}
+
 function handlePageChange(nextPage: number, nextPageSize: number) {
   pageSize.value = nextPageSize;
   void loadJobs(nextPage);
@@ -558,7 +586,9 @@ async function loadJobs(targetPage = page.value) {
     jobs.value = response.items;
     total.value = response.total;
     page.value = targetPage;
+    hasLoadedJobs.value = true;
   } catch (cause) {
+    hasLoadedJobs.value = false;
     error.value = cause instanceof Error ? cause.message : '任务列表加载失败';
   } finally {
     loading.value = false;
@@ -852,10 +882,20 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
         :scroll="{ x: 1600 }"
         row-key="id"
       >
+        <template #emptyText>
+          <div class="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground">
+            <span>{{ loading ? '正在加载同步任务…' : error ? '同步任务暂时无法加载' : emptyDescription }}</span>
+            <Space v-if="!loading">
+              <Button v-if="hasFilters && !error" size="small" @click="clearFilters">清除筛选</Button>
+              <Button size="small" @click="loadJobs(1)">{{ error ? '重试' : '刷新' }}</Button>
+            </Space>
+          </div>
+        </template>
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
             <div class="min-w-0" :title="`${record.name} · ${record.id}`">
               <div class="truncate font-medium">{{ record.name }}</div>
+              <div class="truncate font-mono text-xs text-muted-foreground" :title="record.id">{{ record.id }}</div>
             </div>
           </template>
           <template v-else-if="column.key === 'target'">
@@ -952,7 +992,12 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       </a-table>
 
       <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <span class="text-sm text-muted-foreground">第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个任务</span>
+        <span class="text-sm text-muted-foreground">
+          <template v-if="hasLoadedJobs">
+            第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个任务 · {{ authState.currentTenantName || '当前空间' }}
+          </template>
+          <template v-else>任务数量暂不可用 · {{ authState.currentTenantName || '当前空间' }}</template>
+        </span>
         <a-pagination
           :current="page"
           :page-size="pageSize"
@@ -970,7 +1015,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       :confirm-loading="createLoading"
       :open="createOpen"
       :footer="createKind === 'picker' ? undefined : null"
-      :title="createKind === 'picker' ? '新建任务' : createKind === 'cdc_yaml' ? '新建 CDC YAML 任务' : createKind === 'acceleration' ? '新建数据加速任务' : '新建同步任务'"
+      :title="createKind === 'picker' ? '新建任务' : createKind === 'cdc_yaml' ? '新建 CDC YAML 任务' : createKind === 'acceleration' ? '新建数据加速任务' : createKind === 'doris_sync' ? '新建 Doris 同步任务' : '新建同步任务'"
       :body-style="{ maxHeight: '68vh', overflowY: 'auto' }"
       centered
       :width="720"
@@ -978,15 +1023,24 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       @ok="submitCreate"
     >
       <a-alert v-if="createError" :message="createError" class="mb-4" show-icon type="error" />
-      <div v-if="createKind === 'picker'" class="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div v-if="createKind === 'picker'" class="grid grid-cols-1 gap-4 md:grid-cols-4">
         <a-card hoverable class="cursor-pointer" @click="selectCreateKind('sql_sync')"><template #title>SQL 加工任务</template><div class="text-sm text-muted-foreground">批入湖、跑批和常规建模任务</div></a-card>
         <a-card hoverable class="cursor-pointer" @click="selectCreateKind('cdc_yaml')"><template #title>CDC YAML 任务</template><div class="text-sm text-muted-foreground">MySQL / MongoDB 实时同步到湖仓</div></a-card>
         <a-card hoverable class="cursor-pointer" @click="selectCreateKind('acceleration')"><template #title>数据加速任务</template><div class="text-sm text-muted-foreground">湖仓表同步到 ClickHouse</div></a-card>
+        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('doris_sync')"><template #title>Doris 同步任务</template><div class="text-sm text-muted-foreground">湖仓表按配置周期写入 Doris</div></a-card>
       </div>
 
 
+      <JobDorisForm
+        v-if="createKind === 'doris_sync'"
+        mode="create"
+        show-back
+        @back="resetCreateKind"
+        @cancel="closeCreate"
+        @saved="handleCreateDorisSaved"
+      />
       <JobAccelerationForm
-        v-if="createKind === 'acceleration'"
+        v-else-if="createKind === 'acceleration'"
         mode="create"
         show-back
         @back="resetCreateKind"

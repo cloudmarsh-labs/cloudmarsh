@@ -30,6 +30,8 @@ type Config struct {
 	BootstrapPassword                    string
 	BootstrapDisplayName                 string
 	KubernetesNamespace                  string
+	KubernetesNodePortEndpoint           string
+	KubernetesUploadBaseURL              string
 	KubernetesFlinkImage                 string
 	KubernetesKubectlImage               string
 	KubernetesDAGRunnerImage             string
@@ -48,12 +50,16 @@ type Config struct {
 	ExcelStagingRoot                     string
 	FlinkStateRoot                       string
 	FlinkJarsPVC                         string
+	FlinkArtifactMode                    string
 	FetchDepsImage                       string
 	FlinkRunnerJarURL                    string
 	FlinkAccelerationRunnerJarURL        string
 	IcebergRuntimeJarURL                 string
 	IcebergAWSBundleJarURL               string
 	MySQLDriverJarURL                    string
+	DorisDriverJarURL                    string
+	DorisStreamLoadProps                 string
+	DorisFlinkConnectorJarURL            string
 	PostgreSQLDriverJarURL               string
 	ClickHouseDriverJarURL               string
 	ClickHouseFlinkJarURL                string
@@ -71,6 +77,7 @@ type Config struct {
 	HTTPCore5JarURL                      string
 	HTTPClient5JarURL                    string
 	HTTPCore5H2JarURL                    string
+	PaimonToIceberg                      PaimonToIcebergConfig
 	AIAPIBaseURL                         string
 	AIAPIKey                             string
 	AIModel                              string
@@ -121,6 +128,8 @@ func Load() Config {
 	bootstrapPassword := firstNonEmpty(os.Getenv("ADMIN_PASSWORD"), "ChangeMe@123456!")
 	bootstrapDisplayName := firstNonEmpty(os.Getenv("ADMIN_DISPLAY_NAME"), "管理员")
 	kubernetesNamespace := firstNonEmpty(os.Getenv("K8S_RELEASE_NAMESPACE"), "lakehouse-platform")
+	kubernetesNodePortEndpoint := strings.TrimRight(strings.TrimSpace(os.Getenv("K8S_NODE_PORT_ENDPOINT")), "/")
+	kubernetesUploadBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("K8S_UPLOAD_BASE_URL")), "/")
 	kubernetesFlinkImage := firstNonEmpty(os.Getenv("K8S_FLINK_IMAGE"), "apache/flink:1.20.3-java17")
 	kubernetesKubectlImage := firstNonEmpty(os.Getenv("K8S_KUBECTL_IMAGE"), "bitnami/kubectl:latest")
 	kubernetesDAGRunnerImage := firstNonEmpty(os.Getenv("K8S_DAG_RUNNER_IMAGE"), "lakehouse-platform/backend:latest")
@@ -138,36 +147,51 @@ func Load() Config {
 	s3SecretKey := firstNonEmpty(os.Getenv("S3_SECRET_KEY"), "minioadmin")
 	flinkStateRoot := firstNonEmpty(os.Getenv("FLINK_STATE_ROOT"), "s3://flink-state/flink")
 	excelStagingRoot := firstNonEmpty(os.Getenv("EXCEL_STAGING_ROOT"), defaultExcelStagingRoot(flinkStateRoot))
-	flinkJarsPVC := firstNonEmpty(os.Getenv("FLINK_JARS_PVC"), "flink-jars-pvc")
+	flinkJarsPVC := strings.TrimSpace(os.Getenv("FLINK_JARS_PVC"))
+	flinkArtifactMode := firstNonEmpty(os.Getenv("FLINK_ARTIFACT_MODE"), "pvc")
+	if !strings.EqualFold(flinkArtifactMode, "pvc") {
+		flinkJarsPVC = ""
+	}
 	fetchDepsImage := firstNonEmpty(os.Getenv("FETCH_DEPS_IMAGE"), "busybox:latest")
-	flinkRunnerJarURL := firstNonEmpty(os.Getenv("FLINK_RUNNER_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-runner-example/1.2.0/flink-sql-runner-example-1.2.0.jar")
+	flinkArtifactDefault := func(imageURL, legacyURL string) string {
+		if strings.EqualFold(flinkArtifactMode, "image") {
+			return imageURL
+		}
+		return legacyURL
+	}
+	flinkRunnerJarURL := flinkArtifactDefault("local:///opt/flink/usrlib/flink-sql-runner-example.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-runner-example/1.2.0/flink-sql-runner-example-1.2.0.jar")
 	// The acceleration runner is source-owned and intentionally has no public
 	// default artifact URL. Enable that profile only after building the runner
 	// from lakehouse-platform/flink-acceleration-runner and supplying its URL.
 	flinkAccelerationRunnerJarURL := strings.TrimSpace(os.Getenv("FLINK_ACCELERATION_RUNNER_JAR_URL"))
-	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-flink-runtime/1.10.1/iceberg-flink-runtime-1.10.1.jar")
-	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.10.1/iceberg-aws-bundle-1.10.1.jar")
-	mySQLDriverJarURL := firstNonEmpty(os.Getenv("MYSQL_DRIVER_JAR_URL"), "https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar")
-	postgreSQLDriverJarURL := firstNonEmpty(os.Getenv("POSTGRESQL_DRIVER_JAR_URL"), "https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar")
-	clickHouseDriverJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_DRIVER_JAR_URL"), "https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar")
+	icebergRuntimeJarURL := firstNonEmpty(os.Getenv("ICEBERG_RUNTIME_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/iceberg-flink-runtime.jar", "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-flink-runtime/1.10.1/iceberg-flink-runtime-1.10.1.jar"))
+	icebergAWSBundleJarURL := firstNonEmpty(os.Getenv("ICEBERG_AWS_BUNDLE_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/iceberg-aws-bundle.jar", "https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.10.1/iceberg-aws-bundle-1.10.1.jar"))
+	mySQLDriverJarURL := firstNonEmpty(os.Getenv("MYSQL_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/mysql-connector-j.jar", "https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar"))
+	dorisDriverJarURL := firstNonEmpty(os.Getenv("DORIS_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/mysql-connector-j.jar", "local:///shared/corejars/mysql-connector-j.jar"))
+	dorisStreamLoadProps := firstNonEmpty(os.Getenv("DORIS_STREAM_LOAD_PROPS"), "format=json,read_json_by_line=true,strict_mode=true,partial_columns=true")
+	dorisFlinkConnectorJarURL := firstNonEmpty(os.Getenv("DORIS_FLINK_CONNECTOR_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-doris-connector.jar", "local:///shared/corejars/flink-doris-connector.jar"))
+	postgreSQLDriverJarURL := firstNonEmpty(os.Getenv("POSTGRESQL_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/postgresql.jar", "https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar"))
+	clickHouseDriverJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_DRIVER_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/clickhouse-jdbc.jar", "https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.0/clickhouse-jdbc-0.6.0.jar"))
 	// The JDBC ClickHouse dialect used by the current SQL templates is kept in
 	// the installer artifact bundle and mounted on the shared PVC. Deployments
 	// that intentionally fetch it elsewhere can override this environment value.
-	clickHouseFlinkJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_FLINK_JAR_URL"), "local:///shared/corejars/flink-connector-jdbc-clickhouse.jar")
-	hadoopClientAPIJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_API_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-api/3.3.6/hadoop-client-api-3.3.6.jar")
-	hadoopClientRuntimeJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_RUNTIME_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-runtime/3.3.6/hadoop-client-runtime-3.3.6.jar")
-	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-s3-fs-presto/1.20.3/flink-s3-fs-presto-1.20.3.jar")
-	flinkParquetJarURL := firstNonEmpty(os.Getenv("FLINK_PARQUET_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar")
-	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-connector-jdbc/3.4.0-1.20/flink-connector-jdbc-3.4.0-1.20.jar")
-	flinkKafkaConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_KAFKA_CONNECTOR_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar")
-	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.7.0-1.20/flink-sql-connector-mysql-cdc-3.7.0-1.20.jar")
-	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.7.0-1.20/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar")
-	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar")
-	flinkCDCPipelineMySQLJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_MYSQL_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.7.0-1.20/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar")
-	flinkCDCPipelineIcebergJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_ICEBERG_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.7.0-1.20/flink-cdc-pipeline-connector-iceberg-3.7.0-1.20.jar")
-	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5/5.4.2/httpcore5-5.4.2.jar")
-	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/client5/httpclient5/5.4.2/httpclient5-5.4.2.jar")
-	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5-h2/5.4.2/httpcore5-h2-5.4.2.jar")
+	// Image mode uses the same locked source-owned compatibility JAR baked by
+	// the runtime Dockerfile; the PVC remains an explicit migration path.
+	clickHouseFlinkJarURL := firstNonEmpty(os.Getenv("CLICKHOUSE_FLINK_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-connector-jdbc-clickhouse.jar", "local:///shared/corejars/flink-connector-jdbc-clickhouse.jar"))
+	hadoopClientAPIJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_API_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/hadoop-client-api.jar", "https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-api/3.3.6/hadoop-client-api-3.3.6.jar"))
+	hadoopClientRuntimeJarURL := firstNonEmpty(os.Getenv("HADOOP_CLIENT_RUNTIME_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/hadoop-client-runtime.jar", "https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-client-runtime/3.3.6/hadoop-client-runtime-3.3.6.jar"))
+	s3PrestoPluginJarURL := firstNonEmpty(os.Getenv("S3_PRESTO_PLUGIN_JAR_URL"), flinkArtifactDefault("local:///opt/flink/plugins/s3-fs-presto/flink-s3-fs-presto.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-s3-fs-presto/1.20.3/flink-s3-fs-presto-1.20.3.jar"))
+	flinkParquetJarURL := firstNonEmpty(os.Getenv("FLINK_PARQUET_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-parquet.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-parquet/1.20.3/flink-parquet-1.20.3.jar"))
+	flinkJDBCConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_JDBC_CONNECTOR_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-connector-jdbc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-connector-jdbc/3.4.0-1.20/flink-connector-jdbc-3.4.0-1.20.jar"))
+	flinkKafkaConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_KAFKA_CONNECTOR_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-kafka.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar"))
+	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-mysql-cdc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.7.0-1.20/flink-sql-connector-mysql-cdc-3.7.0-1.20.jar"))
+	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-mongodb-cdc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.7.0-1.20/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar"))
+	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-dist.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar"))
+	flinkCDCPipelineMySQLJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_MYSQL_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-pipeline-connector-mysql.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.7.0-1.20/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar"))
+	flinkCDCPipelineIcebergJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_ICEBERG_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-pipeline-connector-iceberg.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.7.0-1.20/flink-cdc-pipeline-connector-iceberg-3.7.0-1.20.jar"))
+	httpCore5JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/httpcore5.jar", "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5/5.4.2/httpcore5-5.4.2.jar"))
+	httpClient5JarURL := firstNonEmpty(os.Getenv("HTTPCLIENT5_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/httpclient5.jar", "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/client5/httpclient5/5.4.2/httpclient5-5.4.2.jar"))
+	httpCore5H2JarURL := firstNonEmpty(os.Getenv("HTTPCORE5_H2_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/httpcore5-h2.jar", "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/core5/httpcore5-h2/5.4.2/httpcore5-h2-5.4.2.jar"))
 	aiAPIBaseURL := firstNonEmpty(os.Getenv("AI_API_BASE_URL"), "https://example.com/v1/chat/completions")
 	aiAPIKey := strings.TrimSpace(os.Getenv("AI_API_KEY"))
 	aiModel := firstNonEmpty(os.Getenv("AI_MODEL"), "default")
@@ -204,6 +228,22 @@ func Load() Config {
 	trinoAccessControlConfigMapNamespace := strings.TrimSpace(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_NAMESPACE"))
 	trinoAccessControlConfigMapKey := firstNonEmpty(os.Getenv("TRINO_ACCESS_CONTROL_CONFIGMAP_KEY"), "access-control.json")
 
+	paimonToIceberg := PaimonToIcebergConfig{
+		Warehouse:           firstNonEmpty(os.Getenv("PAIMON_WAREHOUSE"), "s3://lakehouse/paimon"),
+		FileIO:              strings.TrimSpace(os.Getenv("PAIMON_FILE_IO")),
+		S3Endpoint:          s3Endpoint,
+		S3PathStyleAccess:   s3PathStyleAccess,
+		S3AccessKey:         s3AccessKey,
+		S3SecretKey:         s3SecretKey,
+		PaimonOptions:       strings.TrimSpace(os.Getenv("PAIMON_OPTIONS")),
+		TempDatabase:        firstNonEmpty(os.Getenv("PAIMON_ADAPTER_TEMP_DATABASE"), "lakehouse_sync_temp"),
+		AdapterRunnerJarURL: strings.TrimSpace(os.Getenv("PAIMON_ADAPTER_RUNNER_JAR_URL")),
+		AdapterEntryClass:   strings.TrimSpace(os.Getenv("PAIMON_ADAPTER_ENTRY_CLASS")),
+		// The stock runtime image does not contain a Paimon connector. Require an
+		// explicit mounted/baked path instead of advertising a nonexistent JAR.
+		SourceJarPath:  strings.TrimSpace(os.Getenv("PAIMON_SOURCE_JAR_PATH")),
+		IcebergJarPath: firstNonEmpty(os.Getenv("PAIMON_ICEBERG_JAR_PATH"), "/opt/flink/lib/iceberg-flink-runtime.jar"),
+	}.Normalized()
 	if dsn := firstNonEmpty(
 		os.Getenv("DATABASE_URL"),
 		os.Getenv("DB_DSN"),
@@ -225,6 +265,8 @@ func Load() Config {
 			BootstrapPassword:                    bootstrapPassword,
 			BootstrapDisplayName:                 bootstrapDisplayName,
 			KubernetesNamespace:                  kubernetesNamespace,
+			KubernetesNodePortEndpoint:           kubernetesNodePortEndpoint,
+			KubernetesUploadBaseURL:              kubernetesUploadBaseURL,
 			KubernetesFlinkImage:                 kubernetesFlinkImage,
 			KubernetesKubectlImage:               kubernetesKubectlImage,
 			KubernetesDAGRunnerImage:             kubernetesDAGRunnerImage,
@@ -243,12 +285,16 @@ func Load() Config {
 			ExcelStagingRoot:                     excelStagingRoot,
 			FlinkStateRoot:                       flinkStateRoot,
 			FlinkJarsPVC:                         flinkJarsPVC,
+			FlinkArtifactMode:                    flinkArtifactMode,
 			FetchDepsImage:                       fetchDepsImage,
 			FlinkRunnerJarURL:                    flinkRunnerJarURL,
 			FlinkAccelerationRunnerJarURL:        flinkAccelerationRunnerJarURL,
 			IcebergRuntimeJarURL:                 icebergRuntimeJarURL,
 			IcebergAWSBundleJarURL:               icebergAWSBundleJarURL,
 			MySQLDriverJarURL:                    mySQLDriverJarURL,
+			DorisDriverJarURL:                    dorisDriverJarURL,
+			DorisStreamLoadProps:                 dorisStreamLoadProps,
+			DorisFlinkConnectorJarURL:            dorisFlinkConnectorJarURL,
 			PostgreSQLDriverJarURL:               postgreSQLDriverJarURL,
 			ClickHouseDriverJarURL:               clickHouseDriverJarURL,
 			ClickHouseFlinkJarURL:                clickHouseFlinkJarURL,
@@ -266,6 +312,7 @@ func Load() Config {
 			HTTPCore5JarURL:                      httpCore5JarURL,
 			HTTPClient5JarURL:                    httpClient5JarURL,
 			HTTPCore5H2JarURL:                    httpCore5H2JarURL,
+			PaimonToIceberg:                      paimonToIceberg,
 			AIAPIBaseURL:                         aiAPIBaseURL,
 			AIAPIKey:                             aiAPIKey,
 			AIModel:                              aiModel,
@@ -325,6 +372,8 @@ func Load() Config {
 		BootstrapPassword:                    bootstrapPassword,
 		BootstrapDisplayName:                 bootstrapDisplayName,
 		KubernetesNamespace:                  kubernetesNamespace,
+		KubernetesNodePortEndpoint:           kubernetesNodePortEndpoint,
+		KubernetesUploadBaseURL:              kubernetesUploadBaseURL,
 		KubernetesFlinkImage:                 kubernetesFlinkImage,
 		KubernetesKubectlImage:               kubernetesKubectlImage,
 		KubernetesDAGRunnerImage:             kubernetesDAGRunnerImage,
@@ -343,6 +392,7 @@ func Load() Config {
 		ExcelStagingRoot:                     excelStagingRoot,
 		FlinkStateRoot:                       flinkStateRoot,
 		FlinkJarsPVC:                         flinkJarsPVC,
+		FlinkArtifactMode:                    flinkArtifactMode,
 		FetchDepsImage:                       fetchDepsImage,
 		FlinkRunnerJarURL:                    flinkRunnerJarURL,
 		FlinkAccelerationRunnerJarURL:        flinkAccelerationRunnerJarURL,
@@ -366,6 +416,7 @@ func Load() Config {
 		HTTPCore5JarURL:                      httpCore5JarURL,
 		HTTPClient5JarURL:                    httpClient5JarURL,
 		HTTPCore5H2JarURL:                    httpCore5H2JarURL,
+		PaimonToIceberg:                      paimonToIceberg,
 		AIAPIBaseURL:                         aiAPIBaseURL,
 		AIAPIKey:                             aiAPIKey,
 		AIModel:                              aiModel,

@@ -188,7 +188,10 @@ async function loadJob() {
 
 async function loadMonitor() {
   if (!job.value) return;
-  const isBatch = job.value.jobType !== 'cdc_yaml' && job.value.syncMode !== 'cdc';
+  const isBatch =
+    job.value.jobType !== 'doris_sync' &&
+    job.value.jobType !== 'cdc_yaml' &&
+    job.value.syncMode !== 'cdc';
   const terminalRun = new Set<JobRunStatus>(['success', 'failed', 'canceled', 'offline']);
   // Batch Flink resources are intentionally destroyed after a terminal run.
   // Keep the monitor tab available, but do not ask for a live dashboard that
@@ -590,6 +593,7 @@ function targetSourceLabel() {
 function modeLabel() {
   if (!job.value) return '-';
   if (job.value.cloneKind === 'manual_backfill') return '补数';
+  if (job.value.jobType === 'doris_sync') return 'Doris 同步';
   if (job.value.jobType === 'acceleration') return '数据加速';
   if (job.value.jobType === 'cdc_yaml') return 'CDC YAML';
   return { overwrite: '全量覆盖', incremental: '增量同步', cdc: 'CDC 实时' }[job.value.syncMode] ?? job.value.syncMode;

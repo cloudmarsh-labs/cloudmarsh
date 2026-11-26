@@ -205,10 +205,26 @@ func ensureFlinkConfigurationBlock(input string) string {
 // path, and secret argument when an older template is still in the database.
 // Resource placeholders are therefore protected before formatting and the
 // four resource fields are normalized after formatting.
+// renderFlinkDeploymentFormat keeps the long-standing positional arguments
+// used by runtime_templates. Resource placeholders are managed separately, so
+// their omissions do not affect image, path, and secret positions.
+func renderFlinkDeploymentFormat(template string, resources domain.ResourceSpec, args ...any) string {
+	protected := fmt.Sprintf(template, append(args, flinkJobManagerCPUPlaceholder, flinkJobManagerMemoryPlaceholder, flinkTaskManagerCPUPlaceholder, flinkTaskManagerMemoryPlaceholder)...)
+	if end := strings.LastIndex(protected, "%!(EXTRA "); end >= 0 {
+		protected = protected[:end]
+	}
+	return strings.NewReplacer(
+		flinkJobManagerCPUPlaceholder, renderResourceCPU(resources.JobManagerCPU),
+		flinkJobManagerMemoryPlaceholder, renderResourceMemory(resources.JobManagerMemory),
+		flinkTaskManagerCPUPlaceholder, renderResourceCPU(resources.TaskManagerCPU),
+		flinkTaskManagerMemoryPlaceholder, renderResourceMemory(resources.TaskManagerMemory),
+	).Replace(protected)
+}
+
 func renderFlinkDeploymentTemplate(template string, resources domain.ResourceSpec, args ...any) string {
 	resources = normalizeFlinkRuntimeResources(resources)
 	protected := protectFlinkDeploymentResourcePlaceholders(template)
-	rendered := fmt.Sprintf(protected, args...)
+	rendered := renderFlinkDeploymentFormat(protected, resources, args...)
 	rendered = normalizeFlinkDeploymentResourceLines(rendered, resources)
 	return normalizeFlinkDeploymentMemoryConfiguration(rendered, resources)
 }
@@ -379,13 +395,13 @@ func normalizeFlinkDeploymentResourceLines(input string, resources domain.Resour
 		trimmed := strings.TrimSpace(content)
 		if trimmed != "" {
 			indent := flinkYAMLIndent(content)
-			if state.inResource && indent <= state.resourceIndent {
+
+			if state.inResource && indent <= state.resourceIndent && trimmed != "resource:" {
 				state.finishResource(&output, jobManagerCPU, jobManagerMemory, taskManagerCPU, taskManagerMemory)
 			}
-			if state.manager != "" && indent <= state.managerIndent {
+			if state.manager != "" && indent <= state.managerIndent && trimmed != "jobManager:" && trimmed != "taskManager:" {
 				state.resetManager()
 			}
-
 			switch trimmed {
 			case "jobManager:", "taskManager:":
 				state.manager = strings.TrimSuffix(trimmed, ":")

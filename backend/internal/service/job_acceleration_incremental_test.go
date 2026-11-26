@@ -135,6 +135,9 @@ func TestGeneratedAccelerationSQLUsesJDBCSupportedTimestampSinkType(t *testing.T
 	if !strings.Contains(sinkSQL, "`ingest_ts` TIMESTAMP(6)") {
 		t.Fatalf("generated sink should use the JDBC-supported timestamp type:\n%s", sinkSQL)
 	}
+	if !strings.Contains(sinkSQL, "'sink.max-retries' = '10'") {
+		t.Fatalf("generated sink should default to 10 retries:\n%s", sinkSQL)
+	}
 	if strings.Contains(sinkSQL, "TIMESTAMP_LTZ") {
 		t.Fatalf("generated sink must not contain TIMESTAMP_LTZ:\n%s", sinkSQL)
 	}

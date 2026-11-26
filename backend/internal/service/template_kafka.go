@@ -131,8 +131,8 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQLForSourceTable(job domain
 	sinkDefs := append([]string{}, sinkColumnDefs(table)...)
 	if len(primaryKeys) > 0 {
 		cdcOp = "UPSERT"
-		tableProperties[len(tableProperties)-1] = "  'write.upsert.enabled' = 'true'"
-		sinkDefs = append(sinkDefs, fmt.Sprintf("  PRIMARY KEY (%s) NOT ENFORCED", quoteColumnList(primaryKeys)))
+		tableProperties = icebergKeyedWriteMode()
+		sinkDefs = append(sinkDefs, fmt.Sprintf("  PRIMARY KEY (%s) NOT ENFORCED", quoteColumnList(icebergKeyedWritePrimaryKeys(primaryKeys))))
 	}
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 %s

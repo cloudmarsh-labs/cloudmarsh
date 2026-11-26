@@ -2,7 +2,10 @@ import { authState, clearSession } from '#/auth'
 import { isLakehouseMockEnabled } from '#/mock-api'
 import { useAppConfig } from '@vben/hooks'
 
+import { apiBaseURLWithPageOverride, buildApiRequestURL, normalizeApiBaseURL } from '../api-url'
+
 const { apiURL: API_BASE } = useAppConfig(import.meta.env, import.meta.env.PROD)
+const apiBaseURL = normalizeApiBaseURL(apiBaseURLWithPageOverride(API_BASE))
 
 export interface DSHConsoleToolEvent {
   event: 'tool_call' | 'tool_call_update'
@@ -220,7 +223,7 @@ export async function streamDSHConsole(
     return
   }
 
-  const response = await fetch(`${API_BASE}/ai/console/chat/stream`, {
+  const response = await fetch(buildApiRequestURL(apiBaseURL, '/ai/console/chat/stream'), {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify(payload),
@@ -278,7 +281,7 @@ export async function resolveDSHConsolePermission(payload: {
   decision: 'allow' | 'deny'
 }) {
   if (isLakehouseMockEnabled()) return
-  const response = await fetch(`${API_BASE}/ai/console/permissions`, {
+  const response = await fetch(buildApiRequestURL(apiBaseURL, '/ai/console/permissions'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -293,7 +296,7 @@ export async function resolveDSHConsolePermission(payload: {
 
 export async function cancelDSHConsole(conversationId: string, signal?: AbortSignal) {
   if (isLakehouseMockEnabled()) return
-  const response = await fetch(`${API_BASE}/ai/console/chat/cancel`, {
+  const response = await fetch(buildApiRequestURL(apiBaseURL, '/ai/console/chat/cancel'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -314,7 +317,7 @@ export async function answerDSHConsoleQuestion(payload: {
   answers: Array<{ id: string; selected: string[]; custom?: string }>
 }) {
   if (isLakehouseMockEnabled()) return
-  const response = await fetch(`${API_BASE}/ai/console/questions`, {
+  const response = await fetch(buildApiRequestURL(apiBaseURL, '/ai/console/questions'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

@@ -1,8 +1,15 @@
 package com.lakehouse.flink.acceleration;
 
 import org.apache.flink.api.connector.source.Boundedness;
+import org.apache.flink.api.connector.source.SourceEvent;
+import org.apache.flink.api.connector.source.ReaderOutput;
+import org.apache.flink.api.connector.source.SourceReaderContext;
+import org.apache.flink.configuration.Configuration;
+import org.apache.flink.metrics.MetricGroup;
+import org.apache.flink.core.io.InputStatus;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,5 +61,88 @@ class SnapshotPollingSourceTest {
 
         assertEquals(latest, SnapshotSplitCoalescer.latest(List.of(oldByTime, latest, oldById)).orElseThrow());
         assertEquals(latest, SnapshotSplitCoalescer.latest(oldById, latest));
+    }
+
+    @Test
+    void readerEmitsLatestAssignedSnapshotOnlyOnce() {
+        RecordingReaderContext readerContext = new RecordingReaderContext();
+        SnapshotPollingReader reader = new SnapshotPollingReader(readerContext);
+        RecordingReaderOutput output = new RecordingReaderOutput();
+        SnapshotSplit first = new SnapshotSplit(101L, 1000L, "append");
+        SnapshotSplit superseded = new SnapshotSplit(102L, 2000L, "overwrite");
+        SnapshotSplit latest = new SnapshotSplit(103L, 3000L, "replace");
+
+        reader.start();
+        reader.addSplits(List.of(first));
+        reader.addSplits(List.of(superseded, latest));
+
+        assertEquals(InputStatus.NOTHING_AVAILABLE, reader.pollNext(output));
+        assertEquals(InputStatus.NOTHING_AVAILABLE, reader.pollNext(output));
+        assertEquals(List.of(latest.trigger()), output.triggers);
+        assertEquals(3, readerContext.splitRequests);
+    }
+
+    private static final class RecordingReaderContext implements SourceReaderContext {
+        private int splitRequests;
+
+        @Override
+        public MetricGroup metricGroup() {
+            throw new UnsupportedOperationException("Not used by this test.");
+        }
+
+        @Override
+        public Configuration readerConfig() {
+            return new Configuration();
+        }
+
+        @Override
+        public int getIndexOfSubtask() {
+            return 0;
+        }
+
+        @Override
+        public String getLocalHostName() {
+            return "localhost";
+        }
+
+        @Override
+        public void sendSplitRequest() {
+            splitRequests++;
+        }
+
+        @Override
+        public void sendSourceEventToCoordinator(SourceEvent event) {
+            throw new UnsupportedOperationException("Not used by this test.");
+        }
+    }
+
+    private static final class RecordingReaderOutput implements ReaderOutput<SnapshotTrigger> {
+        private final List<SnapshotTrigger> triggers = new ArrayList<>();
+
+        @Override
+        public void collect(SnapshotTrigger trigger) {
+            triggers.add(trigger);
+        }
+
+        @Override
+        public void collect(SnapshotTrigger trigger, long timestamp) {
+            collect(trigger);
+        }
+
+        @Override
+        public void markIdle() {
+        }
+
+        @Override
+        public void markActive() {
+        }
+
+        @Override
+        public void createOutputForSplit(String splitId) {
+        }
+
+        @Override
+        public void releaseOutputForSplit(String splitId) {
+        }
     }
 }

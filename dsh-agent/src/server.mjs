@@ -6,7 +6,8 @@ import path from 'node:path'
 
 import { DshAgentClient } from './acp.mjs'
 import { DshWebRuntime } from './web-runtime.mjs'
-import { loadConfig, publicConfig } from './config.mjs'
+import { loadConfig } from './config.mjs'
+import { authorize, healthPayload } from './service-guard.mjs'
 import { buildCopilotPrompt, buildTaskConsolePrompt, normalizeContext, parseConsoleResult, parseCopilotResult } from './prompt.mjs'
 import { conversationWorkspace, installSkills, listSkills } from './skills.mjs'
 
@@ -25,19 +26,15 @@ const pendingPermissions = new Map()
 const pendingQuestions = new Map()
 const questionRoutes = new Map()
 
-function json(res, status, body) {
+function json(res, status, body, extraHeaders = {}) {
   const payload = JSON.stringify(body)
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(payload),
-    'cache-control': 'no-store'
+    'cache-control': 'no-store',
+    ...extraHeaders
   })
   res.end(payload)
-}
-
-function authorize(req) {
-  if (!config.serviceToken) return true
-  return req.headers.authorization === `Bearer ${config.serviceToken}`
 }
 
 function readBody(req) {
@@ -478,16 +475,18 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
   if (req.method === 'GET' && url.pathname === '/healthz') {
     const ready = config.dshTransport === 'web' ? webAgent.ready : agent.ready
-    json(res, ready ? 200 : 503, {
-      ok: ready,
-      dsh: ready ? 'ready' : 'starting',
-      sessions: sessions.size,
-      config: publicConfig(config)
-    })
+    const body = healthPayload(ready, sessions.size)
+    json(res, 200, body)
     return
   }
 
-  if (!authorize(req)) {
+  if (req.method === 'GET' && url.pathname === '/readyz') {
+    const ready = config.dshTransport === 'web' ? webAgent.ready : agent.ready
+    json(res, ready ? 200 : 503, { ok: ready })
+    return
+  }
+
+  if (!authorize(req, config.serviceToken)) {
     json(res, 401, { error: 'unauthorized' })
     return
   }
@@ -655,7 +654,8 @@ async function shutdown(signal) {
   server.close()
   if (config.dshTransport === 'web') webAgent.close()
   else await agent.close().catch(() => {})
-  process.exit(0)
+  process.exitCode = 0
+  server.closeAllConnections?.()
 }
 
 process.on('SIGINT', () => { void shutdown('SIGINT') })
