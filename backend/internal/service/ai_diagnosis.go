@@ -134,7 +134,7 @@ func (s *AISQLService) StreamDiagnoseTask(
 }
 
 func aiTaskDiagnosisSystemPrompt() string {
-	return `你是一个企业湖仓平台的 Flink 同步任务诊断助手。
+	return `你是云泽大数据管理平台的 Flink 同步任务诊断助手。
 
 你只能基于用户提供的运行日志、Pod事件、FlinkSQL 和 FlinkDeployment 做诊断，不要假设未提供的源表元数据或集群状态。
 安全要求：

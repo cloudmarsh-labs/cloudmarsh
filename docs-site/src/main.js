@@ -47,7 +47,7 @@ const pages = {};
 
 pages.overview = {
   title: '概览',
-  intro: '云梦泽大数据管理平台（CloudMarsh）是基于 Kubernetes 和 Flink 的湖仓控制面，用于管理数据源、生成并发布 Flink 作业，以及记录发布版本和运行状态。',
+  intro: '云泽大数据管理平台（CloudMarsh）是基于 Kubernetes 和 Flink 的湖仓控制面，用于管理数据源、生成并发布 Flink 作业，以及记录发布版本和运行状态。',
   aliases: '介绍 平台 是什么 湖仓 控制面',
   toc: [['平台职责', 'position'], ['使用入口', 'entry'], ['组件关系', 'components']],
   html: `
@@ -313,7 +313,7 @@ function header(route) {
   return `
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href="#/" aria-label="云梦泽大数据管理平台（CloudMarsh）文档首页">
+        <a class="brand" href="#/" aria-label="云泽大数据管理平台（CloudMarsh）文档首页">
           <span class="brand-mark">${icon('logo', 20)}</span>
           <span class="brand-name">CloudMarsh</span>
         </a>
@@ -380,7 +380,7 @@ function docsPage(route) {
           ${prev ? `<a href="#/${prev.route}"><small>上一页</small><span>${prev.title}</span></a>` : '<span></span>'}
           ${next ? `<a class="next" href="#/${next.route}"><small>下一页</small><span>${next.title} ${icon('arrow', 14)}</span></a>` : ''}
         </nav>
-        <footer class="docs-footer"><span>云梦泽大数据管理平台（CloudMarsh）文档</span><a href="#/">返回首页</a></footer>
+        <footer class="docs-footer"><span>云泽大数据管理平台（CloudMarsh）文档</span><a href="#/">返回首页</a></footer>
       </main>
       ${docToc(page)}
     </div>`;
@@ -393,14 +393,14 @@ function homePage() {
       ${sidebar('home')}
       <main class="home-main">
         <header class="home-heading">
-          <h1>云梦泽大数据管理平台（CloudMarsh）文档</h1>
-          <p>云梦泽大数据管理平台（CloudMarsh）是在 Kubernetes 上部署控制面、接入数据源并发布 Flink 作业的湖仓控制面。</p>
+          <h1>云泽大数据管理平台（CloudMarsh）文档</h1>
+          <p>云泽大数据管理平台（CloudMarsh）是在 Kubernetes 上部署控制面、接入数据源并发布 Flink 作业的湖仓控制面。</p>
         </header>
         <article class="doc-body">
           <section class="doc-section" id="start" tabindex="-1">
             <h2>下载安装器</h2>
-            <p>安装器单独维护在 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl" target="_blank" rel="noreferrer">cloudmarsh-labs/cloudmarshctl</a>，平台主仓库不含安装器。从 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl/releases" target="_blank" rel="noreferrer">cloudmarshctl Releases</a> 下载 <code>v0.1.0</code> 包和 <code>SHA256SUMS</code>，校验后解压即可使用 <code>./bin/cloudmarshctl</code>。发布包只包含可执行文件、部署配置和清单，<strong>不包含容器镜像</strong>：安装前需先构建并推送平台后端、平台 Web 和 Flink Runtime 三类镜像，再在安装 YAML 中替换 3 个镜像地址（见<a href="https://github.com/cloudmarsh-labs/cloudmarsh/blob/main/docs/image-build.md" target="_blank" rel="noreferrer">镜像构建</a>）。</p>
-            ${code('curl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.0/cloudmarshctl_0.1.0_linux_amd64.tar.gz\ncurl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.0/SHA256SUMS\nsha256sum -c SHA256SUMS --ignore-missing\ntar -xzf cloudmarshctl_0.1.0_linux_amd64.tar.gz\ncd cloudmarshctl_0.1.0_linux_amd64\n./bin/cloudmarshctl --help', 'Shell')}
+            <p>安装器单独维护在 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl" target="_blank" rel="noreferrer">cloudmarsh-labs/cloudmarshctl</a>，平台主仓库不含安装器。从 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl/releases" target="_blank" rel="noreferrer">cloudmarshctl Releases</a> 下载 <code>v0.1.1</code> 包和 <code>SHA256SUMS</code>，校验后解压即可使用 <code>./bin/cloudmarshctl</code>。发布包只包含可执行文件、部署配置和清单，<strong>不包含容器镜像</strong>：安装前需先构建并推送平台后端、平台 Web 和 Flink Runtime 三类镜像，再在安装 YAML 中替换 3 个镜像地址（见<a href="https://github.com/cloudmarsh-labs/cloudmarsh/blob/main/docs/image-build.md" target="_blank" rel="noreferrer">镜像构建</a>）。</p>
+            ${code('curl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.1/cloudmarshctl_0.1.1_linux_amd64.tar.gz\ncurl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.1/SHA256SUMS\nsha256sum -c SHA256SUMS --ignore-missing\ntar -xzf cloudmarshctl_0.1.1_linux_amd64.tar.gz\ncd cloudmarshctl_0.1.1_linux_amd64\n./bin/cloudmarshctl --help', 'Shell')}
           </section>
           <section class="doc-section" id="local" tabindex="-1">
             <h2>在本地 Kubernetes 安装</h2>
@@ -424,7 +424,7 @@ function homePage() {
             </ul>
           </section>
         </article>
-        <footer class="docs-footer"><span>云梦泽大数据管理平台（CloudMarsh）文档</span><a href="#/overview">平台概览</a></footer>
+        <footer class="docs-footer"><span>云泽大数据管理平台（CloudMarsh）文档</span><a href="#/overview">平台概览</a></footer>
       </main>
       ${docToc({ toc })}
     </div>`;
@@ -467,7 +467,7 @@ function render() {
   const hash = location.hash;
   const { route, anchor } = parseHash(hash);
   const isHome = route === 'home';
-  document.title = isHome ? '云梦泽大数据管理平台（CloudMarsh）文档' : `${pages[route].title} · 云梦泽大数据管理平台（CloudMarsh）文档`;
+  document.title = isHome ? '云泽大数据管理平台（CloudMarsh）文档' : `${pages[route].title} · 云泽大数据管理平台（CloudMarsh）文档`;
   document.querySelector('#app').innerHTML = `${header(route)}${searchModal()}${isHome ? homePage() : docsPage(route)}`;
   syncThemeButton();
   const routeChanged = lastHash !== hash && hash === location.hash;

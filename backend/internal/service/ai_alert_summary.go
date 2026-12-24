@@ -77,7 +77,7 @@ func (s *AISQLService) completeAlertSummary(ctx context.Context, userPrompt stri
 		Messages: []aiMessage{
 			{
 				Role: "system",
-				Content: `你是湖仓平台故障告警摘要助手。
+				Content: `你是云泽大数据管理平台的故障告警摘要助手。
 基于输入判断最可能根因，输出一句中文短句，不超过 80 个汉字。
 只说根因和关键证据，不要寒暄，不要 Markdown，不要分点。
 不要输出 password、secret、token、authorization、access key、secret key、AK、SK、连接密码等敏感值。`,

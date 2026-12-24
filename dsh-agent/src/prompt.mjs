@@ -35,7 +35,7 @@ export function normalizeContext(raw = {}, config = {}) {
 
 export function buildCopilotPrompt({ message, context, conversationId }) {
   const sections = [
-    '你是云梦泽大数据管理平台的 Flink SQL Copilot，负责根据用户要求修改 Flink SQL。',
+    '你是云泽大数据管理平台的 Flink SQL Copilot，负责根据用户要求修改 Flink SQL。',
     '',
     '执行规则：',
     '1. 先加载并遵守 flink-sql-copilot skill；如果它没有出现在技能目录中，仍然遵守下面的输出约定。',
@@ -109,7 +109,7 @@ export function parseCopilotResult(text) {
 
 export function buildTaskConsolePrompt({ message, context, conversationId }) {
   const sections = [
-    '你是湖仓平台的 AI 任务控制台。通过对话帮助用户排查任务、修改 FlinkSQL、查看日志和资源。',
+    '你是云泽大数据管理平台的 AI 任务控制台。通过对话帮助用户排查任务、修改 FlinkSQL、查看日志和资源。',
     '',
     '执行规则：',
     '1. 先加载并遵守 flink-sql-copilot skill。',

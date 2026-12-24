@@ -17,10 +17,10 @@
     >
       <div class="ant-shell-brand">
         <div class="brand-mark">
-          <img class="brand-logo" src="../assets/brand/logo.svg" alt="云梦泽大数据管理平台" />
+          <img class="brand-logo" src="../assets/brand/logo.svg" alt="云泽大数据管理平台" />
         </div>
         <div class="brand-copy">
-          <h1>云梦泽大数据管理平台</h1>
+          <h1>云泽大数据管理平台</h1>
           <p>湖仓管理台</p>
         </div>
         <a-button class="ant-sider-collapse" type="text" @click="sidebarCollapsed = !sidebarCollapsed">
@@ -179,7 +179,7 @@ const navItems = computed(() => {
 
 const pageTitle = computed(() => {
   if (route.path.startsWith('/backfill-sensors')) return '回溯与补数'
-  return String(route.meta.title ?? '云梦泽大数据管理平台')
+  return String(route.meta.title ?? '云泽大数据管理平台')
 })
 const pageSubtitle = computed(() => {
   if (route.path.startsWith('/backfill-sensors')) return '统一发起历史补数并管理自动感知规则'
