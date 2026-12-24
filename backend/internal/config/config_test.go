@@ -52,7 +52,11 @@ func TestLoadFlinkArtifactModes(t *testing.T) {
 		"cdc-mysql": image.FlinkCDCPipelineMySQLJarURL, "cdc-iceberg": image.FlinkCDCPipelineIcebergJarURL,
 		"s3-plugin": image.S3PrestoPluginJarURL,
 	} {
-		if !strings.HasPrefix(value, "local:///opt/flink/") {
+		prefix := "local:///opt/flink/"
+		if name == "cdc-dist" {
+			prefix = "file:///opt/flink/"
+		}
+		if !strings.HasPrefix(value, prefix) {
 			t.Fatalf("image-mode %s artifact URL = %q, want runtime image path", name, value)
 		}
 	}
