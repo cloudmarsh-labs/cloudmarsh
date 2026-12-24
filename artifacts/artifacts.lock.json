@@ -292,30 +292,30 @@
     {
       "name": "clickhouse-flink-legacy-unknown",
       "path": "unverified/flink-connector-jdbc-clickhouse-4.0-SNAPSHOT.jar",
-      "url": "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/flink-connector-jdbc-clickhouse-4.0-SNAPSHOT.jar",
+      "url": "",
       "coordinates": "unknown/private 4.0-SNAPSHOT",
       "status": "unverified",
       "optional": true,
-      "provenance": "Private static URL from historical production configuration",
+      "provenance": "Private artifact; not distributed with the public release",
       "sha256": "ad88f799c580219e1fe21524e8497e0abbcd09e61ee3a1e8c9ff9ab4f7d3907e",
       "license": "unknown",
       "sizeBytes": 18249,
       "targetFilename": "flink-connector-jdbc-clickhouse.jar",
-      "notes": "Downloaded for migration comparison only. Package namespace is org.apache.flink.connector.jdbc.clickhouse.*; provenance and license are not independently verified. Do not label as official or use as default in an open-source release."
+      "notes": "Private compatibility artifact; not fetched by public artifacts pull. Package namespace is org.apache.flink.connector.jdbc.clickhouse.*; provenance and license are not independently verified. Do not label as official or use as default in an open-source release."
     },
     {
       "name": "lakehouse-acceleration-runner",
       "path": "unverified/lakehouse-acceleration-runner-1.0.18.jar",
-      "url": "https://svc-7b4355d6.example.invalid/lakehouse/files/jar/lakehouse-acceleration-runner-1.0.18.jar",
+      "url": "",
       "coordinates": "com.lakehouse.flink:lakehouse-acceleration-runner:1.0.18",
       "status": "unverified",
       "optional": true,
-      "provenance": "Private static URL from historical production configuration; repository source is present",
+      "provenance": "Private artifact; not distributed with the public release",
       "sha256": "c8222c229460e48baf65b3b404e317e32ec4395f8a2ca31bd3a522d2c6e7fd6e",
       "license": "project source; dependency licenses apply",
       "sizeBytes": 65288,
       "targetFilename": "lakehouse-acceleration-runner.jar",
-      "notes": "Private binary retained for migration comparison. Source exists under flink-acceleration-runner, but current production usage was not confirmed; base open-source profile may omit this optional acceleration component."
+      "notes": "Optional private binary; not fetched by public artifacts pull. Source exists under flink-acceleration-runner; the base open-source profile omits this optional acceleration component."
     }
   ],
   "policy": {

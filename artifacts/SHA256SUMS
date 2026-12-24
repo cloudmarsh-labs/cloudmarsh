@@ -3,6 +3,8 @@
 f06b3f2fbd004feeb10adc8957f27d43203a0dc526a9ae2e0a42219fbcdbcfe7  official/iceberg-flink-runtime-1.20-1.10.1.jar
 86bf20892ea5b4c17688f19b075399885f6aa5303f6b2dc9f491e76ceef9633b  official/iceberg-aws-bundle-1.10.1.jar
 d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  official/mysql-connector-j-8.4.0.jar
+188976721ead8e8627eb6d8389d500dccc0c9bebd885268a3047180274a6031e  official/postgresql-42.7.4.jar
+77da8221c16f3f49e5569c391c6e3134086ae93ab185ec900efa4fd14017b6b1  official/flink-sql-connector-postgres-cdc-3.7.0-1.20.jar
 62712b1a538f50b0be6853e420d91da001563048a48037df2e2d0a21cc5c0315  official/clickhouse-jdbc-0.6.0.jar
 bf35717333fbe4dac6c60a7d082f9e52538d9dd4f3229e0a8263ffc7941be0a5  official/flink-connector-clickhouse-1.17-0.2.0-all.jar
 f3d2347a6e1c6885d5bcfd4f60c3ac3810ec11068fc161e04329baabf412d963  official/hadoop-client-api-3.3.6.jar
@@ -10,6 +12,7 @@ f3d2347a6e1c6885d5bcfd4f60c3ac3810ec11068fc161e04329baabf412d963  official/hadoo
 ab8e6f76104a6ef314876c624911b6ce1294a8c89df2916ca2a3152554c94a3b  official/flink-s3-fs-presto-1.20.3.jar
 8713e50c547106f67cbbafee50370dcdc45ce780a8572e3dbc4d227e5431c1c2  official/flink-parquet-1.20.3.jar
 de6e78774a55cd97aefd771db5ce4c30404b064897860960a5ad6e172b516699  official/flink-connector-jdbc-3.4.0-1.20.jar
+b860724fd97d7da0901bfc3859680442f4c1aa2b35ab944407558b393a1cf93e  official/flink-sql-connector-kafka-3.4.0-1.20.jar
 d1c91f29027d51b61f14b0932ddabff5e19001dd2131885b872a37bfe0b2d397  official/flink-sql-connector-mysql-cdc-3.7.0-1.20.jar
 9d584414c40049bf35fde3eedbd28f4ce570d4369a5fbad6571cf084a428b69c  official/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar
 59ed5bbf92f6e8b7d2291d6365a2d0b12438fb011892d8898b756f1d718339f9  official/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar
