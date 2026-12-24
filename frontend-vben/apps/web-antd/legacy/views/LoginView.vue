@@ -3,10 +3,10 @@
     <div class="login-panel">
       <div class="login-brand">
         <div class="brand-mark">
-          <img class="brand-logo" src="../assets/brand/logo.svg" alt="云梦泽" />
+          <img class="brand-logo" src="../assets/brand/logo.svg" alt="云梦泽大数据管理平台" />
         </div>
         <div>
-          <h1>云梦泽</h1>
+          <h1>云梦泽大数据管理平台</h1>
           <p class="muted">请输入账号密码登录管理台。</p>
           <p v-if="isMockApiEnabled" class="muted">本地演示账号：admin / admin</p>
         </div>

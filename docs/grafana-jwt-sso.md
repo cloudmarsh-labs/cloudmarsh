@@ -1,6 +1,6 @@
 # Grafana 免登录嵌入（JWT URL Login）
 
-目标：用户在云梦泽已登录，打开任务详情里的 Grafana 监控时不再次登录，并且 Grafana 能识别当前用户和角色。
+目标：用户在云梦泽大数据管理平台已登录，打开任务详情里的 Grafana 监控时不再次登录，并且 Grafana 能识别当前用户和角色。
 
 采用 Grafana 自带的 JWT 认证，不额外部署认证代理。
 
@@ -177,7 +177,7 @@ grafana.ini:
 
 ## 4. 验证
 
-1. 登录云梦泽，打开 CDC 任务详情 → 监控 → Grafana；
+1. 登录云梦泽大数据管理平台，打开 CDC 任务详情 → 监控 → Grafana；
 2. 不应出现 Grafana 登录页；
 3. Grafana 右上角用户应为当前湖仓用户；
 4. 直接访问 `https://grafana.example.com` 仍应要求登录。

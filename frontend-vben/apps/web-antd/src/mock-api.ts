@@ -1861,7 +1861,7 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
       (decoded && item.catalog === decoded[0] && item.database === decoded[1] && item.table === decoded[2]),
     );
     data = asset
-      ? { ...asset, owner: '增长数据组', domain: '增长', description: '云梦泽 mock 资产', checks: [{ key: 'freshness', label: '新鲜度', value: asset.quality === 'error' ? '异常' : '正常', level: asset.quality, updatedAt: asset.latestWriteAt }], fields: [{ name: 'id', type: 'BIGINT', isPrimaryKey: true }, { name: 'dt', type: 'DATE', isPartitionKey: true }, { name: 'amount', type: 'DECIMAL(18,2)' }] }
+      ? { ...asset, owner: '增长数据组', domain: '增长', description: '云梦泽大数据管理平台 mock 资产', checks: [{ key: 'freshness', label: '新鲜度', value: asset.quality === 'error' ? '异常' : '正常', level: asset.quality, updatedAt: asset.latestWriteAt }], fields: [{ name: 'id', type: 'BIGINT', isPrimaryKey: true }, { name: 'dt', type: 'DATE', isPartitionKey: true }, { name: 'amount', type: 'DECIMAL(18,2)' }] }
       : null;
   }
   else if (path === '/dags' && method === 'GET') data = dags;

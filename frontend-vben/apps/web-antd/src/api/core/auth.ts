@@ -72,7 +72,7 @@ export async function loginApi(data: AuthApi.LoginParams) {
  * 刷新accessToken
  */
 export async function refreshTokenApi(): Promise<string> {
-  throw new Error('云梦泽暂未启用 refresh token');
+  throw new Error('云梦泽大数据管理平台暂未启用 refresh token');
 }
 
 /**

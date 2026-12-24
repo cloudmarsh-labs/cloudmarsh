@@ -1,7 +1,7 @@
 {
-  "pageTitle": "云梦泽",
+  "pageTitle": "云梦泽大数据管理平台",
   "pageDesc": "统一管理数据源、同步任务、湖仓资产和运行状态",
-  "loginSubtitle": "请输入云梦泽账号信息",
-  "loginSuccessDesc": "欢迎进入云梦泽",
+  "loginSubtitle": "请输入云梦泽大数据管理平台账号信息",
+  "loginSuccessDesc": "欢迎进入云梦泽大数据管理平台",
   "thirdPartyLogin": "其他登录方式"
 }

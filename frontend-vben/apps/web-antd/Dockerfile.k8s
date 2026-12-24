@@ -26,7 +26,7 @@ RUN pnpm --filter @vben/vite-config run stub
 # Vben reads the API origin from a dotenv file when generating its runtime
 # config. Set the public container defaults without taking a checkout's .env.
 RUN printf '%s\n' \
-    'VITE_APP_TITLE=湖仓中台' \
+    'VITE_APP_TITLE=云梦泽大数据管理平台' \
     'VITE_APP_NAMESPACE=lakehouse-platform-vben' \
     'VITE_GLOB_API_URL=/api/v1' \
     'VITE_ROUTER_HISTORY=html5' > apps/web-antd/.env.production
