@@ -1,6 +1,6 @@
 # Kubernetes Deploy
 
-这套目录用于把 `lakehouse-platform` 部署到 Kubernetes。
+这套目录用于把 CloudMarsh 部署到 Kubernetes。
 
 当前默认部署 namespace：
 
@@ -111,7 +111,7 @@ docker buildx build \
   --push
 ```
 
-构建 context 是 `lakehouse-platform` 根目录，镜像中包含平台 Web 和部署文档。部署后从平台的 `/guide/` 打开文档，`/docs/` 仍是 Swagger。已有旧镜像需重新构建；若镜像 tag 已存在，请换用新 tag。文档开发仍可在 `docs-site` 中运行 `npm run dev` 独立预览。
+构建 context 是仓库根目录，镜像只包含平台 Web；`/docs/` 仍是 Swagger，`/guide` 与 `/guide/` 会跳转到独立文档站 https://cloudmarsh-labs.github.io/ 。已有旧镜像需重新构建；若镜像 tag 已存在，请换用新 tag。
 
 The Vben image defaults to `VITE_DSH_ENABLED=false`. Keep that default when
 the DSH Agent is not part of the installation; the backend capability check

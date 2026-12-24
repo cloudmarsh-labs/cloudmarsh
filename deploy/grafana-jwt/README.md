@@ -1,6 +1,6 @@
 # Grafana JWT SSO 部署
 
-完整说明见 [docs/grafana-jwt-sso.md](../../docs/grafana-jwt-sso.md)。
+完整说明见 [在线文档](https://cloudmarsh-labs.github.io/)。
 
 这里只放可直接复用的两个片段：
 
