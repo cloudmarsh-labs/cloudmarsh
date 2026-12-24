@@ -42,7 +42,7 @@ import { buildManualBackfillRange } from '../legacy/utils/manualBackfillRange';
 const MOCK_STORAGE_KEY = 'lakehouse-platform-vben:mock-enabled';
 // Bump the local seed when the DAG topology changes so an older browser
 // snapshot cannot hide the fan-in demonstration graph or its new nodes.
-const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform-vben:mock-state-v6';
+const MOCK_STATE_STORAGE_KEY = 'lakehouse-platform-vben:mock-state-v7';
 
 let mockStateHydrated = false;
 
@@ -107,6 +107,11 @@ const usableSourceTables: Record<string, UsableSourceTable[]> = {
     { id: 'orders.ods_orders', databaseName: 'orders', tableName: 'ods_orders', primaryKey: 'id', updateColumn: 'updated_at' },
     { id: 'orders.ods_orders_failed', databaseName: 'orders', tableName: 'ods_orders_failed', primaryKey: 'id', updateColumn: 'updated_at' },
     { id: 'growth.dws_growth_day', databaseName: 'growth', tableName: 'dws_growth_day', primaryKey: 'id', updateColumn: 'updated_at' },
+    { id: 'orders.refund_order', databaseName: 'orders', tableName: 'refund_order', primaryKey: 'id', updateColumn: 'updated_at' },
+    { id: 'orders.shipment_order', databaseName: 'orders', tableName: 'shipment_order', primaryKey: 'id', updateColumn: 'updated_at' },
+    { id: 'inventory.stock_snapshot', databaseName: 'inventory', tableName: 'stock_snapshot', primaryKey: 'id', updateColumn: 'updated_at' },
+    { id: 'inventory.stock_change', databaseName: 'inventory', tableName: 'stock_change', primaryKey: 'id', updateColumn: 'updated_at' },
+    { id: 'channel.channel_day', databaseName: 'channel', tableName: 'channel_day', primaryKey: 'id', updateColumn: 'updated_at' },
   ],
   'src-growth-clickhouse': [
     { id: 'growth.events', databaseName: 'growth', tableName: 'events', primaryKey: 'event_id', updateColumn: 'event_time' },
@@ -116,6 +121,7 @@ const usableSourceTables: Record<string, UsableSourceTable[]> = {
   ],
   'src-orders-kafka': [
     { id: 'kafka.orders.events', databaseName: 'kafka', tableName: 'orders.events', primaryKey: 'message_key', updateColumn: 'event_time' },
+    { id: 'kafka.channel.events', databaseName: 'kafka', tableName: 'channel.events', primaryKey: 'message_key', updateColumn: 'event_time' },
   ],
   'src-profile-mongodb': [
     { id: 'profile.user_profile', databaseName: 'profile', tableName: 'user_profile' },
@@ -227,6 +233,71 @@ let jobs: SyncJob[] = [
     sqlOverride: 'INSERT INTO default_catalog.default_database.ck_order_metrics_sink\nSELECT order_date, order_count, total_amount\nFROM lakehouse.ads.order_metrics;',
     clickHouseSink: { columnsSql: 'order_date String, order_count UInt64, total_amount Decimal(18,2)' },
   },
+  buildRecentJob('job-orders-dwd', '订单明细 DWD 清洗', 'dwd', 'order_items', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-orders-dwd', 'success', 145, 18),
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'orders.order_items', sourceCatalog: 'mysql', sourceDatabase: 'orders', sourceTable: 'order_items' },
+  }),
+  buildRecentJob('job-orders-refund', '订单退款增量同步', 'dwd', 'refund_order', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-orders-refund', 'success', 190, 12),
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'orders.refund_order', sourceCatalog: 'mysql', sourceDatabase: 'orders', sourceTable: 'refund_order' },
+  }),
+  buildRecentJob('job-orders-payment-reconcile', '订单支付对账', 'ads', 'payment_reconcile', 'published', 'failed', 'incremental', {
+    lastRun: buildMockRun('job-orders-payment-reconcile', 'failed', 34, 5, '支付流水与订单金额存在差异，已保留失败分区等待重跑'),
+    source: { sourceId: 'src-analytics-postgresql', sourceTableId: 'analytics.public_orders', sourceCatalog: 'postgresql', sourceDatabase: 'analytics', sourceTable: 'public_orders' },
+  }),
+  buildRecentJob('job-orders-logistics', '订单物流全量同步', 'dwd', 'shipment_order', 'published', 'success', 'overwrite', {
+    lastRun: buildMockRun('job-orders-logistics', 'success', 260, 22),
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'orders.shipment_order', sourceCatalog: 'mysql', sourceDatabase: 'orders', sourceTable: 'shipment_order' },
+  }),
+  buildRecentJob('job-inventory-snapshot', '库存快照全量同步', 'dws', 'inventory_day', 'published', 'success', 'overwrite', {
+    lastRun: buildMockRun('job-inventory-snapshot', 'success', 58, 14),
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'inventory.stock_snapshot', sourceCatalog: 'mysql', sourceDatabase: 'inventory', sourceTable: 'stock_snapshot' },
+  }),
+  buildRecentJob('job-inventory-cdc', '库存变更 CDC 入湖', 'ods', 'inventory_stock_change', 'published', 'success', 'cdc', {
+    lastRun: buildMockRun('job-inventory-cdc', 'success', 330, 8),
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'inventory.stock_change', sourceCatalog: 'mysql', sourceDatabase: 'inventory', sourceTable: 'stock_change' },
+  }),
+  buildRecentJob('job-inventory-turnover', '库存周转指标汇总', 'dws', 'inventory_turnover_day', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-inventory-turnover', 'success', 420, 25),
+    source: { sourceId: '__lakehouse__', sourceTableId: '', sourceCatalog: 'lakehouse', sourceDatabase: 'ods', sourceTable: 'inventory_stock_change' },
+  }),
+  buildRecentJob('job-inventory-alert', '库存预警计算', 'ads', 'inventory_alert', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-inventory-alert', 'success', 500, 10),
+    source: { sourceId: '__lakehouse__', sourceTableId: '', sourceCatalog: 'lakehouse', sourceDatabase: 'dws', sourceTable: 'inventory_turnover_day' },
+  }),
+  buildRecentJob('job-user-profile-sync', '用户资料增量同步', 'dwd', 'user_profile', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-user-profile-sync', 'success', 82, 10),
+    source: { sourceId: 'src-profile-mongodb', sourceTableId: 'profile.user_profile', sourceCatalog: '', sourceDatabase: 'profile', sourceTable: 'user_profile' },
+  }),
+  buildRecentJob('job-user-behavior-dws', '用户行为日报汇总', 'dws', 'user_behavior_day', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-user-behavior-dws', 'success', 600, 28),
+    source: { sourceId: 'src-growth-clickhouse', sourceTableId: 'growth.events', sourceCatalog: 'clickhouse', sourceDatabase: 'growth', sourceTable: 'events' },
+  }),
+  buildRecentJob('job-user-tag-cdc', '用户标签 CDC 更新', 'profile', 'user_tag', 'published', 'success', 'cdc', {
+    lastRun: buildMockRun('job-user-tag-cdc', 'success', 720, 9),
+    source: { sourceId: 'src-profile-mongodb', sourceTableId: 'profile.user_profile', sourceCatalog: '', sourceDatabase: 'profile', sourceTable: 'user_profile' },
+  }),
+  buildRecentJob('job-channel-daily', '渠道日报汇总', 'dws', 'channel_day', 'published', 'success', 'overwrite', {
+    lastRun: buildMockRun('job-channel-daily', 'success', 110, 16),
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'channel.channel_day', sourceCatalog: 'mysql', sourceDatabase: 'channel', sourceTable: 'channel_day' },
+  }),
+  buildRecentJob('job-channel-touch-cdc', '渠道触点事件 CDC', 'ods', 'channel_touch', 'published', 'running', 'cdc', {
+    lastRun: buildMockRun('job-channel-touch-cdc', 'running', 14, 0),
+    source: { sourceId: 'src-orders-kafka', sourceTableId: 'kafka.channel.events', sourceCatalog: '', sourceDatabase: 'kafka', sourceTable: 'channel.events' },
+  }),
+  buildRecentJob('job-channel-roi-dws', '渠道投放 ROI 汇总', 'dws', 'channel_roi_day', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-channel-roi-dws', 'success', 810, 24),
+    source: { sourceId: '__lakehouse__', sourceTableId: '', sourceCatalog: 'lakehouse', sourceDatabase: 'ods', sourceTable: 'channel_touch' },
+  }),
+  buildRecentJob('job-channel-experiment', '渠道实验指标同步', 'ads', 'channel_experiment', 'paused', undefined, 'overwrite', {
+    source: { sourceId: 'src-orders-mysql', sourceTableId: 'channel.channel_day', sourceCatalog: 'mysql', sourceDatabase: 'channel', sourceTable: 'channel_day' },
+    schedule: { enabled: false, cron: '' },
+    updatedAt: mockIsoMinutesAgo(180),
+  }),
+  buildRecentJob('job-channel-attribution', '渠道归因指标汇总', 'dws', 'channel_attribution_day', 'published', 'success', 'incremental', {
+    lastRun: buildMockRun('job-channel-attribution', 'success', 960, 20),
+    source: { sourceId: '__lakehouse__', sourceTableId: '', sourceCatalog: 'lakehouse', sourceDatabase: 'dws', sourceTable: 'channel_roi_day' },
+  }),
 ];
 
 jobs.forEach((job) => {
@@ -257,6 +328,31 @@ const jobReleases: Record<string, JobRelease[]> = {
   ],
   'job-profile-cdc': [
     { id: 'release-profile-1', jobId: 'job-profile-cdc', version: 1, sql: 'INSERT INTO lakehouse.profile.ods_profile SELECT * FROM mysql.profile.ods_profile;', createdAt: '2026-11-10T09:00:00+08:00' },
+  ],
+  'job-orders-dwd': [
+    { id: 'release-orders-dwd-2', jobId: 'job-orders-dwd', version: 2, sql: 'INSERT INTO lakehouse.dwd.order_items SELECT * FROM mysql.orders.order_items WHERE updated_at >= CURRENT_DATE;', createdAt: mockIsoMinutesAgo(2400) },
+    { id: 'release-orders-dwd-1', jobId: 'job-orders-dwd', version: 1, sql: 'INSERT INTO lakehouse.dwd.order_items SELECT * FROM mysql.orders.order_items;', createdAt: mockIsoMinutesAgo(7200) },
+  ],
+  'job-orders-refund': [
+    { id: 'release-orders-refund-1', jobId: 'job-orders-refund', version: 1, sql: 'INSERT INTO lakehouse.dwd.refund_order SELECT * FROM mysql.orders.refund_order;', createdAt: mockIsoMinutesAgo(2880) },
+  ],
+  'job-inventory-snapshot': [
+    { id: 'release-inventory-snapshot-1', jobId: 'job-inventory-snapshot', version: 1, sql: 'INSERT INTO lakehouse.dws.inventory_day SELECT * FROM mysql.inventory.stock_snapshot;', createdAt: mockIsoMinutesAgo(4320) },
+  ],
+  'job-inventory-cdc': [
+    { id: 'release-inventory-cdc-1', jobId: 'job-inventory-cdc', version: 1, sql: 'INSERT INTO lakehouse.ods.inventory_stock_change SELECT * FROM mysql.inventory.stock_change;', createdAt: mockIsoMinutesAgo(5760) },
+  ],
+  'job-user-profile-sync': [
+    { id: 'release-user-profile-sync-1', jobId: 'job-user-profile-sync', version: 1, sql: 'INSERT INTO lakehouse.dwd.user_profile SELECT * FROM mongodb.profile.user_profile;', createdAt: mockIsoMinutesAgo(3600) },
+  ],
+  'job-user-behavior-dws': [
+    { id: 'release-user-behavior-dws-1', jobId: 'job-user-behavior-dws', version: 1, sql: 'INSERT INTO lakehouse.dws.user_behavior_day SELECT * FROM clickhouse.growth.events;', createdAt: mockIsoMinutesAgo(3000) },
+  ],
+  'job-channel-daily': [
+    { id: 'release-channel-daily-1', jobId: 'job-channel-daily', version: 1, sql: 'INSERT INTO lakehouse.dws.channel_day SELECT * FROM mysql.channel.channel_day;', createdAt: mockIsoMinutesAgo(5040) },
+  ],
+  'job-channel-touch-cdc': [
+    { id: 'release-channel-touch-cdc-1', jobId: 'job-channel-touch-cdc', version: 1, sql: 'INSERT INTO lakehouse.ods.channel_touch SELECT * FROM kafka.channel.events;', createdAt: mockIsoMinutesAgo(4000) },
   ],
 };
 
@@ -644,6 +740,16 @@ const assets = [
   { id: encodeMockLakehouseAssetId('lakehouse', 'ods', 'orders'), catalog: 'lakehouse', database: 'ods', table: 'orders', path: 'lakehouse.ods.orders', sourceName: '订单 ODS 入湖', sourceModeLabel: '批量入湖', latestWriteAt: '2026-11-11T10:30:00+08:00', latestWriteDisplay: '8 分钟前', rowCountDisplay: '3,284,901', sizeDisplay: '1.8 GB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
   { id: encodeMockLakehouseAssetId('lakehouse', 'dws', 'growth_day'), catalog: 'lakehouse', database: 'dws', table: 'growth_day', path: 'lakehouse.dws.growth_day', sourceName: '增长日报汇总', sourceModeLabel: '增量同步', latestWriteAt: '2026-11-11T09:00:00+08:00', latestWriteDisplay: '1 小时前', rowCountDisplay: '82,640', sizeDisplay: '96 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'observing' as const, qualityLabel: '观察中', relatedTasks: [] },
   { id: encodeMockLakehouseAssetId('lakehouse', 'ods', 'profile'), catalog: 'lakehouse', database: 'ods', table: 'profile', path: 'lakehouse.ods.profile', sourceName: '用户画像 CDC', sourceModeLabel: 'CDC YAML 入湖', latestWriteAt: '2026-11-11T10:12:00+08:00', latestWriteDisplay: '26 分钟前', rowCountDisplay: '5,801,209', sizeDisplay: '4.2 GB', partitionKeys: [], partitionDisplay: '未分区', quality: 'error' as const, qualityLabel: '异常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dwd', 'order_items'), catalog: 'lakehouse', database: 'dwd', table: 'order_items', path: 'lakehouse.dwd.order_items', sourceName: '订单明细 DWD 清洗', sourceModeLabel: '增量同步', latestWriteAt: mockIsoMinutesAgo(126), latestWriteDisplay: '2 小时前', rowCountDisplay: '12,480,320', sizeDisplay: '6.4 GB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dwd', 'refund_order'), catalog: 'lakehouse', database: 'dwd', table: 'refund_order', path: 'lakehouse.dwd.refund_order', sourceName: '订单退款增量同步', sourceModeLabel: '增量同步', latestWriteAt: mockIsoMinutesAgo(168), latestWriteDisplay: '3 小时前', rowCountDisplay: '184,230', sizeDisplay: '140 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dwd', 'shipment_order'), catalog: 'lakehouse', database: 'dwd', table: 'shipment_order', path: 'lakehouse.dwd.shipment_order', sourceName: '订单物流全量同步', sourceModeLabel: '全量覆盖', latestWriteAt: mockIsoMinutesAgo(238), latestWriteDisplay: '4 小时前', rowCountDisplay: '742,860', sizeDisplay: '620 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dws', 'inventory_day'), catalog: 'lakehouse', database: 'dws', table: 'inventory_day', path: 'lakehouse.dws.inventory_day', sourceName: '库存快照全量同步', sourceModeLabel: '全量覆盖', latestWriteAt: mockIsoMinutesAgo(43), latestWriteDisplay: '43 分钟前', rowCountDisplay: '268,410', sizeDisplay: '310 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'ods', 'inventory_stock_change'), catalog: 'lakehouse', database: 'ods', table: 'inventory_stock_change', path: 'lakehouse.ods.inventory_stock_change', sourceName: '库存变更 CDC 入湖', sourceModeLabel: 'CDC 实时', latestWriteAt: mockIsoMinutesAgo(310), latestWriteDisplay: '5 小时前', rowCountDisplay: '6,742,180', sizeDisplay: '3.1 GB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'observing' as const, qualityLabel: '观察中', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dwd', 'user_profile'), catalog: 'lakehouse', database: 'dwd', table: 'user_profile', path: 'lakehouse.dwd.user_profile', sourceName: '用户资料增量同步', sourceModeLabel: '增量同步', latestWriteAt: mockIsoMinutesAgo(71), latestWriteDisplay: '1 小时前', rowCountDisplay: '4,920,610', sizeDisplay: '2.6 GB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dws', 'user_behavior_day'), catalog: 'lakehouse', database: 'dws', table: 'user_behavior_day', path: 'lakehouse.dws.user_behavior_day', sourceName: '用户行为日报汇总', sourceModeLabel: '增量同步', latestWriteAt: mockIsoMinutesAgo(560), latestWriteDisplay: '9 小时前', rowCountDisplay: '920,340', sizeDisplay: '480 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dws', 'channel_day'), catalog: 'lakehouse', database: 'dws', table: 'channel_day', path: 'lakehouse.dws.channel_day', sourceName: '渠道日报汇总', sourceModeLabel: '全量覆盖', latestWriteAt: mockIsoMinutesAgo(94), latestWriteDisplay: '1 小时前', rowCountDisplay: '86,420', sizeDisplay: '72 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'healthy' as const, qualityLabel: '正常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'ads', 'payment_reconcile'), catalog: 'lakehouse', database: 'ads', table: 'payment_reconcile', path: 'lakehouse.ads.payment_reconcile', sourceName: '订单支付对账', sourceModeLabel: '增量同步', latestWriteAt: mockIsoMinutesAgo(28), latestWriteDisplay: '28 分钟前', rowCountDisplay: '48,210', sizeDisplay: '38 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'error' as const, qualityLabel: '异常', relatedTasks: [] },
+  { id: encodeMockLakehouseAssetId('lakehouse', 'dws', 'channel_roi_day'), catalog: 'lakehouse', database: 'dws', table: 'channel_roi_day', path: 'lakehouse.dws.channel_roi_day', sourceName: '渠道投放 ROI 汇总', sourceModeLabel: '增量同步', latestWriteAt: mockIsoMinutesAgo(760), latestWriteDisplay: '12 小时前', rowCountDisplay: '5,860', sizeDisplay: '6 MB', partitionKeys: ['dt'], partitionDisplay: 'dt（日）', quality: 'observing' as const, qualityLabel: '观察中', relatedTasks: [] },
 ];
 
 let sensors: BackfillSensorSummary[] = [
@@ -662,7 +768,7 @@ const batchValues = new Map<string, string[]>([
 ]);
 
 const tenants: TenantSummary[] = [
-  { id: 'tenant-growth', code: 'growth', name: '增长业务部', description: '增长指标和实验平台', builtIn: false, memberCount: 4, sourceCount: 2, jobCount: 8 },
+  { id: 'tenant-growth', code: 'growth', name: '增长业务部', description: '增长指标和实验平台', builtIn: false, memberCount: 4, sourceCount: 2, jobCount: jobs.filter((job) => job.tenantId === 'tenant-growth').length },
   { id: 'tenant-retail', code: 'retail', name: '零售业务部', description: '零售数据链路', builtIn: false, memberCount: 3, sourceCount: 1, jobCount: 5 },
 ];
 
@@ -901,6 +1007,71 @@ function buildJob(id: string, name: string, database: string, table: string, sta
   return {
     id, name, jobType: 'sql_sync', targetSourceId: '__lakehouse__', sourceId: 'src-orders-mysql', sourceTableId: `${database}.${table}`, sourceCatalog: 'mysql', sourceDatabase: database, sourceTable: table, targetCatalog: 'lakehouse', targetDatabase: database, targetTable: table, syncMode, status, schedule: { enabled: syncMode !== 'cdc', cron: syncMode !== 'cdc' ? '0 0 * * * ?' : '' }, resources: { jobManagerCpu: '500m', jobManagerMemory: '1024m', taskManagerCpu: '1', taskManagerMemory: '2048m', taskManagerReplicas: 2, parallelism: 2 }, clickHouseSink: { columnsSql: '' }, incremental: { enabled: syncMode === 'incremental', conditions: syncMode === 'incremental' ? [{ field: 'updated_at' }] : [] }, lastRun: runStatus ? { id: `${id}-run`, status: runStatus, triggeredAt: '2026-11-11T10:00:00+08:00', startedAt: '2026-11-11T10:01:00+08:00', finishedAt: runStatus === 'success' ? '2026-11-11T10:08:00+08:00' : undefined } : undefined, createdAt: '2026-10-01T09:00:00+08:00', updatedAt: '2026-11-11T10:00:00+08:00',
   };
+}
+
+function mockIsoMinutesAgo(minutesAgo: number) {
+  return new Date(Date.now() - minutesAgo * 60_000).toISOString();
+}
+
+function buildMockRun(id: string, status: JobRunStatus, triggeredMinutesAgo: number, durationMinutes: number, errorSummary?: string): NonNullable<SyncJob['lastRun']> {
+  const triggeredAt = new Date(Date.now() - triggeredMinutesAgo * 60_000);
+  const startedAt = new Date(triggeredAt.getTime() + 60_000);
+  const finishedAt = status === 'success' || status === 'failed'
+    ? new Date(startedAt.getTime() + durationMinutes * 60_000)
+    : undefined;
+  return {
+    id: `${id}-run`,
+    status,
+    triggeredAt: triggeredAt.toISOString(),
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt?.toISOString(),
+    errorSummary,
+  };
+}
+
+function buildRecentJob(
+  id: string,
+  name: string,
+  database: string,
+  table: string,
+  status: SyncJob['status'],
+  runStatus: JobRunStatus | undefined,
+  syncMode: SyncJob['syncMode'],
+  options: {
+    lastRun?: NonNullable<SyncJob['lastRun']>;
+    source?: Partial<Pick<SyncJob, 'sourceId' | 'sourceTableId' | 'sourceCatalog' | 'sourceDatabase' | 'sourceTable'>>;
+    schedule?: SyncJob['schedule'];
+    updatedAt?: string;
+  } = {},
+): SyncJob {
+  const base = buildJob(id, name, database, table, status, runStatus, syncMode);
+  const lastRun = options.lastRun ?? base.lastRun;
+  return {
+    ...base,
+    ...options.source,
+    ...(options.schedule ? { schedule: options.schedule } : {}),
+    lastRun,
+    updatedAt: options.updatedAt ?? lastRun?.finishedAt ?? lastRun?.startedAt ?? lastRun?.triggeredAt ?? base.updatedAt,
+  };
+}
+
+function mockDateKey(date: Date) {
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function mockSeededFraction(value: string) {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  hash += hash << 13;
+  hash ^= hash >>> 7;
+  hash += hash << 3;
+  hash ^= hash >>> 17;
+  hash += hash << 5;
+  return (hash >>> 0) / 4294967296;
 }
 
 function buildArtifactResources(job: SyncJob): ArtifactResources {
@@ -1258,21 +1429,43 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
     const days = Math.min(31, Math.max(1, Number(url.searchParams.get('days') ?? 7)));
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const visibleJobs = jobs.filter((job) => !tenantHeader || job.tenantId === tenantHeader);
+    const publishedJobs = visibleJobs.filter((job) => job.status === 'published');
+    const tenantKey = tenantHeader || 'all';
     const points = Array.from({ length: days }, (_, index) => {
       const date = new Date(today);
       date.setDate(today.getDate() - (days - index - 1));
-      const dateKey = date.toISOString().slice(0, 10);
+      const dateKey = mockDateKey(date);
       const point = { date: dateKey, success: 0, running: 0, failed: 0 };
-      for (const job of jobs) {
-        if (tenantHeader && job.tenantId !== tenantHeader) continue;
-        const run = job.lastRun;
-        if (!run || !run.triggeredAt || run.triggeredAt.slice(0, 10) !== dateKey) continue;
-        if (run.status === 'success') point.success += 1;
-        else if (run.status === 'running' || run.status === 'deploying') point.running += 1;
-        else if (run.status === 'failed' || run.status === 'canceled' || run.status === 'offline') point.failed += 1;
+      if (publishedJobs.length > 0) {
+        const base = publishedJobs.length;
+        const successRatio = 0.52 + 0.26 * mockSeededFraction(`${tenantKey}:${dateKey}:success`) + 0.12 * Math.sin((index + 1) * 1.15);
+        const runningRatio = 0.04 + 0.14 * mockSeededFraction(`${tenantKey}:${dateKey}:running`);
+        const failedRatio = 0.02 + 0.1 * mockSeededFraction(`${tenantKey}:${dateKey}:failed`);
+        point.success = Math.max(1, Math.round(base * successRatio));
+        point.running = Math.max(1, Math.round(base * runningRatio));
+        point.failed = Math.max(1, Math.round(base * failedRatio));
       }
       return point;
     });
+    const latestPoint = points[points.length - 1];
+    if (latestPoint && visibleJobs.length > 0) {
+      let success = 0;
+      let running = 0;
+      let failed = 0;
+      for (const job of visibleJobs) {
+        if (job.status !== 'published') continue;
+        const status = job.lastRun?.status;
+        if (status === 'success') success += 1;
+        else if (status === 'running' || status === 'deploying') running += 1;
+        else if (status === 'failed' || status === 'canceled' || status === 'offline') failed += 1;
+      }
+      if (success + running + failed > 0) {
+        latestPoint.success = success;
+        latestPoint.running = running;
+        latestPoint.failed = failed;
+      }
+    }
     data = { points, refreshedAt: new Date().toISOString() };
   } else if (path === '/sources' && method === 'GET') data = sources;
   else if (path === '/sources' && method === 'POST') {
@@ -1851,7 +2044,7 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
     jobs = jobs.map((item) => item.id === id ? { ...item, status: 'published', lastRun: { id: `${id}-release`, status: 'deploying', triggeredAt: new Date().toISOString() } } : item);
     data = jobReleases[id]?.[0] ?? {};
   }
-  else if (path === '/lakehouse/assets/overview') data = { totalRows: 9168750, tableCount: assets.length, todayIncrement: 182430, errorTableCount: assets.filter((asset) => asset.quality === 'error').length };
+  else if (path === '/lakehouse/assets/overview') data = { totalRows: assets.reduce((sum, asset) => sum + (Number(asset.rowCountDisplay.replace(/,/g, '')) || 0), 0), tableCount: assets.length, todayIncrement: 182430, errorTableCount: assets.filter((asset) => asset.quality === 'error').length };
   else if (path === '/lakehouse/assets') data = page(assets, url);
   else if (path.match(/^\/lakehouse\/assets\/[^/]+$/)) {
     const requestedId = decodeURIComponent(path.split('/').pop() ?? '');
