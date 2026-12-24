@@ -1,6 +1,6 @@
 {
-  "pageTitle": "Lakehouse Platform",
+  "pageTitle": "CloudMarsh",
   "pageDesc": "Manage sources, sync jobs, lakehouse assets and runtime status",
-  "loginSubtitle": "Enter your Lakehouse Platform account",
-  "loginSuccessDesc": "Welcome to Lakehouse Platform"
+  "loginSubtitle": "Enter your CloudMarsh account",
+  "loginSuccessDesc": "Welcome to CloudMarsh"
 }

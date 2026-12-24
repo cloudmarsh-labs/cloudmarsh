@@ -1,33 +1,41 @@
 export function deploymentPages({ section, table, code }) {
   const deployment = {
     title: '安装部署',
-    intro: '用 lakehousectl 在 Kubernetes 上安装平台；Docker Compose 只用于运行控制面。',
-    aliases: '安装 部署 lakehousectl compose kubernetes 生产 升级 验收',
-    toc: [['安装方式', 'modes'], ['本地 Kubernetes', 'kubernetes'], ['生产安装', 'production'], ['文档入口 /guide/', 'guide-entry'], ['验收', 'verify'], ['Docker Compose（开发用）', 'source']],
+    intro: '用 cloudmarshctl 在 Kubernetes 上安装 CloudMarsh；Docker Compose 只用于运行控制面。',
+    aliases: '安装 部署 cloudmarshctl compose kubernetes 生产 升级 验收 镜像 下载',
+    toc: [['安装方式', 'modes'], ['下载与镜像准备', 'installer'], ['本地 Kubernetes', 'kubernetes'], ['生产安装', 'production'], ['文档入口 /guide/', 'guide-entry'], ['验收', 'verify'], ['Docker Compose（开发用）', 'source']],
     html: `
       ${section('modes', '安装方式', `
-        <p><code>lakehousectl</code> 是推荐的安装入口：<code>local</code> 使用低资源配置，在单节点 Kubernetes 上安装控制面、Flink Operator、数据组件和基础监控；<code>production</code> 模板使用持久存储、Ingress TLS、外部凭据和不可变镜像，<code>production-reference</code> 则是 CNPG、MinIO Tenant、Altinity CHI 的小规格参考拓扑，适合在独立命名空间演练。</p>
-        <p>Docker Compose 只启动控制面（Web、API、PostgreSQL），用于页面开发、数据源配置和产物预览，不能运行 Flink 作业。以下命令均从仓库根目录执行；已构建 <code>bin/lakehousectl</code> 时，可用它替换 <code>go run ./cmd/lakehousectl</code>。</p>
+        <p><code>cloudmarshctl</code> 是推荐的安装入口，安装器单独维护在 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl" target="_blank" rel="noreferrer">cloudmarsh-labs/cloudmarshctl</a>，平台主仓库不包含安装器。下载安装包后即可使用 <code>./bin/cloudmarshctl</code>；从源码运行时，先在 <code>cloudmarshctl</code> 仓库根目录创建 <code>bin/</code>，再进入 <code>installer</code> 编译。</p>
+        <p><code>local</code> 使用低资源配置，在单节点 Kubernetes 上安装控制面、Flink Operator、数据组件和基础监控；<code>production</code> 模板使用持久存储、Ingress TLS、外部凭据和不可变镜像，<code>production-reference</code> 则是 CNPG、MinIO Tenant、Altinity CHI 的小规格参考拓扑，适合在独立命名空间演练。</p>
+        <p>Docker Compose 只启动控制面（Web、API、PostgreSQL），用于页面开发、数据源配置和产物预览，不能运行 Flink 作业。以下 CLI 命令均在 <code>cloudmarshctl</code> 仓库根目录或 Release 包根目录执行。</p>
       `)}
-      ${section('kubernetes', '本地 Kubernetes：lakehousectl local', `
-        <p>需要已启用的 Kubernetes、<code>kubectl</code>、Helm 3、Go 1.24.9+，kubeconfig 可连接集群，并存在提供动态卷的 <code>local-path</code> StorageClass。默认通过 NodePort 访问服务。</p>
-        ${code('(cd installer && go run ./cmd/lakehousectl local)', 'Shell')}
-        <p><code>local</code> 创建或读取 <code>../lakehouse-local.yaml</code>，使用低资源 profile，禁用 Loki 和 Vector，并在安装结束后输出访问地址。</p>
-        <p>Docker Desktop 的 NodePort 无法从宿主机访问时，启用本地端口转发；该进程需持续运行，直到按 Ctrl-C，不改变 Kubernetes 资源。只读取已有安装的访问信息时，使用第二个命令。</p>
-        ${code('(cd installer && go run ./cmd/lakehousectl --developer local)', 'Shell')}
-        ${code('(cd installer && go run ./cmd/lakehousectl --developer access -f ../lakehouse-local.yaml)', 'Shell')}
+      ${section('installer', '下载与镜像准备', `
+        <p>部署工具单独维护在 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl" target="_blank" rel="noreferrer">cloudmarsh-labs/cloudmarshctl</a>。从 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl/releases" target="_blank" rel="noreferrer">Releases</a> 下载对应平台包和 <code>SHA256SUMS</code>，以下为 Linux/amd64 的 v0.1.0 示例：</p>
+        ${code('curl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.0/cloudmarshctl_0.1.0_linux_amd64.tar.gz\ncurl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.0/SHA256SUMS\nsha256sum -c SHA256SUMS --ignore-missing\ntar -xzf cloudmarshctl_0.1.0_linux_amd64.tar.gz\ncd cloudmarshctl_0.1.0_linux_amd64\n./bin/cloudmarshctl --help', 'Shell')}
+        <p>macOS 校验使用 <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>。Release 提供 Linux 与 macOS 的 amd64/arm64 包。CLI 发布包只包含可执行文件、部署配置和清单，<strong>不包含容器镜像</strong>：安装前必须先构建并推送平台后端、平台 Web 和 Flink Runtime 三类镜像，再在安装 YAML 中替换 <code>components.platform.backendImage</code>、<code>components.platform.frontendImage</code> 和 <code>components.flink.runtimeImage</code>，使用不可变 tag 或 digest；<code>production</code> profile 中的镜像占位值也必须全部替换。构建方法见 <a href="https://github.com/cloudmarsh-labs/cloudmarsh/blob/main/docs/image-build.md" target="_blank" rel="noreferrer">镜像构建</a>。</p>
+        <p>从源码构建 CLI 需要 Go 1.24+，在 <code>cloudmarshctl</code> 仓库根目录执行：</p>
+        ${code('git clone https://github.com/cloudmarsh-labs/cloudmarshctl\ncd cloudmarshctl\nmkdir -p bin\ncd installer\ngo build -o ../bin/cloudmarshctl ./cmd/cloudmarshctl\ncd ..\n./bin/cloudmarshctl --help', 'Shell')}
+        <p>Flink Runtime 的构建脚本和 <code>artifacts.lock.json</code> 都在 <code>cloudmarshctl</code> 仓库中；按仓库 README 执行 <code>artifacts pull</code>、<code>artifacts verify</code>，再用 <code>installer/scripts/build-flink-runtime.sh</code> 构建并推送镜像。</p>
+      `)}
+      ${section('kubernetes', '本地 Kubernetes：cloudmarshctl local', `
+        <p>需要 Kubernetes 1.29+、<code>kubectl</code>、Helm 3、可用的默认 StorageClass（demo/local 可用 <code>local-path</code>）、可拉取镜像的集群节点，以及可连接集群的 kubeconfig。默认通过 NodePort 暴露服务，无需 port-forward。</p>
+        ${code('./bin/cloudmarshctl local\n./bin/cloudmarshctl access -f lakehouse-local.yaml', 'Shell')}
+        <p><code>local</code> 是独立的低资源单机方式，使用 <code>lakehouse-local.yaml</code>（不存在时自动生成），使用低资源 profile，默认请求为 PostgreSQL 2Gi、MinIO 5Gi、ClickHouse 2Gi、Kafka 5Gi，禁用 Loki 和 Vector，并在安装结束后输出访问地址。请勿与 <code>demo</code>/<code>lakehouse-install.yaml</code> 流程串行或混用配置文件。</p>
+        <p>Docker Desktop 的 NodePort 无法从宿主机访问时，可启用本地端口转发；该进程需持续运行，直到按 Ctrl-C，不改变 Kubernetes 资源。只读取已有安装的访问信息时，使用第二个命令。</p>
+        ${code('./bin/cloudmarshctl --developer local\n./bin/cloudmarshctl --developer access -f lakehouse-local.yaml', 'Shell')}
       `)}
       ${section('production', '生产安装', `
-        <p>先初始化生产配置，再替换全部 <code>REPLACE_WITH_*</code>：入口域名与 TLS、持久 StorageClass、不可变的后端/前端/Flink 运行时镜像 tag，以及 Secret 名称和组件拓扑。已有组件由外部提供时，将对应项设为 <code>mode: external</code>，并在集群中准备配置引用的 Secret。</p>
-        ${code('(cd installer && go run ./cmd/lakehousectl init --profile production -f ../lakehouse-install.yaml)\n# 编辑 lakehouse-install.yaml', 'Shell')}
+        <p>先初始化生产配置，再替换全部 <code>REPLACE_WITH_*</code>：入口域名与 TLS、持久 StorageClass、不可变的后端/前端/Flink 运行时镜像 tag，以及 Secret 名称和组件拓扑。已有组件由外部提供时，将对应项设为 <code>mode: external</code>，并在集群中准备配置引用的 Secret。<code>demo</code> 适合单机验证，可使用 <code>lakehouse-install.yaml</code> 的 <code>init --profile demo</code> 流程。</p>
+        ${code('./bin/cloudmarshctl init --profile production -f lakehouse-install.yaml\n# 编辑 lakehouse-install.yaml，替换 3 个镜像地址和全部 REPLACE_WITH_*\n./bin/cloudmarshctl plan -f lakehouse-install.yaml', 'Shell')}
         <p>按模板预先创建 <code>lakehouse-postgresql-credentials</code>、<code>lakehouse-minio-credentials</code>、<code>lakehouse-clickhouse-credentials</code>、平台 Secret、<code>lakehouse-grafana-credentials</code>、<code>lakehouse-alertmanager-config</code> 和 WeCom Webhook Secret。生产安装必须导出 <code>AMORO_ADMIN_PASSWORD</code>，因为打包的 Amoro chart 尚不支持 <code>existingSecret</code>，安装器只把该密码写入临时 Helm values 文件。若改用 <code>artifactMode: pvc</code>，保持 <code>artifactAccessMode: ReadWriteMany</code>。</p>
-        <p>渲染和校验不修改集群；<code>install</code> 才会执行安装，并在安装前校验 Flink 运行镜像是否包含所需连接器与插件。</p>
-        ${code("(\n  cd installer\n  export AMORO_ADMIN_PASSWORD='<amoro-admin-password>'\n  go run ./cmd/lakehousectl plan -f ../lakehouse-install.yaml\n  go run ./cmd/lakehousectl render -f ../lakehouse-install.yaml -o ../lakehouse-resolved-plan.yaml\n  go run ./cmd/lakehousectl install -f ../lakehouse-install.yaml\n  go run ./cmd/lakehousectl doctor -f ../lakehouse-install.yaml\n)", 'Shell')}
+        <p>渲染和校验不修改集群；<code>install</code> 才会执行安装，并在安装前创建临时检查 Pod 验证 Flink Runtime 镜像中的驱动、SQL Runner、CDC、S3 和 Prometheus 插件，检查失败会阻止安装。</p>
+        ${code("export AMORO_ADMIN_PASSWORD='<amoro-admin-password>'\n./bin/cloudmarshctl render -f lakehouse-install.yaml -o lakehouse-resolved-plan.yaml\n./bin/cloudmarshctl install -f lakehouse-install.yaml\n./bin/cloudmarshctl doctor -f lakehouse-install.yaml", 'Shell')}
         <p><code>render</code> 完全离线执行，只展开打包的 chart、values 和 Kustomize 清单。安装失败时加 <code>--log-level debug</code> 查看详细日志；<code>--dry-run</code> 只打印将执行的命令。</p>
-        <p>安装器使用打包的 Helm chart 和控制面清单。仅将控制面接入已有集群时，可以调整 <code>lakehouse-platform/deploy/base</code> 下的 Kustomize 清单。</p>
+        <p>安装器使用打包的 Helm chart 和控制面清单，这些文件位于 <code>cloudmarshctl</code> 仓库。仅将控制面接入已有集群时，可以调整平台仓库 <code>lakehouse-platform/deploy/base</code> 下的 Kustomize 清单。</p>
       `)}
       ${section('guide-entry', '文档入口 /guide/', `
-        <p>用 <code>lakehousectl</code> 安装或升级平台时，部署文档随平台 Web 前端镜像发布。部署后从平台地址的 <code>/guide/</code> 打开文档，Swagger 在 <code>/docs/</code>。已有安装需要构建包含文档的新前端镜像，并在安装配置中更新前端镜像 tag。</p>
+        <p>用 <code>cloudmarshctl</code> 安装或升级平台时，部署文档随平台 Web 前端镜像发布。部署后从平台地址的 <code>/guide/</code> 打开文档，Swagger 在 <code>/docs/</code>。已有安装需要构建包含文档的新前端镜像，并在安装配置中更新前端镜像 tag。</p>
         <p>若 Ingress 按路径转发，需要把 <code>/guide/</code> 转发给平台 Web；已经将 <code>/</code> 下全部路径转发给平台 Web 时无需额外规则。文档站独立预览时使用控制面地址调用 API，见 <a href="#/api">API参考</a>。</p>
       `)}
       ${section('verify', '验收', `
@@ -54,13 +62,13 @@ export function deploymentPages({ section, table, code }) {
     toc: [['起步规格', 'minimum'], ['Kubernetes 要求', 'cluster'], ['默认组件 requests', 'resources'], ['生产资源估算', 'production'], ['上线检查', 'verification']],
     html: `
       ${section('minimum', '起步规格', `
-        <p>以下配置为起步建议值，请按实际集群资源和负载验证后调整。</p>
+        <p>以下配置为起步建议值，请按实际集群资源和负载验证后调整。部署需要 Kubernetes 1.29+、<code>kubectl</code>、Helm 3、可用的默认 StorageClass，以及能拉取镜像的集群节点；CLI 发布包不包含容器镜像。</p>
         ${table(['场景', '建议机器', 'Kubernetes / 适用边界'], [
           ['单节点 K8s <code>local</code>', '8 vCPU / 16 GiB，60 GiB 磁盘', '1.29+；完整本地组件、一条小作业和基础监控，Loki、Vector 默认关闭'],
           ['生产 <code>production</code>', '3 个工作节点，每台 16 vCPU / 64 GiB', '1.29+；接入持久存储、Ingress/TLS 与外部凭据；负载较重时拆分节点池，容量需压测'],
           ['Compose 控制面', '2 vCPU / 4 GiB；首次同时构建镜像可按 4 vCPU / 8 GiB 起配', '不需要 Kubernetes；只运行 Web、API 与 PostgreSQL，不含执行面'],
         ])}
-        <p>默认 <code>local</code> 的 PostgreSQL、MinIO、ClickHouse 和 Kafka 数据卷合计申请 <strong>14 GiB</strong>，还需要为系统、镜像、日志和临时数据留出空间。<code>local</code> 使用独立 MinIO 实例；<code>production-reference</code> 使用 MinIO Operator Tenant，默认 1 server × 4 drives，每卷 2 GiB。</p>
+        <p>默认 <code>local</code> 的 PostgreSQL、MinIO、ClickHouse 和 Kafka 数据卷合计申请 <strong>14 GiB</strong>，还需要为系统、镜像、日志和临时数据留出空间；通用底线是演示环境预留数 GiB 内存与 10 GiB 以上磁盘，实际按组件 profile 和任务规模扩容。<code>local</code> 使用独立 MinIO 实例；<code>production-reference</code> 使用 MinIO Operator Tenant，默认 1 server × 4 drives，每卷 2 GiB。</p>
       `)}
       ${section('cluster', 'Kubernetes 要求', `
         <p>使用安装器部署时按 <strong>Kubernetes 1.29+</strong> 准备。默认 CloudNativePG chart 要求至少 1.29，仓库测试使用 1.30 渲染模板。生产环境选择仍在维护的版本，并核对各 Operator 的支持范围。</p>
@@ -69,6 +77,7 @@ export function deploymentPages({ section, table, code }) {
           ['CRD 与 API', 'Flink Operator 的 <code>flink.apache.org/v1beta1</code> FlinkDeployment 和 <code>batch/v1</code> CronJob。使用 CNPG、MinIO Tenant、Altinity 或 Prometheus 时，安装或复用对应 CRD。'],
           ['存储', '本地环境可用 <code>local-path</code>。生产环境使用支持动态供给的 CSI StorageClass，并验证节点故障后的挂载与恢复。旧版 Flink JAR PVC 模式需要 <code>ReadWriteMany</code>。'],
           ['网络与镜像', '节点能解析集群 DNS 并拉取镜像，CNI 支持 NetworkPolicy。生产环境配置 Ingress 或等效网关与 TLS，并放通 API、Flink、PostgreSQL、S3、目录和数据源的访问。'],
+          ['镜像', 'CLI 发布包只包含可执行文件、部署配置和清单，不包含容器镜像。部署前必须自行构建并推送平台后端、平台 Web 和 Flink Runtime 三类镜像，并在安装 YAML 中替换 3 个镜像地址，使用不可变 tag 或 digest；私有仓库需配置 imagePullSecrets 或让节点可拉取。'],
           ['凭据', '按模板准备平台、数据库、对象存储、镜像拉取和 Trino JWT 使用的 Secret。'],
         ])}
       `)}
@@ -104,7 +113,7 @@ export function deploymentPages({ section, table, code }) {
       `)}
       ${section('verification', '上线检查', `
         <p>上线前逐项检查节点的可分配资源、Pod 分布、PVC 容量、镜像、CRD 和网络。用实际发布产物运行一条最小作业，再按峰值流量进行容量测试和故障恢复测试。</p>
-        <p>默认值来自 <code>installer/profiles/{local,production,production-reference}.yaml</code>、<code>installer/charts/releases.yaml</code>、<code>installer/charts/values/</code> 和 <code>lakehouse-platform/deploy/base/</code>。</p>
+        <p>默认值来自 <code>cloudmarshctl</code> 仓库的 <code>installer/profiles/{local,production,production-reference}.yaml</code>、<code>installer/charts/releases.yaml</code>、<code>installer/charts/values/</code>，以及平台仓库的 <code>lakehouse-platform/deploy/base/</code>。镜像构建见 <a href="https://github.com/cloudmarsh-labs/cloudmarsh/blob/main/docs/image-build.md" target="_blank" rel="noreferrer">镜像构建</a>。</p>
       `)}
     `,
   };

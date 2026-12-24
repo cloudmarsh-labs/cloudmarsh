@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Standalone DSH ACP agent service for the Lakehouse Flink SQL copilot",
+  "description": "Standalone DSH ACP agent service for the CloudMarsh Flink SQL copilot",
   "scripts": {
     "start": "node src/server.mjs",
     "dev": "node --env-file=.env src/server.mjs",

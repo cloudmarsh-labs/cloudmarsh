@@ -1,7 +1,7 @@
 {
   "name": "@lakehouse-platform/web",
   "version": "0.1.0",
-  "description": "Lakehouse Platform web console built on Vben Admin Ant Design",
+  "description": "CloudMarsh web console built on Vben Admin Ant Design",
   "license": "MIT",
   "author": {
     "name": "vben",

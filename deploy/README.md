@@ -128,7 +128,7 @@ kubectl apply -k deploy/base
 ```
 
 This raw Kustomize command is for development or an already prepared cluster.
-For the packaged distribution, use `lakehousectl install`; it injects the
+For the packaged distribution, use `cloudmarshctl install`; it injects the
 selected images, service endpoints, credentials, and bootstrap configuration.
 
 ## 前端如何连接后端
@@ -165,8 +165,8 @@ http://lakehouse-platform-api.lakehouse.svc.cluster.local:8080/api/v1/auth/trino
 
 前端公网的 `/.well-known/trino-jwks.json` 路由返回 `404`，只保留内部访问路径。
 
-私钥不能放进前端镜像或 Git。`lakehousectl local` 和通过 `lakehousectl init --profile demo`
-生成配置后执行的 `lakehousectl install`
+私钥不能放进前端镜像或 Git。`cloudmarshctl local` 和通过 `cloudmarshctl init --profile demo`
+生成配置后执行的 `cloudmarshctl install`
 会在目标 namespace 中检查 `lakehouse-trino-jwt`；缺失时只在本地开发配置下生成一次
 临时 RSA 私钥并创建 Secret，重复安装会复用已有 Secret。生产配置不会生成私钥，必须在
 应用后端 Deployment 前创建 Secret：

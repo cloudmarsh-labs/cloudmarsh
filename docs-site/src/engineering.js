@@ -90,7 +90,7 @@ export function engineeringPages({ section, table }) {
       `)}
       ${section('validation', '升级验收', `
         <p>升级时将 Operator、CRD、Flink 镜像和 Connector 作为一组变更。先渲染目标 profile，再验证最小发布、目标写入和持久状态恢复。</p>
-        <p>版本来源：<code>installer/charts/{releases,releases-production-reference}.yaml</code>、<code>installer/flink-runtime/Dockerfile</code> 和各应用构建文件。</p>
+        <p>版本来源：<code>cloudmarshctl</code> 仓库的 <code>installer/charts/{releases,releases-production-reference}.yaml</code>、<code>installer/flink-runtime/Dockerfile</code>，以及平台仓库各应用构建文件。安装器与平台主仓库分开维护，发布包不包含容器镜像；升级前按<a href="#/requirements">部署要求与资源</a>核对镜像与资源条件。</p>
       `)}
     `,
   };

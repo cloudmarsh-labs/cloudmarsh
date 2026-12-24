@@ -1,25 +1,21 @@
-# Lakehouse Platform
+# CloudMarsh
 
 基于现有 `Kubernetes + Flink Operator + Amoro + MinIO + Trino` 的湖仓接入中台项目骨架。
-
-> **交接/上手指南**：先读 [docs/handover/README.md](docs/handover/README.md)。  
-> 里面有系统架构、代码地图、数据模型、核心流程、部署配置、运维排障、风险清单和新人 30 天计划。  
-> 对应 skill：`skills/lakehouse-platform-handover/`。
 
 当前目录结构：
 
 - `docs/`
-  - [交接文档包](docs/handover/README.md)：架构、代码地图、数据模型、流程、部署、运维、风险、上手
   - [Grafana JWT SSO](docs/grafana-jwt-sso.md)
-- `skills/`
-  - 平台架构、运行时、AI、交接与上手 skill
-  - `lakehouse-ui-regression`：只在本地 mock 上做前端点击回归
+- `docs-site/`
+  - 静态部署与技术文档站，构建后随平台 Web 前端镜像发布到 `/guide/`；开发说明见 [docs-site/README.md](docs-site/README.md)
 - `backend/`
   - Go 控制面 API，技术栈为 `cobra + gin + gorm + PostgreSQL`
 - `frontend/`
   - 旧版 Vue.js 企业后台控制台，迁移期间保留作回退和功能对照
 - `frontend-vben/`
   - 当前默认前端，基于官方 Vben Admin Ant Design `v5.7.0`，已接入湖仓登录、控制面 API、Vben 路由权限和迁移中的业务页面
+- `deploy/`
+  - Kubernetes 基础清单与部署说明，见 [deploy/README.md](deploy/README.md)
 
 ## 当前已实现
 

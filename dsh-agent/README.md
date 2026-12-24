@@ -1,12 +1,12 @@
-# Lakehouse DSH Agent
+# CloudMarsh DSH Agent
 
-Standalone DSH agent service for the Lakehouse Flink SQL copilot.
+Standalone DSH agent service for the CloudMarsh Flink SQL copilot.
 
 It runs the official DSH CLI as a long-lived ACP child process and exposes a small
 HTTP/SSE bridge:
 
 ```text
-Lakehouse Go backend
+CloudMarsh Go backend
   -> HTTP/SSE  POST /v1/chat
   -> dsh-agent (this service)
        -> dsh --profile acp

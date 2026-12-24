@@ -7,9 +7,15 @@ The local files are intentionally ignored by Git because the bundle is large.
 Populate or verify a checkout with:
 
 ```bash
-go run ./installer/cmd/lakehousectl artifacts pull
-go run ./installer/cmd/lakehousectl artifacts verify
+./bin/cloudmarshctl artifacts pull
+./bin/cloudmarshctl artifacts verify
 ```
+
+The CLI and installer live in the separate
+[cloudmarsh-labs/cloudmarshctl](https://github.com/cloudmarsh-labs/cloudmarshctl)
+repository; use its release package or build `bin/cloudmarshctl` from that
+source checkout. `cloudmarshctl` already includes this repository's
+`lakehouse-platform/artifacts/artifacts.lock.json`.
 
 The `official/` entries come from Apache, Iceberg, MySQL, ClickHouse, Hadoop,
 or Apache HttpComponents release repositories. The ClickHouse official Flink

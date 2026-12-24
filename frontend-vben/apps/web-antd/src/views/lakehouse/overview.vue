@@ -651,7 +651,7 @@ onMounted(() => {
 
     <div class="overview-shell" :class="{ 'is-dark': isDarkTheme }">
       <div class="overview-hero">
-      <div class="overview-arch" aria-label="湖仓平台架构模型">
+      <div class="overview-arch" aria-label="云梦泽架构模型">
         <ArchitectureModel :dark="isDarkTheme" />
       </div>
       <div class="overview-metrics" aria-label="运行指标">

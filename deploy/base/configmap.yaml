@@ -20,7 +20,7 @@ data:
   TRINO_JWT_TTL_SECONDS: "900"
   # The backend volume is populated from the lakehouse-trino-jwt Secret.
   TRINO_JWT_PRIVATE_KEY_FILE: /etc/lakehouse/trino-jwt/private.pem
-  # Optional direct (non-Ingress) access. lakehousectl sets this to the
+  # Optional direct (non-Ingress) access. cloudmarshctl sets this to the
   # externally reachable node origin so externally submitted Flink jobs can
   # retrieve their uploaded JARs through the platform API.
   K8S_UPLOAD_BASE_URL: ""
@@ -48,7 +48,7 @@ data:
   # the actual Helm-generated ConfigMap and namespace.
   TRINO_ACCESS_CONTROL_CONFIGMAP_NAME: ""
   TRINO_ACCESS_CONTROL_CONFIGMAP_NAMESPACE: lakehouse
-  # K8S_RELEASE_NAMESPACE is overridden by lakehousectl for non-default namespaces.
+  # K8S_RELEASE_NAMESPACE is overridden by cloudmarshctl for non-default namespaces.
   # Keep the namespace name and suffix separate so the generated runtime
   # addresses can be derived without appending the suffix twice.
   TRINO_ACCESS_CONTROL_CONFIGMAP_KEY: access-control.json

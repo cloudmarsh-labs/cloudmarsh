@@ -2,7 +2,7 @@
   "name": "lakehouse-platform-frontend",
   "version": "5.7.0",
   "private": true,
-  "description": "Vben Ant Design frontend workspace for the Lakehouse Platform",
+  "description": "Vben Ant Design frontend workspace for CloudMarsh",
   "keywords": [
     "monorepo",
     "turbo",

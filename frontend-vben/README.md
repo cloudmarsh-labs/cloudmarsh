@@ -1,6 +1,6 @@
-# Lakehouse Platform Vben Frontend
+# CloudMarsh Vben Frontend
 
-This workspace is based on the official Vben Admin Ant Design application (`v5.7.0`) and is the new frontend boundary for the Lakehouse Platform.
+This workspace is based on the official Vben Admin Ant Design application (`v5.7.0`) and is the new frontend boundary for CloudMarsh.
 
 The former Vue + Ant Design application remains in `../frontend` during the staged migration. The migrated workspace keeps the existing control-plane API contract under `/api/v1`, while Vben owns the application shell, route generation, login flow, access store, preferences, tabs and component adapters.
 

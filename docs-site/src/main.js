@@ -47,7 +47,7 @@ const pages = {};
 
 pages.overview = {
   title: '概览',
-  intro: 'lakehouse 是基于 Kubernetes 和 Flink 的湖仓控制面，用于管理数据源、生成并发布 Flink 作业，以及记录发布版本和运行状态。',
+  intro: '云梦泽（CloudMarsh）是基于 Kubernetes 和 Flink 的湖仓控制面，用于管理数据源、生成并发布 Flink 作业，以及记录发布版本和运行状态。',
   aliases: '介绍 平台 是什么 湖仓 控制面',
   toc: [['平台职责', 'position'], ['使用入口', 'entry'], ['组件关系', 'components']],
   html: `
@@ -313,14 +313,15 @@ function header(route) {
   return `
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href="#/" aria-label="lakehouse 文档首页">
+        <a class="brand" href="#/" aria-label="云梦泽（CloudMarsh）文档首页">
           <span class="brand-mark">${icon('logo', 20)}</span>
-          <span class="brand-name">lakehouse</span>
+          <span class="brand-name">CloudMarsh</span>
         </a>
         <nav class="top-nav" aria-label="顶部导航">
           <a class="${docsActive ? 'active' : ''}" href="#/overview">文档</a>
           <a class="${route === 'api' ? 'active' : ''}" href="#/api">API参考</a>
-          <a href="https://github.com/cloudmarsh-labs/cloudmarsh.git" target="_blank" rel="noreferrer">源码 ${icon('external', 12)}</a>
+          <a href="https://github.com/cloudmarsh-labs/cloudmarsh/tree/main/docs" target="_blank" rel="noreferrer">GitHub ${icon('external', 12)}</a>
+          <a href="https://github.com/cloudmarsh-labs/cloudmarshctl/releases" target="_blank" rel="noreferrer">下载 ${icon('external', 12)}</a>
         </nav>
         <div class="header-actions">
           <button class="search-trigger" type="button" aria-label="搜索文档">
@@ -379,29 +380,33 @@ function docsPage(route) {
           ${prev ? `<a href="#/${prev.route}"><small>上一页</small><span>${prev.title}</span></a>` : '<span></span>'}
           ${next ? `<a class="next" href="#/${next.route}"><small>下一页</small><span>${next.title} ${icon('arrow', 14)}</span></a>` : ''}
         </nav>
-        <footer class="docs-footer"><span>lakehouse 文档</span><a href="#/">返回首页</a></footer>
+        <footer class="docs-footer"><span>云梦泽（CloudMarsh）文档</span><a href="#/">返回首页</a></footer>
       </main>
       ${docToc(page)}
     </div>`;
 }
 
 function homePage() {
-  const toc = [['在本地 Kubernetes 安装', 'start'], ['只启动控制面', 'compose'], ['下一步', 'paths']];
+  const toc = [['下载安装器', 'start'], ['在本地 Kubernetes 安装', 'local'], ['只启动控制面', 'compose'], ['下一步', 'paths']];
   return `
     <div class="docs-layout home-layout">
       ${sidebar('home')}
       <main class="home-main">
         <header class="home-heading">
-          <h1>lakehouse 文档</h1>
-          <p>在 Kubernetes 上部署控制面，接入数据源并发布 Flink 作业。</p>
+          <h1>CloudMarsh 文档</h1>
+          <p>云梦泽（CloudMarsh）是在 Kubernetes 上部署控制面、接入数据源并发布 Flink 作业的湖仓控制面。</p>
         </header>
         <article class="doc-body">
           <section class="doc-section" id="start" tabindex="-1">
+            <h2>下载安装器</h2>
+            <p>安装器单独维护在 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl" target="_blank" rel="noreferrer">cloudmarsh-labs/cloudmarshctl</a>，平台主仓库不含安装器。从 <a href="https://github.com/cloudmarsh-labs/cloudmarshctl/releases" target="_blank" rel="noreferrer">cloudmarshctl Releases</a> 下载 <code>v0.1.0</code> 包和 <code>SHA256SUMS</code>，校验后解压即可使用 <code>./bin/cloudmarshctl</code>。发布包只包含可执行文件、部署配置和清单，<strong>不包含容器镜像</strong>：安装前需先构建并推送平台后端、平台 Web 和 Flink Runtime 三类镜像，再在安装 YAML 中替换 3 个镜像地址（见<a href="https://github.com/cloudmarsh-labs/cloudmarsh/blob/main/docs/image-build.md" target="_blank" rel="noreferrer">镜像构建</a>）。</p>
+            ${code('curl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.0/cloudmarshctl_0.1.0_linux_amd64.tar.gz\ncurl -fLO https://github.com/cloudmarsh-labs/cloudmarshctl/releases/download/v0.1.0/SHA256SUMS\nsha256sum -c SHA256SUMS --ignore-missing\ntar -xzf cloudmarshctl_0.1.0_linux_amd64.tar.gz\ncd cloudmarshctl_0.1.0_linux_amd64\n./bin/cloudmarshctl --help', 'Shell')}
+          </section>
+          <section class="doc-section" id="local" tabindex="-1">
             <h2>在本地 Kubernetes 安装</h2>
-            <p>需要可用的 Kubernetes 集群、<code>kubectl</code>、Helm 3、Go 1.24.9+，以及支持动态卷的 <code>local-path</code> StorageClass。默认通过 NodePort 暴露服务。</p>
-            ${code('(cd installer && go run ./cmd/lakehousectl local)', 'Shell')}
-            <p><code>local</code> 使用小规格配置，创建或读取 <code>../lakehouse-local.yaml</code>，安装控制面、Flink Operator、数据组件和基础监控。安装结束后，命令输出平台访问地址。</p>
-            <p>Docker Desktop 的 NodePort 无法从宿主机访问时，使用 <code>go run ./cmd/lakehousectl --developer local</code> 保持本地端口转发，直到按 Ctrl-C；该进程需要持续运行。完整参数、生产安装和验收步骤见<a href="#/deployment">安装部署</a>。</p>
+            <p>需要 Kubernetes 1.29+、<code>kubectl</code>、Helm 3、可用的默认 StorageClass，以及能拉取镜像的集群节点。默认通过 NodePort 暴露服务，无需 port-forward。</p>
+            ${code('./bin/cloudmarshctl local\n./bin/cloudmarshctl access -f lakehouse-local.yaml', 'Shell')}
+            <p><code>local</code> 是独立的低资源单机方式，使用 <code>lakehouse-local.yaml</code>（不存在时自动生成），安装控制面、Flink Operator、数据组件和基础监控；默认请求为 PostgreSQL 2Gi、MinIO 5Gi、ClickHouse 2Gi、Kafka 5Gi，Loki、Vector 默认关闭。请勿与 <code>demo</code>/<code>lakehouse-install.yaml</code> 流程串行或混用配置文件。演示、生产安装和验收步骤见<a href="#/deployment">安装部署</a>。</p>
           </section>
           <section class="doc-section" id="compose" tabindex="-1">
             <h2>只启动控制面</h2>
@@ -419,7 +424,7 @@ function homePage() {
             </ul>
           </section>
         </article>
-        <footer class="docs-footer"><span>lakehouse 文档</span><a href="#/overview">平台概览</a></footer>
+        <footer class="docs-footer"><span>云梦泽（CloudMarsh）文档</span><a href="#/overview">平台概览</a></footer>
       </main>
       ${docToc({ toc })}
     </div>`;
@@ -462,7 +467,7 @@ function render() {
   const hash = location.hash;
   const { route, anchor } = parseHash(hash);
   const isHome = route === 'home';
-  document.title = isHome ? 'lakehouse 文档' : `${pages[route].title} · lakehouse 文档`;
+  document.title = isHome ? 'CloudMarsh 文档' : `${pages[route].title} · CloudMarsh 文档`;
   document.querySelector('#app').innerHTML = `${header(route)}${searchModal()}${isHome ? homePage() : docsPage(route)}`;
   syncThemeButton();
   const routeChanged = lastHash !== hash && hash === location.hash;
@@ -492,7 +497,7 @@ function syncThemeButton() {
 function toggleTheme() {
   const next = (document.documentElement.dataset.theme || 'light') === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
-  try { localStorage.setItem('lakehouse-docs-theme', next); } catch {}
+  try { localStorage.setItem('cloudmarsh-docs-theme', next); } catch {}
   syncThemeButton();
 }
 

@@ -13,7 +13,7 @@
     "workspace": "Workspace"
   },
   "lakehouse": {
-    "title": "Lakehouse Platform",
+    "title": "CloudMarsh",
     "overview": "Overview",
     "monitors": "Monitors",
     "aiDiagnosis": "AI Diagnosis",
