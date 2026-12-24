@@ -73,6 +73,11 @@ following components are listed there:
 | PostgreSQL JDBC driver | 42.7.4 | BSD-2-Clause |
 | MySQL Connector/J | 8.4.0 | GPL-2.0-only WITH MySQL FOSS License Exception |
 
+The Apache Flink artifacts listed above, including
+`flink-sql-runner-example` 1.2.0 and `flink-sql-connector-kafka`
+3.4.0-1.20, are Copyright The Apache Software Foundation and licensed under
+Apache-2.0.
+
 The MySQL Connector/J entry is distributed under GPL-2.0 with the MySQL FOSS
 License Exception; its upstream license text should accompany any
 redistribution of that artifact. The repository's `licenses/` directory does
@@ -88,14 +93,6 @@ must not be described as official releases:
   binary of project-owned source; the project license and the dependency
   licenses of that source apply. It is optional and is not installed or
   fetched by the default open-source profile.
-
-### Flink tasks
-
-`flink-tasks/kafka/kafka-publish-subscribe/artifacts/` contains copies of
-Apache Flink artifacts: `flink-sql-connector-kafka` 3.4.0-1.20 and
-`flink-sql-runner-example` 1.2.0 (Apache-2.0, The Apache Software Foundation).
-The task SQL, manifests, and scripts under `flink-tasks/` are project material
-unless a specific file states otherwise.
 
 ### DSH Agent and Flink runners
 
