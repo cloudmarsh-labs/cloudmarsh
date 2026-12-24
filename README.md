@@ -2,7 +2,11 @@
 
 English | [简体中文](README.zh-CN.md) | **[Documentation](https://cloudmarsh-labs.github.io/)**
 
-CloudMarsh is a platform for Flink data synchronization and lakehouse analytics. Connect business databases, messaging systems, and files; ingest data in batches, transform it with SQL, or stream changes with CDC into Iceberg tables managed by Amoro; then query and export from a unified Trino SQL workspace.
+CloudMarsh brings data ingestion, job monitoring, and SQL analysis into one workspace.
+
+**Data flow (demo data)** — Flink ingests MySQL changes and Kafka events into Iceberg. Query the results with Trino or sync them to ClickHouse.
+
+![Data flow in demo mode](.github/assets/overview-flow.png)
 
 The platform is deployed and managed with the [cloudmarshctl](https://github.com/cloudmarsh-labs/cloudmarshctl) CLI.
 
@@ -18,6 +22,10 @@ Lakehouse-to-ClickHouse acceleration, tenants and permission groups, auditing, a
 ## Demo
 
 The screenshots below use the platform demo data.
+
+**Resources and tasks** — channel events are still syncing in real time, the inventory snapshot has completed, and order payment reconciliation has failed. Select **Details** to view the run history.
+
+![Resources and task list in demo mode](.github/assets/overview-resources.png)
 
 **Data sources** — register a MySQL connection and browse tables in the sample database.
 

@@ -2,7 +2,11 @@
 
 [English](README.md) | 简体中文 | **[在线文档](https://cloudmarsh-labs.github.io/)**
 
-云泽大数据管理平台（CloudMarsh）是一套面向 Flink 数据同步与湖仓分析的平台：接入业务库、消息系统和文件，通过批同步、SQL 加工或 CDC 流式同步写入由 Amoro 管理的 Iceberg 表，再在统一的 Trino SQL 工作台查询与导出。
+云泽把数据接入、Flink 任务监控和 SQL 查询放在同一个工作台里。
+
+**数据流转（演示数据）**：Flink 将 MySQL 变更和 Kafka 事件写入 Iceberg，可用 Trino 查询结果，或同步到 ClickHouse。
+
+![演示模式下的数据流转](.github/assets/overview-flow.png)
 
 平台的部署与集群管理使用 [cloudmarshctl](https://github.com/cloudmarsh-labs/cloudmarshctl)。
 
@@ -18,6 +22,10 @@
 ## 操作演示
 
 以下截图使用平台演示数据。
+
+**资源与任务清单**：渠道事件还在实时同步，库存快照已完成，订单支付对账失败。点「详情」可查看运行记录。
+
+![演示模式下的资源与任务清单](.github/assets/overview-resources.png)
 
 **数据源**：填写 MySQL 连接信息，查看示例库里的表。
 
