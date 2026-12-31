@@ -10,12 +10,11 @@ import type {
   DAGWorkflow,
   DashboardSummary,
   PermissionGroup,
-  AmoroBindingScope,
-  AmoroOptimizerAudit,
-  AmoroOptimizerBinding,
-  AmoroOptimizerGroup,
-  AmoroOptimizerRun,
-  AmoroOptimizerTask,
+  AmoroNativeOptimizerGroup,
+  AmoroNativeTable,
+  AmoroOptimizer,
+  AmoroOptimizingProcess,
+  AmoroOptimizingTask,
   JobRunStatus,
   JobRunOverview,
   JobRelease,
@@ -820,45 +819,74 @@ const amoroCatalog = {
   ],
 };
 
-let amoroGroups: AmoroOptimizerGroup[] = [
-  { id: 'amoro-group-growth', tenantId: 'tenant-growth', name: '增长明细优化组', description: '负责增长域 ODS 与 DWS 表的文件合并和重写', status: 'running', bindingCount: 4, optimizerCount: 2, lastRunAt: '2026-11-23T09:42:00+08:00', nextRunAt: '2026-11-23T10:00:00+08:00', createdAt: '2026-10-18T09:00:00+08:00', updatedAt: '2026-11-23T09:42:00+08:00' },
-  { id: 'amoro-group-ads', tenantId: 'tenant-growth', name: '广告报表优化组', description: '保障广告报表查询性能和小文件数量', status: 'degraded', bindingCount: 2, optimizerCount: 1, lastRunAt: '2026-11-23T09:20:00+08:00', nextRunAt: '2026-11-23T10:20:00+08:00', createdAt: '2026-10-21T14:30:00+08:00', updatedAt: '2026-11-23T09:20:00+08:00' },
-  { id: 'amoro-group-retail', tenantId: 'tenant-retail', name: '零售数据治理', description: '零售业务表按日执行 Major Compaction', status: 'paused', bindingCount: 1, optimizerCount: 1, lastRunAt: '2026-11-22T18:30:00+08:00', nextRunAt: undefined, createdAt: '2026-10-28T11:00:00+08:00', updatedAt: '2026-11-22T18:30:00+08:00' },
+interface AmoroProcessRecord extends AmoroOptimizingProcess {
+  catalog: string;
+  database: string;
+  table: string;
+}
+
+interface AmoroTaskRecord extends AmoroOptimizingTask {
+  catalog: string;
+  database: string;
+  table: string;
+  processId: string;
+}
+
+let amoroNativeGroups: AmoroNativeOptimizerGroup[] = [
+  { id: 'amoro-group-growth', name: '增长明细优化组', status: 'running', container: 'kubernetes', properties: { 'optimizer.parallelism': '2' } },
+  { id: 'amoro-group-ads', name: '广告报表优化组', status: 'running', container: 'kubernetes', properties: {} },
+  { id: 'amoro-group-retail', name: '零售数据治理', status: 'inactive', container: 'local', properties: {} },
 ];
 
-let amoroBindings: AmoroOptimizerBinding[] = [
-  { id: 'amoro-binding-1', groupId: 'amoro-group-growth', scope: 'database', catalog: 'lakehouse', database: 'ods', displayName: 'lakehouse.ods', status: 'active', createdAt: '2026-10-18T09:10:00+08:00' },
-  { id: 'amoro-binding-2', groupId: 'amoro-group-growth', scope: 'table', catalog: 'lakehouse', database: 'dws', table: 'growth_day', displayName: 'lakehouse.dws.growth_day', status: 'active', createdAt: '2026-10-18T09:12:00+08:00' },
-  { id: 'amoro-binding-3', groupId: 'amoro-group-growth', scope: 'table', catalog: 'lakehouse', database: 'ods', table: 'orders', displayName: 'lakehouse.ods.orders', status: 'active', createdAt: '2026-10-20T10:00:00+08:00' },
-  { id: 'amoro-binding-4', groupId: 'amoro-group-growth', scope: 'table', catalog: 'lakehouse', database: 'ods', table: 'order_items', displayName: 'lakehouse.ods.order_items', status: 'paused', createdAt: '2026-10-20T10:20:00+08:00' },
-  { id: 'amoro-binding-5', groupId: 'amoro-group-ads', scope: 'table', catalog: 'lakehouse', database: 'ads', table: 'growth_report', displayName: 'lakehouse.ads.growth_report', status: 'active', createdAt: '2026-10-21T14:40:00+08:00' },
-  { id: 'amoro-binding-6', groupId: 'amoro-group-ads', scope: 'table', catalog: 'lakehouse', database: 'ads', table: 'order_metrics', displayName: 'lakehouse.ads.order_metrics', status: 'active', createdAt: '2026-10-21T14:42:00+08:00' },
-  { id: 'amoro-binding-7', groupId: 'amoro-group-retail', scope: 'database', catalog: 'lakehouse', database: 'retail', displayName: 'lakehouse.retail', status: 'paused', createdAt: '2026-10-28T11:10:00+08:00' },
+let amoroNativeOptimizers: AmoroOptimizer[] = [
+  { group: '增长明细优化组', container: 'kubernetes', parallelism: 2, memoryMb: 4096, startTime: '2026-11-23T08:00:00+08:00', touchTime: '2026-11-23T09:42:00+08:00', resourceId: '18446744073709551611' },
+  { group: '增长明细优化组', container: 'kubernetes', parallelism: 1, memoryMb: 2048, startTime: '2026-11-23T08:05:00+08:00', touchTime: '2026-11-23T09:40:00+08:00', resourceId: '18446744073709551612' },
+  { group: '广告报表优化组', container: 'kubernetes', parallelism: 1, memoryMb: 2048, startTime: '2026-11-23T08:10:00+08:00', touchTime: '2026-11-23T09:38:00+08:00', resourceId: '18446744073709551613' },
 ];
 
-let amoroTasks: AmoroOptimizerTask[] = [
-  { id: 'amoro-task-orders-minor', groupId: 'amoro-group-growth', groupName: '增长明细优化组', catalog: 'lakehouse', database: 'ods', table: 'orders', type: 'minor_compaction', status: 'running', schedule: '每 30 分钟', lastRunAt: '2026-11-23T09:42:00+08:00', nextRunAt: '2026-11-23T10:12:00+08:00', lastDurationMs: 182000, lastMessage: '正在合并 38 个增量文件', runCount: 218, updatedAt: '2026-11-23T09:43:00+08:00' },
-  { id: 'amoro-task-growth-major', groupId: 'amoro-group-growth', groupName: '增长明细优化组', catalog: 'lakehouse', database: 'dws', table: 'growth_day', type: 'major_compaction', status: 'success', schedule: '每天 03:00', lastRunAt: '2026-11-23T03:00:00+08:00', nextRunAt: '2026-11-24T03:00:00+08:00', lastDurationMs: 642000, lastMessage: '已完成 1,240 个数据文件重写', runCount: 32, updatedAt: '2026-11-23T03:12:00+08:00' },
-  { id: 'amoro-task-growth-rewrite', groupId: 'amoro-group-growth', groupName: '增长明细优化组', catalog: 'lakehouse', database: 'ods', table: 'order_items', type: 'rewrite', status: 'queued', schedule: '每天 04:00', nextRunAt: '2026-11-24T04:00:00+08:00', runCount: 17, updatedAt: '2026-11-23T09:00:00+08:00' },
-  { id: 'amoro-task-ads-major', groupId: 'amoro-group-ads', groupName: '广告报表优化组', catalog: 'lakehouse', database: 'ads', table: 'growth_report', type: 'major_compaction', status: 'failed', schedule: '每天 02:00', lastRunAt: '2026-11-23T02:00:00+08:00', nextRunAt: '2026-11-24T02:00:00+08:00', lastDurationMs: 93000, lastMessage: '目标表存在 2 个不可读数据文件', runCount: 14, updatedAt: '2026-11-23T02:02:00+08:00' },
-  { id: 'amoro-task-ads-rewrite', groupId: 'amoro-group-ads', groupName: '广告报表优化组', catalog: 'lakehouse', database: 'ads', table: 'order_metrics', type: 'rewrite', status: 'success', schedule: '每 6 小时', lastRunAt: '2026-11-23T06:00:00+08:00', nextRunAt: '2026-11-23T12:00:00+08:00', lastDurationMs: 338000, lastMessage: '已完成分区重写', runCount: 47, updatedAt: '2026-11-23T06:06:00+08:00' },
-  { id: 'amoro-task-retail-major', groupId: 'amoro-group-retail', groupName: '零售数据治理', catalog: 'lakehouse', database: 'retail', table: 'orders', type: 'major_compaction', status: 'paused', schedule: '每天 01:00', lastRunAt: '2026-11-22T01:00:00+08:00', runCount: 8, updatedAt: '2026-11-22T01:04:00+08:00' },
+const amoroNativeTables: AmoroNativeTable[] = [
+  { catalog: 'lakehouse', database: 'ods', table: 'orders', optimizerGroup: '增长明细优化组', status: 'minor', pendingFileCount: 38, pendingFileSize: 157_286_400, updatedAt: '2026-11-23T09:42:00+08:00' },
+  { catalog: 'lakehouse', database: 'ods', table: 'order_items', optimizerGroup: '增长明细优化组', status: 'pending', pendingFileCount: 12, pendingFileSize: 52_428_800, updatedAt: '2026-11-23T09:40:00+08:00' },
+  { catalog: 'lakehouse', database: 'dws', table: 'growth_day', optimizerGroup: '增长明细优化组', status: 'idle', pendingFileCount: 0, pendingFileSize: 0, updatedAt: '2026-11-23T09:30:00+08:00' },
+  { catalog: 'lakehouse', database: 'ads', table: 'growth_report', optimizerGroup: '广告报表优化组', status: 'committing', pendingFileCount: 2, pendingFileSize: 8_388_608, updatedAt: '2026-11-23T09:35:00+08:00' },
+  { catalog: 'lakehouse', database: 'ads', table: 'order_metrics', optimizerGroup: '广告报表优化组', status: 'unknown', updatedAt: '2026-11-23T09:25:00+08:00' },
+  { catalog: 'lakehouse', database: 'retail', table: 'orders', optimizerGroup: '零售数据治理', status: 'idle', pendingFileCount: 0, pendingFileSize: 0, updatedAt: '2026-11-23T09:20:00+08:00' },
 ];
 
-let amoroRuns: AmoroOptimizerRun[] = [
-  { id: 'amoro-run-1', taskId: 'amoro-task-orders-minor', groupId: 'amoro-group-growth', status: 'running', startedAt: '2026-11-23T09:42:00+08:00', summary: '正在合并 38 个增量文件', inputFiles: 38, outputFiles: 11 },
-  { id: 'amoro-run-2', taskId: 'amoro-task-growth-major', groupId: 'amoro-group-growth', status: 'success', startedAt: '2026-11-23T03:00:00+08:00', finishedAt: '2026-11-23T03:10:42+08:00', durationMs: 642000, summary: '已完成 1,240 个数据文件重写', inputFiles: 1240, outputFiles: 86 },
-  { id: 'amoro-run-3', taskId: 'amoro-task-ads-major', groupId: 'amoro-group-ads', status: 'failed', startedAt: '2026-11-23T02:00:00+08:00', finishedAt: '2026-11-23T02:01:33+08:00', durationMs: 93000, summary: '目标表存在 2 个不可读数据文件', inputFiles: 188, outputFiles: 0 },
-  { id: 'amoro-run-4', taskId: 'amoro-task-ads-rewrite', groupId: 'amoro-group-ads', status: 'success', startedAt: '2026-11-23T06:00:00+08:00', finishedAt: '2026-11-23T06:05:38+08:00', durationMs: 338000, summary: '已完成分区重写', inputFiles: 420, outputFiles: 34 },
-  { id: 'amoro-run-5', taskId: 'amoro-task-retail-major', groupId: 'amoro-group-retail', status: 'paused', startedAt: '2026-11-22T01:00:00+08:00', finishedAt: '2026-11-22T01:04:00+08:00', durationMs: 240000, summary: '任务已暂停', inputFiles: 0, outputFiles: 0 },
+let amoroOptimizingProcesses: AmoroProcessRecord[] = [
+  { catalog: 'lakehouse', database: 'ods', table: 'orders', processId: '18446744073709551611', optimizingType: 'minor', status: 'success', startTime: '2026-11-23T09:20:00+08:00', endTime: '2026-11-23T09:23:02+08:00', durationMs: 182_000, inputFileCount: 38, outputFileCount: 11, inputSize: 157_286_400, outputSize: 20_971_520 },
+  { catalog: 'lakehouse', database: 'ods', table: 'orders', processId: '18446744073709551612', optimizingType: 'minor', status: 'failed', startTime: '2026-11-23T08:50:00+08:00', endTime: '2026-11-23T08:51:33+08:00', durationMs: 93_000, inputFileCount: 18, outputFileCount: 0, inputSize: 73_400_320, outputSize: 0, failReason: '目标表存在不可读数据文件' },
+  { catalog: 'lakehouse', database: 'ods', table: 'order_items', processId: '18446744073709551613', optimizingType: 'minor', status: 'running', startTime: '2026-11-23T09:40:00+08:00', inputFileCount: 12, inputSize: 52_428_800 },
+  { catalog: 'lakehouse', database: 'dws', table: 'growth_day', processId: '18446744073709551614', optimizingType: 'major', status: 'success', startTime: '2026-11-23T03:00:00+08:00', endTime: '2026-11-23T03:10:42+08:00', durationMs: 642_000, inputFileCount: 1240, outputFileCount: 86, inputSize: 6_442_450_944, outputSize: 644_245_094 },
+  { catalog: 'lakehouse', database: 'ads', table: 'growth_report', processId: '18446744073709551615', optimizingType: 'major', status: 'failed', startTime: '2026-11-23T02:00:00+08:00', endTime: '2026-11-23T02:01:33+08:00', durationMs: 93_000, inputFileCount: 188, outputFileCount: 0, inputSize: 1_073_741_824, outputSize: 0, failReason: '目标表存在 2 个不可读数据文件' },
 ];
 
-let amoroAudits: AmoroOptimizerAudit[] = [
-  { id: 'amoro-audit-1', groupId: 'amoro-group-growth', taskId: 'amoro-task-orders-minor', action: '启动优化任务', resourceType: 'optimizer_run', resourceId: 'amoro-run-1', operator: 'growth-operator', status: 'success', detail: '手动触发 orders Minor Compaction', createdAt: '2026-11-23T09:42:00+08:00' },
-  { id: 'amoro-audit-2', groupId: 'amoro-group-ads', taskId: 'amoro-task-ads-major', action: '任务失败', resourceType: 'optimizer_run', resourceId: 'amoro-run-3', operator: 'optimizer-worker', status: 'failed', detail: '目标表存在 2 个不可读数据文件', createdAt: '2026-11-23T02:01:33+08:00' },
-  { id: 'amoro-audit-3', groupId: 'amoro-group-growth', action: '新增绑定', resourceType: 'optimizer_binding', resourceId: 'amoro-binding-3', operator: 'admin', status: 'success', detail: '绑定 lakehouse.ods.orders', createdAt: '2026-11-20T10:00:00+08:00' },
-  { id: 'amoro-audit-4', groupId: 'amoro-group-retail', action: '暂停优化组', resourceType: 'optimizer_group', resourceId: 'amoro-group-retail', operator: 'admin', status: 'success', detail: '零售数据治理进入暂停状态', createdAt: '2026-11-22T18:30:00+08:00' },
+let amoroOptimizingTasks: AmoroTaskRecord[] = [
+  { catalog: 'lakehouse', database: 'ods', table: 'orders', processId: '18446744073709551611', taskId: '18446744073709551621', optimizingType: 'minor', status: 'success', startTime: '2026-11-23T09:20:00+08:00', endTime: '2026-11-23T09:21:10+08:00', durationMs: 70_000, inputFileCount: 20, outputFileCount: 6, inputSize: 82_000_000, outputSize: 11_000_000 },
+  { catalog: 'lakehouse', database: 'ods', table: 'orders', processId: '18446744073709551611', taskId: '18446744073709551622', optimizingType: 'minor', status: 'success', startTime: '2026-11-23T09:21:10+08:00', endTime: '2026-11-23T09:23:02+08:00', durationMs: 112_000, inputFileCount: 18, outputFileCount: 5, inputSize: 75_286_400, outputSize: 9_971_520 },
+  { catalog: 'lakehouse', database: 'ods', table: 'orders', processId: '18446744073709551612', taskId: '18446744073709551623', optimizingType: 'minor', status: 'failed', startTime: '2026-11-23T08:50:00+08:00', endTime: '2026-11-23T08:51:33+08:00', durationMs: 93_000, inputFileCount: 18, outputFileCount: 0, inputSize: 73_400_320, outputSize: 0, failReason: '目标表存在不可读数据文件' },
+  { catalog: 'lakehouse', database: 'ads', table: 'growth_report', processId: '18446744073709551615', taskId: '18446744073709551624', optimizingType: 'major', status: 'failed', startTime: '2026-11-23T02:00:00+08:00', endTime: '2026-11-23T02:01:33+08:00', durationMs: 93_000, inputFileCount: 188, outputFileCount: 0, inputSize: 1_073_741_824, outputSize: 0, failReason: '目标表存在 2 个不可读数据文件' },
 ];
+
+function amoroGroupWithCounts(group: AmoroNativeOptimizerGroup): AmoroNativeOptimizerGroup {
+  const optimizerCount = amoroNativeOptimizers.filter((item) => item.group === group.name).length;
+  return {
+    ...group,
+    status: optimizerCount === 0 ? 'inactive' : group.status || 'unknown',
+    optimizerCount,
+    tableCount: amoroNativeTables.filter((item) => item.optimizerGroup === group.name).length,
+  };
+}
+
+function amoroProcessItem(record: AmoroProcessRecord): AmoroOptimizingProcess {
+  const { processId, optimizingType, status, startTime, endTime, durationMs, inputFileCount, outputFileCount, inputSize, outputSize, failReason } = record;
+  return { processId, optimizingType, status, startTime, endTime, durationMs, inputFileCount, outputFileCount, inputSize, outputSize, failReason };
+}
+
+function amoroTaskItem(record: AmoroTaskRecord): AmoroOptimizingTask {
+  const { taskId, optimizingType, status, startTime, endTime, durationMs, inputFileCount, outputFileCount, inputSize, outputSize, failReason } = record;
+  return { taskId, optimizingType, status, startTime, endTime, durationMs, inputFileCount, outputFileCount, inputSize, outputSize, failReason };
+}
 
 const users: ManagedUser[] = [
   { id: 'user-admin', username: 'admin', displayName: '平台管理员', globalRole: 'super_admin', sessionNeverExpires: true, createdAt: '2026-01-01T09:00:00+08:00', lastLoginAt: '2026-11-11T09:01:00+08:00', memberships: tenants.map((tenant) => ({ tenantId: tenant.id, tenantCode: tenant.code, tenantName: tenant.name, role: 'admin' as const })), permissionGroupIds: permissionGroups.map((group) => group.id) },
@@ -1268,11 +1296,8 @@ interface PersistedMockState {
   tenants?: TenantSummary[];
   users?: ManagedUser[];
   permissionGroups?: PermissionGroup[];
-  amoroGroups?: AmoroOptimizerGroup[];
-  amoroBindings?: AmoroOptimizerBinding[];
-  amoroTasks?: AmoroOptimizerTask[];
-  amoroRuns?: AmoroOptimizerRun[];
-  amoroAudits?: AmoroOptimizerAudit[];
+  amoroNativeGroups?: AmoroNativeOptimizerGroup[];
+  amoroNativeOptimizers?: AmoroOptimizer[];
   mockSensorDetails?: Array<[string, Record<string, unknown>]>;
 }
 
@@ -1329,20 +1354,11 @@ function ensureMockStateHydrated() {
     if (Array.isArray(persisted.permissionGroups)) {
       permissionGroups.splice(0, permissionGroups.length, ...persisted.permissionGroups);
     }
-    if (Array.isArray(persisted.amoroGroups)) {
-      amoroGroups = persisted.amoroGroups;
+    if (Array.isArray(persisted.amoroNativeGroups)) {
+      amoroNativeGroups = persisted.amoroNativeGroups.filter((group) => group && typeof group.name === 'string');
     }
-    if (Array.isArray(persisted.amoroBindings)) {
-      amoroBindings = persisted.amoroBindings;
-    }
-    if (Array.isArray(persisted.amoroTasks)) {
-      amoroTasks = persisted.amoroTasks;
-    }
-    if (Array.isArray(persisted.amoroRuns)) {
-      amoroRuns = persisted.amoroRuns;
-    }
-    if (Array.isArray(persisted.amoroAudits)) {
-      amoroAudits = persisted.amoroAudits;
+    if (Array.isArray(persisted.amoroNativeOptimizers)) {
+      amoroNativeOptimizers = persisted.amoroNativeOptimizers.filter((item) => item && typeof item.group === 'string');
     }
     if (Array.isArray(persisted.mockSensorDetails)) {
       mockSensorDetails.clear();
@@ -1371,11 +1387,8 @@ function persistMockState() {
     tenants,
     users,
     permissionGroups,
-    amoroGroups,
-    amoroBindings,
-    amoroTasks,
-    amoroRuns,
-    amoroAudits,
+    amoroNativeGroups,
+    amoroNativeOptimizers,
     mockSensorDetails: Array.from(mockSensorDetails.entries()),
   };
   try {
@@ -1390,6 +1403,12 @@ function page<T>(items: T[], url: URL) {
   const current = Math.max(1, Number(url.searchParams.get('page') ?? 1));
   const size = Math.max(1, Number(url.searchParams.get('pageSize') ?? 20));
   return { items: items.slice((current - 1) * size, current * size), total: items.length, page: current, pageSize: size };
+}
+
+function amoroPage<T>(items: T[], url: URL) {
+  const current = Math.max(1, Number(url.searchParams.get('page') ?? 1));
+  const size = Math.max(1, Number(url.searchParams.get('pageSize') ?? 20));
+  return { items: items.slice((current - 1) * size, current * size), total: items.length };
 }
 
 function bodyOf(config: AxiosRequestConfig) {
@@ -1629,115 +1648,97 @@ function createMockResponse(config: InternalAxiosRequestConfig): AxiosResponse {
   else if (path === '/catalog/amoro' && method === 'GET') data = amoroCatalog;
   else if (path === '/amoro/overview' && method === 'GET') {
     data = {
-      catalog: amoroCatalog,
-      summary: {
-        groupCount: amoroGroups.length,
-        activeGroupCount: amoroGroups.filter((group) => group.status === 'running').length,
-        bindingCount: amoroBindings.length,
-        taskCount: amoroTasks.length,
-        runningTaskCount: amoroTasks.filter((task) => task.status === 'running').length,
-        failedTaskCount: amoroTasks.filter((task) => task.status === 'failed').length,
+      catalog: {
+        name: amoroCatalog.catalog,
+        optimizerGroup: '增长明细优化组',
+        format: 'ICEBERG',
+        properties: {},
       },
-      groups: amoroGroups,
-      tasks: amoroTasks,
-      audits: amoroAudits.slice(0, 8),
+      groups: amoroNativeGroups.map(amoroGroupWithCounts),
+      tables: amoroNativeTables,
+      warnings: [],
     };
   }
-  else if (path === '/amoro/groups' && method === 'GET') {
-    const tenantId = String(url.searchParams.get('tenantId') ?? '');
-    data = amoroGroups.filter((group) => !tenantId || group.tenantId === tenantId);
+  else if (path === '/amoro/optimizer-containers' && method === 'GET') {
+    data = [...new Set(['kubernetes', 'local', ...amoroNativeGroups.map((group) => group.container).filter((item): item is string => Boolean(item))])].sort();
   }
-  else if (path === '/amoro/groups' && method === 'POST') {
-    const now = new Date().toISOString();
-    const group: AmoroOptimizerGroup = {
-      id: `amoro-group-${Date.now()}`,
-      tenantId: String(body.tenantId ?? 'tenant-growth'),
-      name: String(body.name ?? '新建优化组').trim(),
-      description: String(body.description ?? '').trim(),
-      status: (body.status ?? 'paused') as AmoroOptimizerGroup['status'],
-      bindingCount: 0,
-      optimizerCount: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-    amoroGroups = [group, ...amoroGroups];
-    amoroAudits = [{ id: `amoro-audit-${Date.now()}`, groupId: group.id, action: '新增优化组', resourceType: 'optimizer_group', resourceId: group.id, operator: 'admin', status: 'success', detail: `创建优化组 ${group.name}`, createdAt: now }, ...amoroAudits];
-    data = group;
+  else if (path === '/amoro/optimizer-groups' && method === 'GET') {
+    data = amoroNativeGroups.map(amoroGroupWithCounts);
   }
-  else if (path.match(/^\/amoro\/groups\/[^/]+$/) && method === 'PUT') {
+  else if (path === '/amoro/optimizer-groups' && method === 'POST') {
+    const name = String(body.name ?? '').trim();
+    const container = String(body.container ?? '').trim();
+    const existing = amoroNativeGroups.find((group) => group.name === name);
+    if (!name || !container) {
+      throw new Error('优化组名称和容器必填');
+    } else if (existing) {
+      data = amoroGroupWithCounts(existing);
+    } else {
+      const group: AmoroNativeOptimizerGroup = {
+        id: `amoro-group-${name}`,
+        name,
+        container,
+        status: 'inactive',
+        properties: (body.properties && typeof body.properties === 'object' ? body.properties : {}) as Record<string, string>,
+        optimizerCount: 0,
+        tableCount: 0,
+      };
+      amoroNativeGroups = [...amoroNativeGroups, group];
+      data = amoroGroupWithCounts(group);
+    }
+  }
+  else if (path.match(/^\/amoro\/optimizer-groups\/[^/]+$/) && method === 'PUT') {
     const id = decodeURIComponent(path.split('/').pop() ?? '');
-    const group = amoroGroups.find((item) => item.id === id);
+    const name = String(body.name ?? '').trim() || id.replace(/^amoro-group-/, '');
+    const group = amoroNativeGroups.find((item) => item.id === id || item.name === name);
     if (group) {
-      Object.assign(group, { name: body.name ?? group.name, description: body.description ?? group.description, status: body.status ?? group.status, updatedAt: new Date().toISOString() });
-      data = group;
-    } else data = null;
+      if (body.container) group.container = String(body.container).trim();
+      if (body.properties && typeof body.properties === 'object') group.properties = body.properties as Record<string, string>;
+      data = amoroGroupWithCounts(group);
+    } else {
+      data = {};
+    }
   }
-  else if (path.match(/^\/amoro\/groups\/[^/]+$/) && method === 'DELETE') {
+  else if (path.match(/^\/amoro\/optimizer-groups\/[^/]+$/) && method === 'DELETE') {
     const id = decodeURIComponent(path.split('/').pop() ?? '');
-    amoroGroups = amoroGroups.filter((group) => group.id !== id);
-    amoroBindings = amoroBindings.filter((binding) => binding.groupId !== id);
-    amoroTasks = amoroTasks.filter((task) => task.groupId !== id);
+    const name = id.replace(/^amoro-group-/, '');
+    const target = amoroNativeGroups.find((group) => group.id === id || group.name === name);
+    if (target) {
+      amoroNativeGroups = amoroNativeGroups.filter((group) => group !== target);
+      amoroNativeOptimizers = amoroNativeOptimizers.filter((item) => item.group !== target.name);
+    }
     data = undefined;
   }
-  else if (path === '/amoro/bindings' && method === 'GET') {
-    const groupId = String(url.searchParams.get('groupId') ?? '');
-    data = amoroBindings.filter((binding) => !groupId || binding.groupId === groupId);
+  else if (path === '/amoro/optimizers' && method === 'GET') {
+    const group = String(url.searchParams.get('group') ?? '').trim();
+    data = amoroPage(amoroNativeOptimizers.filter((item) => !group || item.group === group), url);
   }
-  else if (path === '/amoro/bindings' && method === 'POST') {
-    const now = new Date().toISOString();
-    const groupId = String(body.groupId ?? '');
-    const scope = (body.scope ?? 'table') as AmoroBindingScope;
-    const catalog = String(body.catalog ?? 'lakehouse');
-    const database = body.database ? String(body.database) : undefined;
-    const table = body.table ? String(body.table) : undefined;
-    const displayName = [catalog, database, table].filter(Boolean).join('.');
-    const binding: AmoroOptimizerBinding = { id: `amoro-binding-${Date.now()}`, groupId, scope, catalog, database, table, displayName, status: 'active', createdAt: now };
-    amoroBindings = [binding, ...amoroBindings];
-    const group = amoroGroups.find((item) => item.id === groupId);
-    if (group) { group.bindingCount = amoroBindings.filter((item) => item.groupId === groupId).length; group.updatedAt = now; }
-    data = binding;
+  else if (path === '/amoro/optimizers' && method === 'POST') {
+    const optimizerGroup = String(body.optimizerGroup ?? '').trim();
+    const parallelism = Number(body.parallelism);
+    if (!optimizerGroup || !Number.isInteger(parallelism) || parallelism <= 0) {
+      throw new Error('优化组和正整数并行度必填');
+    }
+    data = { optimizerGroup, parallelism, submitted: true };
   }
-  else if (path.match(/^\/amoro\/bindings\/[^/]+$/) && method === 'PUT') {
-    const id = decodeURIComponent(path.split('/').pop() ?? '');
-    const binding = amoroBindings.find((item) => item.id === id);
-    if (binding) Object.assign(binding, { status: body.status ?? binding.status });
-    data = binding ?? null;
+  else if (path === '/amoro/optimizing-processes' && method === 'GET') {
+    const catalog = String(url.searchParams.get('catalog') ?? '');
+    const database = String(url.searchParams.get('database') ?? '');
+    const table = String(url.searchParams.get('table') ?? '');
+    const items = amoroOptimizingProcesses
+      .filter((item) => (!catalog || item.catalog === catalog) && (!database || item.database === database) && (!table || item.table === table))
+      .map(amoroProcessItem);
+    data = amoroPage(items, url);
   }
-  else if (path.match(/^\/amoro\/bindings\/[^/]+$/) && method === 'DELETE') {
-    const id = decodeURIComponent(path.split('/').pop() ?? '');
-    const binding = amoroBindings.find((item) => item.id === id);
-    amoroBindings = amoroBindings.filter((item) => item.id !== id);
-    const group = binding ? amoroGroups.find((item) => item.id === binding.groupId) : undefined;
-    if (group) group.bindingCount = amoroBindings.filter((item) => item.groupId === group.id).length;
-    data = undefined;
-  }
-  else if (path === '/amoro/tasks' && method === 'GET') {
-    const groupId = String(url.searchParams.get('groupId') ?? '');
-    const status = String(url.searchParams.get('status') ?? '');
-    data = amoroTasks.filter((task) => (!groupId || task.groupId === groupId) && (!status || task.status === status));
-  }
-  else if (path.match(/^\/amoro\/tasks\/[^/]+\/run$/) && method === 'POST') {
-    const id = decodeURIComponent(path.split('/')[3] ?? '');
-    const task = amoroTasks.find((item) => item.id === id);
-    if (task) {
-      const now = new Date().toISOString();
-      task.status = 'running';
-      task.lastRunAt = now;
-      task.updatedAt = now;
-      task.lastMessage = '手动触发，等待优化器领取';
-      task.runCount += 1;
-      const run: AmoroOptimizerRun = { id: `amoro-run-${Date.now()}`, taskId: task.id, groupId: task.groupId, status: 'running', startedAt: now, summary: task.lastMessage, inputFiles: 0, outputFiles: 0 };
-      amoroRuns = [run, ...amoroRuns];
-      amoroAudits = [{ id: `amoro-audit-${Date.now()}`, groupId: task.groupId, taskId: task.id, action: '启动优化任务', resourceType: 'optimizer_run', resourceId: run.id, operator: 'admin', status: 'success', detail: `手动触发 ${task.table} 优化`, createdAt: now }, ...amoroAudits];
-      data = task;
-    } else data = null;
-  }
-  else if (path.match(/^\/amoro\/tasks\/[^/]+\/runs$/) && method === 'GET') {
-    const taskId = decodeURIComponent(path.split('/')[3] ?? '');
-    data = page(amoroRuns.filter((run) => run.taskId === taskId), url);
-  }
-  else if (path === '/amoro/audits' && method === 'GET') {
-    data = page(amoroAudits, url);
+  else if (path === '/amoro/optimizing-tasks' && method === 'GET') {
+    const catalog = String(url.searchParams.get('catalog') ?? '');
+    const database = String(url.searchParams.get('database') ?? '');
+    const table = String(url.searchParams.get('table') ?? '');
+    const processId = String(url.searchParams.get('processId') ?? '');
+    const items = amoroOptimizingTasks
+      .filter((item) => (!catalog || item.catalog === catalog) && (!database || item.database === database) && (!table || item.table === table) && (!processId || item.processId === processId))
+      .map(amoroTaskItem);
+    data = amoroPage(items, url);
   }
   else if (path === '/jobs/catalog/lakehouse/table-structure' && method === 'GET') {
     data = lakehouseTableStructureFor(String(url.searchParams.get('catalog') ?? 'lakehouse'), String(url.searchParams.get('database') ?? 'default'), String(url.searchParams.get('table') ?? 'table'));

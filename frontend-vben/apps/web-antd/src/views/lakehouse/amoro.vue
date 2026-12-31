@@ -1,747 +1,891 @@
 <script lang="ts" setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
-import { isLakehouseMockEnabled } from '#/mock-api';
+import { authState, isSuperAdmin } from '#/auth';
 import { Button, Modal, Space, Tag, message } from 'ant-design-vue';
 
 import {
   api,
-  type AmoroBindingScope,
-  type AmoroOptimizerBinding,
-  type AmoroOptimizerGroup,
-  type AmoroOptimizerGroupPayload,
-  type AmoroOptimizerRun,
-  type AmoroOptimizerTask,
-  type AmoroOverview,
+  type AmoroNativeOptimizerGroup,
   type AmoroNativeOverview,
+  type AmoroNativeTable,
+  type AmoroOptimizer,
+  type AmoroOptimizerCreatePayload,
 } from '#/lakehouse-api';
 
-type GroupForm = AmoroOptimizerGroupPayload & { id?: string; container?: string };
-type BindingForm = { groupId: string; scope: AmoroBindingScope; catalog: string; database?: string; table?: string };
-type ResourceRow = AmoroOptimizerTask & {
-  format: string;
-  pendingFiles: number;
-  resourceName: string;
-  optimizedAt?: string;
-};
-type PendingItem = {
-  key: string;
-  kind: 'error' | 'warning' | 'info';
-  title: string;
-  resource: string;
-  detail: string;
-  actionLabel: string;
-  task?: AmoroOptimizerTask;
-  group?: AmoroOptimizerGroup;
-};
+import AmoroGroupDrawer from './AmoroGroupDrawer.vue';
+import AmoroGroupModal from './AmoroGroupModal.vue';
+import AmoroOptimizerCreateModal from './AmoroOptimizerCreateModal.vue';
+import AmoroTableDrawer from './AmoroTableDrawer.vue';
 
-const mockMode = isLakehouseMockEnabled();
+type WorkspaceTab = 'groups' | 'optimizers' | 'tables';
+
 const loading = ref(false);
-const saving = ref(false);
-const bindingSaving = ref(false);
 const error = ref('');
-const overview = ref<AmoroOverview | null>(null);
-const groups = ref<AmoroOptimizerGroup[]>([]);
-const optimizerContainers = ref<string[]>([]);
-const bindings = ref<AmoroOptimizerBinding[]>([]);
-const allTasks = ref<AmoroOptimizerTask[]>([]);
-const tasks = ref<AmoroOptimizerTask[]>([]);
-const audits = ref<AmoroOverview['audits']>([]);
-const selectedGroupId = ref('');
-const selectedTask = ref<AmoroOptimizerTask | null>(null);
-const taskRuns = ref<AmoroOptimizerRun[]>([]);
-const taskRunLoading = ref(false);
-const taskDrawerOpen = ref(false);
-const drawerTab = ref('summary');
-const groupModalOpen = ref(false);
-const bindingModalOpen = ref(false);
-const groupDrawerOpen = ref(false);
-const statusDrawerOpen = ref(false);
-const editingGroupId = ref<string | null>(null);
+const overview = ref<AmoroNativeOverview | null>(null);
+const activeTab = ref<WorkspaceTab>('tables');
+
+const containers = ref<string[]>([]);
+const containersLoading = ref(false);
+const containersError = ref('');
+
 const tableSearch = ref('');
-const tableCatalog = ref('');
-const tableFormat = ref('');
-const tableStatus = ref('');
-const tableGroup = ref('');
-const timeRange = ref('24h');
+const tableDatabase = ref<string | undefined>();
+const tableGroup = ref<string | undefined>();
+const tableStatus = ref<string | undefined>();
+const tablePage = ref(1);
+const tablePageSize = ref(20);
 
-const groupForm = reactive<GroupForm>({ name: '', description: '', status: 'paused', container: undefined });
-const bindingForm = reactive<BindingForm>({ groupId: '', scope: 'table', catalog: 'lakehouse', database: undefined, table: undefined });
+const selectedTable = ref<AmoroNativeTable | null>(null);
+const tableDrawerOpen = ref(false);
 
-const resourceColumns = [
-  { title: '数据表', key: 'resource', width: 380 },
-  { title: '格式', key: 'format', width: 120 },
-  { title: '状态', key: 'status', width: 140 },
-  { title: '最近优化', key: 'optimizedAt', width: 220 },
-  { title: '操作', key: 'actions', width: 190 },
-];
-const bindingColumns = [
-  { title: '范围', key: 'scope', width: 100 },
-  { title: '绑定对象', key: 'displayName' },
-  { title: '状态', key: 'status', width: 100 },
-  { title: '创建时间', key: 'createdAt', width: 180 },
-  { title: '操作', key: 'actions', width: 160 },
-];
-const auditColumns = [
-  { title: '发生时间', key: 'createdAt', width: 180 },
-  { title: '动作', key: 'action', width: 150 },
-  { title: '资源', key: 'resource', width: 170 },
-  { title: '操作人', key: 'operator', width: 150 },
-  { title: '结果', key: 'status', width: 100 },
-  { title: '详情', key: 'detail' },
-];
-const runColumns = [
-  { title: '开始时间', key: 'startedAt', width: 180 },
-  { title: '状态', key: 'status', width: 100 },
-  { title: '输入文件', key: 'inputFiles', width: 100 },
-  { title: '输出文件', key: 'outputFiles', width: 100 },
-  { title: '摘要', key: 'summary' },
-];
+const selectedGroup = ref<AmoroNativeOptimizerGroup | null>(null);
+const groupDrawerOpen = ref(false);
+const groupModalOpen = ref(false);
+const editingGroup = ref<AmoroNativeOptimizerGroup | null>(null);
 
-const selectedGroup = computed(() => groups.value.find((group) => group.id === selectedGroupId.value) ?? groups.value[0]);
-const catalog = computed(() => overview.value?.catalog ?? { catalog: 'lakehouse', databases: [] });
-const databaseOptions = computed(() => catalog.value.databases.map((database) => database.name));
-const tableOptions = computed(() => catalog.value.databases.find((database) => database.name === bindingForm.database)?.tables ?? []);
+const selectedOptimizerGroup = ref<string | undefined>();
+const optimizers = ref<AmoroOptimizer[]>([]);
+const optimizerLoading = ref(false);
+const optimizerError = ref('');
+const optimizerPage = ref(1);
+const optimizerPageSize = ref(20);
+const optimizerTotal = ref(0);
+const optimizerModalOpen = ref(false);
+
+let overviewRequestId = 0;
+let optimizerRequestId = 0;
+let containersRequestId = 0;
+
+const canManage = computed(() => isSuperAdmin());
+const catalog = computed(() => overview.value?.catalog ?? { name: '' });
+const tables = computed(() => overview.value?.tables ?? []);
+const groups = computed(() => overview.value?.groups ?? []);
+const warnings = computed(() => overview.value?.warnings ?? []);
+
+const databaseOptions = computed(() =>
+  [...new Set(tables.value.map((item) => item.database).filter(Boolean))].sort(),
+);
+
+const groupOptions = computed(() => {
+  const names = groups.value.map((item) => item.name);
+  const used = tables.value
+    .map((item) => item.optimizerGroup)
+    .filter((item): item is string => Boolean(item));
+  return [...new Set([...names, ...used])].sort();
+});
+
+const statusOptions = computed(() =>
+  [...new Set(tables.value.map((item) => normalizeStatus(item.status)))].sort(),
+);
+
+const filteredTables = computed(() => {
+  const keyword = tableSearch.value.trim().toLowerCase();
+  return tables.value.filter((item) => {
+    if (tableDatabase.value && item.database !== tableDatabase.value) return false;
+    if (tableGroup.value && item.optimizerGroup !== tableGroup.value) return false;
+    if (tableStatus.value && normalizeStatus(item.status) !== tableStatus.value) return false;
+    if (!keyword) return true;
+    return [item.catalog, item.database, item.table, item.optimizerGroup]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(keyword));
+  });
+});
+
+const hasTableFilters = computed(() =>
+  Boolean(tableSearch.value || tableDatabase.value || tableGroup.value || tableStatus.value),
+);
+
+const tablePagination = computed(() => ({
+  current: tablePage.value,
+  pageSize: tablePageSize.value,
+  total: filteredTables.value.length,
+  showSizeChanger: true,
+  pageSizeOptions: ['10', '20', '50'],
+  showTotal: (total: number) => `共 ${total} 张表`,
+  size: 'small' as const,
+}));
+
+const optimizerPagination = computed(() => ({
+  current: optimizerPage.value,
+  pageSize: optimizerPageSize.value,
+  total: optimizerTotal.value,
+  showSizeChanger: true,
+  pageSizeOptions: ['10', '20', '50'],
+  showTotal: (total: number) => `共 ${total} 个执行器`,
+  size: 'small' as const,
+}));
+
+const groupPagination = {
+  pageSize: 10,
+  hideOnSinglePage: true,
+  showSizeChanger: false,
+};
 
 const statusLabels: Record<string, string> = {
+  pending: '等待中',
+  idle: '空闲',
+  planning: '规划中',
+  major: 'Major 合并',
+  minor: 'Minor 合并',
+  full: 'Full 合并',
+  committing: '提交中',
   running: '运行中',
-  paused: '已暂停',
-  degraded: '有告警',
-  error: '异常',
-  queued: '排队中',
-  success: '健康',
+  success: '成功',
   failed: '失败',
+  error: '异常',
+  paused: '已暂停',
+  inactive: '无执行器',
+  unknown: '未知',
 };
-const scopeLabels: Record<string, string> = { catalog: 'Catalog', database: '数据库', table: '数据表' };
-const taskTypeLabels: Record<string, string> = { minor_compaction: 'Minor Compaction', major_compaction: 'Major Compaction', rewrite: 'Rewrite' };
+
+const groupStatusLabels: Record<string, string> = {
+  running: '运行中',
+  idle: '空闲',
+  inactive: '无执行器',
+  paused: '已暂停',
+  error: '异常',
+  degraded: '有告警',
+  unknown: '未知',
+};
+
+const tableColumns = [
+  { title: '数据表', key: 'table', width: 300, ellipsis: true },
+  { title: '优化组', key: 'optimizerGroup', width: 180 },
+  { title: '优化状态', key: 'status', width: 125 },
+  { title: '待合并文件', key: 'pendingFileCount', width: 120, align: 'right' as const },
+  { title: '待合并大小', key: 'pendingFileSize', width: 130, align: 'right' as const },
+  { title: '状态时间', key: 'updatedAt', width: 180 },
+  { title: '操作', key: 'actions', width: 110, fixed: 'right' as const },
+];
+
+const optimizerColumns = [
+  { title: '优化组', key: 'group', width: 180 },
+  { title: '容器', key: 'container', width: 120 },
+  { title: '并行度', key: 'parallelism', width: 90, align: 'right' as const },
+  { title: '内存', key: 'memoryMb', width: 110, align: 'right' as const },
+  { title: '启动时间', key: 'startTime', width: 180 },
+  { title: '最近心跳', key: 'touchTime', width: 180 },
+  { title: '资源 ID', key: 'resourceId', width: 210 },
+];
+
+const groupColumns = [
+  { title: '优化组', key: 'name', width: 200 },
+  { title: '状态', key: 'status', width: 120 },
+  { title: '容器', key: 'container', width: 130 },
+  { title: '执行器', key: 'optimizerCount', width: 100, align: 'right' as const },
+  { title: '数据表', key: 'tableCount', width: 100, align: 'right' as const },
+  { title: '操作', key: 'actions', width: 250, fixed: 'right' as const },
+];
+
+function errorText(cause: unknown, fallback: string) {
+  const value = cause as {
+    message?: string;
+    response?: { data?: { error?: string; message?: string } };
+  };
+  return value?.response?.data?.message || value?.response?.data?.error || value?.message || fallback;
+}
+
+function normalizeStatus(status?: string) {
+  return status?.trim().toLowerCase() || 'unknown';
+}
+
+function statusLabel(status?: string) {
+  const normalized = normalizeStatus(status);
+  return statusLabels[normalized] || status || '未知';
+}
 
 function statusColor(status?: string) {
-  return ({ running: 'green', success: 'green', paused: 'default', queued: 'blue', degraded: 'orange', failed: 'red', error: 'red' }[status ?? ''] ?? 'default');
+  const normalized = normalizeStatus(status);
+  if (normalized === 'success' || normalized === 'running') return 'green';
+  if (normalized === 'failed' || normalized === 'error') return 'red';
+  if (normalized === 'pending' || normalized === 'planning' || normalized === 'paused') return 'orange';
+  if (normalized === 'committing' || normalized === 'major' || normalized === 'minor' || normalized === 'full' || normalized === 'idle') return 'blue';
+  return 'default';
+}
+
+function groupStatusLabel(status?: string) {
+  const normalized = normalizeStatus(status);
+  return groupStatusLabels[normalized] || status || '未知';
+}
+
+function groupStatusColor(status?: string) {
+  const normalized = normalizeStatus(status);
+  if (normalized === 'running') return 'green';
+  if (normalized === 'idle') return 'blue';
+  if (normalized === 'paused' || normalized === 'degraded') return 'orange';
+  if (normalized === 'error') return 'red';
+  return 'default';
 }
 
 function formatDate(value?: string) {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
-function formatDuration(value?: number) {
   if (!value) return '-';
-  if (value < 1000) return `${value} ms`;
-  return `${(value / 1000).toFixed(value >= 60_000 ? 0 : 1)} s`;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
 }
 
-function getPendingFiles(task: AmoroOptimizerTask) {
-  if (task.status === 'success') return 0;
-  const matched = task.lastMessage?.match(/([\d,]+) 个/);
-  if (matched?.[1]) return Number(matched[1].replaceAll(',', ''));
-  if (task.status === 'failed') return 2;
-  if (task.status === 'queued') return 12;
-  if (task.status === 'paused') return 6;
-  return task.status === 'running' ? 38 : 0;
+function formatCount(value?: number) {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '-';
+  return value.toLocaleString('zh-CN');
 }
 
-function getResourceFormat(_task: AmoroOptimizerTask) {
-  return 'Iceberg';
-}
-
-const tableRows = computed<ResourceRow[]>(() => {
-  const query = tableSearch.value.trim().toLowerCase();
-  return allTasks.value
-    .map((task) => ({
-      ...task,
-      format: getResourceFormat(task),
-      pendingFiles: getPendingFiles(task),
-      resourceName: `${task.catalog}.${task.database}.${task.table}`,
-      optimizedAt: task.lastRunAt,
-    }))
-    .filter((row) => {
-      const matchesQuery = !query || [row.resourceName, row.groupName, row.lastMessage].filter(Boolean).join(' ').toLowerCase().includes(query);
-      const matchesCatalog = !tableCatalog.value || row.catalog === tableCatalog.value;
-      const matchesFormat = !tableFormat.value || row.format === tableFormat.value;
-      const matchesStatus = !tableStatus.value || row.status === tableStatus.value;
-      const matchesGroup = !tableGroup.value || row.groupId === tableGroup.value;
-      return matchesQuery && matchesCatalog && matchesFormat && matchesStatus && matchesGroup;
-    });
-});
-
-const healthRows = computed(() => groups.value.map((group) => {
-  const groupTasks = allTasks.value.filter((task) => task.groupId === group.id);
-  const failed = groupTasks.filter((task) => task.status === 'failed').length;
-  const running = groupTasks.filter((task) => task.status === 'running').length;
-  const score = group.status === 'running' ? Math.max(78, 96 - failed * 8) : group.status === 'degraded' ? 62 : group.status === 'paused' ? 28 : 42;
-  return { group, taskCount: groupTasks.length, failed, running, score };
-}));
-
-
-
-const pendingItems = computed<PendingItem[]>(() => {
-  const items: PendingItem[] = [];
-  allTasks.value.filter((task) => task.status === 'failed').forEach((task) => {
-    items.push({ key: `failed-${task.id}`, kind: 'error', title: '优化任务失败', resource: `${task.catalog}.${task.database}.${task.table}`, detail: task.lastMessage || '任务需要重新运行', actionLabel: '查看任务', task });
-  });
-  groups.value.filter((group) => group.status === 'paused').forEach((group) => {
-    items.push({ key: `paused-${group.id}`, kind: 'warning', title: '优化组已暂停', resource: group.name, detail: `${group.bindingCount} 个绑定范围不会自动执行`, actionLabel: '查看范围', group });
-  });
-  const v3Task = allTasks.value.find((task) => task.table === 'growth_report') ?? allTasks.value[0];
-  if (v3Task) {
-    items.push({ key: 'v3-metadata', kind: 'info', title: 'V3 元数据待检查', resource: `${v3Task.catalog}.${v3Task.database}.${v3Task.table}`, detail: '建议在下一次 Major Compaction 前确认快照兼容性', actionLabel: '打开详情', task: v3Task });
+function formatBytes(value?: number) {
+  if (value === undefined || value === null || !Number.isFinite(value) || value < 0) return '-';
+  if (value === 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = value;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
   }
-  const unsupportedTask = allTasks.value.find((task) => task.table === 'order_items') ?? allTasks.value.find((task) => task.status === 'queued');
-  if (unsupportedTask) {
-    items.push({ key: 'unmaintainable', kind: 'warning', title: '表暂不可维护', resource: `${unsupportedTask.catalog}.${unsupportedTask.database}.${unsupportedTask.table}`, detail: '绑定范围或调度策略需要人工确认', actionLabel: '检查配置', task: unsupportedTask });
-  }
-  return items.slice(0, 5);
-});
-
-const drawerAudits = computed(() => audits.value.filter((audit) => audit.taskId === selectedTask.value?.id || audit.groupId === selectedTask.value?.groupId));
-const drawerResource = computed(() => selectedTask.value ? `${selectedTask.value.catalog}.${selectedTask.value.database}.${selectedTask.value.table}` : '');
-const drawerPendingFiles = computed(() => selectedTask.value ? getPendingFiles(selectedTask.value) : 0);
-const drawerGroup = computed(() => groups.value.find((group) => group.id === selectedTask.value?.groupId));
-const drawerBindings = computed(() => bindings.value.filter((binding) => binding.groupId === selectedTask.value?.groupId));
-
-function nativeOverviewToView(next: AmoroNativeOverview): AmoroOverview {
-  const catalogName = next.catalog?.name || 'catalog';
-  const nativeGroups = next.groups ?? [];
-  const groups = nativeGroups.map((group) => ({
-    id: group.id || group.name,
-    tenantId: '',
-    name: group.name,
-    description: '',
-    status: (group.status === 'paused' ? 'paused' : 'running') as AmoroOptimizerGroup['status'],
-    container: group.container,
-    properties: group.properties,
-    bindingCount: group.tableCount ?? 0,
-    optimizerCount: group.optimizerCount ?? 0,
-    updatedAt: group.updatedAt ?? '',
-    createdAt: group.updatedAt ?? '',
-  }));
-  const groupByName = new Map(groups.map((group) => [group.name, group]));
-  const tables = next.tables ?? [];
-  const databases = new Map<string, string[]>();
-  const tasks = tables.map((table, index) => {
-    const database = table.database || 'default';
-    const group = groupByName.get(table.optimizerGroup || next.catalog?.optimizerGroup || '') || groups[0];
-    const taskStatus = table.status === 'running' ? 'running' : table.status === 'failed' ? 'failed' : 'success';
-    const task: AmoroOptimizerTask = {
-      id: `amoro-native-${table.catalog}-${database}-${table.table}-${index}`,
-      groupId: group?.id || '',
-      groupName: group?.name || table.optimizerGroup || next.catalog?.optimizerGroup || 'default',
-      catalog: table.catalog || catalogName,
-      database,
-      table: table.table,
-      type: 'minor_compaction',
-      status: taskStatus,
-      schedule: '-',
-      lastRunAt: table.updatedAt,
-      runCount: 0,
-      updatedAt: table.updatedAt || '',
-      lastMessage: '来自 Amoro 目录',
-    };
-    const list = databases.get(database) ?? [];
-    list.push(table.table);
-    databases.set(database, list);
-    return task;
-  });
-  return {
-    catalog: { catalog: catalogName, databases: [...databases.entries()].map(([name, tableNames]) => ({ name, tables: tableNames.sort() })) },
-    summary: { groupCount: groups.length, activeGroupCount: groups.filter((group) => group.status === 'running').length, bindingCount: tables.length, taskCount: tasks.length, runningTaskCount: tasks.filter((task) => task.status === 'running').length, failedTaskCount: tasks.filter((task) => task.status === 'failed').length },
-    groups,
-    tasks,
-    audits: [],
-  };
+  const digits = index === 0 ? 0 : size >= 10 ? 1 : 2;
+  return `${size.toFixed(digits)} ${units[index]}`;
 }
 
-async function load() {
-  loading.value = true;
-  error.value = '';
-  try {
-    if (mockMode) {
-      const next = await api.getAmoroOverview();
-      overview.value = next;
-      groups.value = next.groups ?? [];
-      allTasks.value = next.tasks ?? [];
-      tasks.value = allTasks.value;
-      audits.value = next.audits ?? [];
-      if (!selectedGroupId.value || !groups.value.some((group) => group.id === selectedGroupId.value)) selectedGroupId.value = groups.value[0]?.id ?? '';
-      bindings.value = await api.listAmoroBindings();
-    } else {
-      const next = await api.getAmoroNativeOverview();
-      const view = nativeOverviewToView(next);
-      overview.value = view;
-      groups.value = view.groups;
-      allTasks.value = view.tasks;
-      tasks.value = view.tasks;
-      audits.value = [];
-      bindings.value = [];
-      optimizerContainers.value = await api.listAmoroNativeOptimizerContainers();
-      if (!selectedGroupId.value || !groups.value.some((group) => group.id === selectedGroupId.value)) selectedGroupId.value = groups.value[0]?.id ?? '';
-    }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Amoro 优化数据加载失败';
-    message.error(error.value);
-  } finally {
-    loading.value = false;
-  }
+function formatMemory(value?: number) {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '-';
+  return `${value.toLocaleString('zh-CN')} MB`;
 }
 
-function resetGroupForm() {
-  Object.assign(groupForm, { id: undefined, name: '', description: '', status: 'paused', container: optimizerContainers.value[0] || 'kubernetes' });
+function tableKey(item: AmoroNativeTable) {
+  return `${item.catalog}.${item.database}.${item.table}`;
 }
 
-function openCreateGroup() {
-  editingGroupId.value = null;
-  resetGroupForm();
-  groupModalOpen.value = true;
+function tableRowProps(record: AmoroNativeTable) {
+  return { onClick: () => openTableDrawer(record) };
 }
 
-function openEditGroup(group: AmoroOptimizerGroup) {
-  editingGroupId.value = group.id;
-  Object.assign(groupForm, { id: group.id, name: group.name, description: group.description, status: group.status, container: group.container || optimizerContainers.value[0] || 'kubernetes' });
-  groupModalOpen.value = true;
-}
-
-async function saveGroup() {
-  if (!groupForm.name.trim()) {
-    message.warning('请输入优化组名称');
-    return;
-  }
-  saving.value = true;
-  try {
-    if (mockMode) {
-      const payload: AmoroOptimizerGroupPayload = { name: groupForm.name.trim(), description: groupForm.description.trim(), status: groupForm.status };
-      if (editingGroupId.value) await api.updateAmoroGroup(editingGroupId.value, payload);
-      else await api.createAmoroGroup(payload);
-    } else {
-      const payload = { name: groupForm.name.trim(), container: groupForm.container || optimizerContainers.value[0] || 'kubernetes', properties: {} as Record<string, string> };
-      if (editingGroupId.value) await api.updateAmoroNativeOptimizerGroup(editingGroupId.value, payload);
-      else await api.createAmoroNativeOptimizerGroup(payload);
-    }
-    groupModalOpen.value = false;
-    await load();
-    message.success(editingGroupId.value ? '优化组已更新' : '优化组已创建');
-  } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '优化组保存失败');
-  } finally {
-    saving.value = false;
-  }
-}
-
-function confirmDeleteGroup(group: AmoroOptimizerGroup) {
-  Modal.confirm({
-    title: `删除优化组“${group.name}”？`,
-    content: '该组下的绑定和任务会一并移除。',
-    okType: 'danger',
-    onOk: async () => {
-      if (mockMode) await api.deleteAmoroGroup(group.id);
-      else await api.deleteAmoroNativeOptimizerGroup(group.id);
-      await load();
-      message.success('优化组已删除');
-    },
-  });
-}
-
-async function selectGroup(group?: AmoroOptimizerGroup) {
-  if (!group) return;
-  selectedGroupId.value = group.id;
-  if (mockMode) bindings.value = await api.listAmoroBindings();
-}
-
-function setGroupFilter(groupId?: string) {
-  tableGroup.value = groupId || '';
-  const group = groups.value.find((item) => item.id === groupId);
-  if (group) {
-    void selectGroup(group);
-    void filterTasks(group.id);
-  }
+function tableRowClassName() {
+  return 'clickable-row';
 }
 
 function clearTableFilters() {
   tableSearch.value = '';
-  tableCatalog.value = '';
-  tableFormat.value = '';
-  tableStatus.value = '';
-  tableGroup.value = '';
+  tableDatabase.value = undefined;
+  tableGroup.value = undefined;
+  tableStatus.value = undefined;
+  tablePage.value = 1;
 }
 
-async function filterTasks(groupId?: string) {
+function handleTableChange(pagination: { current?: number; pageSize?: number }) {
+  const nextSize = pagination.pageSize ?? tablePageSize.value;
+  if (nextSize !== tablePageSize.value) {
+    tablePageSize.value = nextSize;
+    tablePage.value = 1;
+    return;
+  }
+  tablePage.value = pagination.current ?? 1;
+}
+
+function openTableDrawer(item: AmoroNativeTable) {
+  selectedTable.value = item;
+  tableDrawerOpen.value = true;
+}
+
+function openGroupDetail(group: AmoroNativeOptimizerGroup) {
+  selectedGroup.value = group;
+  groupDrawerOpen.value = true;
+}
+
+function syncSelectedOptimizerGroup() {
+  const options = groupOptions.value;
+  if (!selectedOptimizerGroup.value || !options.includes(selectedOptimizerGroup.value)) {
+    selectedOptimizerGroup.value = options[0];
+  }
+}
+
+function clampTablePage() {
+  const pageCount = Math.max(1, Math.ceil(filteredTables.value.length / tablePageSize.value));
+  if (tablePage.value > pageCount) tablePage.value = pageCount;
+}
+
+watch([tableSearch, tableDatabase, tableGroup, tableStatus, tablePageSize], () => {
+  tablePage.value = 1;
+});
+
+watch(filteredTables, () => {
+  clampTablePage();
+});
+
+async function loadOptimizers(
+  group = selectedOptimizerGroup.value,
+  page = optimizerPage.value,
+  pageSize = optimizerPageSize.value,
+) {
+  if (!group) {
+    optimizerRequestId += 1;
+    optimizers.value = [];
+    optimizerTotal.value = 0;
+    optimizerError.value = '';
+    optimizerLoading.value = false;
+    return;
+  }
+  const requestId = ++optimizerRequestId;
+  optimizerLoading.value = true;
+  optimizerError.value = '';
   try {
-    if (!mockMode) { tasks.value = allTasks.value.filter((task) => !groupId || task.groupId === groupId); return; }
-    tasks.value = await api.listAmoroTasks({ groupId });
+    const result = await api.listAmoroOptimizers({ group, page, pageSize });
+    if (requestId !== optimizerRequestId) return;
+    optimizers.value = result.items ?? [];
+    optimizerTotal.value = Number(result.total ?? 0);
+    optimizerPage.value = page;
+    optimizerPageSize.value = pageSize;
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '任务筛选失败');
-  }
-}
-
-function openCreateBinding() {
-  if (!mockMode) { message.info('Amoro 原生只读接口暂未提供优化组绑定操作'); return; }
-  if (!selectedGroup.value) {
-    message.warning('请先创建或选择一个优化组');
-    return;
-  }
-  Object.assign(bindingForm, { groupId: selectedGroup.value.id, scope: 'table', catalog: catalog.value.catalog, database: undefined, table: undefined });
-  bindingModalOpen.value = true;
-}
-
-async function saveBinding() {
-  if (!mockMode) return;
-  if (!bindingForm.groupId || !bindingForm.catalog) {
-    message.warning('请选择优化组和 Catalog');
-    return;
-  }
-  if (bindingForm.scope !== 'catalog' && !bindingForm.database) {
-    message.warning('请选择数据库');
-    return;
-  }
-  if (bindingForm.scope === 'table' && !bindingForm.table) {
-    message.warning('请选择数据表');
-    return;
-  }
-  bindingSaving.value = true;
-  try {
-    await api.createAmoroBinding({ ...bindingForm });
-    bindingModalOpen.value = false;
-    await load();
-    await selectGroup(groups.value.find((group) => group.id === bindingForm.groupId) ?? groups.value[0]);
-    message.success('绑定已创建');
-  } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '绑定保存失败');
+    if (requestId !== optimizerRequestId) return;
+    optimizers.value = [];
+    optimizerTotal.value = 0;
+    optimizerError.value = errorText(cause, '优化器列表加载失败');
   } finally {
-    bindingSaving.value = false;
+    if (requestId === optimizerRequestId) optimizerLoading.value = false;
   }
 }
 
-async function toggleBinding(binding: AmoroOptimizerBinding) {
-  if (!mockMode) return;
+async function loadContainers(force = false) {
+  if (!canManage.value) return;
+  if (!force && (containersLoading.value || containers.value.length)) return;
+  const requestId = ++containersRequestId;
+  containersLoading.value = true;
+  containersError.value = '';
   try {
-    await api.updateAmoroBinding(binding.id, { status: binding.status === 'active' ? 'paused' : 'active' });
-    bindings.value = await api.listAmoroBindings();
-    message.success(binding.status === 'active' ? '绑定已暂停' : '绑定已启用');
+    const result = await api.listAmoroNativeOptimizerContainers();
+    if (requestId !== containersRequestId) return;
+    containers.value = Array.isArray(result) ? result.filter((item) => typeof item === 'string' && item.trim()) : [];
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '绑定状态更新失败');
+    if (requestId !== containersRequestId) return;
+    containers.value = [];
+    containersError.value = errorText(cause, '容器列表加载失败');
+  } finally {
+    if (requestId === containersRequestId) containersLoading.value = false;
   }
 }
 
-function confirmDeleteBinding(binding: AmoroOptimizerBinding) {
-  if (!mockMode) { message.info('Amoro 原生只读接口暂未提供绑定删除操作'); return; }
+async function loadOverview(options: { resetOptimizerPage?: boolean } = {}) {
+  const requestId = ++overviewRequestId;
+  loading.value = true;
+  error.value = '';
+  try {
+    const result = await api.getAmoroOverview();
+    if (requestId !== overviewRequestId) return;
+    overview.value = result;
+    syncSelectedOptimizerGroup();
+
+    if (selectedTable.value) {
+      const current = tables.value.find(
+        (item) =>
+          item.catalog === selectedTable.value?.catalog &&
+          item.database === selectedTable.value?.database &&
+          item.table === selectedTable.value?.table,
+      );
+      if (current) selectedTable.value = current;
+      else {
+        selectedTable.value = null;
+        tableDrawerOpen.value = false;
+      }
+    }
+
+    if (selectedGroup.value) {
+      const current = groups.value.find((item) => item.name === selectedGroup.value?.name);
+      if (current) selectedGroup.value = current;
+      else {
+        selectedGroup.value = null;
+        groupDrawerOpen.value = false;
+      }
+    }
+
+    clampTablePage();
+    await loadOptimizers(
+      selectedOptimizerGroup.value,
+      options.resetOptimizerPage ? 1 : optimizerPage.value,
+      optimizerPageSize.value,
+    );
+  } catch (cause) {
+    if (requestId !== overviewRequestId) return;
+    error.value = errorText(cause, '治理优化数据加载失败');
+  } finally {
+    if (requestId === overviewRequestId) loading.value = false;
+  }
+}
+
+async function refreshAll() {
+  if (canManage.value) void loadContainers();
+  await loadOverview({ resetOptimizerPage: true });
+}
+
+function resetWorkspace() {
+  overviewRequestId += 1;
+  optimizerRequestId += 1;
+  containersRequestId += 1;
+  overview.value = null;
+  error.value = '';
+  loading.value = false;
+  containers.value = [];
+  containersError.value = '';
+  containersLoading.value = false;
+  tableSearch.value = '';
+  tableDatabase.value = undefined;
+  tableGroup.value = undefined;
+  tableStatus.value = undefined;
+  tablePage.value = 1;
+  selectedTable.value = null;
+  tableDrawerOpen.value = false;
+  selectedGroup.value = null;
+  groupDrawerOpen.value = false;
+  groupModalOpen.value = false;
+  editingGroup.value = null;
+  selectedOptimizerGroup.value = undefined;
+  optimizers.value = [];
+  optimizerError.value = '';
+  optimizerLoading.value = false;
+  optimizerPage.value = 1;
+  optimizerTotal.value = 0;
+  optimizerModalOpen.value = false;
+}
+
+function handleOptimizerGroupChange(value: string) {
+  selectedOptimizerGroup.value = value;
+  optimizerPage.value = 1;
+  void loadOptimizers(value, 1, optimizerPageSize.value);
+}
+
+function handleOptimizerTableChange(pagination: { current?: number; pageSize?: number }) {
+  if (!selectedOptimizerGroup.value) return;
+  const nextSize = pagination.pageSize ?? optimizerPageSize.value;
+  if (nextSize !== optimizerPageSize.value) {
+    optimizerPageSize.value = nextSize;
+    optimizerPage.value = 1;
+    void loadOptimizers(selectedOptimizerGroup.value, 1, nextSize);
+    return;
+  }
+  const nextPage = pagination.current ?? 1;
+  optimizerPage.value = nextPage;
+  void loadOptimizers(selectedOptimizerGroup.value, nextPage, optimizerPageSize.value);
+}
+
+function openCreateGroup() {
+  if (!canManage.value) return;
+  editingGroup.value = null;
+  groupModalOpen.value = true;
+  if (!containers.value.length && !containersLoading.value) void loadContainers();
+}
+
+function openEditGroup(group: AmoroNativeOptimizerGroup) {
+  if (!canManage.value) return;
+  editingGroup.value = group;
+  groupModalOpen.value = true;
+  if (!containers.value.length && !containersLoading.value) void loadContainers();
+}
+
+async function handleGroupSaved() {
+  await loadOverview({ resetOptimizerPage: true });
+}
+
+function confirmDeleteGroup(group: AmoroNativeOptimizerGroup) {
+  if (!canManage.value) return;
   Modal.confirm({
-    title: `解除绑定“${binding.displayName}”？`,
+    title: '删除优化组',
+    content: `确认删除优化组“${group.name}”？`,
     okType: 'danger',
-    onOk: async () => {
-      await api.deleteAmoroBinding(binding.id);
-      await load();
-      await selectGroup(selectedGroup.value ?? groups.value[0]);
-      message.success('绑定已解除');
+    okText: '删除',
+    cancelText: '取消',
+    async onOk() {
+      if (!canManage.value) return;
+      try {
+        await api.deleteAmoroNativeOptimizerGroup(group.id || `amoro-group-${group.name}`);
+        if (selectedGroup.value?.name === group.name) {
+          selectedGroup.value = null;
+          groupDrawerOpen.value = false;
+        }
+        message.success('优化组已删除');
+        await loadOverview({ resetOptimizerPage: true });
+      } catch (cause) {
+        message.error(errorText(cause, '删除优化组失败'));
+        throw cause;
+      }
     },
   });
 }
 
-async function runTask(task: AmoroOptimizerTask) {
-  if (!mockMode) { message.info('Amoro 原生只读接口暂未提供手动运行接口'); return; }
-  try {
-    await api.runAmoroTask(task.id);
-    await load();
-    message.success(`已触发 ${task.table} 优化任务`);
-  } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '任务触发失败');
-  }
+function viewGroupOptimizers(group: AmoroNativeOptimizerGroup) {
+  selectedOptimizerGroup.value = group.name;
+  optimizerPage.value = 1;
+  activeTab.value = 'optimizers';
+  void loadOptimizers(group.name, 1, optimizerPageSize.value);
 }
 
-async function openTaskRuns(task: AmoroOptimizerTask) {
-  selectedTask.value = task;
-  taskDrawerOpen.value = true;
-  drawerTab.value = 'optimization';
-  taskRunLoading.value = true;
-  try {
-    if (!mockMode) { taskRuns.value = []; return; }
-    const result = await api.listAmoroTaskRuns(task.id);
-    taskRuns.value = result.items ?? [];
-  } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '运行记录加载失败');
-  } finally {
-    taskRunLoading.value = false;
-  }
-}
-
-function openTaskDrawer(task: AmoroOptimizerTask, tab = 'summary') {
-  selectedTask.value = task;
-  taskDrawerOpen.value = true;
-  drawerTab.value = tab;
-  taskRuns.value = [];
-  if (tab === 'optimization' || tab === 'snapshots') void loadTaskRuns(task);
-}
-
-async function loadTaskRuns(task: AmoroOptimizerTask) {
-  taskRunLoading.value = true;
-  try {
-    if (!mockMode) { taskRuns.value = []; return; }
-    const result = await api.listAmoroTaskRuns(task.id);
-    taskRuns.value = result.items ?? [];
-  } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '运行记录加载失败');
-  } finally {
-    taskRunLoading.value = false;
-  }
-}
-
-function handleDrawerTabChange(value: string) {
-  drawerTab.value = value;
-  if ((value === 'optimization' || value === 'snapshots') && selectedTask.value && !taskRuns.value.length) void loadTaskRuns(selectedTask.value);
-}
-
-function openPendingItem(item: PendingItem) {
-  if (item.task) {
-    openTaskDrawer(item.task, item.kind === 'error' ? 'optimization' : 'summary');
+function openCreateOptimizer() {
+  if (!canManage.value) return;
+  if (!groupOptions.value.length) {
+    message.warning('请先创建优化组');
     return;
   }
-  if (item.group) {
-    void selectGroup(item.group);
-    tableGroup.value = item.group.id;
-  }
+  optimizerModalOpen.value = true;
 }
 
-function resourceRowProps(record: ResourceRow) {
-  return { onClick: () => openTaskDrawer(record) };
+async function handleOptimizerSubmitted(payload: AmoroOptimizerCreatePayload) {
+  selectedOptimizerGroup.value = payload.optimizerGroup;
+  optimizerPage.value = 1;
+  activeTab.value = 'optimizers';
+  await loadOverview({ resetOptimizerPage: true });
 }
 
-function openGroupDrawer() {
-  groupDrawerOpen.value = true;
-}
+onMounted(() => {
+  void refreshAll();
+});
 
-function openStatusDrawer() {
-  statusDrawerOpen.value = true;
-}
-
-onMounted(load);
+watch(
+  () => authState.currentTenantId,
+  () => {
+    resetWorkspace();
+    void refreshAll();
+  },
+);
 </script>
 
 <template>
-  <Page title="优化治理">
+  <Page title="治理优化">
+    <template #extra>
+      <Space wrap>
+        <Button :loading="loading" @click="refreshAll">刷新</Button>
+        <Button v-if="canManage" type="primary" @click="openCreateGroup">新建优化组</Button>
+      </Space>
+    </template>
+
     <div class="amoro-page">
-      <a-alert v-if="error" :message="error" show-icon type="error" />
+      <a-alert v-if="error" :message="error" show-icon type="error">
+        <template #action>
+          <Button size="small" :loading="loading" @click="refreshAll">重试</Button>
+        </template>
+      </a-alert>
+      <a-alert v-if="warnings.length" show-icon type="warning">
+        <template #message>部分数据未能获取</template>
+        <template #description>
+          <ul class="warning-list">
+            <li v-for="(item, index) in warnings" :key="`${index}-${item}`">{{ item }}</li>
+          </ul>
+        </template>
+      </a-alert>
 
-      <header class="page-header">
-        <h1>优化治理</h1>
-        <a-space wrap>
-          <a-select v-model:value="timeRange" size="small" style="width: 118px">
-            <a-select-option value="24h">最近 24 小时</a-select-option>
-            <a-select-option value="7d">最近 7 天</a-select-option>
-            <a-select-option value="30d">最近 30 天</a-select-option>
-          </a-select>
-          <Button :loading="loading" @click="load">刷新</Button>
-          <Button @click="openStatusDrawer">状态</Button>
-          <Button @click="openGroupDrawer">优化组</Button>
-          <Button type="primary" @click="openCreateGroup">新建优化组</Button>
-        </a-space>
-      </header>
-
-      <section class="resource-browser">
-        <div class="section-heading">
-          <h2>数据表</h2>
-          <Button v-if="mockMode" :disabled="!selectedGroup" @click="openCreateBinding">设置优化组</Button>
+      <div class="workspace-summary">
+        <div class="summary-item">
+          <span>Catalog</span>
+          <strong>{{ catalog.name || '-' }}</strong>
         </div>
-
-        <div class="table-toolbar">
-          <a-input-search v-model:value="tableSearch" allow-clear placeholder="搜索数据表" style="max-width: 320px; min-width: 220px" />
-          <a-select v-model:value="tableCatalog" allow-clear placeholder="Catalog" style="width: 138px">
-            <a-select-option :value="catalog.catalog">{{ catalog.catalog }}</a-select-option>
-          </a-select>
-          <a-select v-model:value="tableFormat" allow-clear placeholder="Format" style="width: 125px">
-            <a-select-option value="Iceberg">Iceberg</a-select-option>
-          </a-select>
-          <a-select v-model:value="tableStatus" allow-clear placeholder="状态" style="width: 125px">
-            <a-select-option value="running">运行中</a-select-option>
-            <a-select-option value="success">健康</a-select-option>
-            <a-select-option value="queued">排队中</a-select-option>
-            <a-select-option value="failed">失败</a-select-option>
-            <a-select-option value="paused">已暂停</a-select-option>
-          </a-select>
-          <a-select :value="tableGroup || undefined" allow-clear placeholder="优化组" style="min-width: 190px" @change="setGroupFilter">
-            <a-select-option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</a-select-option>
-          </a-select>
-          <Button v-if="tableSearch || tableCatalog || tableFormat || tableStatus || tableGroup" type="link" @click="clearTableFilters">清除</Button>
+        <div class="summary-item">
+          <span>格式</span>
+          <strong>{{ catalog.format || '-' }}</strong>
         </div>
+        <div class="summary-item">
+          <span>默认优化组</span>
+          <strong>{{ catalog.optimizerGroup || '-' }}</strong>
+        </div>
+        <div class="summary-item">
+          <span>数据表</span>
+          <strong>{{ tables.length }}</strong>
+        </div>
+        <div class="summary-item">
+          <span>优化组</span>
+          <strong>{{ groups.length }}</strong>
+        </div>
+      </div>
 
-        <a-table
-          class="resource-table"
-          :columns="resourceColumns"
-          :custom-row="resourceRowProps"
-          :data-source="tableRows"
-          :loading="loading"
-          :pagination="false"
-          row-key="id"
-          :scroll="{ x: 980 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'resource'">
-              <div class="resource-name"><code>{{ record.resourceName }}</code></div>
+      <a-tabs v-model:active-key="activeTab" class="workspace-tabs">
+        <a-tab-pane key="tables" tab="数据表">
+          <div class="tab-toolbar">
+            <a-input-search
+              v-model:value="tableSearch"
+              allow-clear
+              placeholder="搜索数据表或优化组"
+              style="max-width: 280px; min-width: 210px"
+            />
+            <a-select v-model:value="tableDatabase" allow-clear placeholder="数据库" style="width: 150px">
+              <a-select-option v-for="item in databaseOptions" :key="item" :value="item">{{ item }}</a-select-option>
+            </a-select>
+            <a-select v-model:value="tableGroup" allow-clear placeholder="优化组" style="width: 180px">
+              <a-select-option v-for="item in groupOptions" :key="item" :value="item">{{ item }}</a-select-option>
+            </a-select>
+            <a-select v-model:value="tableStatus" allow-clear placeholder="优化状态" style="width: 140px">
+              <a-select-option v-for="item in statusOptions" :key="item" :value="item">
+                {{ statusLabel(item) }}
+              </a-select-option>
+            </a-select>
+            <Button v-if="hasTableFilters" type="link" @click="clearTableFilters">清除筛选</Button>
+            <span class="toolbar-spacer"></span>
+            <span class="toolbar-meta">共 {{ filteredTables.length }} 张表</span>
+          </div>
+          <a-table
+            class="amoro-table"
+            :columns="tableColumns"
+            :custom-row="tableRowProps"
+            :data-source="filteredTables"
+            :loading="loading"
+            :locale="{ emptyText: loading ? '加载中' : error ? '数据加载失败' : '暂无数据表' }"
+            :pagination="tablePagination"
+            :row-class-name="tableRowClassName"
+            :row-key="tableKey"
+            :scroll="{ x: 1120 }"
+            size="middle"
+            @change="handleTableChange"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'table'">
+                <code class="resource-name" :title="`${record.catalog}.${record.database}.${record.table}`">
+                  {{ record.catalog }}.{{ record.database }}.{{ record.table }}
+                </code>
+              </template>
+              <template v-else-if="column.key === 'optimizerGroup'">{{ record.optimizerGroup || '-' }}</template>
+              <template v-else-if="column.key === 'status'">
+                <Tag :color="statusColor(record.status)">{{ statusLabel(record.status) }}</Tag>
+              </template>
+              <template v-else-if="column.key === 'pendingFileCount'">
+                {{ formatCount(record.pendingFileCount) }}
+              </template>
+              <template v-else-if="column.key === 'pendingFileSize'">
+                {{ formatBytes(record.pendingFileSize) }}
+              </template>
+              <template v-else-if="column.key === 'updatedAt'">{{ formatDate(record.updatedAt) }}</template>
+              <template v-else-if="column.key === 'actions'">
+                <Button size="small" type="link" @click.stop="openTableDrawer(record as AmoroNativeTable)">
+                  合并历史
+                </Button>
+              </template>
             </template>
-            <template v-else-if="column.key === 'format'"><Tag color="blue">{{ record.format }}</Tag></template>
-            <template v-else-if="column.key === 'status'"><Tag :color="statusColor(record.status)">{{ statusLabels[record.status] || record.status }}</Tag></template>
-            <template v-else-if="column.key === 'optimizedAt'"><span>{{ formatDate(record.optimizedAt) }}</span></template>
-            <template v-else-if="column.key === 'actions'"><Space size="small" @click.stop><a-button v-if="mockMode" type="link" @click="openTaskRuns(record)">运行记录</a-button><a-button v-if="mockMode" :disabled="record.status === 'running'" type="link" @click="runTask(record)">立即运行</a-button></Space></template>
-          </template>
-        </a-table>
-      </section>
+          </a-table>
+        </a-tab-pane>
+
+        <a-tab-pane key="optimizers" tab="优化器">
+          <div class="tab-toolbar">
+            <a-select
+              :disabled="!groupOptions.length"
+              :value="selectedOptimizerGroup"
+              placeholder="选择优化组"
+              style="width: 210px"
+              @change="handleOptimizerGroupChange"
+            >
+              <a-select-option v-for="name in groupOptions" :key="name" :value="name">{{ name }}</a-select-option>
+            </a-select>
+            <Tag v-if="selectedOptimizerGroup">执行器 {{ optimizerTotal }}</Tag>
+            <span v-if="selectedOptimizerGroup && !optimizerLoading && optimizerTotal === 0" class="toolbar-meta">
+              暂无执行器
+            </span>
+            <span class="toolbar-spacer"></span>
+            <Button v-if="canManage" :disabled="!groupOptions.length" type="primary" @click="openCreateOptimizer">
+              创建优化器
+            </Button>
+          </div>
+          <a-alert v-if="optimizerError" class="section-alert" :message="optimizerError" show-icon type="error">
+            <template #action>
+              <Button
+                size="small"
+                :loading="optimizerLoading"
+                @click="loadOptimizers(selectedOptimizerGroup, optimizerPage, optimizerPageSize)"
+              >
+                重试
+              </Button>
+            </template>
+          </a-alert>
+          <a-table
+            class="amoro-table"
+            :columns="optimizerColumns"
+            :data-source="optimizers"
+            :loading="optimizerLoading"
+            :locale="{
+              emptyText: optimizerLoading
+                ? '加载中'
+                : optimizerError
+                  ? '优化器加载失败'
+                  : selectedOptimizerGroup
+                    ? '该优化组暂无执行器（0 个）'
+                    : '请选择优化组',
+            }"
+            :pagination="optimizerPagination"
+            :row-key="(record: AmoroOptimizer) => `${record.group}-${record.resourceId ?? record.startTime ?? record.parallelism ?? '-'}`"
+            :scroll="{ x: 1120 }"
+            size="middle"
+            @change="handleOptimizerTableChange"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'group'">{{ record.group }}</template>
+              <template v-else-if="column.key === 'container'">{{ record.container || '-' }}</template>
+              <template v-else-if="column.key === 'parallelism'">{{ formatCount(record.parallelism) }}</template>
+              <template v-else-if="column.key === 'memoryMb'">{{ formatMemory(record.memoryMb) }}</template>
+              <template v-else-if="column.key === 'startTime'">{{ formatDate(record.startTime) }}</template>
+              <template v-else-if="column.key === 'touchTime'">{{ formatDate(record.touchTime) }}</template>
+              <template v-else-if="column.key === 'resourceId'">
+                <code class="resource-name" :title="record.resourceId">{{ record.resourceId || '-' }}</code>
+              </template>
+            </template>
+          </a-table>
+        </a-tab-pane>
+
+        <a-tab-pane key="groups" tab="优化组">
+          <div class="tab-toolbar">
+            <span class="toolbar-meta">共 {{ groups.length }} 个优化组</span>
+          </div>
+          <a-table
+            class="amoro-table"
+            :columns="groupColumns"
+            :data-source="groups"
+            :loading="loading"
+            :locale="{ emptyText: loading ? '加载中' : error ? '数据加载失败' : '暂无优化组' }"
+            :pagination="groupPagination"
+            :row-key="(record: AmoroNativeOptimizerGroup) => record.id || record.name"
+            :scroll="{ x: 900 }"
+            size="middle"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'name'">
+                <span class="font-medium">{{ record.name }}</span>
+              </template>
+              <template v-else-if="column.key === 'status'">
+                <Tag :color="groupStatusColor(record.status)">{{ groupStatusLabel(record.status) }}</Tag>
+              </template>
+              <template v-else-if="column.key === 'container'">{{ record.container || '-' }}</template>
+              <template v-else-if="column.key === 'optimizerCount'">
+                {{ formatCount(record.optimizerCount) }}
+              </template>
+              <template v-else-if="column.key === 'tableCount'">{{ formatCount(record.tableCount) }}</template>
+              <template v-else-if="column.key === 'actions'">
+                <Space size="small">
+                  <Button size="small" type="link" @click="openGroupDetail(record as AmoroNativeOptimizerGroup)">
+                    详情
+                  </Button>
+                  <Button size="small" type="link" @click="viewGroupOptimizers(record as AmoroNativeOptimizerGroup)">
+                    优化器
+                  </Button>
+                  <Button
+                    v-if="canManage"
+                    size="small"
+                    type="link"
+                    @click="openEditGroup(record as AmoroNativeOptimizerGroup)"
+                  >
+                    编辑
+                  </Button>
+                  <Button
+                    v-if="canManage"
+                    danger
+                    size="small"
+                    type="link"
+                    @click="confirmDeleteGroup(record as AmoroNativeOptimizerGroup)"
+                  >
+                    删除
+                  </Button>
+                </Space>
+              </template>
+            </template>
+          </a-table>
+        </a-tab-pane>
+      </a-tabs>
     </div>
 
-    <a-modal v-model:open="groupModalOpen" :confirm-loading="saving" :title="editingGroupId ? '编辑优化组' : '新建优化组'" @ok="saveGroup">
-      <a-form layout="vertical">
-        <a-form-item label="优化组名称" required><a-input v-model:value="groupForm.name" maxlength="80" placeholder="例如：增长明细优化组" /></a-form-item>
-        <a-form-item v-if="!mockMode" label="容器" required><a-select v-model:value="groupForm.container" style="width: 100%"><a-select-option v-for="container in optimizerContainers" :key="container" :value="container">{{ container }}</a-select-option></a-select></a-form-item>
-        <a-form-item label="状态"><a-select v-model:value="groupForm.status" style="width: 100%"><a-select-option value="running">运行中</a-select-option><a-select-option value="paused">已暂停</a-select-option><a-select-option value="degraded">有告警</a-select-option></a-select></a-form-item>
-        <a-form-item label="描述"><a-textarea v-model:value="groupForm.description" :rows="3" placeholder="说明优化组负责的业务范围" /></a-form-item>
-      </a-form>
-    </a-modal>
-
-    <a-modal v-model:open="bindingModalOpen" :confirm-loading="bindingSaving" title="设置优化组" @ok="saveBinding">
-      <a-form layout="vertical">
-        <a-form-item label="优化组"><a-select v-model:value="bindingForm.groupId" style="width: 100%"><a-select-option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</a-select-option></a-select></a-form-item>
-        <a-form-item label="绑定级别"><a-radio-group v-model:value="bindingForm.scope"><a-radio-button value="catalog">Catalog</a-radio-button><a-radio-button value="database">数据库</a-radio-button><a-radio-button value="table">数据表</a-radio-button></a-radio-group></a-form-item>
-        <a-form-item label="Catalog"><a-input v-model:value="bindingForm.catalog" disabled /></a-form-item>
-        <a-form-item v-if="bindingForm.scope !== 'catalog'" label="数据库"><a-select v-model:value="bindingForm.database" allow-clear style="width: 100%" @change="bindingForm.table = undefined"><a-select-option v-for="database in databaseOptions" :key="database" :value="database">{{ database }}</a-select-option></a-select></a-form-item>
-        <a-form-item v-if="bindingForm.scope === 'table'" label="数据表"><a-select v-model:value="bindingForm.table" allow-clear style="width: 100%"><a-select-option v-for="table in tableOptions" :key="table" :value="table">{{ table }}</a-select-option></a-select></a-form-item>
-      </a-form>
-    </a-modal>
-
-    <a-drawer v-model:open="taskDrawerOpen" :title="selectedTask ? `${drawerResource} · 资源详情` : '资源详情'" :width="700" destroy-on-close>
-      <template v-if="selectedTask">
-        <div class="drawer-header">
-          <div>
-            <code class="drawer-resource">{{ drawerResource }}</code>
-            <div class="drawer-group">{{ selectedTask.groupName }} · {{ taskTypeLabels[selectedTask.type] }} · {{ selectedTask.schedule }}</div>
-          </div>
-          <Tag :color="statusColor(selectedTask.status)">{{ statusLabels[selectedTask.status] || selectedTask.status }}</Tag>
-        </div>
-        <div v-if="mockMode" class="drawer-actions">
-          <Button :disabled="selectedTask.status === 'running'" type="primary" @click="runTask(selectedTask)">立即运行</Button>
-          <Button @click="openTaskRuns(selectedTask)">查看运行记录</Button>
-          <Button @click="openCreateBinding">设置优化组</Button>
-        </div>
-        <a-tabs :active-key="drawerTab" @change="handleDrawerTabChange">
-          <a-tab-pane key="summary" tab="Summary">
-            <div class="detail-grid">
-              <div><span>格式</span><strong>Iceberg</strong></div>
-              <div><span>待处理文件</span><strong :class="{ 'text-danger': drawerPendingFiles > 20 }">{{ drawerPendingFiles }}</strong></div>
-              <div><span>运行次数</span><strong>{{ selectedTask.runCount }}</strong></div>
-              <div><span>最近耗时</span><strong>{{ formatDuration(selectedTask.lastDurationMs) }}</strong></div>
-              <div><span>最近优化</span><strong>{{ formatDate(selectedTask.lastRunAt) }}</strong></div>
-              <div><span>下次调度</span><strong>{{ formatDate(selectedTask.nextRunAt) }}</strong></div>
-            </div>
-            <div :class="['drawer-callout', selectedTask.status === 'failed' ? 'drawer-callout-error' : '']"><strong>{{ selectedTask.status === 'failed' ? '需要处理' : '最近状态' }}</strong><span>{{ selectedTask.lastMessage || '当前没有额外运行信息' }}</span></div>
-            <div class="drawer-section-title">绑定与优化组</div>
-            <div class="drawer-binding-line"><span>{{ drawerGroup?.name || selectedTask.groupName }}</span><Tag :color="statusColor(drawerGroup?.status)">{{ drawerGroup ? statusLabels[drawerGroup.status] : '未知' }}</Tag><Button v-if="mockMode" type="link" @click="drawerGroup && openEditGroup(drawerGroup)">编辑优化组</Button></div>
-            <a-table class="drawer-bindings" :columns="bindingColumns" :data-source="drawerBindings" :pagination="false" row-key="id" size="small">
-              <template #bodyCell="{ column, record }">
-                <template v-if="column.key === 'scope'"><Tag>{{ scopeLabels[record.scope] }}</Tag></template>
-                <template v-else-if="column.key === 'displayName'"><code>{{ record.displayName }}</code></template>
-                <template v-else-if="column.key === 'status'"><Tag :color="record.status === 'active' ? 'green' : 'default'">{{ record.status === 'active' ? '已启用' : '已暂停' }}</Tag></template>
-                <template v-else-if="column.key === 'createdAt'">{{ formatDate(record.createdAt) }}</template>
-                <template v-else-if="column.key === 'actions'"><Space v-if="mockMode" size="small"><a-button type="link" @click="toggleBinding(record)">{{ record.status === 'active' ? '暂停' : '启用' }}</a-button><a-button danger type="link" @click="confirmDeleteBinding(record)">解除</a-button></Space></template>
-              </template>
-            </a-table>
-          </a-tab-pane>
-          <a-tab-pane key="snapshots" tab="Snapshots">
-            <a-table :columns="runColumns" :data-source="taskRuns" :loading="taskRunLoading" :pagination="false" row-key="id" size="small">
-              <template #bodyCell="{ column, record }"><template v-if="column.key === 'startedAt'">{{ formatDate(record.startedAt) }}</template><template v-else-if="column.key === 'status'"><Tag :color="statusColor(record.status)">{{ statusLabels[record.status] || record.status }}</Tag></template><template v-else-if="column.key === 'summary'">{{ record.summary }}</template></template>
-            </a-table>
-          </a-tab-pane>
-          <a-tab-pane key="optimization" tab="Optimization">
-            <div class="optimization-summary"><div><span>策略</span><strong>{{ taskTypeLabels[selectedTask.type] }}</strong></div><div><span>调度</span><strong>{{ selectedTask.schedule }}</strong></div><div><span>优化器</span><strong>{{ drawerGroup?.optimizerCount ?? '-' }}</strong></div></div>
-            <a-table :columns="runColumns" :data-source="taskRuns" :loading="taskRunLoading" :pagination="false" row-key="id" size="small">
-              <template #bodyCell="{ column, record }"><template v-if="column.key === 'startedAt'">{{ formatDate(record.startedAt) }}</template><template v-else-if="column.key === 'status'"><Tag :color="statusColor(record.status)">{{ statusLabels[record.status] || record.status }}</Tag></template><template v-else-if="column.key === 'summary'">{{ record.summary }}</template></template>
-            </a-table>
-          </a-tab-pane>
-          <a-tab-pane key="audit" tab="Audit">
-            <a-table :columns="auditColumns" :data-source="drawerAudits" :loading="loading" :pagination="false" row-key="id" size="small">
-              <template #bodyCell="{ column, record }"><template v-if="column.key === 'createdAt'">{{ formatDate(record.createdAt) }}</template><template v-else-if="column.key === 'action'"><span class="font-medium">{{ record.action }}</span></template><template v-else-if="column.key === 'resource'"><div>{{ scopeLabels[record.resourceType] || record.resourceType }}</div><div class="font-mono text-muted-foreground">{{ record.resourceId }}</div></template><template v-else-if="column.key === 'operator'">{{ record.operator }}</template><template v-else-if="column.key === 'status'"><Tag :color="record.status === 'success' ? 'green' : 'red'">{{ record.status === 'success' ? '成功' : '失败' }}</Tag></template><template v-else-if="column.key === 'detail'">{{ record.detail }}</template></template>
-            </a-table>
-          </a-tab-pane>
-        </a-tabs>
-      </template>
-    </a-drawer>
-
-    <a-drawer v-model:open="groupDrawerOpen" title="优化组" :width="520" destroy-on-close>
-      <a-list :data-source="healthRows" item-layout="horizontal">
-        <template #renderItem="{ item }">
-          <a-list-item>
-            <template #actions>
-              <a-space size="small">
-                <a-button type="link" @click="setGroupFilter(item.group.id); groupDrawerOpen = false">查看资源</a-button>
-                <a-button type="link" @click="openEditGroup(item.group)">编辑</a-button>
-                <a-button danger type="link" @click="confirmDeleteGroup(item.group)">删除</a-button>
-              </a-space>
-            </template>
-            <a-list-item-meta :title="item.group.name" :description="`${item.running}/${item.taskCount} 运行 · ${item.group.bindingCount} 个绑定`">
-              <template #avatar><span :class="['health-dot', `health-dot-${item.group.status}`]"></span></template>
-            </a-list-item-meta>
-            <Tag :color="statusColor(item.group.status)">{{ statusLabels[item.group.status] }}</Tag>
-          </a-list-item>
-        </template>
-      </a-list>
-    </a-drawer>
-
-    <a-drawer v-model:open="statusDrawerOpen" title="状态" :width="560" destroy-on-close>
-      <a-list v-if="pendingItems.length" :data-source="pendingItems" item-layout="horizontal">
-        <template #renderItem="{ item }">
-          <a-list-item>
-            <template #actions><a-button type="link" @click="openPendingItem(item); statusDrawerOpen = false">查看</a-button></template>
-            <a-list-item-meta :title="item.title" :description="item.resource" />
-          </a-list-item>
-        </template>
-      </a-list>
-      <a-empty v-else description="暂无待处理事项" />
-    </a-drawer>
+    <AmoroTableDrawer v-model:open="tableDrawerOpen" :table="selectedTable" />
+    <AmoroGroupDrawer v-model:open="groupDrawerOpen" :group="selectedGroup" :tables="tables" />
+    <AmoroGroupModal
+      v-model:open="groupModalOpen"
+      :container-error="containersError"
+      :container-loading="containersLoading"
+      :containers="containers"
+      :group="editingGroup"
+      @retry-containers="loadContainers(true)"
+      @saved="handleGroupSaved"
+    />
+    <AmoroOptimizerCreateModal
+      v-model:open="optimizerModalOpen"
+      :default-group="selectedOptimizerGroup"
+      :groups="groupOptions"
+      @submitted="handleOptimizerSubmitted"
+    />
   </Page>
 </template>
 
 <style scoped>
 .amoro-page {
   --amoro-border: hsl(var(--border));
-  --amoro-surface: hsl(var(--card));
   --amoro-muted: hsl(var(--muted-foreground));
-  --amoro-soft: hsl(var(--muted) / 0.32);
   color: hsl(var(--foreground));
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
-.page-header { align-items: flex-start; display: flex; gap: 20px; justify-content: space-between; }
-.health-dot { border-radius: 999px; display: inline-block; flex: 0 0 auto; height: 7px; width: 7px; }
-.health-dot-running { background: #22c55e; box-shadow: 0 0 0 3px rgb(34 197 94 / 12%); }
-.health-dot-degraded { background: #f59e0b; box-shadow: 0 0 0 3px rgb(245 158 11 / 12%); }
-.health-dot-paused { background: hsl(var(--muted-foreground)); }
-.health-dot-error { background: #ef4444; box-shadow: 0 0 0 3px rgb(239 68 68 / 12%); }
-.section-heading { align-items: center; }
-.section-heading h2 { font-size: 19px; }
-.table-toolbar { align-items: center; border-bottom: 1px solid var(--amoro-border); display: flex; flex-wrap: wrap; gap: 8px; margin-top: 17px; padding-bottom: 14px; }
-.resource-table :deep(.ant-table) { font-size: 12px; }
-.resource-table :deep(.ant-table-thead > tr > th) { background: transparent; color: var(--amoro-muted); font-size: 11px; font-weight: 600; padding: 10px 12px; }
-.resource-table :deep(.ant-table-tbody > tr) { cursor: pointer; transition: background-color 140ms ease; }
-.resource-table :deep(.ant-table-tbody > tr:hover > td) { background: hsl(var(--primary) / 0.05); }
-.resource-table :deep(.ant-table-tbody > tr > td) { border-bottom: 1px solid var(--amoro-border); padding: 12px; }
-.resource-name code { color: hsl(var(--foreground)); font-size: 12px; }
-.resource-table :deep(.ant-tag) { font-size: 10px; line-height: 19px; margin: 0; padding-inline: 6px; }
-.drawer-header { align-items: flex-start; display: flex; gap: 12px; justify-content: space-between; }
-.drawer-resource { color: hsl(var(--foreground)); font-size: 15px; font-weight: 650; }
-.drawer-group { color: var(--amoro-muted); font-size: 12px; margin-top: 7px; }
-.drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 10px; }
-.detail-grid, .optimization-summary { display: grid; gap: 1px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 8px 0 18px; }
-.detail-grid div, .optimization-summary div { background: var(--amoro-soft); display: flex; flex-direction: column; gap: 5px; min-height: 61px; padding: 11px 12px; }
-.detail-grid span, .optimization-summary span { color: var(--amoro-muted); font-size: 11px; }
-.detail-grid strong, .optimization-summary strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-callout { background: hsl(var(--primary) / 0.07); border-left: 3px solid hsl(var(--primary)); display: flex; flex-direction: column; gap: 4px; margin: 16px 0 22px; padding: 11px 13px; }
-.drawer-callout strong { font-size: 12px; }
-.drawer-callout span { color: var(--amoro-muted); font-size: 12px; line-height: 1.5; }
-.drawer-callout-error { background: rgb(239 68 68 / 7%); border-left-color: #ef4444; }
-.drawer-section-title { border-bottom: 1px solid var(--amoro-border); font-size: 12px; font-weight: 600; margin-bottom: 10px; padding-bottom: 8px; }
-.drawer-binding-line { align-items: center; display: flex; gap: 8px; font-size: 12px; }
-.drawer-binding-line > span:first-child { flex: 1; }
-
-@media (max-width: 760px) {
-  .page-header { flex-direction: column; }
-  .resource-browser { padding-bottom: 0; }
-  .section-heading { align-items: flex-start; flex-direction: column; }
-  .detail-grid, .optimization-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.warning-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.workspace-summary {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 2px 0;
+}
+.summary-item {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.summary-item span {
+  color: var(--amoro-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.summary-item strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-tabs :deep(.ant-tabs-nav) {
+  margin-bottom: 12px;
+}
+.workspace-tabs :deep(.ant-tabs-tab) {
+  padding: 8px 2px;
+}
+.tab-toolbar {
+  align-items: center;
+  border-bottom: 1px solid var(--amoro-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+.toolbar-spacer {
+  flex: 1 1 auto;
+}
+.toolbar-meta {
+  color: var(--amoro-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.section-alert {
+  margin-bottom: 12px;
+}
+.amoro-table :deep(.ant-table) {
+  font-size: 13px;
+}
+.amoro-table :deep(.ant-table-thead > tr > th) {
+  background: hsl(var(--muted) / 0.4);
+  color: var(--amoro-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.amoro-table :deep(.ant-table-tbody > tr.clickable-row) {
+  cursor: pointer;
+}
+.amoro-table :deep(.ant-table-tbody > tr.clickable-row:hover > td) {
+  background: hsl(var(--primary) / 0.05);
+}
+.amoro-table :deep(.ant-tag) {
+  margin: 0;
+}
+.resource-name {
+  color: hsl(var(--foreground));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
 }
 </style>

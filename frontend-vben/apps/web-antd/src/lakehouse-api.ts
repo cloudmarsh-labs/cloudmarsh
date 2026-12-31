@@ -210,113 +210,6 @@ export interface AmoroCatalog {
   databases: AmoroCatalogDatabase[];
 }
 
-export type AmoroOptimizerGroupStatus = 'running' | 'paused' | 'degraded' | 'error';
-export type AmoroBindingScope = 'catalog' | 'database' | 'table';
-export type AmoroOptimizerTaskType = 'minor_compaction' | 'major_compaction' | 'rewrite';
-export type AmoroOptimizerTaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'paused';
-
-export interface AmoroOptimizerGroup {
-  id: string;
-  tenantId: string;
-  name: string;
-  description: string;
-  status: AmoroOptimizerGroupStatus;
-  container?: string;
-  properties?: Record<string, string>;
-  bindingCount: number;
-  optimizerCount: number;
-  lastRunAt?: string;
-  nextRunAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AmoroOptimizerGroupPayload {
-  tenantId?: string;
-  name: string;
-  description: string;
-  status: AmoroOptimizerGroupStatus;
-}
-
-export interface AmoroOptimizerBinding {
-  id: string;
-  groupId: string;
-  scope: AmoroBindingScope;
-  catalog: string;
-  database?: string;
-  table?: string;
-  displayName: string;
-  status: 'active' | 'paused';
-  createdAt: string;
-}
-
-export interface AmoroOptimizerBindingPayload {
-  groupId: string;
-  scope: AmoroBindingScope;
-  catalog: string;
-  database?: string;
-  table?: string;
-}
-
-export interface AmoroOptimizerTask {
-  id: string;
-  groupId: string;
-  groupName: string;
-  catalog: string;
-  database: string;
-  table: string;
-  type: AmoroOptimizerTaskType;
-  status: AmoroOptimizerTaskStatus;
-  schedule: string;
-  lastRunAt?: string;
-  nextRunAt?: string;
-  lastDurationMs?: number;
-  lastMessage?: string;
-  runCount: number;
-  updatedAt: string;
-}
-
-export interface AmoroOptimizerRun {
-  id: string;
-  taskId: string;
-  groupId: string;
-  status: AmoroOptimizerTaskStatus;
-  startedAt: string;
-  finishedAt?: string;
-  durationMs?: number;
-  summary: string;
-  inputFiles: number;
-  outputFiles: number;
-}
-
-export interface AmoroOptimizerAudit {
-  id: string;
-  groupId?: string;
-  taskId?: string;
-  action: string;
-  resourceType: 'optimizer_group' | 'optimizer_binding' | 'optimizer_task' | 'optimizer_run';
-  resourceId: string;
-  operator: string;
-  status: 'success' | 'failed';
-  detail: string;
-  createdAt: string;
-}
-
-export interface AmoroOverview {
-  catalog: AmoroCatalog;
-  summary: {
-    groupCount: number;
-    activeGroupCount: number;
-    bindingCount: number;
-    taskCount: number;
-    runningTaskCount: number;
-    failedTaskCount: number;
-  };
-  groups: AmoroOptimizerGroup[];
-  tasks: AmoroOptimizerTask[];
-  audits: AmoroOptimizerAudit[];
-}
-
 /** Read-only objects returned by the native Amoro proxy endpoints. */
 export interface AmoroNativeCatalog {
   name: string;
@@ -331,38 +224,90 @@ export interface AmoroNativeTable {
   table: string;
   optimizerGroup?: string;
   status?: string;
+  pendingFileCount?: number;
+  pendingFileSize?: number;
   updatedAt?: string;
 }
 
 export interface AmoroNativeOptimizerGroup {
-  id: string;
+  id?: string;
   name: string;
   status?: string;
   container?: string;
   properties?: Record<string, string>;
   optimizerCount?: number;
   tableCount?: number;
-  updatedAt?: string;
 }
 
 export interface AmoroNativeOverview {
   catalog: AmoroNativeCatalog;
   groups: AmoroNativeOptimizerGroup[];
   tables: AmoroNativeTable[];
+  warnings?: string[];
 }
 
-export interface AmoroOptimizerRunPageResponse {
-  items: AmoroOptimizerRun[];
-  total: number;
-  page: number;
-  pageSize: number;
+export interface AmoroOptimizer {
+  group: string;
+  container?: string;
+  parallelism?: number;
+  memoryMb?: number;
+  startTime?: string;
+  touchTime?: string;
+  resourceId?: string;
 }
 
-export interface AmoroOptimizerAuditPageResponse {
-  items: AmoroOptimizerAudit[];
+export interface AmoroOptimizerPage {
+  items: AmoroOptimizer[];
   total: number;
-  page: number;
-  pageSize: number;
+}
+
+export interface AmoroOptimizerCreatePayload {
+  optimizerGroup: string;
+  parallelism: number;
+}
+
+export interface AmoroOptimizingProcess {
+  processId: string;
+  optimizingType?: string;
+  status?: string;
+  startTime?: string;
+  endTime?: string;
+  durationMs?: number;
+  inputFileCount?: number;
+  outputFileCount?: number;
+  inputSize?: number;
+  outputSize?: number;
+  failReason?: string;
+}
+
+export interface AmoroOptimizingProcessPage {
+  items: AmoroOptimizingProcess[];
+  total: number;
+}
+
+export interface AmoroOptimizingTask {
+  taskId: string;
+  optimizingType?: string;
+  status?: string;
+  startTime?: string;
+  endTime?: string;
+  durationMs?: number;
+  inputFileCount?: number;
+  outputFileCount?: number;
+  inputSize?: number;
+  outputSize?: number;
+  failReason?: string;
+}
+
+export interface AmoroOptimizingTaskPage {
+  items: AmoroOptimizingTask[];
+  total: number;
+}
+
+export interface AmoroGroupMutationPayload {
+  name: string;
+  container: string;
+  properties?: Record<string, string>;
 }
 
 export interface LakehouseTableStructure {
@@ -1756,7 +1701,7 @@ export const api = {
     return requestClient.get<AmoroCatalog>('/catalog/amoro');
   },
   getAmoroOverview() {
-    return requestClient.get<AmoroOverview>('/amoro/overview');
+    return requestClient.get<AmoroNativeOverview>('/amoro/overview');
   },
   getAmoroNativeOverview() {
     return requestClient.get<AmoroNativeOverview>('/amoro/overview');
@@ -1778,56 +1723,58 @@ export const api = {
   listAmoroNativeOptimizerContainers() {
     return requestClient.get<string[]>('/amoro/optimizer-containers');
   },
-  createAmoroNativeOptimizerGroup(payload: { name: string; container: string; properties?: Record<string, string> }) {
+  createAmoroNativeOptimizerGroup(payload: AmoroGroupMutationPayload) {
     return requestClient.post<AmoroNativeOptimizerGroup>('/amoro/optimizer-groups', payload);
   },
-  updateAmoroNativeOptimizerGroup(id: string, payload: { name: string; container: string; properties?: Record<string, string> }) {
+  updateAmoroNativeOptimizerGroup(id: string, payload: AmoroGroupMutationPayload) {
     return requestClient.put<AmoroNativeOptimizerGroup>(`/amoro/optimizer-groups/${encodeURIComponent(id)}`, payload);
   },
   deleteAmoroNativeOptimizerGroup(id: string) {
     return requestClient.delete<void>(`/amoro/optimizer-groups/${encodeURIComponent(id)}`);
   },
-  listAmoroGroups(tenantId?: string) {
-    return requestClient.get<AmoroOptimizerGroup[]>('/amoro/groups', tenantId ? { params: { tenantId } } : undefined);
-  },
-  createAmoroGroup(payload: AmoroOptimizerGroupPayload) {
-    return requestClient.post<AmoroOptimizerGroup>('/amoro/groups', payload);
-  },
-  updateAmoroGroup(id: string, payload: AmoroOptimizerGroupPayload) {
-    return requestClient.put<AmoroOptimizerGroup>(`/amoro/groups/${encodeURIComponent(id)}`, payload);
-  },
-  deleteAmoroGroup(id: string) {
-    return requestClient.delete<void>(`/amoro/groups/${encodeURIComponent(id)}`);
-  },
-  listAmoroBindings(groupId?: string) {
-    return requestClient.get<AmoroOptimizerBinding[]>('/amoro/bindings', groupId ? { params: { groupId } } : undefined);
-  },
-  createAmoroBinding(payload: AmoroOptimizerBindingPayload) {
-    return requestClient.post<AmoroOptimizerBinding>('/amoro/bindings', payload);
-  },
-  updateAmoroBinding(id: string, payload: Partial<Pick<AmoroOptimizerBinding, 'status'>>) {
-    return requestClient.put<AmoroOptimizerBinding>(`/amoro/bindings/${encodeURIComponent(id)}`, payload);
-  },
-  deleteAmoroBinding(id: string) {
-    return requestClient.delete<void>(`/amoro/bindings/${encodeURIComponent(id)}`);
-  },
-  listAmoroTasks(query: { groupId?: string; status?: AmoroOptimizerTaskStatus } = {}) {
+  listAmoroOptimizers(query: { group?: string; page?: number; pageSize?: number } = {}) {
     const params = new URLSearchParams();
-    if (query.groupId) params.set('groupId', query.groupId);
-    if (query.status) params.set('status', query.status);
-    const suffix = params.toString();
-    return requestClient.get<AmoroOptimizerTask[]>(`/amoro/tasks${suffix ? `?${suffix}` : ''}`);
+    if (query.group) params.set('group', query.group);
+    params.set('page', String(query.page ?? 1));
+    params.set('pageSize', String(query.pageSize ?? 20));
+    return requestClient.get<AmoroOptimizerPage>(`/amoro/optimizers?${params.toString()}`);
   },
-  runAmoroTask(id: string) {
-    return requestClient.post<AmoroOptimizerTask>(`/amoro/tasks/${encodeURIComponent(id)}/run`);
+  createAmoroOptimizer(payload: AmoroOptimizerCreatePayload) {
+    return requestClient.post<unknown>('/amoro/optimizers', payload);
   },
-  listAmoroTaskRuns(id: string, page = 1, pageSize = 20) {
-    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
-    return requestClient.get<AmoroOptimizerRunPageResponse>(`/amoro/tasks/${encodeURIComponent(id)}/runs?${params.toString()}`);
+  listAmoroOptimizingProcesses(query: {
+    catalog: string;
+    database: string;
+    table: string;
+    page?: number;
+    pageSize?: number;
+  }) {
+    const params = new URLSearchParams({
+      catalog: query.catalog,
+      database: query.database,
+      table: query.table,
+      page: String(query.page ?? 1),
+      pageSize: String(query.pageSize ?? 20),
+    });
+    return requestClient.get<AmoroOptimizingProcessPage>(`/amoro/optimizing-processes?${params.toString()}`);
   },
-  listAmoroAudits(page = 1, pageSize = 20) {
-    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
-    return requestClient.get<AmoroOptimizerAuditPageResponse>(`/amoro/audits?${params.toString()}`);
+  listAmoroOptimizingTasks(query: {
+    catalog: string;
+    database: string;
+    table: string;
+    processId: string;
+    page?: number;
+    pageSize?: number;
+  }) {
+    const params = new URLSearchParams({
+      catalog: query.catalog,
+      database: query.database,
+      table: query.table,
+      processId: query.processId,
+      page: String(query.page ?? 1),
+      pageSize: String(query.pageSize ?? 20),
+    });
+    return requestClient.get<AmoroOptimizingTaskPage>(`/amoro/optimizing-tasks?${params.toString()}`);
   },
   createUser(payload: CreateUserPayload) {
     return requestClient.post<ManagedUser>('/admin/users', payload);
