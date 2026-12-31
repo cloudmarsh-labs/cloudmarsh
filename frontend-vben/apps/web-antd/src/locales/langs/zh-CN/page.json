@@ -13,7 +13,7 @@
     "workspace": "工作台"
   },
   "lakehouse": {
-    "title": "云泽大数据管理平台",
+    "title": "云泽管理平台",
     "overview": "运行概览",
     "monitors": "运行监控",
     "aiDiagnosis": "AI 诊断",

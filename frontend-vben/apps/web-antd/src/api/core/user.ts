@@ -10,7 +10,7 @@ export async function getUserInfoApi() {
   if (isLakehouseMockEnabled()) {
     return {
       avatar: '',
-      desc: '云泽大数据管理平台用户',
+      desc: '云泽管理平台用户',
       homePath: '/lakehouse/overview',
       realName: '平台管理员',
       roles: ['super_admin', 'tenant_admin'],
@@ -28,7 +28,7 @@ export async function getUserInfoApi() {
 
   return {
     avatar: '',
-      desc: '云泽大数据管理平台用户',
+      desc: '云泽管理平台用户',
     homePath: '/lakehouse/overview',
     realName: context.user.displayName,
     roles: [
