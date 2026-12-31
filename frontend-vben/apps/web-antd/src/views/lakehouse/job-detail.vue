@@ -10,10 +10,9 @@ import LegacyJobInfoPanel from '../../../legacy/components/job-detail/JobInfoPan
 import AntJobRunEvents from '../../../legacy/components/AntJobRunEvents.vue';
 import JobConfigPanel from './job-config-panel.vue';
 import JobMonitorLegacy from './job-monitor-legacy.vue';
-import { usePreferences } from '@vben/preferences';
 import { aiEnabled } from '#/platform-features';
 
-import LegacyLineageGraphCanvas from '../../../legacy/components/LineageGraphCanvas.vue';
+import LineageFlowCanvas from '../../../legacy/components/LineageFlowCanvas.vue';
 import '../../../legacy/styles/lineage-map.css';
 import { Button, Card, Descriptions, Modal, Space, Table, Tag, message } from 'ant-design-vue';
 import LakehouseDetailToolbar from '#/components/LakehouseDetailToolbar.vue';
@@ -34,7 +33,6 @@ import {
 
 const route = useRoute();
 const router = useRouter();
-const { isDark } = usePreferences();
 const loading = ref(false);
 const releaseLoading = ref(false);
 const runtimeDeleting = ref(false);
@@ -79,6 +77,9 @@ const lineageError = ref('');
 const lineageFullMap = ref<{ nodes: LineageNode[]; edges: LineageEdge[] } | null>(null);
 const lineageEdges = ref<LineageEdge[]>([]);
 const lineageNodes = ref<LineageNode[]>([]);
+const lineageFlowEnabled = ref(true);
+const lineageDetailHidden = ref(false);
+const lineageDetailDeactivated = ref(false);
 type LineageInspection =
   | { type: 'node'; id: string; node: LineageNode }
   | { type: 'edge'; id: string; edge: LineageEdge };
@@ -454,6 +455,14 @@ const lineageGraphMap = computed(() => ({
   },
 }));
 
+const lineageFlowActive = computed(
+  () =>
+    lineageFlowEnabled.value &&
+    activeKey.value === 'lineage' &&
+    !lineageDetailHidden.value &&
+    !lineageDetailDeactivated.value,
+);
+
 function handleLegacyLineageInspect(payload: LineageInspection | null) {
   lineageInspection.value = payload;
 }
@@ -723,17 +732,25 @@ function handleBrowserHistoryChange() {
   if (activeKey.value !== nextKey) activateDetailTab(nextKey);
 }
 
+function handleDetailVisibilityChange() {
+  lineageDetailHidden.value = document.visibilityState === 'hidden';
+}
+
 onMounted(() => {
   window.addEventListener('popstate', handleBrowserHistoryChange);
+  handleDetailVisibilityChange();
+  document.addEventListener('visibilitychange', handleDetailVisibilityChange);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
 onActivated(() => {
+  lineageDetailDeactivated.value = false;
   detailActive = true;
   resumeRuntimeLogs();
 });
 
 onDeactivated(() => {
+  lineageDetailDeactivated.value = true;
   detailActive = false;
   pauseRuntimeLogs();
 });
@@ -742,6 +759,7 @@ onBeforeUnmount(() => {
   detailActive = false;
   window.removeEventListener('popstate', handleBrowserHistoryChange);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  document.removeEventListener('visibilitychange', handleDetailVisibilityChange);
   pauseRuntimeLogs(false);
   if (copiedTimer) window.clearTimeout(copiedTimer);
 });
@@ -813,7 +831,7 @@ watch(
     <a-alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
 
     <template v-if="job">
-      <Card :bordered="false" class="mb-4"><template #title>{{ job.name }}</template><template #extra><Tag color="blue">{{ job.id }}</Tag></template><Descriptions :column="{ xs: 1, sm: 2, lg: 3 }" bordered size="small"><Descriptions.Item label="来源表">{{ sourcePath() }}</Descriptions.Item>
+      <Card :bordered="false" class="mb-4"><template #title><span class="job-detail-title"><span class="job-detail-title-name">{{ job.name }}</span></span></template><template #extra><Tag color="blue">{{ job.id }}</Tag></template><Descriptions :column="{ xs: 1, sm: 2, lg: 3 }" bordered size="small"><Descriptions.Item label="来源表">{{ sourcePath() }}</Descriptions.Item>
           <Descriptions.Item label="目标表">{{ targetPath() }}</Descriptions.Item><Descriptions.Item label="同步模式">{{ modeLabel() }}</Descriptions.Item><Descriptions.Item label="任务状态">{{ statusLabel() }}</Descriptions.Item><Descriptions.Item label="目标源">{{ targetSourceLabel() }}</Descriptions.Item><Descriptions.Item label="调度">{{ job.schedule?.enabled ? job.schedule.cron : '单次执行' }}</Descriptions.Item><Descriptions.Item label="最近运行"><Tag :color="runColor(job.lastRun?.status)">{{ runLabel(job.lastRun?.status) }}</Tag></Descriptions.Item></Descriptions></Card>
 
       <a-tabs :active-key="activeKey" @change="handleTabChange">
@@ -869,7 +887,15 @@ watch(
         </a-tab-pane>
         <a-tab-pane key="lineage" tab="血缘">
           <Card :bordered="false" title="任务血缘">
-            <template #extra><Button :loading="lineageLoading" @click="loadLineage">刷新</Button></template>
+            <template #extra>
+              <Space>
+                <Button :loading="lineageLoading" @click="loadLineage">刷新</Button>
+                <label class="lineage-flow-toggle" title="切换链路流动动效">
+                  <a-switch v-model:checked="lineageFlowEnabled" size="small" />
+                  <span>动效</span>
+                </label>
+              </Space>
+            </template>
             <a-alert v-if="lineageError" :message="lineageError" class="mb-4" show-icon type="error" />
             <a-spin :spinning="lineageLoading">
               <template v-if="lineageEdges.length">
@@ -880,9 +906,10 @@ watch(
                   <div class="rounded-lg border border-border/70 p-3"><div class="text-muted-foreground text-xs">失败链路</div><div class="mt-1 text-xl font-semibold text-red-500">{{ lineageStats.failed }}</div></div>
                 </div>
                 <div class="h-[520px] overflow-hidden rounded-lg border border-border bg-card p-2">
-                  <LegacyLineageGraphCanvas
-                    :key="isDark ? 'dark' : 'light'"
+                  <LineageFlowCanvas
                     :map="lineageGraphMap"
+                    :flow-enabled="lineageFlowActive"
+                    :top-inset="0"
                     @inspect="handleLegacyLineageInspect"
                   />
                 </div>
@@ -1073,3 +1100,48 @@ watch(
 
   </Page>
 </template>
+
+<style scoped>
+.job-detail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.job-detail-title-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-detail-title-tag {
+  flex: none;
+  margin: 0;
+}
+
+.lineage-flow-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 4px;
+  color: hsl(var(--muted-foreground, 215 16% 47%));
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lineage-flow-toggle:hover {
+  color: hsl(var(--foreground, 222 47% 11%));
+}
+
+.lineage-flow-toggle > span {
+  line-height: 1;
+}
+</style>

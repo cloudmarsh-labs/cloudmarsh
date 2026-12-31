@@ -28,6 +28,7 @@
     "dagDetail": "DAG Details",
     "backfill": "Backfill",
     "access": "Tenants & Access",
+    "masking": "Masking Permissions",
     "audit": "Audit Logs",
     "amoro": "Optimization",
     "sql": "SQL Workbench",

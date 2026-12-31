@@ -18,7 +18,7 @@ interface WebAntdPreferencesExtension {
 export const overridesPreferences = defineOverridesPreferences({
   // overrides
   app: {
-    name: import.meta.env.VITE_APP_TITLE || '云泽大数据管理平台',
+    name: import.meta.env.VITE_APP_TITLE || '云泽管理平台',
     defaultHomePath: '/lakehouse/overview',
     enableCheckUpdates: false,
     enablePreferences: true,
@@ -33,7 +33,7 @@ export const overridesPreferences = defineOverridesPreferences({
     split: true,
   },
   copyright: {
-    companyName: '云泽大数据管理平台',
+    companyName: '云泽管理平台',
     companySiteLink: '',
     date: '2026',
   },
