@@ -1,39 +1,29 @@
-# 云泽大数据管理平台（CloudMarsh）
+# 云泽管理平台（CloudMarsh）
 
 [English](README.md) | 简体中文 | **[在线文档](https://cloudmarsh-labs.github.io/)**
 
-云泽把数据接入、Flink 任务监控和 SQL 查询放在同一个工作台里。
+云泽管理平台（CloudMarsh）是运行在 Kubernetes 上的云原生湖仓数据平台。平台使用 Apache Flink 实现流批一体，数据存储在 Iceberg 中，并由 Amoro 自动合并小文件。
 
-**数据流转（演示数据）**：Flink 将 MySQL 变更和 Kafka 事件写入 Iceberg，可用 Trino 查询结果，或同步到 ClickHouse。
+![云泽管理平台概览](.github/assets/overview.jpg)
 
-![演示模式下的数据流转](.github/assets/overview-flow.png)
+## 同步、补数与查询
 
-平台的部署与集群管理使用 [cloudmarshctl](https://github.com/cloudmarsh-labs/cloudmarshctl)。
+流式同步通过 CDC 或 Kafka 持续捕获数据库变更并写入 Iceberg，批同步与补数任务则负责加载历史数据、回补缺失区间，结果汇入同一批表。Trino 直接查询湖仓数据，适合灵活分析；ClickHouse 在湖仓数据同步后提供低延迟、高并发的查询加速。
 
-## 主要能力
+## 平台实拍
 
-- **数据源**：登记 MySQL、PostgreSQL、ClickHouse、MongoDB、Kafka 或 Excel 数据源，测试连通性并探查元数据。
-- **同步与加工**：创建批同步、SQL 加工、CDC 实时同步、Kafka 流式同步和 Excel 入湖任务，支持调度、补数、运行记录与失败告警。
-- **湖仓管理**：数据写入 Iceberg 表，由 Amoro 统一管理 Catalog、表资产与血缘。
-- **查询与导出**：在 Trino SQL 工作台浏览库表、执行只读查询并导出 CSV。
+以下为运行中的 CloudMarsh 平台实拍截图。
 
-平台同时提供湖仓到 ClickHouse 的数据加速、租户与权限组、审计，以及可选的监控告警和 AI 能力。
+|  |  |
+| --- | --- |
+| [![MySQL 全库 CDC 任务详情](.github/assets/job.jpg)](.github/assets/job.jpg) | [![内嵌 Grafana 数据通路](.github/assets/cdc.jpg)](.github/assets/cdc.jpg) |
+| **MySQL 全库 CDC 任务详情** — 展示 MySQL 全库 CDC 任务的详情。 | **内嵌 Grafana 数据通路** — 实拍时链路处于空闲状态，速率为 0 行/秒；这是当时的运行状态，不是性能指标。 |
+| [![全租户数据血缘](.github/assets/lineage.jpg)](.github/assets/lineage.jpg) | [![Amoro 表优化](.github/assets/amoro.jpg)](.github/assets/amoro.jpg) |
+| **全租户血缘** — 覆盖全租户的 15 张表和 11 条依赖，包含 `dwd_order_wide`。 | **Amoro 表优化** — `catalog.lakehouse_sample.orders` 完成一次 Minor 优化，5 个文件合并为 1 个，大小从 16.8 KB 降至 5.39 KB，耗时约 1.1 秒。自优化策略按表配置，并需要运行中的优化器；这里以订单表为实拍例子。 |
 
-## 操作演示
+## 快速开始
 
-以下截图使用平台演示数据。
-
-**资源与任务清单**：渠道事件还在实时同步，库存快照已完成，订单支付对账失败。点「详情」可查看运行记录。
-
-![演示模式下的资源与任务清单](.github/assets/overview-resources.png)
-
-**数据源**：填写 MySQL 连接信息，查看示例库里的表。
-
-![演示模式下的数据源操作](.github/assets/source.svg)
-
-**SQL 工作台**：输入并选中 `SELECT 1 AS example`，运行按钮会切换为「运行选中 SQL」。
-
-![演示模式下的 SQL 工作台](.github/assets/query.svg)
+从 [cloudmarshctl 发行版](https://github.com/cloudmarsh-labs/cloudmarshctl/releases) 获取 CLI，并按[部署文档](https://cloudmarsh-labs.github.io/#/deployment)完成部署。本地资源参考：Kubernetes 1.29+、8 vCPU、16 GiB 内存、60 GiB 磁盘；镜像需自行准备。生产环境请按负载评估资源，见[资源要求](https://cloudmarsh-labs.github.io/#/requirements)。
 
 ## 许可证
 

@@ -2,38 +2,28 @@
 
 English | [简体中文](README.zh-CN.md) | **[Documentation](https://cloudmarsh-labs.github.io/)**
 
-CloudMarsh brings data ingestion, job monitoring, and SQL analysis into one workspace.
+CloudMarsh (云泽管理平台) is a cloud-native lakehouse data platform built on Kubernetes. It uses Apache Flink for unified stream and batch processing, stores data in Iceberg, and relies on Amoro to merge small files automatically.
 
-**Data flow (demo data)** — Flink ingests MySQL changes and Kafka events into Iceberg. Query the results with Trino or sync them to ClickHouse.
+![CloudMarsh platform overview](.github/assets/overview.jpg)
 
-![Data flow in demo mode](.github/assets/overview-flow.png)
+## Sync, backfill, and query
 
-The platform is deployed and managed with the [cloudmarshctl](https://github.com/cloudmarsh-labs/cloudmarshctl) CLI.
+Streaming sync captures database changes through CDC or Kafka and writes them continuously to Iceberg, while batch sync and backfill jobs load history and fill missing ranges into the same tables. Trino queries lakehouse data directly for flexible analysis, and ClickHouse delivers low-latency, high-concurrency queries after lakehouse data is synced to it.
 
-## Capabilities
+## Platform in action
 
-- **Data sources** — register MySQL, PostgreSQL, ClickHouse, MongoDB, Kafka, or Excel sources and inspect their metadata.
-- **Sync and transform** — run batch sync, SQL transform, CDC streaming, Kafka streaming, and Excel ingestion jobs with scheduling, backfills, run history, and failure alerts.
-- **Lakehouse** — store data in Iceberg tables managed by Amoro, with catalogs, table assets, and lineage.
-- **Query and export** — browse catalogs and tables, run read-only SQL in a unified Trino workspace, and export CSV results.
+Real captures from a running CloudMarsh platform.
 
-Lakehouse-to-ClickHouse acceleration, tenants and permission groups, auditing, and optional monitoring and AI features are also available.
+|  |  |
+| --- | --- |
+| [![MySQL full-database CDC job detail](.github/assets/job.jpg)](.github/assets/job.jpg) | [![Embedded Grafana data flow](.github/assets/cdc.jpg)](.github/assets/cdc.jpg) |
+| **MySQL CDC job detail** — Detail view of a MySQL full-database CDC job. | **Embedded Grafana data flow** — The data pipeline is idle at 0 rows/sec in this capture; this is a snapshot state, not a performance metric. |
+| [![Tenant-wide data lineage](.github/assets/lineage.jpg)](.github/assets/lineage.jpg) | [![Amoro table optimization](.github/assets/amoro.jpg)](.github/assets/amoro.jpg) |
+| **Tenant-wide lineage** — 15 tables and 11 dependencies across all tenants, including `dwd_order_wide`. | **Amoro table optimization** — `catalog.lakehouse_sample.orders` completed a Minor run, merging 5 files into 1 (16.8 KB to 5.39 KB) in about 1.1 seconds. Self-optimization follows a per-table policy and requires a running optimizer; this order table is a real capture example. |
 
-## Demo
+## Quick start
 
-The screenshots below use the platform demo data.
-
-**Resources and tasks** — channel events are still syncing in real time, the inventory snapshot has completed, and order payment reconciliation has failed. Select **Details** to view the run history.
-
-![Resources and task list in demo mode](.github/assets/overview-resources.png)
-
-**Data sources** — register a MySQL connection and browse tables in the sample database.
-
-![Data source workflow in demo mode](.github/assets/source.svg)
-
-**SQL workspace** — select `SELECT 1 AS example` and watch the Run button update.
-
-![SQL workspace in demo mode](.github/assets/query.svg)
+Install [cloudmarshctl](https://github.com/cloudmarsh-labs/cloudmarshctl/releases) and follow the [deployment guide](https://cloudmarsh-labs.github.io/#/deployment). Local resource reference: Kubernetes 1.29+, 8 vCPU, 16 GiB memory, and 60 GiB disk; prepare the container images yourself. For production, size resources for your workload according to the [requirements](https://cloudmarsh-labs.github.io/#/requirements).
 
 ## License
 
