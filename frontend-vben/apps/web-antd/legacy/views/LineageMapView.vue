@@ -43,6 +43,10 @@
           </template>
           刷新
         </a-button>
+        <label class="lineage-flow-toggle" title="切换链路流动动效">
+          <a-switch v-model:checked="flowEnabled" size="small" />
+          <span>动效</span>
+        </label>
       </div>
     </div>
 
@@ -52,10 +56,12 @@
       <span><i class="lineage-dot is-impacted" />受影响</span>
     </div>
 
-    <LineageGraphCanvas
+    <LineageFlowCanvas
       ref="graphCanvasRef"
       :map="lineageMap"
       :focus-node-id="focusedNodeId"
+      :flow-enabled="flowEnabled"
+      :top-inset="flowTopInset"
       @inspect="handleInspect"
     />
 
@@ -148,11 +154,11 @@
 
 <script setup lang="ts">
 // @ts-nocheck -- 生产版本原样复用的血缘/DAG 页面。
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { AimOutlined, CloseOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 
 import { api, type LineageMapQuery } from '../api/client'
-import LineageGraphCanvas from '../components/LineageGraphCanvas.vue'
+import LineageFlowCanvas from '../components/LineageFlowCanvas.vue'
 import type { LineageEdge, LineageMap, LineageNode } from '../types/lineage'
 import { buildLineageSearchOptions, matchLineageNode } from '../utils/lineageGraph'
 import '../styles/lineage-map.css'
@@ -180,7 +186,9 @@ const keyword = ref('')
 const selectedNodeId = ref<string>()
 const focusedNodeId = ref('')
 const inspection = ref<LineageInspection | null>(null)
-const graphCanvasRef = ref<InstanceType<typeof LineageGraphCanvas> | null>(null)
+const graphCanvasRef = ref<InstanceType<typeof LineageFlowCanvas> | null>(null)
+const flowEnabled = ref(true)
+const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
 const activeQuery = ref<LineageMapQuery>({ mode: 'full', scope: 'global', depth: 2 })
 
 const searchOptions = computed(() => buildLineageSearchOptions(lineageMap.value.nodes))
@@ -199,10 +207,24 @@ const selectedOutgoing = computed(() => {
   if (inspection.value?.type !== 'node') return []
   return lineageMap.value.edges.filter((edge) => edge.source === inspection.value?.id)
 })
+const flowTopInset = computed(() => {
+  if (viewportWidth.value <= 720) return 244
+  if (viewportWidth.value <= 1180) return 146
+  return 104
+})
 
 onMounted(() => {
+  window.addEventListener('resize', handleViewportResize, { passive: true })
   void loadLineage()
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleViewportResize)
+})
+
+function handleViewportResize() {
+  viewportWidth.value = window.innerWidth
+}
 
 async function loadLineage(query: LineageMapQuery = activeQuery.value) {
   loading.value = true
