@@ -3,8 +3,9 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 
 import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts, type EchartsUIType } from '@vben/plugins/echarts';
+import { usePreferences } from '@vben/preferences';
 import { watchDebounced } from '@vueuse/core';
-import { Button, Card, Input, Modal, Select, Space, Table, Tag, Tree, message } from 'ant-design-vue';
+import { Button, Card, Empty, Input, Modal, Select, Table, Tag, Tree, message } from 'ant-design-vue';
 import { ClearOutlined, ClockCircleOutlined, CloudServerOutlined, CodeOutlined, DatabaseOutlined, DownloadOutlined, FieldTimeOutlined, FormatPainterOutlined, MenuFoldOutlined, MenuUnfoldOutlined, PlayCircleOutlined, ReloadOutlined, SaveOutlined, TableOutlined } from '@ant-design/icons-vue';
 
 import TrinoSqlEditor from '#/components/TrinoSqlEditor.vue';
@@ -52,6 +53,7 @@ import {
 const persisted = loadSqlPlaygroundState();
 const isMock = isLakehouseMockEnabled();
 const loaded = isMock && !persisted.selectedCatalog && !persisted.sql;
+const { isDark } = usePreferences();
 const sql = ref(loaded ? buildSampleQuery() : persisted.sql);
 const sqlEditor = ref<{
   getExecutionText: () => string;
@@ -60,7 +62,7 @@ const hasSqlSelection = ref(false);
 const status = ref<WorkbenchStatus>('idle');
 const statusText = ref('准备就绪');
 const elapsed = ref('');
-const catalogCollapsed = ref(false);
+const catalogCollapsed = ref(typeof window !== 'undefined' && window.innerWidth < 861);
 const catalogWidth = ref(persisted.catalogWidth);
 const catalogResizing = ref(false);
 const selectedKeys = ref<string[]>(persisted.selectedKeys);
@@ -137,11 +139,11 @@ const queueFilter = ref(persisted.queueFilter);
 const queueGroup = ref(persisted.queueGroup || 'adhoc');
 const queuePriority = ref<QueryPriority>(persisted.queuePriority);
 const queueSummary = ref(persisted.queueSummary);
-const activeResultTab = ref<'queue' | 'result'>('result');
+const activeResultTab = ref<'queue' | 'recent' | 'result' | 'saved'>('result');
 const activeQueueTab = ref<'active' | 'recent'>('active');
-const activeAnalysisTab = ref<'chart' | 'table'>('chart');
+const activeAnalysisTab = ref<'chart' | 'table'>('table');
 const selectedQueueEntry = ref<QueryQueueEntry>();
-const queueDrawerOpen = ref(false);
+let autoSelectedQueueId: string | undefined;
 const savedModalOpen = ref(false);
 const savedName = ref('');
 const chartRef = ref<EchartsUIType>();
@@ -197,8 +199,26 @@ const wb = (isMock
     ));
 const activeQueries = computed(() => visibleQueueEntries(wb.active.value));
 const recentQueries = computed(() => visibleQueueEntries(wb.recent.value));
+const displayedQueueEntries = computed(() =>
+  activeQueueTab.value === 'active' ? activeQueries.value : recentQueries.value,
+);
 const catalogWorkbench = createCatalogWorkbench(currentCatalogTables);
 const { filteredRows: visibleCatalogRows, searchRef: catalogFilter } = catalogWorkbench;
+const resultDisplayColumns = computed(() => resultColumns.value.map((column) => {
+  const values = resultRows.value
+    .map((row) => row[column.dataIndex])
+    .filter((value) => value !== '' && value !== null && value !== undefined);
+  const numeric = values.length > 0 && values.every((value) => Number.isFinite(Number(value)));
+  const maxLength = Math.max(
+    column.title.length,
+    ...values.slice(0, 200).map((value) => String(value).length),
+  );
+  return {
+    ...column,
+    align: numeric ? 'right' as const : 'left' as const,
+    width: Math.min(340, Math.max(110, maxLength * 8 + 28)),
+  };
+}));
 
 function populatedExampleResult() {
   const sample = createDemoQueryResult(sql.value);
@@ -233,13 +253,6 @@ function visibleQueueEntries(entries: QueryQueueEntry[]) {
   return entries.filter((entry) => entry.id === own?.id || entry.id === own?.queryId || historyIds.has(entry.id) || historyIds.has(entry.queryId ?? ''));
 }
 
-function queueHealthLabel() {
-  if (wb.error.value) return '队列暂不可用';
-  if (!queueSummary.value) return '正在连接';
-  return `${queueSummary.value.stats.running} 个查询运行中`;
-}
-
-
 function quoteIdentifier(value: string) {
   return `"${value.replaceAll('"', '""')}"`;
 }
@@ -255,6 +268,12 @@ function tableQuery(item: CatalogItem) {
   return `SELECT *\nFROM ${path}`;
 }
 
+function treeTooltip(key: string, title: string) {
+  if (key.startsWith('table:')) return key.slice(6).split('\x1f').join('.');
+  if (key.startsWith('database:')) return key.slice(9).split('\x1f').join('.');
+  return title;
+}
+
 function setGeneratedSql(value: string) {
   generatedSql.value = value;
   sql.value = value;
@@ -266,16 +285,20 @@ function setEditedSql(value: string) {
 }
 
 async function loadCatalogTables(catalog: string, isCurrent: () => boolean): Promise<CatalogItem[]> {
+  if (isMock) {
+    return [...queryCatalogTables, ...exampleCatalogTables].filter((item) => item.catalog === catalog);
+  }
   if (catalog === 'lakehouse') {
     const tables = await api.getLakehouseCatalogTables();
-    return isMock ? [...queryCatalogTables, ...(tables ?? [])] : tables ?? [];
+    return Array.isArray(tables) ? tables : [];
   }
   if (!catalog) return [];
   const result = await api.queryTrino({
     catalog,
     sql: `SHOW SCHEMAS IN ${quoteIdentifier(catalog)}`,
   });
-  const schemas = result.rows.flatMap(([name]) =>
+  const schemaRows = Array.isArray(result?.rows) ? result.rows : [];
+  const schemas = schemaRows.flatMap(([name]) =>
     typeof name === 'string' && name && name.toLowerCase() !== 'information_schema'
       ? [name]
       : [],
@@ -288,7 +311,8 @@ async function loadCatalogTables(catalog: string, isCurrent: () => boolean): Pro
         catalog,
         sql: `SHOW TABLES IN ${quoteIdentifier(catalog)}.${quoteIdentifier(database)}`,
       });
-      return result.rows.flatMap(([table]) =>
+      const tableRows = Array.isArray(result?.rows) ? result.rows : [];
+      return tableRows.flatMap(([table]) =>
         typeof table === 'string' && table ? [{ catalog, database, table }] : [],
       );
     }));
@@ -304,9 +328,17 @@ async function loadCatalog(discover = true) {
   catalogError.value = '';
   try {
     if (discover) {
-      const catalogs = await api.getTrinoCatalogs();
-      if (!isCurrent()) return;
-      availableCatalogs.value = catalogs ?? [];
+      if (isMock) {
+        availableCatalogs.value = [...new Set(
+          [...queryCatalogTables, ...exampleCatalogTables].map((item) => item.catalog),
+        )];
+      } else {
+        const catalogs = await api.getTrinoCatalogs();
+        if (!isCurrent()) return;
+        availableCatalogs.value = Array.isArray(catalogs)
+          ? catalogs.map(String).filter(Boolean)
+          : [];
+      }
       if (!availableCatalogs.value.includes(selectedCatalog.value)) {
         const next = availableCatalogs.value.includes('lakehouse')
           ? 'lakehouse'
@@ -362,14 +394,15 @@ function changeCatalog(catalog: unknown) {
 async function loadTableColumns(item: CatalogItem) {
   const key = tableKey(item.catalog, item.database, item.table);
   if (tableColumns.value[key]) return;
+  if (isMock) return;
   try {
     const fields = item.catalog === 'lakehouse'
       ? (await api.getLakehouseTableStructure(item.catalog, item.database, item.table))?.fields
-        .map((field) => ({ name: field.name, type: field.dataType }))
-      : (await api.queryTrino({
+        ?.map((field) => ({ name: field.name, type: field.dataType }))
+      : ((await api.queryTrino({
           catalog: item.catalog,
           sql: `DESCRIBE ${[item.catalog, item.database, item.table].map(quoteIdentifier).join('.')}`,
-        })).rows.flatMap(([name, type]) =>
+        }))?.rows ?? []).flatMap(([name, type]) =>
           typeof name === 'string'
             ? [{ name, type: typeof type === 'string' ? type : undefined }]
             : [],
@@ -436,8 +469,12 @@ const trinoSchema = computed(() => currentCatalogTables.value.map((item) => ({
   columns: tableColumns.value[tableKey(item.catalog, item.database, item.table)],
 })));
 
-function selectGroup(value: string) {
-  selectQueueGroup(value);
+function changeQueueGroup(value: unknown) {
+  const id = typeof value === 'string' ? value : '';
+  if (!id || id === queueGroup.value) return;
+  queueGroup.value = id;
+  persistExplorer();
+  void refreshQueue();
 }
 
 function formatSql() {
@@ -469,7 +506,9 @@ function clearSql() {
   setEditedSql('');
   resultRows.value = [];
   resultSummary.value = undefined;
+  elapsed.value = '';
   activeResultTab.value = 'result';
+  activeAnalysisTab.value = 'table';
   setStatus('idle', '准备就绪');
 }
 
@@ -485,11 +524,10 @@ function runQuery() {
   }
   if (!queueGroup.value) {
     message.warning('请选择查询资源组');
-    queueDrawerOpen.value = true;
     return;
   }
   activeResultTab.value = 'result';
-  activeAnalysisTab.value = analysis.value ? 'chart' : 'table';
+  activeAnalysisTab.value = 'table';
   selectedQueueEntry.value = undefined;
   void wb.submit(queryText);
 }
@@ -567,23 +605,23 @@ function firstQueueEntry() {
 
 
 function inspectQueueEntry(entry: QueryQueueEntry) {
-  selectedQueueEntry.value = entry;
-  queueDrawerOpen.value = true;
+  autoSelectedQueueId = undefined;
+  selectedQueueEntry.value = selectedQueueEntry.value?.id === entry.id ? undefined : entry;
 }
 
 async function selectQueueEntry(entry: QueryQueueEntry) {
+  autoSelectedQueueId = undefined;
   selectedQueueEntry.value = entry;
   setEditedSql(entry.sqlPreview);
   await wb.open(entry);
   if (entry.status === 'success') {
     activeResultTab.value = 'result';
     activeQueueTab.value = 'recent';
-    activeAnalysisTab.value = wb.selectedSql.value === entry.sqlPreview && analysis.value ? 'chart' : 'table';
+    activeAnalysisTab.value = 'table';
   } else {
     activeResultTab.value = 'queue';
     activeQueueTab.value = 'active';
   }
-  queueDrawerOpen.value = false;
 }
 
 async function cancelEntry(entry: QueryQueueEntry) {
@@ -607,58 +645,234 @@ function visibleResultRows() {
 
 const analysis = computed(() => resultSummary.value?.analysis);
 
-const resultChartOption = computed<any>(() => {
+function chartNumber(value: unknown): number | null {
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!text) return null;
+    const parsed = Number(text);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  return null;
+}
+
+function isBlankChartValue(value: unknown) {
+  return value === null || value === undefined || (typeof value === 'string' && !value.trim());
+}
+
+function isNumericResultColumn(rows: Array<Record<string, any>>, key: string) {
+  let found = false;
+  for (const row of rows) {
+    const value = row[key];
+    if (isBlankChartValue(value)) continue;
+    if (typeof value === 'boolean' || chartNumber(value) === null) return false;
+    found = true;
+  }
+  return found;
+}
+
+function chartUnit(metaUnit: string | undefined, metaMetric: string | undefined, column: WorkbenchColumn) {
+  const explicit = metaUnit?.trim();
+  if (explicit && /^(?:%|‰|ms|s|秒|分钟|min|h|小时|次|个|条|行|元|GB|MB|KB|TB|G|B)$/i.test(explicit)) {
+    return explicit.toLowerCase() === 'ms' ? 'ms' : explicit.toUpperCase();
+  }
+  const source = `${metaMetric ?? ''} ${column.dataIndex} ${column.title}`;
+  const match = source.match(/(?:^|[\s_·/])(GB|MB|KB|TB|ms|%|G)(?:$|[\s_·/])/i);
+  if (!match?.[1]) return '';
+  const unit = match[1];
+  return unit === 'ms' || unit === '%' ? unit : unit.toUpperCase();
+}
+
+const resultChartData = computed(() => {
+  const rows = resultRows.value;
   const meta = analysis.value;
-  const dataset = resultRows.value;
-  const isSeries = Boolean(meta?.categories?.length);
-  const labels = isSeries
-    ? [...new Set(dataset.map((row) => String(row.dt)))].sort()
-    : dataset.map((row) => String(row.dt ?? row.date ?? ''));
-  const values = (category?: string) => (isSeries
-    ? labels.map((date) => Number(dataset.find((row) => String(row.dt) === date && row.first_name === category)?.dp_sent_g ?? 0))
-    : dataset.map((row) => Number(row.metric_g ?? 0)));
+  const columns: WorkbenchColumn[] = resultColumns.value.length
+    ? resultColumns.value
+    : (rows[0]
+        ? Object.keys(rows[0])
+            .filter((key) => !key.startsWith('__'))
+            .map((key) => ({ dataIndex: key, key, title: key }))
+        : []);
+  const numericColumns = columns.filter((column) =>
+    !String(column.dataIndex).startsWith('__') && isNumericResultColumn(rows, column.dataIndex),
+  );
+  if (!rows.length || !numericColumns.length) {
+    return {
+      average: undefined,
+      hasChart: false,
+      labels: [] as string[],
+      metricLabel: '',
+      peak: undefined,
+      series: [] as Array<{ data: Array<number | null>; name: string }>,
+      unit: '',
+    };
+  }
+  const metricName = (meta?.metric ?? '').split('·')[0]?.trim().toLowerCase() ?? '';
+  const scoreColumn = (column: WorkbenchColumn) => {
+    const keys = [String(column.dataIndex), String(column.title)].map((key) => key.toLowerCase());
+    if (metricName && keys.some((key) => key === metricName || (key.length >= 2 && (metricName.includes(key) || key.includes(metricName))))) return 2;
+    return /max|value|metric|amount|contribution|sent|total|peak|gb|_g$/i.test(`${column.dataIndex} ${column.title}`) ? 1 : 0;
+  };
+  let metricColumn = numericColumns[0]!;
+  let bestScore = -1;
+  for (const column of numericColumns) {
+    const score = scoreColumn(column);
+    if (score > bestScore) {
+      bestScore = score;
+      metricColumn = column;
+    }
+  }
+  const unit = chartUnit(meta?.unit, meta?.metric, metricColumn);
+  const metricLabel = meta?.metric?.trim() || String(metricColumn.title || metricColumn.dataIndex);
+  const otherColumns = columns.filter((column) =>
+    column.dataIndex !== metricColumn.dataIndex && !String(column.dataIndex).startsWith('__'),
+  );
+  const categories = (meta?.categories ?? []).filter(
+    (category): category is string => typeof category === 'string' && category.length > 0,
+  );
+  let categoryColumn: WorkbenchColumn | undefined;
+  if (categories.length) {
+    const expected = new Set(categories);
+    let bestCategory = 0;
+    for (const column of otherColumns) {
+      const values = new Set(rows.map((row) => row[column.dataIndex]).filter((value) => !isBlankChartValue(value)).map(String));
+      let hits = 0;
+      for (const value of values) if (expected.has(value)) hits += 1;
+      if (!hits) continue;
+      const score = hits * 2 + (/first_name|business|category|name|channel/i.test(String(column.dataIndex)) ? 1 : 0);
+      if (score > bestCategory) {
+        bestCategory = score;
+        categoryColumn = column;
+      }
+    }
+  }
+  const labelColumns = otherColumns.filter((column) => column.dataIndex !== categoryColumn?.dataIndex);
+  const labelScore = (column: WorkbenchColumn) => {
+    const values = rows.map((row) => row[column.dataIndex]).filter((value) => !isBlankChartValue(value));
+    const hasText = values.some((value) => typeof value === 'string' && !Number.isFinite(Number(value)));
+    const key = String(column.dataIndex);
+    const dateScore = /^(dt|date|day)$/i.test(key) ? 4 : /(?:^|_)dt$|date|day/i.test(key) ? 3 : /time|timestmp|month/i.test(key) ? 2 : 0;
+    if (hasText || dateScore) return Math.max(dateScore, hasText ? 1 : 0);
+    return 0;
+  };
+  let labelColumn: WorkbenchColumn | undefined;
+  let bestLabel = 0;
+  for (const column of labelColumns) {
+    const score = labelScore(column);
+    if (score > bestLabel) {
+      bestLabel = score;
+      labelColumn = column;
+    }
+  }
+  const rawLabels = rows.map((row, index) => {
+    if (!labelColumn) return String(index + 1);
+    const value = row[labelColumn.dataIndex];
+    return isBlankChartValue(value) ? `#${index + 1}` : String(value);
+  });
+  const labels = labelColumn ? [...new Set(rawLabels)].sort() : rawLabels;
+  let series: Array<{ data: Array<number | null>; name: string }> = [];
+  if (categoryColumn && categories.length) {
+    const categoryKey = categoryColumn.dataIndex;
+    series = categories.map((category) => {
+      const points = new Map<string, number | null>();
+      rows.forEach((row, index) => {
+        const value = row[categoryKey];
+        if (isBlankChartValue(value) || String(value) !== category) return;
+        if (!points.has(rawLabels[index]!)) {
+          points.set(rawLabels[index]!, chartNumber(row[metricColumn.dataIndex]));
+        }
+      });
+      return {
+        data: labels.map((label) => points.get(label) ?? null),
+        name: category,
+      };
+    }).filter((item) => item.data.some((value) => value !== null));
+  }
+  if (!series.length) {
+    series = [{
+      data: rows.map((row) => chartNumber(row[metricColumn.dataIndex])),
+      name: metricLabel,
+    }];
+  }
+  const summed = series.length > 1
+    ? labels.map((_, index) => {
+        const values = series.map((item) => item.data[index]).filter((value): value is number => value !== null);
+        return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+      })
+    : series[0]!.data;
+  const points = summed.filter((value): value is number => value !== null);
   return {
-    color: ['#0f766e', '#2563eb', '#d97706'],
-    grid: { bottom: 35, left: 54, right: 24, top: 20 },
-    legend: isSeries ? { bottom: 0, icon: 'roundRect', itemHeight: 7, itemWidth: 13 } : undefined,
-    series: isSeries
-      ? (meta?.categories ?? []).map((category) => ({
-          data: values(category),
-          name: category,
-          showSymbol: false,
-          type: 'line',
-        }))
-      : [{ areaStyle: { opacity: 0.16 }, data: values(), name: meta?.filters ?? '趋势', showSymbol: false, type: 'line' }],
-    tooltip: { trigger: 'axis', valueFormatter: (value: number) => `${Number(value).toFixed(2)} G` },
-    xAxis: { axisLabel: { color: '#64748b', margin: 10 }, axisLine: { lineStyle: { color: '#e2e8f0' } }, boundaryGap: false, data: labels, type: 'category' },
-    yAxis: { axisLabel: { color: '#64748b', formatter: '{value} G' }, splitLine: { lineStyle: { color: '#f1f5f9' } }, type: 'value' },
+    average: points.length ? Number((points.reduce((sum, value) => sum + value, 0) / points.length).toFixed(2)) : undefined,
+    hasChart: true,
+    labels,
+    metricLabel,
+    peak: points.length ? Math.max(...points) : undefined,
+    series,
+    unit,
+  };
+});
+
+const resultChartOption = computed<any>(() => {
+  const chart = resultChartData.value;
+  const labelColor = isDark.value ? '#94a3b8' : '#64748b';
+  const axisColor = isDark.value ? '#334155' : '#e2e8f0';
+  const splitColor = isDark.value ? '#1e293b' : '#f1f5f9';
+  const valueText = (value: unknown) => {
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') return '缺失';
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? `${numeric.toFixed(2)}${chart.unit ? ` ${chart.unit}` : ''}` : '缺失';
+  };
+  return {
+    color: isDark.value ? ['#2dd4bf', '#60a5fa', '#fbbf24'] : ['#0f766e', '#2563eb', '#d97706'],
+    grid: { bottom: chart.series.length > 1 ? 55 : 35, left: 54, right: 24, top: 20 },
+    legend: chart.series.length > 1
+      ? { bottom: 0, icon: 'roundRect', itemHeight: 7, itemWidth: 13, textStyle: { color: labelColor } }
+      : undefined,
+    series: chart.series.map((item) => ({
+      ...(chart.series.length === 1 ? { areaStyle: { opacity: 0.16 } } : {}),
+      connectNulls: false,
+      data: item.data,
+      name: item.name,
+      showSymbol: item.data.filter((value) => value !== null).length === 1,
+      type: 'line',
+    })),
+    tooltip: {
+      backgroundColor: isDark.value ? '#1e293b' : '#ffffff',
+      borderColor: axisColor,
+      renderMode: 'richText',
+      textStyle: { color: isDark.value ? '#e2e8f0' : '#0f172a' },
+      trigger: 'axis',
+      valueFormatter: valueText,
+    },
+    xAxis: { axisLabel: { color: labelColor, hideOverlap: true, margin: 10 }, axisLine: { lineStyle: { color: axisColor } }, boundaryGap: false, data: chart.labels, type: 'category' },
+    yAxis: {
+      axisLabel: {
+        color: labelColor,
+        formatter: (value: number) => `${value}${chart.unit ? ` ${chart.unit}` : ''}`,
+      },
+      splitLine: { lineStyle: { color: splitColor } },
+      type: 'value',
+    },
   };
 });
 
 function scheduleChart() {
   if (chartTimer) clearTimeout(chartTimer);
-  if (!resultRows.value.length || activeResultTab.value !== 'result' || activeAnalysisTab.value !== 'chart') return;
+  if (!resultChartData.value.hasChart || activeResultTab.value !== 'result' || activeAnalysisTab.value !== 'chart') return;
   const renderVersion = ++chartRenderVersion;
   chartTimer = setTimeout(async () => {
     if (renderVersion === chartRenderVersion) await renderChart(resultChartOption.value);
   }, 60);
 }
 
-function openQueuePage() {
-  activeResultTab.value = 'queue';
-  activeQueueTab.value = 'active';
-  queueDrawerOpen.value = true;
-  void refreshQueue();
-}
-
-function selectQueueGroup(id: string) {
-  queueGroup.value = id;
-  persistExplorer();
-  void refreshQueue();
-}
-
 watch(activeAnalysisTab, (tab) => {
-  if (tab === 'chart' && resultRows.value.length && !analysis.value) {
+  if (tab === 'chart' && !resultChartData.value.hasChart) {
+    activeAnalysisTab.value = 'table';
+  }
+});
+watch(resultChartData, (chart) => {
+  if (!chart.hasChart && activeAnalysisTab.value === 'chart') {
     activeAnalysisTab.value = 'table';
   }
 });
@@ -685,16 +899,25 @@ function startCatalogResize(event: PointerEvent) {
   document.addEventListener('pointerup', stopCatalogResize);
 }
 
-watchDebounced([sql, generatedSql, expandedKeys, selectedKeys, selectedCatalog], persistExplorer, {
+watchDebounced([sql, generatedSql, expandedKeys, selectedKeys, selectedCatalog, queuePriority, queueFilter], persistExplorer, {
   debounce: 250,
 });
 watch(activeResultTab, scheduleChart);
 watch(activeAnalysisTab, scheduleChart);
 watch(statusText, () => {
   const next = wb.userQuery();
-  if (next) selectedQueueEntry.value = next;
+  if (next && isQueueJobPending(next.status)) {
+    selectedQueueEntry.value = next;
+    autoSelectedQueueId = next.id;
+    return;
+  }
+  if (autoSelectedQueueId && selectedQueueEntry.value?.id === autoSelectedQueueId) {
+    selectedQueueEntry.value = undefined;
+    autoSelectedQueueId = undefined;
+  }
 });
 watch(queueGroup, persistExplorer);
+watch(isDark, scheduleChart);
 watch(() => resultRows.value.length, () => {
   scheduleChart();
   resultPage.value = 1;
@@ -712,7 +935,6 @@ onMounted(async () => {
   scheduleChart();
   if (new URLSearchParams(window.location.search).get('panel') === 'queue') {
     activeResultTab.value = 'queue';
-    queueDrawerOpen.value = true;
   }
 });
 
@@ -733,232 +955,394 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Page title="SQL 工作台">
-    <template #extra>
-      <Space :size="8">
-        <Tag class="sql-mode-tag" :color="isMock ? 'gold' : 'green'">
-          <span class="status-dot"></span>{{ isMock ? '演示数据' : '只读查询' }}
-        </Tag>
-        <Button @click="queueDrawerOpen = true">
-          <template #icon><CloudServerOutlined /></template>
-          查询队列<span class="queue-count" v-if="activeQueries.length">{{ activeQueries.length }}</span>
-        </Button>
-        <Button type="primary" :disabled="!queueGroup" :loading="wb.submitting.value" @click="runQuery">
-          <template #icon><PlayCircleOutlined /></template>
-          {{ hasSqlSelection ? '运行选中 SQL' : '运行 SQL' }}
-        </Button>
-      </Space>
-    </template>
-
+  <Page auto-content-height content-class="sql-content">
     <div class="sql-workbench">
-      <section class="resource-strip" aria-label="查询资源与使用概览">
-        <button class="resource-identity" type="button" @click="queueDrawerOpen = true">
-          <span class="resource-icon"><CloudServerOutlined /></span>
-          <span class="resource-copy"><span class="resource-kicker">QUERY ENGINE</span><strong>Trino{{ selectedCatalog ? ` · ${selectedCatalog}` : '' }}</strong></span>
-          <span class="resource-health" :class="{ degraded: wb.error.value }"><span class="status-dot"></span>{{ queueHealthLabel() }}</span>
-        </button>
-        <div class="resource-metric">
-          <span>运行中</span>
-          <strong>{{ queueSummary?.stats.running ?? '-' }}</strong>
-        </div>
-        <div class="resource-metric">
-          <span>等待中</span>
-          <strong>{{ queueSummary?.stats.waiting ?? '-' }}</strong>
-        </div>
-        <div class="resource-metric resource-p95">
-          <span>P95 等待</span>
-          <strong>{{ queueSummary?.stats.p95WaitSeconds ?? '-' }}<small> 秒</small></strong>
-        </div>
-        <button class="open-queue" type="button" @click="openQueuePage">
-          队列监控 <span aria-hidden="true">↗</span>
-        </button>
-      </section>
-
-      <div class="workbench-layout" :class="{ 'catalog-collapsed': catalogCollapsed }">
-        <aside class="catalog-pane desktop-catalog" :style="{ width: catalogCollapsed ? '46px' : `${catalogWidth}px` }">
-          <Card v-if="catalogCollapsed" :bordered="false" :body-style="{ padding: '8px' }" class="catalog-card collapsed-card">
-            <Button class="w-full" size="small" title="展开数据目录" type="text" @click="catalogCollapsed = false"><MenuUnfoldOutlined /></Button>
-          </Card>
-          <Card v-else :body-style="{ padding: '13px' }" :bordered="false" class="catalog-card catalog-visible">
+      <aside
+        class="catalog-pane"
+        :class="{ 'is-collapsed': catalogCollapsed }"
+        :style="{ width: catalogCollapsed ? '40px' : `${catalogWidth}px` }"
+      >
+        <Card :bordered="false" :body-style="{ padding: '0' }" class="pane-card catalog-card">
+          <div v-if="catalogCollapsed" class="catalog-collapsed-bar">
+            <Button size="small" type="text" title="展开数据目录" aria-label="展开数据目录" @click="catalogCollapsed = false">
+              <MenuUnfoldOutlined />
+            </Button>
+          </div>
+          <template v-else>
             <div class="catalog-head">
-              <div><span class="panel-kicker">EXPLORE</span><strong>数据目录</strong></div>
-              <Button size="small" type="text" title="收起数据目录" @click="catalogCollapsed = true"><MenuFoldOutlined /></Button>
-            </div>
-            <Input v-model:value="catalogKeyword" class="catalog-search" placeholder="搜索库 / 表" allow-clear @input="handleCatalogKeyword(($event.target as HTMLInputElement).value)" />
-            <div class="tree-caption"><span>SCHEMAS & TABLES</span><span>{{ currentCatalogTables.length }}</span></div>
-            <div v-if="catalogError" class="catalog-error">{{ catalogError }}</div>
-            <div v-else-if="!catalogLoading && !treeData.length" class="tree-empty">暂无可用数据表</div>
-            <Tree
-              v-else
-              :key="selectedCatalog"
-              v-model:expanded-keys="activeExpandedKeys"
-              v-model:selected-keys="selectedKeys"
-              :loading="catalogLoading"
-              :tree-data="treeData"
-              :field-names="{ children: 'children', key: 'key', title: 'title' }"
-              block-node
-              class="catalog-tree"
-              show-icon
-              @select="handleTreeSelect"
-              @select-all="(keys: Array<string | number>) => keys.length && handleTreeSelect(keys)"
-            >
-              <template #icon="{ key }">
-                <span v-if="String(key).startsWith('table:')" class="tree-table-icon"><TableOutlined /></span>
-                <span v-else class="tree-db-icon"><DatabaseOutlined /></span>
-              </template>
-              <template #title="{ title, key }">
-                <span class="tree-title" :title="String(title)">
-                  <span class="truncate">{{ title }}</span>
-                  <span v-if="String(key).startsWith('table:')" class="tree-use">查询</span>
-                </span>
-              </template>
-            </Tree>
-            <button class="catalog-footer" type="button" :disabled="catalogLoading" @click="loadCatalog()"><ReloadOutlined /> 刷新元数据</button>
-          </Card>
-        </aside>
-        <div
-          v-if="!catalogCollapsed"
-          class="resize-handle desktop-catalog"
-          role="separator"
-          aria-label="调整数据目录宽度"
-          :aria-valuemax="560"
-          :aria-valuemin="220"
-          :aria-valuenow="catalogWidth"
-          @pointerdown="startCatalogResize"
-        ><span :class="{ active: catalogResizing }"></span></div>
-
-        <main class="workbench-main">
-          <Card :bordered="false" :body-style="{ padding: '0' }" class="editor-panel">
-            <div class="editor-toolbar">
-              <div class="editor-heading"><span class="editor-icon"><CodeOutlined /></span><strong>查询编辑器</strong><Tag class="editor-type-tag">Trino SQL</Tag></div>
-              <div class="editor-actions">
-                <Select :value="selectedCatalog || undefined" class="catalog-choice" :options="catalogOptions.map((catalog) => ({ label: catalog, value: catalog }))" size="small" @update:value="changeCatalog" />
-                <Button size="small" type="text" @click="formatSql"><template #icon><FormatPainterOutlined /></template>格式化</Button>
-                <Button size="small" type="text" @click="clearSql"><template #icon><ClearOutlined /></template>清空</Button>
-                <Button size="small" type="text" :disabled="!sql" @click="openSaveModal"><template #icon><SaveOutlined /></template>保存</Button>
-                <Button size="small" type="text" :disabled="!sql" @click="saveSql"><template #icon><DownloadOutlined /></template>下载</Button>
+              <div class="catalog-heading">
+                <DatabaseOutlined class="heading-icon" />
+                <strong>数据目录</strong>
+              </div>
+              <div class="catalog-actions">
+                <Button size="small" type="text" title="刷新数据目录" aria-label="刷新数据目录" :loading="catalogLoading" @click="loadCatalog()">
+                  <ReloadOutlined />
+                </Button>
+                <Button size="small" type="text" title="收起数据目录" aria-label="收起数据目录" @click="catalogCollapsed = true">
+                  <MenuFoldOutlined />
+                </Button>
               </div>
             </div>
+            <div class="catalog-search">
+              <Input
+                v-model:value="catalogKeyword"
+                placeholder="搜索库 / 表"
+                allow-clear
+                size="small"
+                @input="handleCatalogKeyword(($event.target as HTMLInputElement).value)"
+              />
+            </div>
+            <div v-if="catalogError" class="catalog-error">{{ catalogError }}</div>
+            <div v-else-if="!catalogLoading && !treeData.length" class="tree-empty">暂无可用数据表</div>
+            <div v-else class="catalog-tree-wrap">
+              <Tree
+                :key="selectedCatalog"
+                v-model:expanded-keys="activeExpandedKeys"
+                v-model:selected-keys="selectedKeys"
+                :loading="catalogLoading"
+                :tree-data="treeData"
+                :field-names="{ children: 'children', key: 'key', title: 'title' }"
+                block-node
+                class="catalog-tree"
+                @select="handleTreeSelect"
+                @select-all="(keys: Array<string | number>) => keys.length && handleTreeSelect(keys)"
+              >
+                <template #title="{ title, key }">
+                  <span class="tree-title" :title="treeTooltip(String(key), String(title))">
+                    <TableOutlined v-if="String(key).startsWith('table:')" class="tree-node-icon" />
+                    <DatabaseOutlined v-else class="tree-node-icon" />
+                    <span class="tree-title-text">{{ title }}</span>
+                  </span>
+                </template>
+              </Tree>
+            </div>
+          </template>
+        </Card>
+      </aside>
+      <div
+        v-if="!catalogCollapsed"
+        class="catalog-resize"
+        role="separator"
+        aria-label="调整数据目录宽度"
+        :aria-valuemax="560"
+        :aria-valuemin="220"
+        :aria-valuenow="catalogWidth"
+        @pointerdown="startCatalogResize"
+      >
+        <span :class="{ active: catalogResizing }"></span>
+      </div>
+
+      <main class="workbench-main">
+        <Card :bordered="false" :body-style="{ padding: '0' }" class="pane-card editor-panel">
+          <div class="editor-toolbar">
+            <div class="editor-heading">
+              <CodeOutlined class="heading-icon" />
+              <strong>查询编辑器</strong>
+              <Tag class="sql-mode-tag">{{ isMock ? '演示数据' : '只读查询' }}</Tag>
+            </div>
+            <div class="editor-actions">
+              <Select
+                :value="selectedCatalog || undefined"
+                class="catalog-choice"
+                :options="catalogOptions.map((catalog) => ({ label: catalog, value: catalog }))"
+                size="small"
+                title="查询 Catalog"
+                @update:value="changeCatalog"
+              />
+              <Button size="small" type="text" @click="formatSql">
+                <template #icon><FormatPainterOutlined /></template>格式化
+              </Button>
+              <Button size="small" type="text" @click="clearSql">
+                <template #icon><ClearOutlined /></template>清空
+              </Button>
+              <Button size="small" type="text" :disabled="!sql" @click="openSaveModal">
+                <template #icon><SaveOutlined /></template>保存
+              </Button>
+              <Button size="small" type="text" :disabled="!sql" @click="saveSql">
+                <template #icon><DownloadOutlined /></template>下载
+              </Button>
+            </div>
+          </div>
+          <div class="editor-body">
             <TrinoSqlEditor
               ref="sqlEditor"
               :model-value="sql"
               :schema="trinoSchema"
-              height="268px"
+              height="100%"
               @execute="runQuery"
               @selection-change="setSelection"
               @update:model-value="setEditedSql"
             />
-            <div class="editor-submit">
-              <div class="editor-shortcut"><span><kbd>⌘</kbd><kbd>↵</kbd> 运行</span><span v-if="hasSqlSelection">仅执行选中内容</span></div>
-              <Space :size="8" class="queue-controls">
-                <Select v-model:value="queueGroup" class="queue-group-select" placeholder="选择查询资源">
-                  <Select.Option v-for="group in queueSummary?.groups ?? []" :key="group.id" :value="group.id" :disabled="!group.available">
-                    <span class="queue-group-option"><span>{{ group.name }}</span><small>{{ group.available ? `等待 ${group.waiting} · 约 ${group.estimatedWaitSeconds} 秒` : '暂不可用' }}</small></span>
-                  </Select.Option>
-                </Select>
-                <Select v-model:value="queuePriority" class="priority-select">
-                  <Select.Option value="interactive"><FieldTimeOutlined /> 交互优先</Select.Option>
-                  <Select.Option value="normal"><ClockCircleOutlined /> 普通队列</Select.Option>
-                </Select>
-                <Button type="primary" :loading="wb.submitting.value" @click="runQuery"><template #icon><PlayCircleOutlined /></template>运行</Button>
-              </Space>
+          </div>
+          <div class="editor-submit">
+            <div class="editor-status">
+              <span class="status-dot" :class="`is-${status}`"></span>
+              <span class="status-text">{{ statusText }}</span>
+              <span v-if="hasSqlSelection" class="selection-hint">仅执行选中内容</span>
+              <span class="shortcut-hint"><kbd>Ctrl/⌘</kbd><kbd>Enter</kbd> 运行</span>
             </div>
-          </Card>
-
-          <Card :bordered="false" :body-style="{ padding: '0' }" class="result-panel">
-            <div class="result-toolbar">
-              <div class="result-tabs">
-                <button type="button" :class="{ active: activeResultTab === 'result' }" @click="activeResultTab = 'result'"><TableOutlined />查询结果<span v-if="resultRows?.length" class="result-count">{{ resultRows.length }}</span></button>
-                <button type="button" :class="{ active: activeResultTab === 'queue' }" @click="activeResultTab = 'queue'"><CloudServerOutlined />查询队列<span v-if="activeQueries.length" class="result-count accent">{{ activeQueries.length }}</span></button>
-              </div>
-              <div class="result-tools">
-                <Tag v-if="resultSummary?.queryId" class="query-id"><span class="status-dot"></span>{{ resultSummary.queryId }}</Tag>
-                <Button size="small" type="text" :disabled="!resultRows?.length" @click="exportResult"><template #icon><DownloadOutlined /></template>导出 CSV</Button>
-                <Button size="small" type="text" :loading="wb.activeLoading.value" @click="refreshQueue"><template #icon><ReloadOutlined /></template></Button>
-              </div>
+            <div class="queue-controls">
+              <Select
+                :value="queueGroup || undefined"
+                class="queue-group-select"
+                placeholder="查询资源组"
+                @update:value="changeQueueGroup"
+              >
+                <Select.Option
+                  v-for="group in queueSummary?.groups ?? []"
+                  :key="group.id"
+                  :value="group.id"
+                  :disabled="!group.available"
+                >
+                  <span class="queue-group-option">
+                    <span>{{ group.name }}</span>
+                    <small>{{ group.available ? `等待 ${group.waiting} · 约 ${group.estimatedWaitSeconds} 秒` : '暂不可用' }}</small>
+                  </span>
+                </Select.Option>
+              </Select>
+              <Select v-model:value="queuePriority" class="priority-select">
+                <Select.Option value="interactive"><FieldTimeOutlined /> 交互优先</Select.Option>
+                <Select.Option value="normal"><ClockCircleOutlined /> 普通队列</Select.Option>
+              </Select>
+              <Button type="primary" :disabled="!queueGroup" :loading="wb.submitting.value" @click="runQuery">
+                <template #icon><PlayCircleOutlined /></template>
+                {{ hasSqlSelection ? '运行选中 SQL' : '运行 SQL' }}
+              </Button>
             </div>
+          </div>
+        </Card>
 
-            <div v-show="activeResultTab === 'result'" class="result-content">
-              <div v-if="status === 'queued' || status === 'running'" class="execution-state">
-                <span class="execution-spinner"><ReloadOutlined /></span>
-                <div><strong>{{ statusText }}</strong><p>{{ status === 'queued' ? '查询将在所选资源组有空闲槽位时自动执行。' : '正在读取数据，完成后会显示结果。' }}</p></div>
-                <Button v-if="firstQueueEntry()" size="small" danger @click="cancelEntry(firstQueueEntry() as QueryQueueEntry)">取消查询</Button>
-              </div>
-              <template v-else-if="resultRows?.length">
-                <div class="result-summary-row">
-                  <div class="summary-message"><span class="summary-indicator">✓</span><span>{{ resultSummary?.summary || '查询完成，结果已返回。' }}</span></div>
-                  <div class="result-tab-switch"><button v-if="analysis" :class="{ active: activeAnalysisTab === 'chart' }" type="button" @click="activeAnalysisTab = 'chart'">趋势图</button><button :class="{ active: activeAnalysisTab === 'table' }" type="button" @click="activeAnalysisTab = 'table'">明细</button></div>
-                </div>
-                <div v-if="activeAnalysisTab === 'chart'" class="chart-box">
-                  <div class="chart-title"><div><span class="chart-label">{{ analysis?.filters || '查询结果' }}</span><small>{{ analysis?.metric || (analysis?.categories ? '节点流入流量 G' : analysis?.unit || '指标值') }}</small></div><div class="chart-metrics"><span>平均 <strong>{{ analysis?.average?.toFixed(2) ?? '-' }}</strong></span><span>峰值 <strong>{{ analysis?.peak?.toFixed(2) ?? '-' }}</strong></span><span>数据点 <strong>{{ resultRows.length }}</strong></span></div></div>
-                  <EchartsUI ref="chartRef" height="212px" />
-                  <div v-if="resultSummary?.warnings?.length" class="chart-note">{{ resultSummary.warnings.join(' ') }}</div>
-                </div>
-                <Table v-else :columns="resultColumns" :data-source="visibleResultRows()" :pagination="false" :scroll="{ x: 720 }" class="result-table" row-key="__rowKey" size="small" />
-                <div v-if="activeAnalysisTab === 'table'" class="table-pagination"><span>{{ elapsed }}</span><a-pagination v-model:current="resultPage" v-model:page-size="resultPageSize" :total="resultRows.length" show-size-changer :page-size-options="['20', '50', '100', '200']" size="small" @change="handleResultPageChange" /></div>
+        <Card :bordered="false" :body-style="{ padding: '0' }" class="pane-card result-panel">
+          <div class="result-toolbar">
+            <div class="panel-tabs">
+              <button type="button" :class="{ active: activeResultTab === 'result' }" @click="activeResultTab = 'result'">
+                查询结果<span v-if="resultRows.length" class="result-count">{{ resultRows.length }}</span>
+              </button>
+              <button type="button" :class="{ active: activeResultTab === 'queue' }" @click="activeResultTab = 'queue'">
+                查询队列<span v-if="activeQueries.length" class="result-count">{{ activeQueries.length }}</span>
+              </button>
+              <button type="button" :class="{ active: activeResultTab === 'saved' }" @click="activeResultTab = 'saved'">
+                已保存<span v-if="savedQueries.length" class="result-count">{{ savedQueries.length }}</span>
+              </button>
+              <button type="button" :class="{ active: activeResultTab === 'recent' }" @click="activeResultTab = 'recent'">
+                最近查询<span v-if="queryHistory.length" class="result-count">{{ queryHistory.length }}</span>
+              </button>
+            </div>
+            <div class="result-tools">
+              <template v-if="activeResultTab === 'result'">
+                <Tag v-if="resultSummary?.queryId" class="query-id">{{ resultSummary.queryId }}</Tag>
+                <Button size="small" type="text" :disabled="!resultRows.length" @click="exportResult">
+                  <template #icon><DownloadOutlined /></template>导出 CSV
+                </Button>
               </template>
-              <div v-else class="result-empty">
-                <span class="empty-illustration"><CodeOutlined /></span>
-                <strong>查询结果将在这里展示</strong>
-                <p>选择资源组并运行 SQL，执行完成后可查看趋势和导出数据。</p>
-              </div>
-              <div v-if="resultRows?.length && activeAnalysisTab === 'chart'" class="result-footer"><span>{{ elapsed }}</span><span>数据按当前环境权限过滤</span></div>
+              <template v-else-if="activeResultTab === 'queue'">
+                <Button size="small" type="text" :loading="wb.activeLoading.value" @click="refreshQueue">
+                  <template #icon><ReloadOutlined /></template>刷新
+                </Button>
+              </template>
+              <template v-else-if="activeResultTab === 'saved'">
+                <Button size="small" type="text" :disabled="!sql" @click="openSaveModal">
+                  <template #icon><SaveOutlined /></template>保存当前 SQL
+                </Button>
+              </template>
             </div>
+          </div>
 
-            <div v-show="activeResultTab === 'queue'" class="queue-panel">
-              <div class="queue-panel-head">
-                <div class="queue-tab-buttons"><button type="button" :class="{ active: activeQueueTab === 'active' }" @click="activeQueueTab = 'active'">执行中 <span>{{ wb.active.value.length }}</span></button><button type="button" :class="{ active: activeQueueTab === 'recent' }" @click="activeQueueTab = 'recent'; wb.loadRecent()">最近完成 <span>{{ wb.recent.value.length }}</span></button></div>
-                <div class="queue-filters"><button type="button" :class="{ active: queueFilter === 'all' }" @click="queueFilter = 'all'">所有</button><button type="button" :class="{ active: queueFilter === 'mine' }" @click="queueFilter = 'mine'">我的</button></div>
+          <div v-show="activeResultTab === 'result'" class="result-content">
+            <div v-if="status === 'queued' || status === 'running'" class="execution-state">
+              <span class="execution-spinner"><ReloadOutlined /></span>
+              <div class="execution-copy">
+                <strong>{{ statusText }}</strong>
+                <p>{{ status === 'queued' ? '等待资源组空闲后自动执行。' : '正在读取数据，完成后会显示结果。' }}</p>
               </div>
-              <div class="queue-table-head"><span>查询</span><span>资源组</span><span>提交者</span><span>状态</span><span>耗时 / 提交时间</span><span></span></div>
-              <div v-for="entry in (activeQueueTab === 'active' ? activeQueries : recentQueries)" :key="entry.id" class="queue-row" :class="{ selected: selectedQueueEntry?.id === entry.id }">
-                <div class="queue-query"><span class="queue-status-marker" :class="`is-${entry.status}`"></span><button type="button" @click="inspectQueueEntry(entry)"><strong>{{ compactQueueSql(entry.sqlPreview) }}</strong><span>{{ entry.id }} · {{ entry.priority === 'interactive' ? '交互优先' : '普通队列' }}</span></button></div>
+              <Button
+                v-if="firstQueueEntry()"
+                size="small"
+                danger
+                :loading="wb.cancelling.value === firstQueueEntry()?.id"
+                @click="cancelEntry(firstQueueEntry() as QueryQueueEntry)"
+              >取消查询</Button>
+            </div>
+            <div v-else-if="status === 'failed'" class="result-error">
+              <div>
+                <strong>查询未完成</strong>
+                <p>{{ wb.error.value || statusText }}</p>
+              </div>
+            </div>
+            <template v-else-if="resultRows.length">
+              <div class="result-summary-row">
+                <span class="summary-message" :title="resultSummary?.summary">{{ resultSummary?.summary || `共 ${resultRows.length} 行结果` }}</span>
+                <div v-if="resultChartData.hasChart" class="result-tab-switch">
+                  <button type="button" :class="{ active: activeAnalysisTab === 'table' }" @click="activeAnalysisTab = 'table'">明细</button>
+                  <button type="button" :class="{ active: activeAnalysisTab === 'chart' }" @click="activeAnalysisTab = 'chart'">趋势图</button>
+                </div>
+              </div>
+              <div v-if="activeAnalysisTab === 'chart' && resultChartData.hasChart" class="chart-box">
+                <div class="chart-title">
+                  <div>
+                    <span class="chart-label">{{ analysis?.filters || '查询结果' }}</span>
+                    <small>{{ resultChartData.metricLabel || '指标值' }}{{ resultChartData.unit && !resultChartData.metricLabel.toLowerCase().includes(resultChartData.unit.toLowerCase()) ? ` · ${resultChartData.unit}` : '' }}</small>
+                  </div>
+                  <div v-if="resultChartData.average !== undefined || resultChartData.peak !== undefined" class="chart-metrics">
+                    <span>平均 <strong>{{ resultChartData.average?.toFixed(2) ?? '-' }}</strong></span>
+                    <span>峰值 <strong>{{ resultChartData.peak?.toFixed(2) ?? '-' }}</strong></span>
+                    <span>数据点 <strong>{{ resultRows.length }}</strong></span>
+                  </div>
+                </div>
+                <div class="chart-canvas">
+                  <EchartsUI ref="chartRef" height="100%" />
+                </div>
+                <div v-if="resultSummary?.warnings?.length" class="chart-note">{{ resultSummary.warnings.join(' ') }}</div>
+              </div>
+              <div v-else class="result-table-wrap">
+                <Table
+                  :columns="resultDisplayColumns"
+                  :data-source="visibleResultRows()"
+                  :pagination="false"
+                  :scroll="{ x: 'max-content' }"
+                  class="result-table"
+                  row-key="__rowKey"
+                  size="small"
+                />
+              </div>
+              <div class="result-footer">
+                <span class="result-footer-meta">{{ elapsed }} · 数据按当前环境权限过滤</span>
+                <a-pagination
+                  v-if="activeAnalysisTab === 'table'"
+                  v-model:current="resultPage"
+                  v-model:page-size="resultPageSize"
+                  :total="resultRows.length"
+                  :page-size-options="['20', '50', '100', '200']"
+                  show-size-changer
+                  size="small"
+                  @change="handleResultPageChange"
+                />
+              </div>
+            </template>
+            <div v-else class="result-empty">
+              <Empty :image="Empty.PRESENTED_IMAGE_SIMPLE" description="运行 SQL 后显示结果" />
+            </div>
+          </div>
+
+          <div v-show="activeResultTab === 'queue'" class="queue-panel">
+            <div class="queue-head">
+              <div class="sub-tabs">
+                <button type="button" :class="{ active: activeQueueTab === 'active' }" @click="activeQueueTab = 'active'">
+                  执行中 <span>{{ wb.active.value.length }}</span>
+                </button>
+                <button type="button" :class="{ active: activeQueueTab === 'recent' }" @click="activeQueueTab = 'recent'; wb.loadRecent()">
+                  最近完成 <span>{{ wb.recent.value.length }}</span>
+                </button>
+              </div>
+              <div class="queue-filters">
+                <button type="button" :class="{ active: queueFilter === 'all' }" @click="queueFilter = 'all'">所有</button>
+                <button type="button" :class="{ active: queueFilter === 'mine' }" @click="queueFilter = 'mine'">我的</button>
+              </div>
+            </div>
+            <details class="queue-stats">
+              <summary>
+                <span class="queue-stats-title">资源与队列概览</span>
+                <span class="queue-stats-brief">运行 {{ queueSummary?.stats.running ?? '-' }} · 等待 {{ queueSummary?.stats.waiting ?? '-' }} · P95 {{ queueSummary?.stats.p95WaitSeconds ?? '-' }} 秒 · 今日成功 {{ queueSummary?.stats.successToday ?? '-' }}</span>
+              </summary>
+              <div class="queue-stats-body">
+                <div class="queue-stat-grid">
+                  <div class="queue-stat"><span>运行中</span><strong>{{ queueSummary?.stats.running ?? '-' }}</strong></div>
+                  <div class="queue-stat"><span>等待中</span><strong>{{ queueSummary?.stats.waiting ?? '-' }}</strong></div>
+                  <div class="queue-stat"><span>P95 等待</span><strong>{{ queueSummary?.stats.p95WaitSeconds ?? '-' }}<small> 秒</small></strong></div>
+                  <div class="queue-stat"><span>今日成功</span><strong>{{ queueSummary?.stats.successToday ?? '-' }}</strong></div>
+                </div>
+                <div v-if="queueSummary?.groups?.length" class="queue-group-usage">
+                  <div v-for="group in queueSummary?.groups ?? []" :key="group.id" class="queue-group-usage-row">
+                    <span class="queue-group-name">{{ group.name }}</span>
+                    <span>并发 {{ group.running }}/{{ group.concurrency }}</span>
+                    <span>等待 {{ group.waiting }}</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <div v-if="selectedQueueEntry" class="queue-detail">
+              <div class="queue-detail-head">
+                <strong>当前队列项</strong>
+                <span>{{ selectedQueueEntry.id }} · {{ queueStatusLabel(selectedQueueEntry.status) }}</span>
+              </div>
+              <p>{{ selectedQueueEntry.sqlPreview }}</p>
+              <p v-if="selectedQueueEntry.errorSummary" class="queue-error">{{ selectedQueueEntry.errorSummary }}</p>
+            </div>
+            <div v-if="wb.error.value && displayedQueueEntries.length" class="queue-warning">{{ wb.error.value }}</div>
+            <div class="queue-scroll">
+              <div class="queue-table-head">
+                <span>查询</span><span>资源组</span><span>提交者</span><span>状态</span><span>耗时 / 提交时间</span><span></span>
+              </div>
+              <div
+                v-for="entry in displayedQueueEntries"
+                :key="entry.id"
+                class="queue-row"
+                :class="{ selected: selectedQueueEntry?.id === entry.id }"
+              >
+                <div class="queue-query">
+                  <span class="queue-status-marker" :class="`is-${entry.status}`"></span>
+                  <button type="button" @click="inspectQueueEntry(entry)">
+                    <strong>{{ compactQueueSql(entry.sqlPreview) }}</strong>
+                    <span>{{ entry.id }} · {{ entry.priority === 'interactive' ? '交互优先' : '普通队列' }}</span>
+                  </button>
+                </div>
                 <div><Tag class="resource-tag">{{ entry.groupName }}</Tag></div>
                 <div class="queue-submitter">{{ entry.submitter }}</div>
-                <div><Tag :color="queueStatusColor(entry.status)">{{ queueStatusLabel(entry.status) }}<template v-if="entry.status === 'queued' && entry.position"> · {{ entry.position }}</template></Tag></div>
-                <div class="queue-time">{{ entry.status === 'queued' || entry.status === 'running' ? fetchDuration(entry.startedAt ?? entry.submittedAt) : formatQueueDuration(entry.durationMs) }}<small>{{ formatQueueTimestamp(entry.submittedAt) }}</small></div>
-                <div class="queue-row-actions"><Button v-if="isQueueJobPending(entry.status)" size="small" type="text" danger :loading="wb.cancelling.value === entry.id" @click="cancelEntry(entry)">取消</Button><Button v-else-if="entry.status === 'success'" size="small" type="link" @click="selectQueueEntry(entry)">查看结果</Button><Button size="small" type="text" @click="inspectQueueEntry(entry)">详情</Button></div>
+                <div>
+                  <Tag :color="queueStatusColor(entry.status)">
+                    {{ queueStatusLabel(entry.status) }}<template v-if="entry.status === 'queued' && entry.position"> · {{ entry.position }}</template>
+                  </Tag>
+                </div>
+                <div class="queue-time">
+                  {{ entry.status === 'queued' || entry.status === 'running' ? fetchDuration(entry.startedAt ?? entry.submittedAt) : formatQueueDuration(entry.durationMs) }}
+                  <small>{{ formatQueueTimestamp(entry.submittedAt) }}</small>
+                </div>
+                <div class="queue-row-actions">
+                  <Button
+                    v-if="isQueueJobPending(entry.status)"
+                    size="small"
+                    type="text"
+                    danger
+                    :loading="wb.cancelling.value === entry.id"
+                    @click="cancelEntry(entry)"
+                  >取消</Button>
+                  <Button v-else-if="entry.status === 'success'" size="small" type="link" @click="selectQueueEntry(entry)">结果</Button>
+                  <Button size="small" type="text" @click="inspectQueueEntry(entry)">详情</Button>
+                </div>
               </div>
-              <div v-if="wb.error.value && (activeQueueTab === 'active' ? activeQueries : recentQueries).length" class="queue-warning">{{ wb.error.value }}</div>
-              <div v-if="!(activeQueueTab === 'active' ? activeQueries : recentQueries).length" class="queue-empty"><span class="empty-illustration"><CloudServerOutlined /></span><strong>{{ queueFilter === 'mine' ? '当前没有你的查询' : '这个队列目前是空的' }}</strong><p>{{ wb.error.value || (queueFilter === 'mine' ? '切换到“所有”可以查看同租户的其他查询。' : '运行一条查询后，排队和执行状态会显示在这里。') }}</p></div>
+              <div v-if="!displayedQueueEntries.length" class="panel-empty">
+                <CloudServerOutlined class="empty-icon" />
+                <strong>{{ queueFilter === 'mine' ? '当前没有你的查询' : '队列为空' }}</strong>
+                <p>{{ wb.error.value || (queueFilter === 'mine' ? '切换到“所有”可查看同租户查询。' : '运行查询后，排队和执行状态会显示在这里。') }}</p>
+              </div>
             </div>
-          </Card>
-
-          <div class="lower-row">
-            <Card :bordered="false" :body-style="{ padding: '15px 17px' }" class="saved-panel" title="已保存查询">
-              <template #extra><Button size="small" type="link" :disabled="!sql" @click="openSaveModal">保存当前 SQL</Button></template>
-              <div class="saved-list">
-                <button v-for="saved in savedQueries.slice(0, 4)" :key="saved.id" type="button" @click="useSaved(saved)"><span class="saved-icon"><CodeOutlined /></span><span class="saved-copy"><strong>{{ saved.label }}</strong><small>{{ compactQueueSql(saved.sql, 56) }}</small></span></button>
-                <div v-if="!savedQueries.length" class="saved-empty">暂无保存的查询</div>
-              </div>
-            </Card>
-            <Card :bordered="false" :body-style="{ padding: '15px 17px' }" class="history-panel" title="最近查询">
-              <template #extra><Button size="small" type="link" @click="queueDrawerOpen = true">查看队列</Button></template>
-              <div class="history-list">
-                <button v-for="entry in queryHistory.slice(0, 4)" :key="entry.id" type="button" @click="useHistory(entry)"><span class="history-time">{{ entry.time }}</span><span class="history-sql"><strong>{{ compactQueueSql(entry.sql, 63) }}</strong><small>{{ entry.duration }}</small></span><span class="history-ok">成功</span></button>
-                <div v-if="!queryHistory.length" class="saved-empty">暂无查询历史</div>
-              </div>
-            </Card>
           </div>
-        </main>
-      </div>
-    </div>
 
-    <a-drawer v-model:open="queueDrawerOpen" title="查询队列监控" placement="right" width="min(96vw, 760px)" class="sql-queue-drawer">
-      <div class="drawer-summary">
-        <div><span>运行中</span><strong>{{ queueSummary?.stats.running ?? '-' }}</strong></div><div><span>等待中</span><strong>{{ queueSummary?.stats.waiting ?? '-' }}</strong></div><div><span>P95 等待</span><strong>{{ queueSummary?.stats.p95WaitSeconds ?? '-' }}<small> 秒</small></strong></div><div><span>今日成功</span><strong>{{ queueSummary?.stats.successToday ?? '-' }}</strong></div>
-      </div>
-      <div class="drawer-resources">
-        <span class="section-caption">资源组</span>
-        <div v-for="group in queueSummary?.groups ?? []" :key="group.id" class="drawer-resource" :class="{ selected: queueGroup === group.id }"><button type="button" @click="selectGroup(group.id)"><strong>{{ group.name }}</strong><span>{{ group.description }}</span><small>{{ group.cpuCores }} vCPU · {{ group.memoryGb }} GB · 并发 {{ group.concurrency }}</small></button><Tag :color="group.available ? 'green' : 'default'">{{ group.available ? `${group.running}/${group.concurrency} 使用中` : '不可用' }}</Tag></div>
-      </div>
-      <div class="drawer-tasks">
-        <div class="drawer-section-head"><span class="section-caption">执行中与排队</span><Button size="small" :loading="wb.activeLoading.value" @click="refreshQueue()">刷新</Button></div>
-        <button v-for="entry in activeQueries" :key="entry.id" type="button" class="drawer-task" @click="selectQueueEntry(entry)"><span class="queue-status-marker" :class="`is-${entry.status}`"></span><span class="drawer-task-copy"><strong>{{ compactQueueSql(entry.sqlPreview) }}</strong><small>{{ entry.groupName }} · {{ entry.submitter }} · {{ formatQueueTimestamp(entry.submittedAt) }}</small></span><Tag :color="queueStatusColor(entry.status)">{{ queueStatusLabel(entry.status) }}</Tag></button>
-        <div v-if="selectedQueueEntry" class="drawer-selected"><span class="section-caption">当前队列项</span><strong>{{ selectedQueueEntry.sqlPreview }}</strong><div><span>{{ selectedQueueEntry.id }}</span><span>{{ queueStatusLabel(selectedQueueEntry.status) }}</span></div></div>
-      </div>
-      <div class="drawer-actions"><Button @click="openQueuePage">打开独立队列视图</Button><Button type="primary" :disabled="!sql" @click="queueDrawerOpen = false; runQuery()">运行当前 SQL</Button></div>
-    </a-drawer>
+          <div v-show="activeResultTab === 'saved'" class="list-panel">
+            <div v-if="savedQueries.length" class="switch-list">
+              <button v-for="saved in savedQueries" :key="saved.id" type="button" @click="useSaved(saved)">
+                <strong>{{ saved.label }}</strong>
+                <small>{{ compactQueueSql(saved.sql, 140) }}</small>
+              </button>
+            </div>
+            <div v-else class="panel-empty">暂无保存的查询</div>
+          </div>
+
+          <div v-show="activeResultTab === 'recent'" class="list-panel">
+            <div v-if="queryHistory.length" class="switch-list history-list">
+              <button v-for="entry in queryHistory" :key="entry.id" type="button" @click="useHistory(entry)">
+                <span class="history-time">{{ entry.time }}</span>
+                <span class="history-copy">
+                  <strong>{{ compactQueueSql(entry.sql, 140) }}</strong>
+                  <small>{{ entry.duration }}</small>
+                </span>
+              </button>
+            </div>
+            <div v-else class="panel-empty">暂无查询历史</div>
+          </div>
+        </Card>
+      </main>
+    </div>
 
     <Modal v-model:open="savedModalOpen" title="保存查询" ok-text="保存" cancel-text="取消" @ok="saveCurrentQuery">
       <a-form-item label="查询名称"><Input v-model:value="savedName" placeholder="例如：KA 日峰贡献" @press-enter="saveCurrentQuery" /></a-form-item>
@@ -967,442 +1351,390 @@ onBeforeUnmount(() => {
   </Page>
 </template>
 
-
-
-
 <style scoped>
+:global(.sql-content) {
+  padding: 10px !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+}
+
 .sql-workbench {
+  --sql-bg: hsl(var(--card));
   --sql-border: hsl(var(--border));
-  --sql-card: hsl(var(--card));
   --sql-ink: hsl(var(--foreground));
   --sql-muted: hsl(var(--muted-foreground));
-  --sql-faint: hsl(var(--muted));
+  --sql-subtle: hsl(var(--muted));
+  --sql-primary: hsl(var(--primary));
+  --sql-destructive: hsl(var(--destructive));
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 6px;
   color: var(--sql-ink);
 }
 
-.sql-mode-tag {
-  border: 1px solid hsl(var(--border));
-  border-radius: 999px;
-  padding: 3px 9px;
-  background: hsl(var(--card));
-}
-
-.status-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-right: 5px;
-  background: #0f9f70;
-  box-shadow: 0 0 0 3px rgb(15 159 112 / 11%);
-}
-
-.resource-strip {
-  display: grid;
-  grid-template-columns: minmax(270px, 1.7fr) repeat(3, minmax(112px, 0.6fr)) minmax(145px, 0.7fr);
-  min-height: 68px;
-  margin-bottom: 14px;
+.pane-card {
   overflow: hidden;
-  border: 1px solid var(--sql-border);
-  border-radius: 11px;
-  background: var(--sql-card);
-  box-shadow: 0 2px 5px rgb(15 23 42 / 3%);
+  border: 1px solid var(--sql-border) !important;
+  border-radius: 10px !important;
+  background: var(--sql-bg);
+  box-shadow: none;
 }
 
-.resource-identity,
-.resource-metric,
-.open-queue {
-  border: 0;
-  border-right: 1px solid var(--sql-border);
-  background: transparent;
-  color: var(--sql-ink);
-}
-
-.resource-identity {
+.pane-card :deep(.ant-card-body) {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  padding: 12px 17px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.resource-identity:hover,
-.open-queue:hover {
-  background: hsl(var(--muted) / 45%);
-}
-
-.resource-icon {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: #e7f7f0;
-  color: #08795a;
-  font-size: 17px;
-}
-
-.resource-copy {
-  display: flex;
-  min-width: 0;
   flex-direction: column;
-  gap: 2px;
-}
-
-.resource-copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.resource-kicker,
-.panel-kicker {
-  color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-  font-weight: 650;
-  letter-spacing: 0.09em;
-}
-
-.resource-health.degraded .status-dot {
-  background: #d97706;
-  box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.12);
-}
-
-.resource-health {
-  margin-left: auto;
-  color: #15855e;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.resource-metric {
-  display: flex;
-  justify-content: center;
-  flex-direction: column;
-  gap: 3px;
-  padding: 9px 17px;
-}
-
-.resource-metric span {
-  color: var(--sql-muted);
-  font-size: 11px;
-}
-
-.resource-metric strong {
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 20px;
-  font-weight: 550;
-  line-height: 1.07;
-}
-
-.resource-metric small {
-  color: var(--sql-muted);
-  font: inherit;
-  font-size: 11px;
-}
-
-.open-queue {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border-right: 0;
-  color: #08795a;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.open-queue span {
-  font-size: 15px;
-}
-
-.workbench-layout {
-  display: flex;
-  align-items: stretch;
-  min-height: 620px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
 }
 
 .catalog-pane {
   flex: 0 0 auto;
-  min-width: 0;
-  transition: width 180ms ease;
-}
-
-.catalog-card,
-.editor-panel,
-.result-panel,
-.saved-panel,
-.history-panel {
-  border: 1px solid var(--sql-border) !important;
-  border-radius: 11px !important;
-  background: var(--sql-card);
-  box-shadow: 0 2px 5px rgb(15 23 42 / 3%);
-}
-
-.catalog-visible {
   height: 100%;
-  min-height: 620px;
-  overflow: hidden;
+  min-width: 0;
+  transition: width 160ms ease;
 }
 
-.catalog-card :deep(.ant-card-body) {
-  min-width: 0;
+.catalog-card {
+  height: 100%;
+}
+
+.catalog-collapsed-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: 5px;
 }
 
 .catalog-head {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  height: 33px;
-  margin-bottom: 12px;
+  gap: 4px;
+  height: 38px;
+  padding: 0 5px 0 10px;
+  border-bottom: 1px solid var(--sql-border);
 }
 
-.catalog-head > div {
+.catalog-heading {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
 }
 
-.catalog-head strong {
+.catalog-heading strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heading-icon {
+  flex: 0 0 auto;
+  color: var(--sql-muted);
   font-size: 14px;
-  font-weight: 650;
+}
+
+.catalog-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.catalog-actions :deep(.ant-btn) {
+  width: 26px;
+  height: 26px;
+  padding: 0;
 }
 
 .catalog-search {
-  height: 32px;
-  margin-bottom: 12px;
+  flex: 0 0 auto;
+  padding: 7px 8px 6px;
 }
 
-.tree-caption {
-  display: flex;
-  justify-content: space-between;
-  margin: 0 2px 8px;
+.catalog-error {
+  margin: 8px;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--destructive) / 30%);
+  border-radius: 6px;
+  background: hsl(var(--destructive) / 10%);
+  color: var(--sql-destructive);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.tree-empty {
+  padding: 24px 10px;
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-  letter-spacing: 0.07em;
+  font-size: 12px;
+  text-align: center;
 }
 
-.catalog-tree {
+.catalog-tree-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 0 4px 6px;
+  overflow: auto;
+}
+
+.catalog-tree-wrap :deep(.ant-tree) {
+  width: 100%;
   min-width: 0;
   max-width: 100%;
-  margin: 0 -6px;
-  overflow: hidden;
+  background: transparent;
 }
 
-.catalog-tree :deep(.ant-tree-list-holder),
-.catalog-tree :deep(.ant-tree-list),
-.catalog-tree :deep(.ant-tree-list-holder-inner),
-.catalog-tree :deep(.ant-tree-treenode) {
+.catalog-tree-wrap :deep(.ant-tree-list-holder),
+.catalog-tree-wrap :deep(.ant-tree-list),
+.catalog-tree-wrap :deep(.ant-tree-list-holder-inner),
+.catalog-tree-wrap :deep(.ant-tree-treenode) {
   width: 100%;
   min-width: 0;
   max-width: 100%;
 }
 
-.catalog-tree :deep(.ant-tree-treenode) {
-  padding-bottom: 2px;
+.catalog-tree-wrap :deep(.ant-tree-list),
+.catalog-tree-wrap :deep(.ant-tree-list-holder),
+.catalog-tree-wrap :deep(.ant-tree-list-holder-inner) {
+  overflow-x: hidden !important;
 }
 
-.catalog-tree :deep(.ant-tree-node-content-wrapper) {
+.catalog-tree-wrap :deep(.ant-tree-treenode) {
+  display: flex;
+  padding-bottom: 1px;
+}
+
+.catalog-tree-wrap :deep(.ant-tree-node-content-wrapper) {
+  flex: 1 1 0%;
   min-width: 0;
-  flex: 1;
+  overflow: hidden;
 }
 
-.catalog-tree :deep(.ant-tree-title) {
+.catalog-tree-wrap :deep(.ant-tree-title) {
   display: block;
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tree-title {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-width: 0;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.tree-use {
-  display: none;
-  flex: 0 0 auto;
-  color: #08795a;
-  font-size: 10px;
-}
-
-.tree-title:hover .tree-use {
-  display: inline-block;
-}
-
-.tree-table-icon,
-.tree-db-icon {
-  color: var(--sql-muted);
-  font-size: 12px;
-}
-
-.tree-empty,
-.catalog-error {
-  margin-top: 20px;
-  padding: 16px 9px;
-  color: var(--sql-muted);
-  text-align: center;
-  font-size: 12px;
-}
-
-.catalog-error {
-  border-radius: 7px;
-  background: hsl(var(--destructive) / 8%);
-  color: hsl(var(--destructive));
-}
-
-.catalog-footer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   width: 100%;
-  margin-top: 13px;
-  padding: 9px 3px 0;
-  border: 0;
-  border-top: 1px solid var(--sql-border);
-  background: transparent;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.tree-node-icon {
+  flex: 0 0 auto;
   color: var(--sql-muted);
-  text-align: left;
-  font-size: 11px;
-  cursor: pointer;
+  font-size: 12px;
 }
 
-.catalog-footer:hover {
-  color: var(--sql-ink);
+.tree-title-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.collapsed-card {
-  min-height: 150px;
-}
-
-.resize-handle {
+.catalog-resize {
   display: flex;
-  flex: 0 0 12px;
+  flex: 0 0 6px;
   align-items: center;
   justify-content: center;
   cursor: col-resize;
+  touch-action: none;
 }
 
-.resize-handle span {
+.catalog-resize span {
   width: 2px;
-  height: 29px;
-  border-radius: 3px;
+  height: 28px;
+  border-radius: 2px;
   background: var(--sql-border);
+  transition: background 150ms ease;
 }
 
-.resize-handle:hover span,
-.resize-handle span.active {
-  background: #0f9f70;
+.catalog-resize:hover span,
+.catalog-resize span.active {
+  background: var(--sql-primary);
 }
 
 .workbench-main {
   display: flex;
-  min-width: 0;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
 }
 
 .editor-panel {
   flex: 0 0 auto;
-  overflow: hidden;
+  height: clamp(260px, 38vh, 330px);
+  min-width: 0;
 }
 
 .editor-toolbar {
   display: flex;
-  min-height: 47px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 5px 11px 5px 16px;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--sql-border);
 }
 
-.editor-heading,
-.editor-actions {
+.editor-heading {
   display: flex;
+  min-width: 0;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
 }
 
 .editor-heading strong {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.editor-icon {
-  color: #08795a;
-  font-size: 16px;
-}
-
-.editor-type-tag {
+.sql-mode-tag {
   margin: 0;
-  border: 0;
-  border-radius: 4px;
-  background: hsl(var(--muted) / 65%);
+  padding-inline: 6px;
+  border-color: var(--sql-border);
+  background: hsl(var(--muted) / 60%);
   color: var(--sql-muted);
   font-size: 10px;
+  line-height: 18px;
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.editor-actions :deep(.ant-btn) {
+  padding-inline: 6px;
 }
 
 .catalog-choice {
-  width: 118px;
+  width: 112px;
+}
+
+.editor-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px;
+}
+
+.editor-body :deep(.trino-sql-editor) {
+  height: 100% !important;
+  border-radius: 6px;
 }
 
 .editor-submit {
   display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  min-height: 50px;
-  padding: 7px 10px 7px 16px;
-  gap: 14px;
+  gap: 6px 10px;
+  min-height: 42px;
+  padding: 4px 8px 4px 10px;
   border-top: 1px solid var(--sql-border);
-  background: hsl(var(--muted) / 15%);
+  background: hsl(var(--muted) / 25%);
 }
 
-.editor-shortcut {
+.editor-status {
   display: flex;
-  gap: 10px;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
   color: var(--sql-muted);
-  font-size: 10px;
+  font-size: 11px;
+}
+
+.status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sql-muted);
+}
+
+.status-dot.is-running,
+.status-dot.is-queued {
+  background: #d97706;
+}
+
+.status-dot.is-success {
+  background: #16a34a;
+}
+
+.status-dot.is-failed {
+  background: var(--sql-destructive);
+}
+
+.status-text {
+  overflow: hidden;
+  max-width: 150px;
+  color: var(--sql-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-hint,
+.shortcut-hint {
+  color: var(--sql-muted);
+  white-space: nowrap;
 }
 
 kbd {
   display: inline-block;
-  margin: 0 2px 0 0;
-  padding: 1px 4px;
+  margin-right: 2px;
+  padding: 0 4px;
   border: 1px solid var(--sql-border);
   border-radius: 3px;
+  background: var(--sql-bg);
   font-family: inherit;
   font-size: 9px;
+  line-height: 15px;
 }
 
 .queue-controls {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .queue-group-select {
-  width: 213px;
+  width: 196px;
 }
 
 .priority-select {
-  width: 107px;
+  width: 128px;
 }
 
 .queue-group-option {
-  display: flex;
-  justify-content: space-between;
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
 }
 
@@ -1412,153 +1744,125 @@ kbd {
 }
 
 .result-panel {
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
+  min-height: 0;
 }
 
 .result-toolbar {
   display: flex;
-  min-height: 48px;
+  flex: 0 0 auto;
   align-items: stretch;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  min-height: 40px;
+  padding-right: 6px;
   border-bottom: 1px solid var(--sql-border);
 }
 
-.result-tabs {
+.panel-tabs {
   display: flex;
+  min-width: 0;
   align-items: stretch;
-  gap: 22px;
-  padding-left: 16px;
+  gap: 2px;
+  padding-left: 8px;
+  overflow-x: auto;
 }
 
-.result-tabs button,
-.queue-tab-buttons button,
-.queue-warning {
-  margin: 12px 20px;
-  padding: 9px 12px;
-  border: 1px solid #fde68a;
-  border-radius: 8px;
-  color: #92400e;
-  background: #fffbeb;
-  font-size: 12px;
-}
-
-.queue-filters button,
-.result-tab-switch button {
+.panel-tabs button {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
   border: 0;
   background: transparent;
   color: var(--sql-muted);
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.result-tabs button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 2px;
-}
-
-.result-tabs button.active {
+.panel-tabs button:hover {
   color: var(--sql-ink);
-  font-weight: 650;
 }
 
-.result-tabs button.active::after {
+.panel-tabs button.active {
+  color: var(--sql-ink);
+  font-weight: 600;
+}
+
+.panel-tabs button.active::after {
   position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
+  right: 8px;
+  bottom: 0;
+  left: 8px;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: #0f9f70;
+  background: var(--sql-primary);
   content: "";
 }
 
 .result-count {
   display: inline-flex;
-  min-width: 17px;
-  height: 17px;
+  min-width: 16px;
+  height: 16px;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
-  background: var(--sql-faint);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-}
-
-.result-count.accent {
-  background: #e7f7f0;
-  color: #08795a;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--sql-subtle);
+  color: var(--sql-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
 }
 
 .result-tools {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  padding: 0 8px;
-  gap: 4px;
+  gap: 2px;
 }
 
 .query-id {
-  max-width: 190px;
-  margin: 0 4px 0 0;
+  max-width: 170px;
+  margin: 0 2px 0 0;
   overflow: hidden;
-  border: 0;
-  border-radius: 4px;
-  background: hsl(var(--muted) / 58%);
+  border-color: var(--sql-border);
+  background: transparent;
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.query-id .status-dot {
-  width: 5px;
-  height: 5px;
-  margin-right: 4px;
-}
-
 .result-content {
-  min-height: 300px;
-}
-
-.result-summary-row,
-.chart-title,
-.result-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 15px;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .result-summary-row {
-  min-height: 48px;
-  padding: 9px 16px;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 12px;
   border-bottom: 1px solid var(--sql-border);
 }
 
 .summary-message {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 8px;
+  overflow: hidden;
   color: var(--sql-muted);
   font-size: 12px;
-}
-
-.summary-indicator {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: #e5f8ef;
-  color: #08795a;
-  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .result-tab-switch {
@@ -1570,144 +1874,130 @@ kbd {
 }
 
 .result-tab-switch button {
-  min-width: 54px;
-  padding: 4px 10px;
+  padding: 3px 10px;
+  border: 0;
   border-radius: 4px;
-  font-size: 10px;
+  background: transparent;
+  color: var(--sql-muted);
+  font-size: 11px;
+  cursor: pointer;
 }
 
 .result-tab-switch button.active {
-  background: var(--sql-card);
+  background: var(--sql-bg);
   color: var(--sql-ink);
-  box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 10%);
 }
 
-.chart-box {
-  padding: 14px 18px 7px;
+.result-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
-.chart-title {
-  align-items: flex-start;
-  margin-bottom: 4px;
-}
-
-.chart-title > div:first-child {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.chart-label {
-  color: var(--sql-ink);
+.result-table :deep(.ant-table) {
+  background: transparent;
   font-size: 12px;
-  font-weight: 600;
 }
 
-.chart-title small,
-.chart-metrics,
-.chart-note {
+.result-table :deep(.ant-table-thead > tr > th) {
+  padding: 6px 10px;
+  border-color: var(--sql-border);
+  background: hsl(var(--muted) / 45%);
   color: var(--sql-muted);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.chart-metrics {
-  display: flex;
-  gap: 15px;
+.result-table :deep(.ant-table-tbody > tr > td) {
+  padding: 6px 10px;
+  border-color: hsl(var(--border) / 60%);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.chart-metrics strong {
-  color: var(--sql-ink);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-weight: 600;
+.result-table :deep(.ant-table-tbody > tr:hover > td) {
+  background: hsl(var(--muted) / 35%);
 }
 
-.chart-note {
-  padding: 7px 0 1px;
-  border-top: 1px dashed var(--sql-border);
+.result-table :deep(.ant-table-placeholder:hover > td) {
+  background: transparent !important;
 }
 
 .result-footer {
-  min-height: 37px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--sql-border);
-  color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 10px;
-}
-
-.result-empty,
-.queue-empty {
   display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  min-height: 260px;
-  padding: 25px;
-  color: var(--sql-muted);
-  text-align: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-height: 38px;
+  padding: 3px 12px;
+  border-top: 1px solid var(--sql-border);
 }
 
-.result-empty .empty-illustration,
-.queue-empty .empty-illustration {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  margin-bottom: 10px;
-  border-radius: 10px;
-  background: hsl(var(--muted) / 48%);
-  color: #08795a;
-  font-size: 19px;
-}
-
-.result-empty strong,
-.queue-empty strong {
-  color: var(--sql-ink);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.result-empty p,
-.queue-empty p {
-  margin: 5px 0 0;
+.result-footer-meta {
   color: var(--sql-muted);
   font-size: 11px;
 }
 
+.result-empty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.result-empty :deep(.ant-empty) {
+  margin: 0;
+}
+
+.result-empty :deep(.ant-empty-description) {
+  color: var(--sql-muted);
+  font-size: 12px;
+}
+
 .execution-state {
   display: flex;
-  align-items: center;
-  min-height: 250px;
-  padding: 30px;
-  gap: 12px;
-  color: var(--sql-ink);
-}
-
-.execution-state > div {
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
 }
 
-.execution-state strong {
-  font-size: 14px;
+.execution-copy {
+  min-width: 0;
+  flex: 1;
+  max-width: 420px;
 }
 
-.execution-state p {
-  margin: 4px 0 0;
+.execution-copy strong {
+  font-size: 13px;
+}
+
+.execution-copy p {
+  margin: 3px 0 0;
   color: var(--sql-muted);
   font-size: 12px;
 }
 
 .execution-spinner {
   display: grid;
-  width: 31px;
-  height: 31px;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
   place-items: center;
   border-radius: 50%;
-  background: #e7f7f0;
-  color: #08795a;
+  background: hsl(var(--primary) / 12%);
+  color: var(--sql-primary);
 }
 
-.execution-spinner svg {
+.execution-spinner :deep(svg) {
   animation: query-spin 1.4s linear infinite;
 }
 
@@ -1717,98 +2007,338 @@ kbd {
   }
 }
 
-.result-table {
-  padding: 0 16px;
+.result-error {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
 }
 
-.table-pagination {
+.result-error strong {
+  color: var(--sql-destructive);
+  font-size: 13px;
+}
+
+.result-error p {
+  margin: 4px 0 0;
+  color: var(--sql-muted);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.chart-box {
   display: flex;
-  align-items: center;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 14px 6px;
+}
+
+.chart-title {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 11px 16px;
-  border-top: 1px solid var(--sql-border);
+  gap: 6px 12px;
+  margin-bottom: 4px;
+}
+
+.chart-label {
+  color: var(--sql-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chart-title small {
+  display: block;
+  margin-top: 2px;
+  color: var(--sql-muted);
+  font-size: 11px;
+}
+
+.chart-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--sql-muted);
+  font-size: 11px;
+}
+
+.chart-metrics strong {
+  color: var(--sql-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.chart-canvas {
+  flex: 1;
+  min-height: 130px;
+}
+
+.chart-note {
+  flex: 0 0 auto;
+  padding-top: 4px;
+  border-top: 1px dashed var(--sql-border);
   color: var(--sql-muted);
   font-size: 11px;
 }
 
 .queue-panel {
-  min-height: 314px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.queue-panel-head {
+.queue-head {
   display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px 3px;
+  gap: 6px 10px;
+  padding: 5px 12px;
 }
 
-.queue-tab-buttons {
+.sub-tabs {
   display: flex;
-  gap: 17px;
+  gap: 14px;
 }
 
-.queue-tab-buttons button {
-  padding: 6px 0;
+.sub-tabs button {
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--sql-muted);
   font-size: 12px;
+  cursor: pointer;
 }
 
-.queue-tab-buttons button span {
+.sub-tabs button.active {
+  color: var(--sql-ink);
+  font-weight: 600;
+}
+
+.sub-tabs button span {
   margin-left: 3px;
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
-}
-
-.queue-tab-buttons button.active,
-.queue-filters button.active {
-  color: var(--sql-ink);
-  font-weight: 650;
 }
 
 .queue-filters {
   display: flex;
   padding: 2px;
   border-radius: 5px;
-  background: hsl(var(--muted) / 58%);
+  background: hsl(var(--muted) / 60%);
 }
 
 .queue-filters button {
-  min-width: 38px;
-  padding: 3px 7px;
+  padding: 2px 8px;
+  border: 0;
   border-radius: 4px;
-  font-size: 10px;
+  background: transparent;
+  color: var(--sql-muted);
+  font-size: 11px;
+  cursor: pointer;
 }
 
 .queue-filters button.active {
-  background: var(--sql-card);
+  background: var(--sql-bg);
+  color: var(--sql-ink);
   font-weight: 500;
+}
+
+.queue-stats {
+  flex: 0 0 auto;
+  margin: 0 12px 6px;
+  border: 1px solid var(--sql-border);
+  border-radius: 6px;
+  background: hsl(var(--muted) / 20%);
+  font-size: 11px;
+}
+
+.queue-stats summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 5px 9px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.queue-stats summary::-webkit-details-marker {
+  display: none;
+}
+
+.queue-stats-title {
+  color: var(--sql-ink);
+  font-weight: 500;
+}
+
+.queue-stats-title::before {
+  display: inline-block;
+  margin-right: 4px;
+  color: var(--sql-muted);
+  content: "▸";
+  transition: transform 120ms ease;
+}
+
+.queue-stats[open] .queue-stats-title::before {
+  transform: rotate(90deg);
+}
+
+.queue-stats-brief {
+  color: var(--sql-muted);
+  font-size: 10px;
+}
+
+.queue-stats-body {
+  padding: 0 9px 8px;
+  border-top: 1px solid hsl(var(--border) / 60%);
+}
+
+.queue-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 7px 0;
+}
+
+.queue-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.queue-stat span {
+  color: var(--sql-muted);
+  font-size: 10px;
+}
+
+.queue-stat strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+
+.queue-stat small {
+  color: var(--sql-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.queue-group-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 6px;
+  border-top: 1px dashed hsl(var(--border) / 60%);
+}
+
+.queue-group-usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--sql-muted);
+  font-size: 10px;
+}
+
+.queue-group-name {
+  overflow: hidden;
+  color: var(--sql-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-detail {
+  flex: 0 0 auto;
+  margin: 0 12px 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--sql-border);
+  border-radius: 6px;
+  background: hsl(var(--muted) / 28%);
+}
+
+.queue-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  color: var(--sql-muted);
+  font-size: 11px;
+}
+
+.queue-detail-head strong {
+  color: var(--sql-ink);
+  font-size: 12px;
+}
+
+.queue-detail p {
+  max-height: 56px;
+  margin: 5px 0 0;
+  overflow: auto;
+  color: var(--sql-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.queue-detail .queue-error {
+  color: var(--sql-destructive);
+}
+
+.queue-warning {
+  flex: 0 0 auto;
+  margin: 0 12px 6px;
+  padding: 6px 9px;
+  border: 1px solid hsl(var(--destructive) / 35%);
+  border-radius: 6px;
+  background: hsl(var(--destructive) / 10%);
+  color: var(--sql-destructive);
+  font-size: 11px;
+}
+
+.queue-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .queue-table-head,
 .queue-row {
   display: grid;
-  grid-template-columns: minmax(260px, 2.5fr) 106px 90px 106px 108px 108px;
+  grid-template-columns: minmax(140px, 1fr) 72px 60px 80px 92px 84px;
   align-items: center;
-  gap: 8px;
-  padding: 0 16px;
+  gap: 6px;
+  min-width: 560px;
+  padding: 0 8px;
 }
 
 .queue-table-head {
-  height: 31px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  border-top: 1px solid hsl(var(--border) / 60%);
+  border-bottom: 1px solid hsl(var(--border) / 60%);
+  background: var(--sql-bg);
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-  letter-spacing: 0.03em;
+  font-size: 10px;
 }
 
 .queue-row {
-  min-height: 57px;
-  border-top: 1px solid hsl(var(--border) / 65%);
+  min-height: 46px;
+  border-bottom: 1px solid hsl(var(--border) / 55%);
 }
 
 .queue-row.selected {
-  background: hsl(var(--muted) / 24%);
+  background: hsl(var(--muted) / 40%);
 }
 
 .queue-query {
@@ -1821,15 +2351,15 @@ kbd {
 .queue-status-marker {
   display: block;
   flex: 0 0 auto;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   margin-top: 7px;
   border-radius: 50%;
-  background: #0f9f70;
+  background: #16a34a;
 }
 
 .queue-status-marker.is-queued {
-  background: #1677ff;
+  background: #2563eb;
 }
 
 .queue-status-marker.is-running {
@@ -1837,16 +2367,17 @@ kbd {
 }
 
 .queue-status-marker.is-failed {
-  background: #dc2626;
+  background: var(--sql-destructive);
 }
 
 .queue-status-marker.is-cancelled {
-  background: #94a3b8;
+  background: var(--sql-muted);
 }
 
 .queue-query button {
   display: block;
   min-width: 0;
+  padding: 0;
   overflow: hidden;
   border: 0;
   background: transparent;
@@ -1858,21 +2389,21 @@ kbd {
 .queue-query strong {
   display: block;
   overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 10px;
-  font-weight: 500;
 }
 
 .queue-query span,
 .queue-time small {
   display: block;
-  overflow: hidden;
   margin-top: 2px;
+  overflow: hidden;
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1889,14 +2420,14 @@ kbd {
   margin: 0;
   border-color: var(--sql-border);
   border-radius: 4px;
-  background: hsl(var(--muted) / 38%);
+  background: hsl(var(--muted) / 40%);
   color: var(--sql-muted);
   font-size: 10px;
 }
 
 .queue-time {
   color: var(--sql-ink);
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
 }
 
@@ -1904,7 +2435,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0;
+  gap: 1px;
 }
 
 .queue-row-actions :deep(.ant-btn) {
@@ -1912,366 +2443,156 @@ kbd {
   font-size: 11px;
 }
 
-.lower-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.saved-panel :deep(.ant-card-head),
-.history-panel :deep(.ant-card-head) {
-  min-height: 41px;
-  padding: 0 17px;
-  border-color: var(--sql-border);
-}
-
-.saved-panel :deep(.ant-card-head-title),
-.history-panel :deep(.ant-card-head-title) {
-  padding: 10px 0;
+.panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 20px 14px;
+  color: var(--sql-muted);
   font-size: 12px;
+  text-align: center;
 }
 
-.saved-list,
-.history-list {
-  display: grid;
+.panel-empty strong {
+  color: var(--sql-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.panel-empty p {
+  max-width: 360px;
+  margin: 0;
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.empty-icon {
+  color: var(--sql-muted);
+  font-size: 22px;
+}
+
+.list-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px;
+  overflow: auto;
+}
+
+.switch-list {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
 
-.saved-list button,
-.history-list button {
+.switch-list button {
   display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 9px;
-  padding: 5px 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--sql-ink);
   text-align: left;
   cursor: pointer;
 }
 
-.saved-list button:hover,
-.history-list button:hover {
-  background: hsl(var(--muted) / 40%);
+.switch-list button:hover {
+  background: hsl(var(--muted) / 45%);
 }
 
-.saved-icon {
-  display: grid;
-  flex: 0 0 auto;
-  width: 25px;
-  height: 25px;
-  place-items: center;
-  border-radius: 5px;
-  background: hsl(var(--muted) / 58%);
-  color: var(--sql-muted);
-  font-size: 11px;
+.switch-list strong {
+  font-size: 12px;
+  font-weight: 500;
 }
 
-.saved-copy,
-.history-sql {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.saved-copy strong,
-.history-sql strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 550;
-}
-
-.saved-copy small,
-.history-sql small {
+.switch-list small {
+  width: 100%;
   overflow: hidden;
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.saved-empty {
-  min-height: 35px;
-  padding: 8px 4px;
-  color: var(--sql-muted);
-  font-size: 11px;
+.history-list button {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
 }
 
 .history-time {
-  width: 41px;
   flex: 0 0 auto;
+  width: 48px;
   color: var(--sql-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-}
-
-.history-ok {
-  flex: 0 0 auto;
-  color: #15855e;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
 }
 
-.drawer-summary {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  overflow: hidden;
-  margin-bottom: 21px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
-}
-
-.drawer-summary div {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px 13px;
-  border-right: 1px solid hsl(var(--border));
-}
-
-.drawer-summary div:last-child {
-  border-right: 0;
-}
-
-.drawer-summary span {
-  color: hsl(var(--muted-foreground));
-  font-size: 10px;
-}
-
-.drawer-summary strong {
-  color: hsl(var(--foreground));
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 19px;
-  font-weight: 550;
-}
-
-.drawer-summary small {
-  color: hsl(var(--muted-foreground));
-  font-size: 10px;
-}
-
-.section-caption {
-  display: block;
-  margin-bottom: 8px;
-  color: hsl(var(--muted-foreground));
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-  letter-spacing: 0.08em;
-}
-
-.drawer-resource {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 11px;
-  border: 1px solid transparent;
-  border-bottom: 1px solid hsl(var(--border) / 60%);
-}
-
-.drawer-resource.selected {
-  border-color: hsl(var(--border));
-  border-left: 2px solid #0f9f70;
-  border-radius: 6px;
-  background: hsl(var(--muted) / 32%);
-}
-
-.drawer-resource > button {
+.history-copy {
   display: flex;
   min-width: 0;
   flex: 1;
-  align-items: flex-start;
   flex-direction: column;
   gap: 2px;
-  border: 0;
-  background: transparent;
-  color: hsl(var(--foreground));
-  text-align: left;
-  cursor: pointer;
 }
 
-.drawer-resource strong {
-  font-size: 12px;
-}
-
-.drawer-resource span,
-.drawer-resource small {
-  color: hsl(var(--muted-foreground));
-  font-size: 10px;
-}
-
-.drawer-task {
-  display: flex;
-  width: 100%;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 2px;
-  border: 0;
-  border-bottom: 1px solid hsl(var(--border) / 60%);
-  background: transparent;
-  color: hsl(var(--foreground));
-  text-align: left;
-  cursor: pointer;
-}
-
-.drawer-tasks {
-  margin-top: 21px;
-}
-
-.drawer-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.drawer-task-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.drawer-task-copy strong {
+.history-copy strong {
   overflow: hidden;
-  color: hsl(var(--foreground));
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 10px;
-  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.drawer-task-copy small {
-  color: hsl(var(--muted-foreground));
-  font-size: 10px;
-}
-
-.drawer-selected {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-top: 17px;
-  padding: 12px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
-  background: hsl(var(--muted) / 22%);
-}
-
-.drawer-selected .section-caption {
-  margin: 0;
-}
-
-.drawer-selected > strong {
-  color: hsl(var(--foreground));
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 10px;
-  font-weight: 500;
-}
-
-.drawer-selected > div {
-  display: flex;
-  gap: 10px;
-  color: hsl(var(--muted-foreground));
-  font-size: 10px;
-}
-
-.drawer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 20px;
 }
 
 .saved-modal-preview {
   padding: 10px;
   border-radius: 5px;
   background: hsl(var(--muted) / 55%);
-  color: hsl(var(--muted-foreground));
-  font-family: "SFMono-Regular", Consolas, monospace;
+  color: var(--sql-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
   word-break: break-all;
 }
 
-@media (max-width: 1279px) {
-  .resource-strip {
-    grid-template-columns: minmax(200px, 1.4fr) repeat(3, 0.6fr);
+@media (max-width: 860px) {
+  .catalog-pane:not(.is-collapsed) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    box-shadow: 0 8px 28px rgb(0 0 0 / 28%);
   }
 
-  .resource-p95 {
+  .catalog-pane.is-collapsed {
+    position: relative;
+  }
+
+  .catalog-resize {
     display: none;
   }
 
-  .open-queue {
-    grid-column: 1 / -1;
-    padding: 8px;
-    border-top: 1px solid var(--sql-border);
+  .sql-workbench {
+    gap: 6px;
   }
 
-  .resource-health,
-  .desktop-catalog,
-  .resize-handle {
-    display: none;
-  }
-
-  .queue-table-head,
-  .queue-row {
-    grid-template-columns: minmax(230px, 2fr) 110px 100px 100px;
-  }
-
-  .queue-table-head span:nth-child(3),
-  .queue-row > div:nth-child(3),
-  .queue-table-head span:nth-child(5),
-  .queue-row > div:nth-child(5) {
-    display: none;
+  .editor-panel {
+    height: clamp(230px, 36vh, 300px);
   }
 }
 
-@media (max-width: 850px) {
-  .resource-strip {
-    grid-template-columns: 1fr 1fr 1fr;
-  }
-
-  .resource-identity {
-    grid-column: 1 / -1;
-    border-bottom: 1px solid var(--sql-border);
-    border-right: 0;
-  }
-
-  .resource-p95 {
-    display: flex;
-    border-right: 0;
-  }
-
-  .open-queue {
-    display: none;
-  }
-
-  .editor-toolbar {
-    flex-wrap: wrap;
-    padding: 9px 12px;
-  }
-
-  .editor-actions {
-    width: 100%;
-    flex-wrap: wrap;
-    padding-left: 0;
-  }
-
+@media (max-width: 640px) {
+  .editor-toolbar,
   .editor-submit {
-    flex-wrap: wrap;
-    padding: 8px 10px;
+    align-items: flex-start;
+    flex-direction: column;
   }
 
-  .editor-shortcut {
-    display: none;
-  }
-
+  .editor-actions,
   .queue-controls {
     width: 100%;
   }
@@ -2279,58 +2600,31 @@ kbd {
   .queue-group-select {
     flex: 1;
     width: auto;
-  }
-
-  .lower-row {
-    grid-template-columns: 1fr;
+    min-width: 140px;
   }
 
   .result-toolbar {
     flex-wrap: wrap;
-    padding-bottom: 5px;
+    padding: 4px 6px 4px 0;
+  }
+
+  .panel-tabs {
+    width: 100%;
+    padding-left: 4px;
   }
 
   .result-tools {
-    padding-left: 16px;
+    padding-left: 8px;
   }
 
-  .queue-table-head {
+  .shortcut-hint {
     display: none;
   }
+}
 
-  .queue-row {
-    display: flex;
-    flex-wrap: wrap;
-    padding: 10px 13px;
-    gap: 5px 8px;
-  }
-
-  .queue-query {
-    width: 100%;
-    flex-basis: 100%;
-  }
-
-  .queue-row > div:nth-child(3),
-  .queue-row > div:nth-child(5) {
-    display: none;
-  }
-
-  .chart-title {
-    flex-direction: column;
-    gap: 7px;
-  }
-
-  .drawer-summary {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .drawer-summary div:nth-child(2) {
-    border-right: 0;
-  }
-
-  .drawer-summary div:nth-child(3),
-  .drawer-summary div:nth-child(4) {
-    border-top: 1px solid hsl(var(--border));
+@media (max-height: 660px) {
+  .editor-panel {
+    height: 230px;
   }
 }
 
@@ -2339,7 +2633,7 @@ kbd {
     transition: none;
   }
 
-  .execution-spinner svg {
+  .execution-spinner :deep(svg) {
     animation: none;
   }
 }

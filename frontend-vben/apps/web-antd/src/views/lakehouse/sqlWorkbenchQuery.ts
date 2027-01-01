@@ -401,8 +401,15 @@ export function createQueryWorkbench(
           );
         }
         if (own.status === 'success') {
-          await loadResult(own, userQuery);
-          userQuery = undefined;
+          await loadResult(own, current);
+          if (
+            current !== requestVersion ||
+            userQuery?.id !== own.id ||
+            stopped
+          ) {
+            return;
+          }
+          if (userQuery?.id === own.id) userQuery = undefined;
           input.onDemoFinished?.();
         } else if (own.status === 'failed' || own.status === 'cancelled') {
           onStatus(own.status === 'cancelled' ? 'idle' : 'failed', queueStatusLabel(own.status));
@@ -420,8 +427,16 @@ export function createQueryWorkbench(
     }
   }
 
-  async function loadResult(entry: QueryQueueEntry, preserveQuery?: QueryQueueEntry) {
+  async function loadResult(entry: QueryQueueEntry, expectedRequestVersion?: number) {
     const result = await api.getQueryQueueResult(entry.id);
+    if (
+      expectedRequestVersion !== undefined &&
+      (expectedRequestVersion !== requestVersion ||
+        userQuery?.id !== entry.id ||
+        stopped)
+    ) {
+      return;
+    }
     const shaped = resultFromTrino(result);
     shaped.rows = shaped.rows.map((row) => ({
       ...row,
@@ -431,17 +446,6 @@ export function createQueryWorkbench(
     onStatus('success', '执行成功');
     selectedSql.value = entry.sqlPreview;
     selectedEntry.value = entry;
-    if (preserveQuery && userQuery?.id === preserveQuery.id) {
-      input.result.value = [];
-      input.resultSummary.value = undefined;
-      input.elapsed.value = '';
-      onStatus(
-        preserveQuery.status === 'queued' ? 'queued' : 'running',
-        preserveQuery.status === 'queued'
-          ? `排队中 · 第 ${preserveQuery.position ?? 1} 位`
-          : '正在执行',
-      );
-    }
   }
 
   async function submit(queryText: string) {
@@ -452,6 +456,8 @@ export function createQueryWorkbench(
     }
     submitting.value = true;
     error.value = '';
+    requestVersion += 1;
+    userQuery = undefined;
     clearResult();
     onStatus('queued', '正在提交查询');
     try {
