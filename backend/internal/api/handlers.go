@@ -936,6 +936,9 @@ func statusForError(err error) int {
 	if strings.Contains(message, "版本冲突") || strings.Contains(message, "只读预览") {
 		return http.StatusConflict
 	}
+	if strings.Contains(message, "creationpurpose") || strings.Contains(message, "expectedupdatedat") {
+		return http.StatusBadRequest
+	}
 	if strings.Contains(message, "权限不足") || strings.Contains(message, "无权") || strings.Contains(message, "只能管理当前租户内的成员") || strings.Contains(message, "权限组不属于当前租户") || strings.Contains(message, "权限组不属于用户已分配的租户") {
 		return http.StatusForbidden
 	}

@@ -9,6 +9,11 @@ import (
 	"lakehouse-platform/backend/internal/domain"
 )
 
+const (
+	legacyCDCJobJarURI = "local:///opt/flink/lib/flink-cdc-dist.jar"
+	cdcJobJarURI       = "file:///opt/flink/lib/flink-cdc-dist.jar"
+)
+
 // validateCDCYAMLArtifacts validates the final CDC YAML artifacts immediately
 // before they are saved or released. Reading old previews and resetting jobs
 // intentionally bypass this check so operators can inspect and repair them.

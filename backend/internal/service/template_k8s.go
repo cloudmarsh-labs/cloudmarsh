@@ -82,34 +82,28 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJ
 
 func (s *ArtifactTemplateService) buildGeneratedDefaultFlinkDeployment(job domain.SyncJob) string {
 	template := s.flinkDeploymentTemplateFormat()
-	if isKafkaJob(job) || isCDCJob(job) {
+	if isKafkaJob(job) || isCDCJob(job) || isAccelerationJob(job) {
 		template = withoutBuiltinBatchTuning(template)
+	} else if isLegacyBatchTemplate(template) {
+		template = withFlinkBatchTuning(defaultFlinkDeploymentTemplate())
 	}
 	return s.buildGeneratedFlinkDeploymentWithTemplate(job, template)
 }
 
 func (s *ArtifactTemplateService) buildGeneratedLakehouseFlinkDeployment(job domain.SyncJob) string {
 	template := s.lakehouseFlinkDeploymentTemplateFormat()
+	if isLegacyBatchTemplate(template) {
+		template = defaultLakehouseFlinkDeploymentTemplate()
+	}
 	return s.buildGeneratedFlinkDeploymentWithTemplate(job, template)
 }
 
-// withoutBuiltinBatchTuning derives the streaming baseline from the built-in
-// batch-tuned default. Customized templates are left untouched.
 func withoutBuiltinBatchTuning(template string) string {
-	if isBuiltinFlinkDefaultTemplate(template) {
-		return streamingFlinkDeploymentTemplate()
+	builtin := withFlinkBatchTuning(defaultFlinkDeploymentTemplate())
+	if template == builtin || template == normalizeFlinkDeploymentFetchDepsTemplate(builtin) {
+		return defaultFlinkDeploymentTemplate()
 	}
 	return template
-}
-
-// isDumpFlinkDeploymentRenderTemplate reports whether the template is one of
-// the dump-built deployment baselines. Those templates must render the exact
-// form resources and original Flink memory configuration without injecting
-// extra JVM memory keys or raising process memory minimums.
-func isDumpFlinkDeploymentRenderTemplate(template string) bool {
-	return template == defaultFlinkDeploymentTemplate() ||
-		template == defaultLakehouseFlinkDeploymentTemplate() ||
-		template == streamingFlinkDeploymentTemplate()
 }
 
 func (s *ArtifactTemplateService) buildGeneratedAccelerationFlinkDeployment(job domain.SyncJob) string {
@@ -161,12 +155,7 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRunner(job domain.SyncJob, template string, runnerJarURL string) string {
 	resources := s.ResourceRefs(job)
 	runtimeResources := normalizeFlinkRuntimeResources(job.Resources)
-	tuneMemory := true
-	if isDumpFlinkDeploymentRenderTemplate(template) {
-		runtimeResources = job.Resources
-		tuneMemory = false
-	}
-	rendered := renderFlinkDeploymentTemplateWithMemoryTuning(template, runtimeResources, tuneMemory,
+	rendered := renderFlinkDeploymentTemplate(template, runtimeResources,
 		resources.FlinkDeploymentName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),

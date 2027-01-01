@@ -57,6 +57,104 @@ func normalizeRenderSQLLogCommands(content string) string {
 	return normalized.String()
 }
 
+// normalizeFetchDepsTraceCommands removes xtrace debug output from managed
+// fetch-deps init containers without touching custom init containers or the
+// downloader's own status messages.
+func normalizeFetchDepsTraceCommands(content string) string {
+	if !strings.Contains(content, "fetch-deps") {
+		return content
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(coverPrintfPercent(content)), &document); err != nil || len(document.Content) == 0 {
+		return content
+	}
+	commands := renderSQLLiteralCommandsForNames(document.Content[0], "fetch-deps")
+	if len(commands) == 0 {
+		return content
+	}
+	lines := strings.SplitAfter(content, "\n")
+	lineStarts := make([]int, len(lines))
+	for index := 1; index < len(lines); index++ {
+		lineStarts[index] = lineStarts[index-1] + len(lines[index-1])
+	}
+	replacements := make(map[int]string)
+	for _, command := range commands {
+		start, end, indent, ok := runtimeLogBlockScalarRange(content, command.Line)
+		if !ok {
+			continue
+		}
+		for index, lineStart := range lineStarts {
+			if lineStart < start || lineStart >= end {
+				continue
+			}
+			line := strings.TrimSuffix(strings.TrimSuffix(lines[index], "\n"), "\r")
+			if leadingSpaceCount(line) != indent {
+				continue
+			}
+			switch body := line[indent:]; body {
+			case "set -x", "set -eux":
+				suffix := ""
+				if strings.HasSuffix(lines[index], "\n") {
+					suffix = "\n"
+				}
+				replacements[index] = strings.Repeat(" ", indent) + "set -eu" + suffix
+			}
+		}
+	}
+	if len(replacements) == 0 {
+		return content
+	}
+	var normalized strings.Builder
+	normalized.Grow(len(content))
+	for index, line := range lines {
+		if replacement, ok := replacements[index]; ok {
+			normalized.WriteString(replacement)
+			continue
+		}
+		normalized.WriteString(line)
+	}
+	return normalized.String()
+}
+
+func renderSQLLiteralCommandsForNames(root *yaml.Node, containerNames ...string) []*yaml.Node {
+	allowed := make(map[string]struct{}, len(containerNames))
+	for _, name := range containerNames {
+		allowed[name] = struct{}{}
+	}
+	spec := runtimeLogMappingValue(root, "spec")
+	if spec == nil {
+		return nil
+	}
+	var commands []*yaml.Node
+	for _, name := range []string{"podTemplate", "jobManager", "taskManager"} {
+		podTemplate := runtimeLogMappingValue(spec, name)
+		if podTemplate == nil {
+			continue
+		}
+		podSpec := podTemplate
+		if name == "podTemplate" {
+			podSpec = runtimeLogMappingValue(podTemplate, "spec")
+		}
+		initContainers := runtimeLogMappingValue(podSpec, "initContainers")
+		if initContainers == nil || initContainers.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, container := range initContainers.Content {
+			if nameNode := runtimeLogMappingValue(container, "name"); nameNode == nil {
+				continue
+			} else if _, ok := allowed[nameNode.Value]; !ok {
+				continue
+			}
+			args := runtimeLogMappingValue(container, "args")
+			if args == nil || args.Kind != yaml.SequenceNode || len(args.Content) != 1 || !runtimeLogBlockScalar(args.Content[0]) {
+				continue
+			}
+			commands = append(commands, args.Content[0])
+		}
+	}
+	return commands
+}
+
 func renderSQLLiteralCommands(root *yaml.Node) []*yaml.Node {
 	spec := runtimeLogMappingValue(root, "spec")
 	if spec == nil {
