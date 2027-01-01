@@ -555,7 +555,7 @@ async function releaseJob() {
   const jobId = job.value.id;
   releaseLoading.value = true;
   try {
-    await api.releaseJob(jobId);
+    await api.releaseJob(jobId, job.value.updatedAt);
     message.success('任务发布已提交');
     await loadJob();
     if (job.value?.id === jobId && String(route.params.id ?? '') === jobId) {

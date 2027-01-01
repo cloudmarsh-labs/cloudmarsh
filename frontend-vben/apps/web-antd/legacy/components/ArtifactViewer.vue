@@ -99,7 +99,7 @@ let changeTimer: number | undefined
 
 const showSqlWorkbench = computed(() => {
   const label = (props.primaryLabel || 'Flink SQL').toLowerCase()
-  return current.value === 'sql' && !label.includes('yaml')
+  return props.editable && current.value === 'sql' && !label.includes('yaml')
 })
 
 watch(
@@ -112,6 +112,16 @@ watch(
     lastEmittedSignature.value = artifactSignature(buildDraft())
   },
   { immediate: true }
+)
+
+watch(
+  () => props.editable,
+  (editable) => {
+    if (!editable) {
+      clearPendingChange()
+      workbenchOpen.value = false
+    }
+  }
 )
 
 watch(
@@ -135,6 +145,7 @@ const currentContent = computed({
     return sqlDraft.value
   },
   set(value: string) {
+    if (!props.editable) return
     if (current.value === 'flink') {
       flinkDraft.value = value
     } else if (current.value === 'cron') {
@@ -175,6 +186,7 @@ function clearPendingChange() {
 }
 
 function scheduleChange() {
+  if (!props.editable) return
   clearPendingChange()
   changeTimer = window.setTimeout(() => {
     changeTimer = undefined
@@ -183,6 +195,7 @@ function scheduleChange() {
 }
 
 function emitChange() {
+  if (!props.editable) return
   const next = buildDraft()
   const signature = artifactSignature(next)
   if (signature === lastEmittedSignature.value) {
@@ -193,6 +206,7 @@ function emitChange() {
 }
 
 function flushChange() {
+  if (!props.editable) return
   clearPendingChange()
   emitChange()
 }
@@ -203,6 +217,7 @@ function emitSave() {
 }
 
 function applyWorkbenchSql(sql: string) {
+  if (!props.editable) return
   sqlDraft.value = sql
   current.value = 'sql'
   workbenchOpen.value = false
@@ -224,6 +239,10 @@ defineExpose({
 
 .artifact-tabs {
   margin-bottom: -8px;
+}
+
+.artifact-code-preview {
+  user-select: text;
 }
 
 .artifact-code-frame {

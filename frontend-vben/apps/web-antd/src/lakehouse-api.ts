@@ -130,7 +130,14 @@ export interface LakehouseSource {
   createdAt?: string;
 }
 
-export type LakehouseSourceType = 'mysql' | 'postgresql' | 'clickhouse' | 'kafka' | 'excel' | 'mongodb';
+export type LakehouseSourceType =
+  | 'mysql'
+  | 'clickhouse'
+  | 'excel'
+  | 'mongodb'
+  | 'postgres'
+  | 'postgresql'
+  | 'kafka';
 
 export interface CreateSourcePayload {
   name: string;
@@ -179,6 +186,7 @@ export interface UsableSource {
   databaseName: string;
   databases?: string[];
   scope?: string;
+  connectionOptions?: string;
 }
 
 export interface UsableSourceTable {
@@ -328,21 +336,6 @@ export interface LakehouseTableStructure {
 export interface ExcelUploadResult {
   source: LakehouseSource;
   tables: SourceTable[];
-}
-
-export interface KafkaField {
-  name: string;
-  dataType: string;
-  nullable: boolean;
-  isPrimaryKey?: boolean;
-  comment?: string;
-}
-
-export interface KafkaJobConfig {
-  consumerGroup?: string;
-  startupMode?: 'earliest-offset' | 'latest-offset' | 'group-offsets' | string;
-  jsonSchema?: string;
-  fields?: KafkaField[];
 }
 
 export type SyncMode = 'overwrite' | 'incremental' | 'cdc';
@@ -513,6 +506,62 @@ export interface GrafanaEmbedURL {
   expiresAt?: string;
 }
 
+/**
+ * Why a task was created. New tasks persist this explicitly so the console
+ * never has to reverse-engineer the page type from the execution engine.
+ * Older tasks may not have it; the UI must not guess in that case.
+ */
+export type JobCreationPurpose = 'batch' | 'cdc' | 'kafka' | 'sql';
+
+export interface KafkaField {
+  name: string;
+  dataType: string;
+  nullable?: boolean;
+  isPrimaryKey?: boolean;
+  comment?: string;
+}
+
+export interface KafkaJobConfig {
+  consumerGroup: string;
+  startupMode: 'earliest-offset' | 'group-offsets' | 'latest-offset';
+  jsonSchema?: string;
+  fields: KafkaField[];
+}
+
+export interface KafkaSchemaResult {
+  fields: KafkaField[];
+  sampleCount: number;
+}
+
+export interface CdcJobConfig extends Record<string, unknown> {
+  enabled?: boolean;
+  serverId?: string;
+  serverTimeZone?: string;
+  /** MySQL-only CDC connection option overrides; empty inherits the source. */
+  mysqlConnectionOptions?: string;
+  startupMode?: string;
+  startupOffsetFile?: string;
+  startupOffsetPos?: string;
+  startupTimestampMillis?: string | number;
+  upgradeMode?: string;
+  /** PostgreSQL logical replication slot. Empty means the platform allocates one. */
+  slotName?: string;
+  /** PostgreSQL publication required by the PostgreSQL CDC connector. */
+  publicationName?: string;
+  /** Kafka configuration is also accepted under `cdc` for compatibility. */
+  kafka?: KafkaJobConfig;
+}
+
+/**
+ * PostgreSQL CDC is gated by the backend because the connector and database
+ * prerequisites (wal_level=logical, replication privileges, ...) cannot be
+ * inferred from a successful connection test.
+ */
+export interface PostgresCdcCapability {
+  enabled: boolean;
+  reason: string;
+}
+
 export interface SyncJob {
   id: string;
   name: string;
@@ -520,6 +569,7 @@ export interface SyncJob {
   runtimeName?: string;
   cloneSourceJobId?: string;
   jobType?: 'sql_sync' | 'cdc_yaml' | 'acceleration';
+  creationPurpose?: JobCreationPurpose;
   cloneKind?: string;
   targetSourceId: string;
   sourceId?: string;
@@ -546,7 +596,7 @@ export interface SyncJob {
     columnsSql: string;
   };
   incremental?: { enabled: boolean; conditions: Array<{ field: string; logic?: 'AND' | 'OR' }> };
-  cdc?: Record<string, unknown>;
+  cdc?: CdcJobConfig;
   kafka?: KafkaJobConfig;
   cdcYaml?: Record<string, unknown>;
   sqlMode?: 'template' | 'custom';
@@ -583,16 +633,24 @@ export interface UpdateJobPayload {
   resources: NonNullable<SyncJob['resources']>;
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
-  cdc?: Record<string, unknown>;
+  cdc?: CdcJobConfig;
   kafka?: KafkaJobConfig;
   cdcYaml?: Record<string, unknown>;
   sqlMode?: 'template' | 'custom';
   sqlOverride?: string;
   componentMetricsEnabled?: boolean;
+  /** Manual artifact overrides persisted atomically with the task update. */
+  artifactOverrides?: Partial<Pick<ArtifactPreview, 'sql' | 'flinkDeploymentYaml' | 'cronJobYaml'>>;
+  /**
+   * Optimistic concurrency token. Send the `job.updatedAt` string the editor
+   * loaded; the backend rejects the write when the task changed in between.
+   */
+  expectedUpdatedAt?: string;
 }
 
 export interface CreateJobPayload {
   jobType?: SyncJob['jobType'];
+  creationPurpose?: JobCreationPurpose;
   name: string;
   sourceId: string;
   sourceTableId?: string;
@@ -611,10 +669,35 @@ export interface CreateJobPayload {
   resources: NonNullable<SyncJob['resources']>;
   clickHouseSink?: NonNullable<SyncJob['clickHouseSink']>;
   incremental: NonNullable<SyncJob['incremental']>;
-  cdc?: Record<string, unknown>;
+  cdc?: CdcJobConfig;
   kafka?: KafkaJobConfig;
   cdcYaml?: Record<string, unknown>;
   componentMetricsEnabled?: boolean;
+}
+
+/**
+ * Source/target contract for generating a SQL processing draft. It is a
+ * subset of a normal create payload: no credentials or connection options are
+ * ever sent, and source/target/fields are optional so SQL processing can start
+ * from a blank editor.
+ */
+export interface GenerateJobSqlDraftPayload {
+  sourceId?: string;
+  sourceTableId?: string;
+  sourceCatalog?: string;
+  sourceDatabase?: string;
+  sourceTable?: string;
+  targetSourceId?: string;
+  targetCatalog?: string;
+  targetDatabase?: string;
+  targetTable?: string;
+  syncMode: 'incremental' | 'overwrite';
+  incremental?: NonNullable<CreateJobPayload['incremental']>;
+  fields?: string[];
+}
+
+export interface GenerateJobSqlDraftResponse {
+  sql: string;
 }
 
 export type LakehouseAssetQuality = 'healthy' | 'observing' | 'error' | 'unknown';
@@ -1301,6 +1384,21 @@ export const api = {
   getUsableSources() {
     return requestClient.get<UsableSource[]>('/jobs/catalog/sources');
   },
+  /**
+   * Generate an editable SQL processing draft from the current optional
+   * source/target/field selection. The server owns the SQL dialect, so the
+   * batch preview and “生成初稿” share this single endpoint.
+   */
+  generateJobSqlDraft(payload: GenerateJobSqlDraftPayload) {
+    return requestClient.post<GenerateJobSqlDraftResponse>(
+      '/jobs/sql-draft',
+      payload,
+    );
+  },
+  /** Capability gate for the PostgreSQL streaming (logical replication) entry. */
+  getPostgresCdcCapability() {
+    return requestClient.get<PostgresCdcCapability>('/jobs/postgres-cdc-capability');
+  },
   getUsableSourceTables(sourceId: string) {
     return requestClient.get<UsableSourceTable[]>(
       `/jobs/catalog/sources/${encodeURIComponent(sourceId)}/tables`,
@@ -1309,6 +1407,11 @@ export const api = {
   getUsableSourceTable(sourceId: string, tableId: string) {
     return requestClient.get<UsableSourceTableDetail>(
       `/jobs/catalog/sources/${encodeURIComponent(sourceId)}/tables/${encodeURIComponent(tableId)}`,
+    );
+  },
+  getKafkaSchema(sourceId: string, tableId: string) {
+    return requestClient.get<KafkaSchemaResult>(
+      `/jobs/catalog/sources/${encodeURIComponent(sourceId)}/tables/${encodeURIComponent(tableId)}/kafka-schema`,
     );
   },
   getLakehouseCatalogTables() {
@@ -1323,8 +1426,11 @@ export const api = {
   uploadExcelSource(file: File) {
     return requestClient.upload<ExcelUploadResult>('/sources/excel', { file });
   },
-  releaseJob(id: string) {
-    return requestClient.post<JobRelease>(`/jobs/${encodeURIComponent(id)}/release`);
+  releaseJob(id: string, expectedUpdatedAt?: string) {
+    return requestClient.post<JobRelease>(
+      `/jobs/${encodeURIComponent(id)}/release`,
+      expectedUpdatedAt ? { expectedUpdatedAt } : {},
+    );
   },
   cloneJob(id: string, payload: CloneJobPayload) {
     return requestClient.post<SyncJob>(`/jobs/${encodeURIComponent(id)}/clone`, payload);
@@ -1353,10 +1459,14 @@ export const api = {
       payload,
     );
   },
-  applyJobAISQL(id: string, payload: ApplyAISQLPayload) {
+  applyJobAISQL(
+    id: string,
+    payload: ApplyAISQLPayload,
+    expectedUpdatedAt?: string,
+  ) {
     return requestClient.put<ArtifactPreview>(
       `/jobs/${encodeURIComponent(id)}/ai-sql`,
-      payload,
+      expectedUpdatedAt ? { ...payload, expectedUpdatedAt } : payload,
     );
   },
   planJobResourceScale(id: string) {
@@ -1394,11 +1504,21 @@ export const api = {
   previewJob(id: string) {
     return requestClient.post<ArtifactPreview>(`/jobs/${encodeURIComponent(id)}/preview`);
   },
-  updateJobArtifacts(id: string, payload: ArtifactPreview) {
-    return requestClient.put<ArtifactPreview>(`/jobs/${encodeURIComponent(id)}/artifacts`, payload);
+  updateJobArtifacts(
+    id: string,
+    payload: ArtifactPreview,
+    expectedUpdatedAt?: string,
+  ) {
+    return requestClient.put<ArtifactPreview>(
+      `/jobs/${encodeURIComponent(id)}/artifacts`,
+      expectedUpdatedAt ? { ...payload, expectedUpdatedAt } : payload,
+    );
   },
-  resetJobArtifacts(id: string) {
-    return requestClient.delete<ArtifactPreview>(`/jobs/${encodeURIComponent(id)}/artifacts`);
+  resetJobArtifacts(id: string, expectedUpdatedAt?: string) {
+    return requestClient.delete<ArtifactPreview>(
+      `/jobs/${encodeURIComponent(id)}/artifacts`,
+      expectedUpdatedAt ? { data: { expectedUpdatedAt } } : undefined,
+    );
   },
   listJobReleases(id: string) {
     return requestClient.get<JobRelease[]>(`/jobs/${encodeURIComponent(id)}/releases`);
@@ -1467,10 +1587,10 @@ export const api = {
       { sql },
     );
   },
-  publishFlinkSQL(id: string, sql: string) {
+  publishFlinkSQL(id: string, sql: string, expectedUpdatedAt?: string) {
     return requestClient.post<JobRelease>(
       `/jobs/${encodeURIComponent(id)}/flink-sql/publish`,
-      { sql },
+      expectedUpdatedAt ? { sql, expectedUpdatedAt } : { sql },
     );
   },
   getJobGrafanaEmbedURL(id: string) {
@@ -1478,8 +1598,15 @@ export const api = {
       `/jobs/${encodeURIComponent(id)}/grafana-embed-url`,
     );
   },
-  updateJob(id: string, payload: UpdateJobPayload) {
-    return requestClient.put<SyncJob>(`/jobs/${encodeURIComponent(id)}`, payload);
+  updateJob(
+    id: string,
+    payload: UpdateJobPayload,
+    expectedUpdatedAt?: string,
+  ) {
+    return requestClient.put<SyncJob>(
+      `/jobs/${encodeURIComponent(id)}`,
+      expectedUpdatedAt ? { ...payload, expectedUpdatedAt } : payload,
+    );
   },
   getLakehouseAssetOverview(refresh = false) {
     return requestClient.get<LakehouseAssetOverview>(

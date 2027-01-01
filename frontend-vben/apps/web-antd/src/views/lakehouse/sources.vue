@@ -15,10 +15,23 @@ import {
   type UpdateSourcePayload,
 } from '#/lakehouse-api';
 import {
+  POSTGRES_CONNECTION_OPTIONS_PLACEHOLDER,
+  validatePostgresConnectionOptions,
+} from './utils/sourceConnectionOptions';
+import {
   sourceProbeDatabaseNames,
   sourceProbeLabels,
   sourceProbeTableColumns,
 } from './utils/sourceProbe';
+import MySqlConnectionOptionsFields from './components/MySqlConnectionOptionsFields.vue';
+import {
+  composeMysqlConnectionOptions,
+  DEFAULT_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL,
+  DEFAULT_MYSQL_SSL_MODE,
+  parseMySqlConnectionOptions,
+  validateMysqlConnectionOptions,
+  validateMysqlExtraConnectionOptions,
+} from './mysqlConnectionOptions';
 
 const loading = ref(false);
 const saving = ref(false);
@@ -69,6 +82,55 @@ const sourceForm = reactive<CreateSourcePayload>({
   securityProtocol: 'PLAINTEXT' as KafkaSecurityProtocol,
 });
 
+const mysqlForm = reactive({
+  sslMode: DEFAULT_MYSQL_SSL_MODE as string,
+  allowPublicKeyRetrieval: DEFAULT_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL,
+  extraOptions: '',
+  hasSslMode: false,
+  hasAllowPublicKeyRetrieval: false,
+});
+let mysqlOriginalOptions = '';
+let mysqlBaselineExtra = '';
+let mysqlBaselineSslMode = DEFAULT_MYSQL_SSL_MODE;
+let mysqlBaselineAllow = DEFAULT_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL;
+
+function resetMysqlForm(raw?: string) {
+  const parsed = parseMySqlConnectionOptions(raw);
+  mysqlForm.sslMode = parsed.sslMode;
+  mysqlForm.allowPublicKeyRetrieval = parsed.allowPublicKeyRetrieval;
+  mysqlForm.extraOptions = parsed.extraOptions;
+  mysqlForm.hasSslMode = parsed.hasSslMode;
+  mysqlForm.hasAllowPublicKeyRetrieval = parsed.hasAllowPublicKeyRetrieval;
+  mysqlOriginalOptions = String(raw ?? '').trim();
+  mysqlBaselineExtra = parsed.extraOptions;
+  mysqlBaselineSslMode = parsed.sslMode;
+  mysqlBaselineAllow = parsed.allowPublicKeyRetrieval;
+}
+
+function buildMysqlConnectionOptions() {
+  const editing = Boolean(editingSourceId.value);
+  if (
+    editing &&
+    mysqlForm.sslMode === mysqlBaselineSslMode &&
+    mysqlForm.allowPublicKeyRetrieval === mysqlBaselineAllow &&
+    mysqlForm.extraOptions === mysqlBaselineExtra
+  ) {
+    return mysqlOriginalOptions;
+  }
+  const includeSslMode = !editing || mysqlForm.hasSslMode ||
+    mysqlForm.sslMode !== DEFAULT_MYSQL_SSL_MODE;
+  const includeAllowPublicKeyRetrieval = !editing ||
+    mysqlForm.hasAllowPublicKeyRetrieval ||
+    mysqlForm.allowPublicKeyRetrieval !== DEFAULT_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL;
+  return composeMysqlConnectionOptions({
+    allowPublicKeyRetrieval: mysqlForm.allowPublicKeyRetrieval,
+    extraOptions: mysqlForm.extraOptions,
+    includeAllowPublicKeyRetrieval,
+    includeSslMode,
+    sslMode: mysqlForm.sslMode,
+  });
+}
+
 const editorTitle = computed(() => (editingSourceId.value ? '编辑数据源' : '新增数据源'));
 const sourceTypeLabel: Record<string, string> = { mysql: 'MySQL', postgresql: 'PostgreSQL', clickhouse: 'ClickHouse', kafka: 'Kafka', mongodb: 'MongoDB', excel: 'Excel' };
 const sourceColumns = [
@@ -76,7 +138,7 @@ const sourceColumns = [
   { title: '类型', key: 'type', width: 120 },
   { title: '连接 / 库', key: 'connection', width: 320 },
   { title: '状态 / 最近测试', key: 'status', width: 200 },
-  { title: '操作', key: 'actions', width: 260, fixed: 'right' as const },
+  { title: '操作', key: 'actions', width: 300, fixed: 'right' as const },
 ];
 const probeLabels = computed(() => sourceProbeLabels(activeSource.value?.type));
 const tableColumns = computed(() =>
@@ -92,6 +154,7 @@ function sourceProbeActionLabel(type?: string | null) {
 
 function resetForm() {
   Object.assign(sourceForm, { name: '', type: 'mysql', protocol: undefined, host: '', port: 3306, databaseName: '', username: '', password: '', connectionUri: '', connectionOptions: '', brokers: '', topic: '', consumerGroup: '', securityProtocol: 'PLAINTEXT' as KafkaSecurityProtocol });
+  resetMysqlForm('');
 }
 
 function sourceColor(source: LakehouseSource) {
@@ -267,7 +330,23 @@ async function openEdit(source: LakehouseSource) {
     editingSourceId.value = source.id;
     const detailType = detail.type as LakehouseSourceType;
     const defaultPort = detailType === 'postgresql' ? 5432 : detailType === 'clickhouse' ? 8123 : detailType === 'kafka' ? 9092 : detailType === 'mongodb' ? 0 : 3306;
-    Object.assign(sourceForm, { name: detail.name, type: detailType, protocol: detailType === 'clickhouse' ? (detail.protocol || 'http') : detail.protocol, host: detail.host ?? '', port: detail.port ?? defaultPort, databaseName: detail.databaseName ?? (detailType === 'kafka' ? 'kafka' : ''), username: detail.username ?? '', password: '', connectionUri: '', connectionOptions: detail.connectionOptions ?? '', brokers: detail.brokers ?? detail.host ?? '', topic: detail.topic ?? '', consumerGroup: detail.consumerGroup ?? '', securityProtocol: (detail.securityProtocol ?? 'PLAINTEXT') as KafkaSecurityProtocol });
+    Object.assign(sourceForm, {
+      name: detail.name,
+      type: detailType,
+      protocol: detailType === 'clickhouse' ? (detail.protocol || 'http') : detail.protocol,
+      host: detail.host ?? '',
+      port: detail.port ?? defaultPort,
+      databaseName: detail.databaseName ?? (detailType === 'kafka' ? 'kafka' : ''),
+      username: detail.username ?? '',
+      password: '',
+      connectionUri: '',
+      connectionOptions: detail.connectionOptions ?? '',
+      brokers: detail.brokers ?? detail.host ?? '',
+      topic: detail.topic ?? '',
+      consumerGroup: detail.consumerGroup ?? '',
+      securityProtocol: (detail.securityProtocol ?? 'PLAINTEXT') as KafkaSecurityProtocol,
+    });
+    resetMysqlForm(detailType === 'mysql' ? detail.connectionOptions ?? '' : '');
     editorOpen.value = true;
   } catch (cause) {
     message.error(cause instanceof Error ? cause.message : '数据源详情加载失败');
@@ -295,6 +374,16 @@ function validateForm() {
   if (!sourceForm.host.trim() || !sourceForm.port || !sourceForm.username.trim()) return '请填写主机、端口和用户名';
   if (!editingSourceId.value && !sourceForm.password.trim()) return '请输入数据库密码';
   if (sourceForm.type === 'clickhouse' && !sourceForm.protocol) return '请选择 ClickHouse 协议';
+  if (sourceForm.type === 'postgresql') {
+    const connectionOptionsError = validatePostgresConnectionOptions(sourceForm.connectionOptions);
+    if (connectionOptionsError) return connectionOptionsError;
+  }
+  if (sourceForm.type === 'mysql') {
+    const extraError = validateMysqlExtraConnectionOptions(mysqlForm.extraOptions);
+    if (extraError) return extraError;
+    const connectionOptionsError = validateMysqlConnectionOptions(buildMysqlConnectionOptions());
+    if (connectionOptionsError) return connectionOptionsError;
+  }
   return '';
 }
 
@@ -308,7 +397,23 @@ async function submitSource() {
     const kafkaPortSeparator = kafkaBroker.lastIndexOf(':');
     const kafkaPortCandidate = kafkaPortSeparator > 0 ? Number(kafkaBroker.slice(kafkaPortSeparator + 1)) : Number.NaN;
     const kafkaHost = kafkaPortSeparator > 0 && Number.isFinite(kafkaPortCandidate) ? kafkaBroker.slice(0, kafkaPortSeparator).replace(/^\[|\]$/g, '') : kafkaBroker;
-    const payload: CreateSourcePayload | UpdateSourcePayload = { ...sourceForm, name: sourceForm.name.trim(), host: sourceForm.type === 'kafka' ? kafkaHost : sourceForm.host.trim(), port: sourceForm.type === 'kafka' ? (Number.isFinite(kafkaPortCandidate) && kafkaPortCandidate > 0 ? kafkaPortCandidate : 9092) : sourceForm.port, databaseName: sourceForm.type === 'kafka' ? (sourceForm.databaseName.trim() || 'kafka') : sourceForm.databaseName.trim(), username: sourceForm.username.trim(), password: sourceForm.password.trim(), connectionUri: sourceForm.connectionUri?.trim(), connectionOptions: sourceForm.connectionOptions?.trim(), brokers: sourceForm.brokers?.trim(), topic: sourceForm.topic?.trim(), consumerGroup: sourceForm.consumerGroup?.trim(), securityProtocol: sourceForm.securityProtocol };
+    const payload: CreateSourcePayload | UpdateSourcePayload = {
+      ...sourceForm,
+      name: sourceForm.name.trim(),
+      host: sourceForm.type === 'kafka' ? kafkaHost : sourceForm.host.trim(),
+      port: sourceForm.type === 'kafka' ? (Number.isFinite(kafkaPortCandidate) && kafkaPortCandidate > 0 ? kafkaPortCandidate : 9092) : sourceForm.port,
+      databaseName: sourceForm.type === 'kafka' ? (sourceForm.databaseName.trim() || 'kafka') : sourceForm.databaseName.trim(),
+      username: sourceForm.username.trim(),
+      password: sourceForm.password.trim(),
+      connectionUri: sourceForm.connectionUri?.trim(),
+      connectionOptions: sourceForm.type === 'mysql'
+        ? buildMysqlConnectionOptions()
+        : sourceForm.connectionOptions?.trim(),
+      brokers: sourceForm.brokers?.trim(),
+      topic: sourceForm.topic?.trim(),
+      consumerGroup: sourceForm.consumerGroup?.trim(),
+      securityProtocol: sourceForm.securityProtocol,
+    };
     const source = editing ? await api.updateSource(editingSourceId.value!, payload) : await api.createSource(payload as CreateSourcePayload);
     message.success(editing ? `数据源已更新：${source.name}` : '数据源已创建');
     closeEditor();
@@ -437,11 +542,11 @@ watch(() => sourceForm.type, (type) => {
     sourceForm.protocol = ['http', 'https', 'native'].includes(sourceForm.protocol ?? '') ? sourceForm.protocol : 'http';
     if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(sourceForm.port)) sourceForm.port = clickHouseDefaultPort(sourceForm.protocol);
   } else if (type === 'postgresql') {
-    sourceForm.protocol = undefined; if ([0, 3306, 8123].includes(sourceForm.port)) sourceForm.port = 5432;
+    sourceForm.protocol = undefined; if ([0, 3306, 8123, 9092].includes(sourceForm.port)) sourceForm.port = 5432;
   } else if (type === 'kafka') {
     sourceForm.protocol = undefined; sourceForm.host = ''; sourceForm.port = 9092; sourceForm.databaseName = sourceForm.databaseName || 'kafka'; sourceForm.securityProtocol = sourceForm.securityProtocol || 'PLAINTEXT';
   } else {
-    sourceForm.protocol = undefined; if (sourceForm.port === 0 || sourceForm.port === 8123) sourceForm.port = 3306;
+    sourceForm.protocol = undefined; if ([0, 5432, 8123, 9092].includes(sourceForm.port)) sourceForm.port = 3306;
   }
 });
 
@@ -474,7 +579,7 @@ onMounted(loadSources);
         </Space>
       </div>
       <a-alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
-      <a-table :columns="sourceColumns" :data-source="sources" :loading="loading" :pagination="false" :scroll="{ x: 1140 }" row-key="id">
+      <a-table :columns="sourceColumns" :data-source="sources" :loading="loading" :pagination="false" :scroll="{ x: 1180 }" row-key="id">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'"><div class="font-medium">{{ record.name }}</div><div class="text-xs text-muted-foreground">{{ record.id }}</div></template>
           <template v-else-if="column.key === 'type'"><Tag color="blue">{{ sourceTypeLabel[record.type] ?? record.type }}</Tag></template>
@@ -511,7 +616,13 @@ onMounted(loadSources);
         <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="密码" :required="!editingSourceId"><a-input-password v-model:value="sourceForm.password" :placeholder="editingSourceId ? '留空则保持不变' : '请输入密码'" /></a-form-item>
         <a-form-item v-if="sourceForm.type === 'kafka'" label="SASL 用户名"><a-input v-model:value="sourceForm.username" placeholder="仅 SASL 协议需要" /></a-form-item>
         <a-form-item v-if="sourceForm.type === 'kafka'" label="SASL 密码"><a-input-password v-model:value="sourceForm.password" placeholder="仅 SASL 协议需要" /></a-form-item>
-        <a-form-item v-if="sourceForm.type === 'mysql' || sourceForm.type === 'postgresql' || sourceForm.type === 'clickhouse' || sourceForm.type === 'kafka'" class="md:col-span-2" label="连接参数"><a-textarea v-model:value="sourceForm.connectionOptions" :auto-size="{ minRows: 2, maxRows: 4 }" :placeholder="sourceForm.type === 'postgresql' ? 'sslmode=require\nconnect_timeout=10' : sourceForm.type === 'mysql' ? 'charset=utf8mb4\nparseTime=true' : sourceForm.type === 'kafka' ? 'sasl.mechanism=SCRAM-SHA-512\nauto.offset.reset=earliest' : 'connection_timeout=60000'" /></a-form-item>
+        <MySqlConnectionOptionsFields
+          v-if="sourceForm.type === 'mysql'"
+          v-model:allow-public-key-retrieval="mysqlForm.allowPublicKeyRetrieval"
+          v-model:extra-options="mysqlForm.extraOptions"
+          v-model:ssl-mode="mysqlForm.sslMode"
+        />
+        <a-form-item v-if="sourceForm.type === 'clickhouse' || sourceForm.type === 'postgresql' || sourceForm.type === 'kafka'" class="md:col-span-2" label="连接参数"><a-textarea v-model:value="sourceForm.connectionOptions" :auto-size="{ minRows: 2, maxRows: 4 }" :placeholder="sourceForm.type === 'postgresql' ? POSTGRES_CONNECTION_OPTIONS_PLACEHOLDER : sourceForm.type === 'kafka' ? 'sasl.mechanism=SCRAM-SHA-512\nauto.offset.reset=earliest' : 'connection_timeout=60000'" /><div v-if="sourceForm.type === 'postgresql'" class="mt-1 text-xs text-muted-foreground">每行 key=value，例如 sslmode=disable、connect_timeout=10</div></a-form-item>
       </div></a-form>
     </a-modal>
 
