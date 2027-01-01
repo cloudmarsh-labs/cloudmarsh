@@ -795,11 +795,11 @@ function databaseOptionsFor(rule: PermissionRuleRow) {
 }
 
 function ruleFilterTabLabel(rule: PermissionRuleRow) {
-  return rule.filter?.trim() ? '行过滤（1）' : '行过滤';
+  return rule.filter?.trim() ? '可见行范围（1）' : '可见行范围';
 }
 
 function ruleColumnsTabLabel(rule: PermissionRuleRow) {
-  return rule.columns.length ? `列配置（${rule.columns.length}）` : '列配置';
+  return rule.columns.length ? `列权限与脱敏（${rule.columns.length}）` : '列权限与脱敏';
 }
 
 function resetTenantForm() {
@@ -1543,7 +1543,7 @@ onMounted(load);
                       <div v-if="groupRules(group).length" class="scope-meta">
                         <span class="scope-actions">{{ actionsLabel(unionActions(groupRules(group))) || '未配置操作' }}</span>
                         <span v-if="permissionGroupFilterCount(group)" class="ctl ctl-filter">
-                          行过滤 {{ permissionGroupFilterCount(group) }}
+                          可见行范围 {{ permissionGroupFilterCount(group) }}
                         </span>
                         <span v-if="permissionGroupMaskCount(group)" class="ctl ctl-mask">
                           脱敏 {{ permissionGroupMaskCount(group) }}
@@ -1937,7 +1937,7 @@ onMounted(load);
                 </div>
               </div>
               <div v-if="rule.filter?.trim()" class="rule-block">
-                <span class="rule-block-label">行过滤</span>
+                <span class="rule-block-label">可见行范围</span>
                 <div class="rule-block-body">
                   <code>{{ rule.filter }}</code>
                   <span v-if="rule.filterEnvironment?.user" class="rule-identity">
@@ -1946,7 +1946,7 @@ onMounted(load);
                 </div>
               </div>
               <div v-if="ruleColumns(rule).length" class="rule-block">
-                <span class="rule-block-label">列配置</span>
+                <span class="rule-block-label">列权限与脱敏</span>
                 <div class="rule-block-body column-lines">
                   <div
                     v-for="column in ruleColumns(rule)"
@@ -2141,10 +2141,14 @@ onMounted(load);
 
                   <a-tab-pane key="row" :tab="ruleFilterTabLabel(rule)">
                     <div class="rule-field-grid">
-                      <a-form-item class="mb-0" label="过滤条件">
+                      <a-form-item
+                        class="mb-0"
+                        label="仅显示满足以下条件的行"
+                        tooltip="只填条件，不写 WHERE。相同表的多条授权取并集。"
+                      >
                         <a-input
                           v-model:value="rule.filter"
-                          placeholder="例如 tenant_id = 'growth'"
+                          placeholder="留空不限制，例如 region = '华南'"
                         />
                       </a-form-item>
                       <a-form-item

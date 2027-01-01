@@ -223,11 +223,11 @@ function tablesForDatabase(database: string) {
 }
 
 function ruleFilterLabel(rule: PermissionRuleRow) {
-  return rule.filter?.trim() ? '行过滤：1' : '行过滤';
+  return rule.filter?.trim() ? '可见行范围：1' : '可见行范围';
 }
 
 function ruleColumnsLabel(rule: PermissionRuleRow) {
-  return rule.columns.length ? `列处理：${rule.columns.length}` : '列处理';
+  return rule.columns.length ? `列权限与脱敏：${rule.columns.length}` : '列权限与脱敏';
 }
 
 function close() {
@@ -408,8 +408,8 @@ watch(
           :default-active-key="defaultTab ?? 'permission'"
           size="small"
         >
-          <a-tab-pane key="permission" tab="权限">
-            <a-form-item class="mb-0" label="权限">
+          <a-tab-pane key="permission" tab="操作权限">
+            <a-form-item class="mb-0" label="操作权限">
               <div class="flex flex-wrap items-center gap-2">
                 <a-radio-group
                   v-model:value="rule.actionPreset"
@@ -435,10 +435,14 @@ watch(
           </a-tab-pane>
           <a-tab-pane key="row" :tab="ruleFilterLabel(rule)">
             <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <a-form-item class="mb-0" label="过滤条件">
+              <a-form-item
+                class="mb-0"
+                label="仅显示满足以下条件的行"
+                tooltip="只填条件，不写 WHERE。相同表的多条授权取并集。"
+              >
                 <a-input
                   v-model:value="rule.filter"
-                  placeholder="例如 tenant_id = 'growth'"
+                  placeholder="留空不限制，例如 region = '华南'"
                 />
               </a-form-item>
               <a-form-item v-if="rule.filter?.trim()" class="mb-0" label="执行身份">
