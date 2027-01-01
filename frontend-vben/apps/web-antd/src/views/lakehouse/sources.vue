@@ -329,11 +329,11 @@ async function openEdit(source: LakehouseSource) {
     const detail = await api.getSource(source.id);
     editingSourceId.value = source.id;
     const detailType = detail.type as LakehouseSourceType;
-    const defaultPort = detailType === 'postgresql' ? 5432 : detailType === 'kafka' ? 9092 : 3306;
+    const defaultPort = detailType === 'postgresql' ? 5432 : detailType === 'clickhouse' ? 8123 : detailType === 'kafka' ? 9092 : detailType === 'mongodb' ? 0 : 3306;
     Object.assign(sourceForm, {
       name: detail.name,
       type: detailType,
-      protocol: detail.protocol,
+      protocol: detailType === 'clickhouse' ? (detail.protocol || 'http') : detail.protocol,
       host: detail.host ?? '',
       port: detail.port ?? defaultPort,
       databaseName: detail.databaseName ?? (detailType === 'kafka' ? 'kafka' : ''),
@@ -539,7 +539,8 @@ watch(() => sourceForm.type, (type) => {
   if (type === 'mongodb') {
     sourceForm.protocol = 'mongodb'; sourceForm.host = ''; sourceForm.port = 0; sourceForm.username = '';
   } else if (type === 'clickhouse') {
-    sourceForm.protocol = sourceForm.protocol || 'http'; if (sourceForm.port === 0 || sourceForm.port === 3306) sourceForm.port = 8123;
+    sourceForm.protocol = ['http', 'https', 'native'].includes(sourceForm.protocol ?? '') ? sourceForm.protocol : 'http';
+    if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(sourceForm.port)) sourceForm.port = clickHouseDefaultPort(sourceForm.protocol);
   } else if (type === 'postgresql') {
     sourceForm.protocol = undefined; if ([0, 3306, 8123, 9092].includes(sourceForm.port)) sourceForm.port = 5432;
   } else if (type === 'kafka') {
@@ -547,6 +548,17 @@ watch(() => sourceForm.type, (type) => {
   } else {
     sourceForm.protocol = undefined; if ([0, 5432, 8123, 9092].includes(sourceForm.port)) sourceForm.port = 3306;
   }
+});
+
+function clickHouseDefaultPort(protocol?: string) {
+  if (protocol === 'https') return 8443;
+  if (protocol === 'native') return 9000;
+  return 8123;
+}
+
+watch(() => sourceForm.protocol, (protocol, previousProtocol) => {
+  if (sourceForm.type !== 'clickhouse' || protocol === previousProtocol) return;
+  if ([0, 3306, 5432, 8123, 8443, 9000, 9440].includes(sourceForm.port)) sourceForm.port = clickHouseDefaultPort(protocol);
 });
 
 onMounted(loadSources);
@@ -596,7 +608,7 @@ onMounted(loadSources);
         <a-form-item v-if="sourceForm.type === 'kafka'" label="Consumer Group" required><a-input v-model:value="sourceForm.consumerGroup" placeholder="lakehouse-sync" /></a-form-item>
         <a-form-item v-if="sourceForm.type === 'kafka'" label="安全协议" required><a-select v-model:value="sourceForm.securityProtocol"><a-select-option value="PLAINTEXT">PLAINTEXT</a-select-option><a-select-option value="SSL">SSL</a-select-option><a-select-option value="SASL_PLAINTEXT">SASL_PLAINTEXT</a-select-option><a-select-option value="SASL_SSL">SASL_SSL</a-select-option></a-select></a-form-item>
         <a-form-item v-if="sourceForm.type === 'mongodb'" class="md:col-span-2" label="MongoDB URI" required><a-textarea v-model:value="sourceForm.connectionUri" :auto-size="{ minRows: 3, maxRows: 5 }" placeholder="mongodb://user:password@host:27017/admin" /></a-form-item>
-        <a-form-item v-if="sourceForm.type === 'clickhouse'" label="协议" required><a-select v-model:value="sourceForm.protocol"><a-select-option value="http">HTTP</a-select-option><a-select-option value="native">Native</a-select-option></a-select></a-form-item>
+        <a-form-item v-if="sourceForm.type === 'clickhouse'" label="协议" required><a-select v-model:value="sourceForm.protocol"><a-select-option value="http">HTTP（8123）</a-select-option><a-select-option value="https">HTTPS（8443）</a-select-option><a-select-option value="native">Native（9000/9440）</a-select-option></a-select></a-form-item>
         <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="主机" required><a-input v-model:value="sourceForm.host" placeholder="db.example.local" /></a-form-item>
         <a-form-item v-if="sourceForm.type !== 'mongodb' && sourceForm.type !== 'kafka'" label="端口" required><a-input-number v-model:value="sourceForm.port" :max="65535" :min="1" class="w-full" /></a-form-item>
         <a-form-item v-if="sourceForm.type !== 'kafka'" label="默认数据库" required><a-input v-model:value="sourceForm.databaseName" placeholder="orders" /></a-form-item>

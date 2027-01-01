@@ -26,6 +26,7 @@ import {
   resourceFormValuesForEdit,
 } from './utils/jobResourceDefaults';
 import { isSqlCdcJob as isSqlCdcJobRecord } from './utils/cdcExecutionEngine';
+import { dshEnabled } from '#/platform-features';
 import { parseJobSaveError } from './utils/jobSaveError';
 import {
   applySqlCandidate,
@@ -1035,7 +1036,7 @@ watch(
           >{{ artifactEditMode ? '退出编辑' : '编辑' }}</Button>
           <template v-if="false">
             <Button @click="openAISql">AI 生成 SQL</Button>
-            <Button @click="openFlinkAi">Flink SQL AI</Button>
+            <Button v-if="dshEnabled" @click="openFlinkAi">Flink SQL AI</Button>
             <Button @click="planFlinkSql">SQL 计划</Button>
             <Button :loading="publishing" @click="requestPublishSql">发布 SQL</Button>
           </template>
