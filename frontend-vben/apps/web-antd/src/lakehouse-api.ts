@@ -479,6 +479,7 @@ export interface JobRelease {
   id: string;
   jobId: string;
   version: number;
+  createdBy?: string;
   sql?: string;
   flinkDeploymentYaml?: string;
   cronJobYaml?: string;
