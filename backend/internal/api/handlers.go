@@ -738,7 +738,12 @@ func (h *Handler) resetJobArtifacts(c *gin.Context) {
 		return
 	}
 
-	preview, err := h.jobs.ResetArtifacts(authContext, c.Param("id"))
+	var input service.ResetJobArtifactsInput
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	preview, err := h.jobs.ResetArtifacts(authContext, c.Param("id"), input.ExpectedUpdatedAt)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -810,7 +815,14 @@ func (h *Handler) releaseJob(c *gin.Context) {
 		return
 	}
 
-	release, err := h.jobs.Release(authContext, c.Param("id"))
+	var input struct {
+		ExpectedUpdatedAt string `json:"expectedUpdatedAt"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	release, err := h.jobs.ReleaseWithExpected(authContext, c.Param("id"), input.ExpectedUpdatedAt)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
@@ -920,6 +932,9 @@ func statusForError(err error) int {
 	}
 	if strings.Contains(message, "dag") || strings.Contains(message, "独立调度") || strings.Contains(message, "同一个同步任务") {
 		return http.StatusBadRequest
+	}
+	if strings.Contains(message, "版本冲突") || strings.Contains(message, "只读预览") {
+		return http.StatusConflict
 	}
 	if strings.Contains(message, "权限不足") || strings.Contains(message, "无权") || strings.Contains(message, "只能管理当前租户内的成员") || strings.Contains(message, "权限组不属于当前租户") || strings.Contains(message, "权限组不属于用户已分配的租户") {
 		return http.StatusForbidden

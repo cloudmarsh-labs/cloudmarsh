@@ -46,7 +46,7 @@ func TestArtifactPreviewCredentialRedactionSaveEntrypoints(t *testing.T) {
 			return fixture.service.ApplyAISQL(fixture.auth, fixture.job.ID, ApplyAISQLInput{SQL: "INSERT INTO orders SELECT id FROM default_catalog.default_database.job_artifact_preview_test_orders_snapshot;"})
 		}},
 		{name: "ResetArtifacts", call: func(fixture *managedPreviewTestJobFixture) (domain.ArtifactPreview, error) {
-			return fixture.service.ResetArtifacts(fixture.auth, fixture.job.ID)
+			return fixture.service.ResetArtifacts(fixture.auth, fixture.job.ID, "")
 		}},
 	}
 	for _, test := range tests {
