@@ -20,6 +20,7 @@ import {
   type UpdateUserPayload,
 } from '#/lakehouse-api';
 import { authState, isSuperAdmin } from '#/auth';
+import { displayPermissionGroupError } from '#/views/lakehouse/utils/permissionGroupDisplay';
 
 type MembershipRow = MembershipPayload & { key: string };
 type ColumnMode = 'visible' | 'hidden' | 'mask';
@@ -183,7 +184,7 @@ const allTenantsUsed = computed(() => {
 const visibleTabs = computed(() => {
   const tabs: Array<{ key: ViewKey; label: string; count: number }> = [
     { key: 'members', label: '成员', count: users.value.length },
-    { key: 'groups', label: '权限组', count: permissionGroups.value.length },
+    { key: 'groups', label: '数据角色', count: permissionGroups.value.length },
   ];
   if (superAdmin.value) {
     tabs.push({ key: 'tenants', label: '租户', count: tenants.value.length });
@@ -197,12 +198,12 @@ const currentQuery = computed({
   },
 });
 const searchPlaceholder = computed(() => {
-  if (activeView.value === 'groups') return '搜索权限组、库表或操作';
+  if (activeView.value === 'groups') return '搜索数据角色、库表或操作';
   if (activeView.value === 'tenants') return '搜索租户名称或编码';
-  return '搜索账号、租户或权限组';
+  return '搜索账号、租户或数据角色';
 });
 const primaryLabel = computed(() => {
-  if (activeView.value === 'groups') return '新增权限组';
+  if (activeView.value === 'groups') return '新增数据角色';
   if (activeView.value === 'tenants') return '新增租户';
   return '新增账号';
 });
@@ -218,11 +219,11 @@ const selectedTenant = computed(
 );
 const drawerTitle = computed(() => {
   if (drawerMode.value === 'create') {
-    if (drawerKind.value === 'group') return '新建权限组';
+    if (drawerKind.value === 'group') return '新建数据角色';
     if (drawerKind.value === 'tenant') return '新建租户';
     return '新建账号';
   }
-  if (drawerKind.value === 'group') return selectedGroup.value?.name || '权限组';
+  if (drawerKind.value === 'group') return selectedGroup.value?.name || '数据角色';
   if (drawerKind.value === 'tenant') return selectedTenant.value?.name || '租户';
   return selectedUser.value?.displayName || '账号';
 });
@@ -240,21 +241,21 @@ const drawerWidth = computed(() => {
   return 'min(660px, 100vw)';
 });
 const editButtonLabel = computed(() => {
-  if (drawerKind.value === 'group') return '编辑权限组';
+  if (drawerKind.value === 'group') return '编辑数据角色';
   if (drawerKind.value === 'tenant') return '编辑租户';
   return '编辑账号';
 });
 const submitButtonLabel = computed(() => {
   if (drawerMode.value === 'create') {
-    if (drawerKind.value === 'group') return '创建权限组';
+    if (drawerKind.value === 'group') return '创建数据角色';
     if (drawerKind.value === 'tenant') return '创建租户';
     return '创建账号';
   }
-  if (drawerKind.value === 'group') return '保存权限组';
+  if (drawerKind.value === 'group') return '保存数据角色';
   return '保存修改';
 });
 const deleteButtonLabel = computed(() => {
-  if (drawerKind.value === 'group') return '删除权限组';
+  if (drawerKind.value === 'group') return '删除数据角色';
   if (drawerKind.value === 'tenant') return '删除租户';
   return superAdmin.value ? '删除账号' : '移出成员';
 });
@@ -322,7 +323,7 @@ const hasActiveFilters = computed(() => {
 const emptyText = computed(() => {
   const noun =
     activeView.value === 'groups'
-      ? '权限组'
+      ? '数据角色'
       : activeView.value === 'tenants'
         ? '租户'
         : '账号';
@@ -583,7 +584,7 @@ async function load() {
       users.value = nextUsers ?? [];
       tenants.value = nextTenants ?? [];
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : '权限数据加载失败';
+      error.value = displayPermissionGroupError(cause, '权限数据加载失败');
       message.error(error.value);
     }
 
@@ -597,9 +598,7 @@ async function load() {
       permissionGroups.value = groupsResult.value ?? [];
     } else {
       const cause = groupsResult.reason;
-      permissionGroupError.value = `权限组加载失败，已保留当前权限组与用户绑定：${
-        cause instanceof Error ? cause.message : '未知错误'
-      }`;
+      permissionGroupError.value = `数据角色加载失败，已保留当前数据角色与用户绑定：${displayPermissionGroupError(cause, '未知错误')}`;
       message.warning(permissionGroupError.value);
     }
     if (catalogResult.status === 'fulfilled') {
@@ -1051,11 +1050,11 @@ async function submitUser() {
     const group = permissionGroups.value.find((item) => item.id === groupId);
     if (!group) {
       if (permissionGroupError.value) continue;
-      message.warning('所选权限组不存在或已失效，请重新选择后再保存');
+      message.warning('所选数据角色不存在或已失效，请重新选择后再保存');
       return;
     }
     if (!seenTenants.has(group.tenantId)) {
-      message.warning(`权限组“${group.name}”不属于所选成员租户，请调整后再保存`);
+      message.warning(`数据角色“${group.name}”不属于所选成员租户，请调整后再保存`);
       return;
     }
   }
@@ -1092,7 +1091,7 @@ async function submitUser() {
     if (!isEdit) resetFiltersForView('members');
     await load();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '账号保存失败');
+    message.error(displayPermissionGroupError(cause, '账号保存失败'));
   } finally {
     saving.value = false;
   }
@@ -1100,7 +1099,7 @@ async function submitUser() {
 
 async function submitGroup() {
   if (!groupForm.name.trim() || !groupForm.tenantId) {
-    message.warning('请填写权限组名称并选择租户');
+    message.warning('请填写数据角色名称并选择租户');
     return;
   }
   if (
@@ -1171,16 +1170,16 @@ async function submitGroup() {
     };
     if (isEdit) {
       await api.updatePermissionGroup(drawerId.value as string, payload);
-      message.success('权限组已更新');
+      message.success('数据角色已更新');
     } else {
       await api.createPermissionGroup(payload);
-      message.success('权限组已创建');
+      message.success('数据角色已创建');
     }
     closeDrawer();
     if (!isEdit) resetFiltersForView('groups');
     await load();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '权限组保存失败');
+    message.error(displayPermissionGroupError(cause, '数据角色保存失败'));
   } finally {
     saving.value = false;
   }
@@ -1236,7 +1235,7 @@ function confirmDeleteUser(user: ManagedUser) {
         closeDrawer();
         await load();
       } catch (cause) {
-        message.error(cause instanceof Error ? cause.message : '账号处理失败');
+        message.error(displayPermissionGroupError(cause, '账号处理失败'));
         throw cause;
       }
     },
@@ -1245,19 +1244,19 @@ function confirmDeleteUser(user: ManagedUser) {
 
 function confirmDeleteGroup(group: PermissionGroup) {
   Modal.confirm({
-    title: '删除权限组',
-    content: `删除“${group.name}”后，组内用户将失去这组库表权限。确认继续吗？`,
+    title: '删除数据角色',
+    content: `删除“${group.name}”后，成员将失去该角色授予的库表权限。确认删除吗？`,
     okType: 'danger',
     okText: '确认删除',
     cancelText: '取消',
     async onOk() {
       try {
         await api.deletePermissionGroup(group.id);
-        message.success('权限组已删除');
+        message.success('数据角色已删除');
         closeDrawer();
         await load();
       } catch (cause) {
-        message.error(cause instanceof Error ? cause.message : '权限组删除失败');
+        message.error(displayPermissionGroupError(cause, '数据角色删除失败'));
         throw cause;
       }
     },
@@ -1380,7 +1379,7 @@ onMounted(load);
                     <th scope="col">账号</th>
                     <th scope="col">全局角色</th>
                     <th scope="col">租户关系</th>
-                    <th scope="col">权限组</th>
+                    <th scope="col">数据角色</th>
                     <th scope="col">最近登录</th>
                     <th scope="col"><span class="sr-only">操作</span></th>
                   </tr>
@@ -1437,7 +1436,7 @@ onMounted(load);
                         <span
                           v-if="groupPreview(user).hidden.length"
                           class="more-ref"
-                          :title="`另有 ${groupPreview(user).hidden.length} 个权限组：${groupPreview(user).hidden.map((group) => group.name).join('、')}`"
+                          :title="`另有 ${groupPreview(user).hidden.length} 个数据角色：${groupPreview(user).hidden.map((group) => group.name).join('、')}`"
                         >
                           +{{ groupPreview(user).hidden.length }}
                         </span>
@@ -1482,7 +1481,7 @@ onMounted(load);
 
           <template v-else-if="activeView === 'groups'">
             <div v-if="filteredGroups.length" class="table-scroll">
-              <table aria-label="权限组列表" class="access-table groups">
+              <table aria-label="数据角色列表" class="access-table groups">
                 <colgroup>
                   <col style="width: 20%" />
                   <col style="width: 13%" />
@@ -1493,7 +1492,7 @@ onMounted(load);
                 </colgroup>
                 <thead>
                   <tr>
-                    <th scope="col">权限组</th>
+                    <th scope="col">数据角色</th>
                     <th scope="col">所属租户</th>
                     <th scope="col">库表</th>
                     <th scope="col">操作权限</th>
@@ -1561,7 +1560,7 @@ onMounted(load);
                     <td>
                       <div class="row-actions">
                         <button
-                          aria-label="编辑权限组"
+                          aria-label="编辑数据角色"
                           class="row-action is-primary"
                           type="button"
                           @click.stop="openGroupEdit(group)"
@@ -1569,7 +1568,7 @@ onMounted(load);
                           编辑
                         </button>
                         <button
-                          aria-label="查看权限组"
+                          aria-label="查看数据角色"
                           class="row-action"
                           type="button"
                           @click.stop="openGroupView(group)"
@@ -1604,7 +1603,7 @@ onMounted(load);
                     <th scope="col">租户</th>
                     <th scope="col">类型</th>
                     <th scope="col">账号成员</th>
-                    <th scope="col">权限组</th>
+                    <th scope="col">数据角色</th>
                     <th scope="col">数据资源</th>
                     <th scope="col"><span class="sr-only">操作</span></th>
                   </tr>
@@ -1746,7 +1745,7 @@ onMounted(load);
         <section class="drawer-section">
           <div class="section-head">
             <span class="section-title">
-              权限组<span class="section-count">{{ userAssignedGroups(selectedUser).length }}</span>
+              数据角色<span class="section-count">{{ userAssignedGroups(selectedUser).length }}</span>
             </span>
           </div>
           <div v-if="userAssignedGroups(selectedUser).length" class="assignment-list">
@@ -1764,7 +1763,7 @@ onMounted(load);
               <span aria-hidden="true" class="chev">›</span>
             </button>
           </div>
-          <div v-else class="inline-empty">未分配权限组</div>
+          <div v-else class="inline-empty">未分配数据角色</div>
         </section>
       </div>
 
@@ -1863,7 +1862,7 @@ onMounted(load);
           <section class="drawer-section">
             <div class="section-head">
               <span class="section-title">
-                权限组<span class="section-count">{{ availableUserGroups.length }}</span>
+                数据角色<span class="section-count">{{ availableUserGroups.length }}</span>
               </span>
             </div>
             <a-alert
@@ -1889,7 +1888,7 @@ onMounted(load);
                 <span class="pick-tenant">{{ tenantName(group.tenantId) }}</span>
               </label>
             </div>
-            <div v-else class="inline-empty">暂无可分配权限组</div>
+            <div v-else class="inline-empty">暂无可分配数据角色</div>
           </section>
         </a-form>
       </div>
@@ -2034,7 +2033,7 @@ onMounted(load);
           <section class="drawer-section">
             <div class="section-head"><span class="section-title">基本信息</span></div>
             <div class="form-grid">
-              <a-form-item label="权限组名称" required>
+              <a-form-item label="数据角色名称" required>
                 <a-input v-model:value="groupForm.name" placeholder="例如 增长分析只读" />
               </a-form-item>
               <a-form-item label="所属租户" required>
@@ -2286,7 +2285,7 @@ onMounted(load);
         <section class="drawer-section">
           <div class="section-head">
             <span class="section-title">
-              权限组<span class="section-count">{{ tenantGroups(selectedTenant.id).length }}</span>
+              数据角色<span class="section-count">{{ tenantGroups(selectedTenant.id).length }}</span>
             </span>
           </div>
           <div v-if="tenantGroups(selectedTenant.id).length" class="assignment-list">
@@ -2304,7 +2303,7 @@ onMounted(load);
               <span aria-hidden="true" class="chev">›</span>
             </button>
           </div>
-          <div v-else class="inline-empty">暂无权限组</div>
+          <div v-else class="inline-empty">暂无数据角色</div>
         </section>
       </div>
 

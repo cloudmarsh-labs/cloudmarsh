@@ -10,6 +10,7 @@ import {
   type DataPermissionColumn,
   type PermissionGroup,
 } from '#/lakehouse-api';
+import { displayPermissionGroupError } from '#/views/lakehouse/utils/permissionGroupDisplay';
 
 type ColumnMode = 'visible' | 'hidden' | 'mask';
 type ActionPreset = 'read' | 'readWrite' | 'manage' | 'custom';
@@ -235,7 +236,7 @@ function close() {
 
 async function submitGroup() {
   if (!groupForm.name.trim() || !groupForm.tenantId) {
-    message.warning('请填写权限组名称并选择租户');
+    message.warning('请填写数据角色名称并选择租户');
     return;
   }
   if (
@@ -301,11 +302,11 @@ async function submitGroup() {
     } else {
       await api.createPermissionGroup(payload);
     }
-    message.success('权限组已保存');
+    message.success('数据角色已保存');
     close();
     emit('saved');
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '权限组保存失败');
+    message.error(displayPermissionGroupError(cause, '数据角色保存失败'));
   } finally {
     saving.value = false;
   }
@@ -324,13 +325,13 @@ watch(
   <Drawer
     :destroy-on-close="false"
     :open="open"
-    :title="editingGroupId ? '编辑权限组' : '新增权限组'"
+    :title="editingGroupId ? '编辑数据角色' : '新增数据角色'"
     :width="'min(960px, 100vw)'"
     @close="close"
   >
     <a-form layout="vertical">
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <a-form-item label="权限组名称" required>
+        <a-form-item label="数据角色名称" required>
           <a-input v-model:value="groupForm.name" placeholder="增长分析只读" />
         </a-form-item>
         <a-form-item label="所属租户" required>
@@ -535,7 +536,7 @@ watch(
       <div class="flex justify-end gap-2">
         <Button @click="close">取消</Button>
         <Button type="primary" :loading="saving" @click="submitGroup">
-          保存权限组
+          保存数据角色
         </Button>
       </div>
     </template>

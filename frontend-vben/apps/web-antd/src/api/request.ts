@@ -18,6 +18,10 @@ import { message } from 'ant-design-vue';
 import { useAuthStore } from '#/store';
 import { authState } from '#/auth';
 import { createLakehouseMockAdapter, isLakehouseMockEnabled } from '#/mock-api';
+import {
+  isPermissionGroupRelatedRequest,
+  normalizePermissionGroupErrorText,
+} from '#/views/lakehouse/utils/permissionGroupDisplay';
 
 import { apiBaseURLWithPageOverride, normalizeApiBaseURL } from './api-url';
 import { refreshTokenApi } from './core';
@@ -109,7 +113,14 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
       const responseData = error?.response?.data ?? {};
       const errorMessage = responseData?.error ?? responseData?.message ?? '';
       // 如果没有错误信息，则会根据状态码进行提示
-      message.error(errorMessage || msg);
+      const rawMessage = errorMessage || msg;
+      const requestUrl = error?.config?.url ?? error?.response?.config?.url;
+      const displayMessage = isPermissionGroupRelatedRequest(
+        typeof requestUrl === 'string' ? requestUrl : undefined,
+      )
+        ? normalizePermissionGroupErrorText(rawMessage)
+        : rawMessage;
+      message.error(displayMessage);
     }),
   );
 

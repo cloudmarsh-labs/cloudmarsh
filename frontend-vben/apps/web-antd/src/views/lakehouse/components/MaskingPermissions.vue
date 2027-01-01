@@ -11,6 +11,7 @@ import {
   type PermissionGroup,
   type TenantSummary,
 } from '#/lakehouse-api';
+import { displayPermissionGroupError } from '#/views/lakehouse/utils/permissionGroupDisplay';
 
 import PermissionGroupDrawer from './PermissionGroupDrawer.vue';
 
@@ -58,7 +59,7 @@ const totalMaskedTables = computed(() => {
 });
 
 const groupColumns = [
-  { title: '权限组', key: 'group' },
+  { title: '数据角色', key: 'group' },
   { title: '租户', key: 'tenant', width: 140 },
   { title: '库表规则', key: 'rules', width: 260 },
   { title: '脱敏列', key: 'masks', width: 360 },
@@ -109,8 +110,7 @@ async function load() {
       tenants.value = nextTenants ?? [];
     } catch (cause) {
       if (sequence !== loadSequence) return;
-      error.value =
-        cause instanceof Error ? cause.message : '权限数据加载失败';
+      error.value = displayPermissionGroupError(cause, '权限数据加载失败');
       message.error(error.value);
     }
 
@@ -125,7 +125,7 @@ async function load() {
       permissionGroups.value = groupsResult.value ?? [];
     } else {
       const cause = groupsResult.reason;
-      permissionGroupError.value = `权限组加载失败，已保留当前权限组：${cause instanceof Error ? cause.message : '未知错误'}`;
+      permissionGroupError.value = `数据角色加载失败，已保留当前数据角色：${displayPermissionGroupError(cause, '未知错误')}`;
       message.warning(permissionGroupError.value);
     }
     if (catalogResult.status === 'fulfilled') {
@@ -210,7 +210,7 @@ onMounted(load);
     <template #extra>
       <Space>
         <Button :loading="loading" @click="load">刷新</Button>
-        <Button @click="openCreateGroup">新增权限组</Button>
+        <Button @click="openCreateGroup">新增数据角色</Button>
       </Space>
     </template>
 
@@ -218,7 +218,7 @@ onMounted(load);
 
     <div class="mb-5 grid grid-cols-1 gap-4 md:grid-cols-3">
       <Card>
-        <div class="text-muted-foreground text-sm">权限组</div>
+        <div class="text-muted-foreground text-sm">数据角色</div>
         <div class="mt-2 text-xl font-semibold">{{ permissionGroups.length }}</div>
       </Card>
       <Card>
@@ -231,7 +231,7 @@ onMounted(load);
       </Card>
     </div>
 
-    <Card :bordered="false" title="权限组与脱敏规则">
+    <Card :bordered="false" title="数据角色与脱敏规则">
       <a-alert
         v-if="permissionGroupError"
         :message="permissionGroupError"
