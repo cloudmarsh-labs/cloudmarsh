@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { authState, isSuperAdmin } from '#/auth';
@@ -53,12 +53,23 @@ const optimizerPage = ref(1);
 const optimizerPageSize = ref(20);
 const optimizerTotal = ref(0);
 const optimizerModalOpen = ref(false);
+const optimizerPendingGroup = ref<string | undefined>();
 
 let overviewRequestId = 0;
 let optimizerRequestId = 0;
 let containersRequestId = 0;
+let optimizerLoadedGroup: string | undefined;
+let optimizerPollTimer: ReturnType<typeof setTimeout> | undefined;
+let optimizerPollToken = 0;
+let optimizerPollBaseline: number | null = null;
+
+const OPTIMIZER_POLL_INTERVAL_MS = 3000;
+const OPTIMIZER_POLL_MAX_ATTEMPTS = 10;
 
 const canManage = computed(() => isSuperAdmin());
+const optimizerStarting = computed(
+  () => Boolean(optimizerPendingGroup.value) && optimizerPendingGroup.value === selectedOptimizerGroup.value,
+);
 const catalog = computed(() => overview.value?.catalog ?? { name: '' });
 const tables = computed(() => overview.value?.tables ?? []);
 const groups = computed(() => overview.value?.groups ?? []);
@@ -113,7 +124,9 @@ const optimizerPagination = computed(() => ({
   total: optimizerTotal.value,
   showSizeChanger: true,
   pageSizeOptions: ['10', '20', '50'],
-  showTotal: (total: number) => `共 ${total} 个执行器`,
+  showTotal: optimizerStarting.value
+    ? undefined
+    : (total: number) => `共 ${total} 个执行器`,
   size: 'small' as const,
 }));
 
@@ -292,7 +305,11 @@ function openGroupDetail(group: AmoroNativeOptimizerGroup) {
 function syncSelectedOptimizerGroup() {
   const options = groupOptions.value;
   if (!selectedOptimizerGroup.value || !options.includes(selectedOptimizerGroup.value)) {
-    selectedOptimizerGroup.value = options[0];
+    const next = options[0];
+    if (next !== selectedOptimizerGroup.value) {
+      stopOptimizerPolling();
+      selectedOptimizerGroup.value = next;
+    }
   }
 }
 
@@ -309,10 +326,78 @@ watch(filteredTables, () => {
   clampTablePage();
 });
 
+function stopOptimizerPolling() {
+  optimizerPollToken += 1;
+  if (optimizerPollTimer !== undefined) {
+    clearTimeout(optimizerPollTimer);
+    optimizerPollTimer = undefined;
+  }
+  optimizerPendingGroup.value = undefined;
+  optimizerPollBaseline = null;
+}
+
+function updateGroupOptimizerCount(groupName: string, total: number) {
+  if (!overview.value) return;
+  const currentGroups = overview.value.groups ?? [];
+  const index = currentGroups.findIndex((item) => item.name === groupName);
+  if (index < 0) return;
+  const current = currentGroups[index];
+  if (!current || current.optimizerCount === total) return;
+  const updated = { ...current, optimizerCount: total };
+  const nextGroups = currentGroups.slice();
+  nextGroups[index] = updated;
+  overview.value = { ...overview.value, groups: nextGroups };
+  if (selectedGroup.value?.name === groupName) selectedGroup.value = updated;
+}
+
+function checkOptimizerRegistration(group: string, total: number) {
+  if (optimizerPendingGroup.value !== group) return false;
+  if (optimizerPollBaseline === null) {
+    optimizerPollBaseline = total;
+    return false;
+  }
+  if (total <= optimizerPollBaseline) return false;
+  stopOptimizerPolling();
+  updateGroupOptimizerCount(group, total);
+  return true;
+}
+
+function scheduleOptimizerPoll(group: string, token: number, attempt: number) {
+  if (token !== optimizerPollToken || optimizerPendingGroup.value !== group) return;
+  if (attempt > OPTIMIZER_POLL_MAX_ATTEMPTS) {
+    stopOptimizerPolling();
+    return;
+  }
+  optimizerPollTimer = setTimeout(() => {
+    optimizerPollTimer = undefined;
+    void pollOptimizerGroup(group, token, attempt);
+  }, OPTIMIZER_POLL_INTERVAL_MS);
+}
+
+async function pollOptimizerGroup(group: string, token: number, attempt: number) {
+  if (token !== optimizerPollToken || optimizerPendingGroup.value !== group) return;
+  if (selectedOptimizerGroup.value !== group) {
+    stopOptimizerPolling();
+    return;
+  }
+  if (optimizerLoading.value || loading.value) {
+    scheduleOptimizerPoll(group, token, attempt + 1);
+    return;
+  }
+  const result = await loadOptimizers(group, optimizerPage.value, optimizerPageSize.value, { silent: true });
+  if (token !== optimizerPollToken || optimizerPendingGroup.value !== group) return;
+  if (result?.status === 'error') {
+    stopOptimizerPolling();
+    return;
+  }
+  scheduleOptimizerPoll(group, token, attempt + 1);
+}
+
 async function loadOptimizers(
   group = selectedOptimizerGroup.value,
   page = optimizerPage.value,
   pageSize = optimizerPageSize.value,
+  options: { silent?: boolean } = {},
 ) {
   if (!group) {
     optimizerRequestId += 1;
@@ -320,25 +405,34 @@ async function loadOptimizers(
     optimizerTotal.value = 0;
     optimizerError.value = '';
     optimizerLoading.value = false;
-    return;
+    optimizerLoadedGroup = undefined;
+    return { status: 'empty' as const };
   }
   const requestId = ++optimizerRequestId;
-  optimizerLoading.value = true;
+  optimizerLoadedGroup = undefined;
+  if (!options.silent) optimizerLoading.value = true;
   optimizerError.value = '';
   try {
     const result = await api.listAmoroOptimizers({ group, page, pageSize });
-    if (requestId !== optimizerRequestId) return;
+    if (requestId !== optimizerRequestId) return { status: 'stale' as const };
+    const total = Number(result.total ?? 0);
     optimizers.value = result.items ?? [];
-    optimizerTotal.value = Number(result.total ?? 0);
+    optimizerTotal.value = total;
     optimizerPage.value = page;
     optimizerPageSize.value = pageSize;
+    optimizerLoadedGroup = group;
+    const registered = checkOptimizerRegistration(group, total);
+    return { status: 'success' as const, group, total, registered };
   } catch (cause) {
-    if (requestId !== optimizerRequestId) return;
+    if (requestId !== optimizerRequestId) return { status: 'stale' as const };
     optimizers.value = [];
     optimizerTotal.value = 0;
     optimizerError.value = errorText(cause, '优化器列表加载失败');
+    optimizerLoadedGroup = undefined;
+    if (optimizerPendingGroup.value === group) stopOptimizerPolling();
+    return { status: 'error' as const, group };
   } finally {
-    if (requestId === optimizerRequestId) optimizerLoading.value = false;
+    if (!options.silent && requestId === optimizerRequestId) optimizerLoading.value = false;
   }
 }
 
@@ -403,6 +497,7 @@ async function loadOverview(options: { resetOptimizerPage?: boolean } = {}) {
   } catch (cause) {
     if (requestId !== overviewRequestId) return;
     error.value = errorText(cause, '治理优化数据加载失败');
+    if (optimizerPendingGroup.value) stopOptimizerPolling();
   } finally {
     if (requestId === overviewRequestId) loading.value = false;
   }
@@ -414,6 +509,8 @@ async function refreshAll() {
 }
 
 function resetWorkspace() {
+  stopOptimizerPolling();
+  optimizerLoadedGroup = undefined;
   overviewRequestId += 1;
   optimizerRequestId += 1;
   containersRequestId += 1;
@@ -444,6 +541,7 @@ function resetWorkspace() {
 }
 
 function handleOptimizerGroupChange(value: string) {
+  if (value !== selectedOptimizerGroup.value) stopOptimizerPolling();
   selectedOptimizerGroup.value = value;
   optimizerPage.value = 1;
   void loadOptimizers(value, 1, optimizerPageSize.value);
@@ -507,6 +605,7 @@ function confirmDeleteGroup(group: AmoroNativeOptimizerGroup) {
 }
 
 function viewGroupOptimizers(group: AmoroNativeOptimizerGroup) {
+  if (group.name !== selectedOptimizerGroup.value) stopOptimizerPolling();
   selectedOptimizerGroup.value = group.name;
   optimizerPage.value = 1;
   activeTab.value = 'optimizers';
@@ -514,7 +613,7 @@ function viewGroupOptimizers(group: AmoroNativeOptimizerGroup) {
 }
 
 function openCreateOptimizer() {
-  if (!canManage.value) return;
+  if (!canManage.value || optimizerStarting.value) return;
   if (!groups.value.length) {
     message.warning('请先创建优化组');
     return;
@@ -533,15 +632,47 @@ function handleOptimizerGroupUpdated(group: AmoroNativeOptimizerGroup) {
   if (selectedGroup.value?.name === group.name) selectedGroup.value = group;
 }
 
+function knownOptimizerTotal(group: string) {
+  if (optimizerLoadedGroup === group && !optimizerError.value) return optimizerTotal.value;
+  const target = groups.value.find((item) => item.name === group);
+  if (target && typeof target.optimizerCount === 'number' && Number.isFinite(target.optimizerCount)) {
+    return target.optimizerCount;
+  }
+  return null;
+}
+
 async function handleOptimizerSubmitted(payload: AmoroOptimizerCreatePayload) {
-  selectedOptimizerGroup.value = payload.optimizerGroup;
+  const targetGroup = payload.optimizerGroup;
+  const baseline = knownOptimizerTotal(targetGroup);
+  stopOptimizerPolling();
+  const token = optimizerPollToken;
+  selectedOptimizerGroup.value = targetGroup;
   optimizerPage.value = 1;
   activeTab.value = 'optimizers';
+  optimizerPendingGroup.value = targetGroup;
+  optimizerPollBaseline = baseline;
   await loadOverview({ resetOptimizerPage: true });
+  if (token !== optimizerPollToken || optimizerPendingGroup.value !== targetGroup) return;
+  if (error.value) {
+    stopOptimizerPolling();
+    return;
+  }
+  if (optimizerLoadedGroup === targetGroup && !optimizerError.value) {
+    if (checkOptimizerRegistration(targetGroup, optimizerTotal.value)) return;
+  }
+  scheduleOptimizerPoll(targetGroup, token, 1);
 }
 
 onMounted(() => {
   void refreshAll();
+});
+
+onDeactivated(() => {
+  stopOptimizerPolling();
+});
+
+onBeforeUnmount(() => {
+  stopOptimizerPolling();
 });
 
 watch(
@@ -675,12 +806,21 @@ watch(
             >
               <a-select-option v-for="name in groupOptions" :key="name" :value="name">{{ name }}</a-select-option>
             </a-select>
-            <Tag v-if="selectedOptimizerGroup">执行器 {{ optimizerTotal }}</Tag>
-            <span v-if="selectedOptimizerGroup && !optimizerLoading && optimizerTotal === 0" class="toolbar-meta">
+            <Tag v-if="selectedOptimizerGroup && optimizerStarting">启动中</Tag>
+            <Tag v-else-if="selectedOptimizerGroup">执行器 {{ optimizerTotal }}</Tag>
+            <span
+              v-if="selectedOptimizerGroup && !optimizerLoading && !optimizerStarting && optimizerTotal === 0"
+              class="toolbar-meta"
+            >
               暂无执行器
             </span>
             <span class="toolbar-spacer"></span>
-            <Button v-if="canManage" :disabled="!groups.length" type="primary" @click="openCreateOptimizer">
+            <Button
+              v-if="canManage"
+              :disabled="!groups.length || optimizerStarting"
+              type="primary"
+              @click="openCreateOptimizer"
+            >
               创建优化器
             </Button>
           </div>
@@ -705,9 +845,11 @@ watch(
                 ? '加载中'
                 : optimizerError
                   ? '优化器加载失败'
-                  : selectedOptimizerGroup
-                    ? '该优化组暂无执行器（0 个）'
-                    : '请选择优化组',
+                  : optimizerStarting
+                    ? '启动中'
+                    : selectedOptimizerGroup
+                      ? '该优化组暂无执行器（0 个）'
+                      : '请选择优化组',
             }"
             :pagination="optimizerPagination"
             :row-key="(record: AmoroOptimizer) => `${record.group}-${record.resourceId ?? record.startTime ?? record.parallelism ?? '-'}`"
