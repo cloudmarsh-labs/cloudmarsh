@@ -126,7 +126,7 @@
       </div>
     </section>
 
-    <section class="job-section">
+    <section v-if="runs" class="job-section">
       <header class="job-section-head">
         <h3><HistoryOutlined class="job-section-icon" />最近运行</h3>
         <router-link

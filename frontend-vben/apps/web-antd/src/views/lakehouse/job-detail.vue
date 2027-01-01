@@ -5,9 +5,11 @@ import { useRoute, useRouter } from 'vue-router';
 import { Page } from '@vben/common-ui';
 
 import { streamJobRuntimeLogAnalysis } from '#/api/lakehouse-stream';
+import { authState } from '#/auth';
 
 import LegacyJobInfoPanel from '../../../legacy/components/job-detail/JobInfoPanel.vue';
 import AntJobRunEvents from '../../../legacy/components/AntJobRunEvents.vue';
+import JobErrorSummary from './components/JobErrorSummary.vue';
 import JobConfigPanel from './job-config-panel.vue';
 import JobMonitorLegacy from './job-monitor-legacy.vue';
 import { aiEnabled } from '#/platform-features';
@@ -17,6 +19,17 @@ import '../../../legacy/styles/lineage-map.css';
 import { Button, Card, Descriptions, Modal, Space, Table, Tag, message } from 'ant-design-vue';
 import LakehouseDetailToolbar from '#/components/LakehouseDetailToolbar.vue';
 import { resourceFormValuesForEdit } from './utils/jobResourceDefaults';
+import {
+  formatRunDuration,
+  isLiveRun,
+  jobRuntimeTag,
+  jobStatusTagColor,
+  jobVersionTagText,
+  latestReleaseVersion,
+  releasePublisherName,
+  releaseStatusColor,
+  releaseStatusLabel,
+} from './utils/jobDetail';
 
 import {
   api,
@@ -44,13 +57,20 @@ const activeKey = ref<JobDetailTab>('info');
 const configOpen = ref(false);
 const job = ref<SyncJob | null>(null);
 const runs = ref<JobRun[]>([]);
+const runDurationNow = ref(Date.now());
+let runDurationTimer: number | undefined;
 const releases = ref<JobRelease[]>([]);
 const releasesLoading = ref(false);
 const releaseActionId = ref('');
+let releaseSeq = 0;
+let releaseRequestJobId = '';
+let releasesLoadedJobId = '';
+let releaseRequestPromise: Promise<void> | null = null;
 const releaseColumns = [
   { title: '版本', key: 'version', width: 100 },
+  { title: '发布人', key: 'createdBy', width: 170 },
   { title: '发布时间', key: 'createdAt', width: 190 },
-  { title: 'SQL 摘要', key: 'sql', width: 300 },
+  { title: '当前状态', key: 'status', width: 120 },
   { title: '操作', key: 'actions', width: 160, fixed: 'right' as const },
 ];
 const jobSources = ref<any[]>([]);
@@ -91,11 +111,31 @@ const isLocalMock = import.meta.env.DEV && (import.meta.env.VITE_LAKEHOUSE_MOCK 
 const runColumns = [
   { title: '状态', key: 'status', width: 110 },
   { title: '触发时间', key: 'triggeredAt', width: 160 },
-  { title: '耗时 / 起止时间', key: 'duration', width: 220 },
+  { title: '运行时长', key: 'duration', width: 110 },
+  { title: '开始时间', key: 'startedAt', width: 160 },
+  { title: '结束时间', key: 'finishedAt', width: 160 },
   { title: 'Flink Job ID', key: 'flinkJobId', width: 190 },
   { title: 'K8s Job', key: 'kubernetesJobName', width: 170 },
-  { title: '错误摘要', key: 'errorSummary', width: 300 },
+  { title: '错误摘要', key: 'errorSummary', width: 180, fixed: 'right' as const },
 ];
+
+const currentReleaseVersion = computed(() => latestReleaseVersion(releases.value));
+const runtimeTag = computed(() => jobRuntimeTag(job.value));
+const versionTagText = computed(() =>
+  jobVersionTagText(job.value?.status, currentReleaseVersion.value),
+);
+
+function releasePublisher(record: JobRelease) {
+  return releasePublisherName(record.createdBy, authState.user);
+}
+
+function releaseStatus(record: JobRelease) {
+  return releaseStatusLabel(record, currentReleaseVersion.value, job.value?.status);
+}
+
+function releaseStatusColorFor(record: JobRelease) {
+  return releaseStatusColor(record, currentReleaseVersion.value, job.value?.status);
+}
 
 function clearConfigQuery() {
   if (!route.query.panel) return;
@@ -167,6 +207,8 @@ async function loadJob() {
   jobSources.value = [];
   try {
     const loadedJob = await api.getJob(id);
+    if (seq !== loadSeq) return;
+    void loadReleasesForJob(id, { force: true, silent: true });
     const runResult = await api.getJobRuns(id);
     if (seq !== loadSeq) return;
     runs.value = runResult.recentRuns ?? [];
@@ -503,13 +545,22 @@ function inspectLineageEdge(edge: LineageEdge) {
   lineageInspection.value = { type: 'edge', id: edge.id, edge };
 }
 
+async function refreshStatus() {
+  if (loading.value) return;
+  await loadJob();
+}
+
 async function releaseJob() {
   if (!job.value) return;
+  const jobId = job.value.id;
   releaseLoading.value = true;
   try {
-    await api.releaseJob(job.value.id);
+    await api.releaseJob(jobId);
     message.success('任务发布已提交');
     await loadJob();
+    if (job.value?.id === jobId && String(route.params.id ?? '') === jobId) {
+      await loadReleasesForJob(jobId, { silent: true });
+    }
   } catch (cause) {
     message.error(cause instanceof Error ? cause.message : '任务发布失败');
   } finally {
@@ -536,10 +587,10 @@ async function offlineJob() {
   runtimeDeleting.value = true;
   try {
     await api.deleteJobRuntime(job.value.id);
-    message.success('任务已下线，运行资源已清理');
+    message.success('任务已停止，运行资源已清理');
     await loadJob();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '任务下线失败');
+    message.error(cause instanceof Error ? cause.message : '任务停止失败');
   } finally {
     runtimeDeleting.value = false;
   }
@@ -548,10 +599,9 @@ async function offlineJob() {
 function confirmOffline() {
   if (!job.value) return;
   Modal.confirm({
-    title: '下线任务',
-    content: `确认下线任务“${job.value.name}”并清理 Kubernetes 运行资源吗？任务配置、历史版本和运行记录会保留。`,
-    okText: '确认下线',
-    okType: 'danger',
+    title: '停止任务',
+    content: `确认停止任务“${job.value.name}”并清理 Kubernetes 运行资源吗？任务配置、历史版本和运行记录会保留。`,
+    okText: '确认停止',
     cancelText: '取消',
     onOk: offlineJob,
   });
@@ -569,25 +619,74 @@ function sourcePath() {
   return path || job.value.sourceTableId || '-';
 }
 
-async function loadReleases() {
-  if (!job.value) return;
-  releasesLoading.value = true;
-  try {
-    releases.value = await api.listJobReleases(job.value.id);
-  } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '历史版本加载失败');
-  } finally {
-    releasesLoading.value = false;
+function resetReleaseState() {
+  releaseSeq += 1;
+  releaseRequestJobId = '';
+  releasesLoadedJobId = '';
+  releaseRequestPromise = null;
+  releases.value = [];
+  releasesLoading.value = false;
+  releaseActionId.value = '';
+}
+
+function loadReleasesForJob(
+  jobId: string,
+  options: { force?: boolean; silent?: boolean } = {},
+): Promise<void> {
+  if (!jobId || String(route.params.id ?? '') !== jobId) return Promise.resolve();
+  if (!options.force && releasesLoadedJobId === jobId && !releasesLoading.value) {
+    return Promise.resolve();
   }
+  if (
+    !options.force &&
+    releasesLoading.value &&
+    releaseRequestJobId === jobId &&
+    releaseRequestPromise
+  ) {
+    return releaseRequestPromise;
+  }
+  const seq = ++releaseSeq;
+  releaseRequestJobId = jobId;
+  releasesLoading.value = true;
+  const request = (async () => {
+    try {
+      const list = await api.listJobReleases(jobId);
+      if (seq !== releaseSeq || String(route.params.id ?? '') !== jobId) return;
+      releases.value = Array.isArray(list) ? list : [];
+      releasesLoadedJobId = jobId;
+    } catch (cause) {
+      if (seq !== releaseSeq || String(route.params.id ?? '') !== jobId) return;
+      if (!options.silent) {
+        message.error(cause instanceof Error ? cause.message : '历史版本加载失败');
+      }
+    } finally {
+      if (seq === releaseSeq) {
+        releasesLoading.value = false;
+        releaseRequestJobId = '';
+        releaseRequestPromise = null;
+      }
+    }
+  })();
+  releaseRequestPromise = request;
+  return request;
+}
+
+function loadReleases() {
+  if (!job.value) return Promise.resolve();
+  return loadReleasesForJob(job.value.id, { force: true });
 }
 
 async function rollbackRelease(release: JobRelease) {
   if (!job.value) return;
+  const jobId = job.value.id;
   releaseActionId.value = release.id;
   try {
-    await api.rollbackJobRelease(job.value.id, release.id);
+    await api.rollbackJobRelease(jobId, release.id);
     message.success(`已回滚到 v${release.version}`);
-    await Promise.all([loadJob(), loadReleases()]);
+    await loadJob();
+    if (String(route.params.id ?? '') === jobId) {
+      await loadReleasesForJob(jobId, { silent: true });
+    }
   } catch (cause) {
     message.error(cause instanceof Error ? cause.message : '版本回滚失败');
   } finally {
@@ -597,6 +696,7 @@ async function rollbackRelease(release: JobRelease) {
 
 function confirmDeleteRelease(release: JobRelease) {
   if (!job.value) return;
+  const jobId = job.value.id;
   Modal.confirm({
     title: '删除历史版本',
     content: `确认删除历史版本 v${release.version} 吗？删除后将无法再回滚到这个版本。`,
@@ -606,9 +706,9 @@ function confirmDeleteRelease(release: JobRelease) {
     async onOk() {
       releaseActionId.value = release.id;
       try {
-        await api.deleteJobRelease(job.value!.id, release.id);
+        await api.deleteJobRelease(jobId, release.id);
         message.success('历史版本已删除');
-        await loadReleases();
+        await loadReleasesForJob(jobId, { force: true });
       } finally {
         releaseActionId.value = '';
       }
@@ -668,14 +768,45 @@ function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN') : '-';
 }
 
-function formatRunDuration(startedAt?: string, finishedAt?: string) {
-  if (!startedAt || !finishedAt) return '-';
-  const duration = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
-  if (!Number.isFinite(duration) || duration < 0) return '-';
-  if (duration < 1000) return `${duration}ms`;
-  if (duration < 60_000) return `${Math.round(duration / 1000)}s`;
-  return `${Math.round(duration / 60_000)}min`;
+function runDurationText(record: {
+  finishedAt?: string;
+  id?: string;
+  startedAt?: string;
+  status?: string;
+}) {
+  return formatRunDuration(record, {
+    live: isLiveRun(record, job.value),
+    now: runDurationNow.value,
+  });
 }
+
+const hasLiveRunningRun = computed(() => {
+  const target = job.value;
+  if (!target || target.status !== 'published') return false;
+  return runs.value.some((run) => isLiveRun(run, target));
+});
+
+function stopRunDurationTicker() {
+  if (runDurationTimer !== undefined) {
+    window.clearInterval(runDurationTimer);
+    runDurationTimer = undefined;
+  }
+}
+
+function syncRunDurationTicker() {
+  if (activeKey.value !== 'runs' || !hasLiveRunningRun.value) {
+    stopRunDurationTicker();
+    return;
+  }
+  if (runDurationTimer === undefined) {
+    runDurationNow.value = Date.now();
+    runDurationTimer = window.setInterval(() => {
+      runDurationNow.value = Date.now();
+    }, 1000);
+  }
+}
+
+watch([activeKey, hasLiveRunningRun], syncRunDurationTicker, { immediate: true });
 
 function normalizeDetailTab(value: unknown): JobDetailTab {
   if (value === 'runs' || value === 'monitor' || value === 'lineage' || value === 'logs' || value === 'releases') {
@@ -747,12 +878,14 @@ onActivated(() => {
   lineageDetailDeactivated.value = false;
   detailActive = true;
   resumeRuntimeLogs();
+  syncRunDurationTicker();
 });
 
 onDeactivated(() => {
   lineageDetailDeactivated.value = true;
   detailActive = false;
   pauseRuntimeLogs();
+  stopRunDurationTicker();
 });
 
 onBeforeUnmount(() => {
@@ -761,6 +894,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   document.removeEventListener('visibilitychange', handleDetailVisibilityChange);
   pauseRuntimeLogs(false);
+  stopRunDurationTicker();
+  releaseSeq += 1;
   if (copiedTimer) window.clearTimeout(copiedTimer);
 });
 
@@ -768,6 +903,9 @@ watch(
   () => route.params.id,
   (id) => {
     pauseRuntimeLogs();
+    stopRunDurationTicker();
+    resetReleaseState();
+    job.value = null;
     if (!id) return;
     activeKey.value = routeDetailTab();
     flink.value = null;
@@ -807,10 +945,24 @@ watch(
       title="任务详情"
       @back="goBackToJobs"
     >
-      <Space wrap>
-        <Button v-if="job" @click="openConfig">编辑配置</Button>
+      <Space wrap :size="8">
+        <Button
+          class="job-detail-action-btn"
+          :loading="loading"
+          @click="refreshStatus"
+        >
+          刷新状态
+        </Button>
         <Button
           v-if="job"
+          class="job-detail-action-btn"
+          @click="openConfig"
+        >
+          编辑配置
+        </Button>
+        <Button
+          v-if="job"
+          class="job-detail-action-btn"
           :loading="releaseLoading"
           type="primary"
           @click="confirmRelease"
@@ -819,20 +971,19 @@ watch(
         </Button>
         <Button
           v-if="job && job.status === 'published'"
-          danger
+          class="job-detail-action-btn"
           :loading="runtimeDeleting"
           @click="confirmOffline"
         >
-          下线任务
+          停止任务
         </Button>
-        <Button :loading="loading" @click="loadJob">刷新</Button>
       </Space>
     </LakehouseDetailToolbar>
     <a-alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
 
     <template v-if="job">
-      <Card :bordered="false" class="mb-4"><template #title><span class="job-detail-title"><span class="job-detail-title-name">{{ job.name }}</span></span></template><template #extra><Tag color="blue">{{ job.id }}</Tag></template><Descriptions :column="{ xs: 1, sm: 2, lg: 3 }" bordered size="small"><Descriptions.Item label="来源表">{{ sourcePath() }}</Descriptions.Item>
-          <Descriptions.Item label="目标表">{{ targetPath() }}</Descriptions.Item><Descriptions.Item label="同步模式">{{ modeLabel() }}</Descriptions.Item><Descriptions.Item label="任务状态">{{ statusLabel() }}</Descriptions.Item><Descriptions.Item label="目标源">{{ targetSourceLabel() }}</Descriptions.Item><Descriptions.Item label="调度">{{ job.schedule?.enabled ? job.schedule.cron : '单次执行' }}</Descriptions.Item><Descriptions.Item label="最近运行"><Tag :color="runColor(job.lastRun?.status)">{{ runLabel(job.lastRun?.status) }}</Tag></Descriptions.Item></Descriptions></Card>
+      <Card :bordered="false" class="mb-4"><template #title><span class="job-detail-title"><span class="job-detail-title-name">{{ job.name }}</span><Tag class="job-detail-title-tag" :color="runtimeTag.color">{{ runtimeTag.label }}</Tag><Tag class="job-detail-title-tag" :color="jobStatusTagColor(job.status)">{{ versionTagText }}</Tag></span></template><template #extra><Tag color="blue">{{ job.id }}</Tag></template><Descriptions :column="{ xs: 1, sm: 2, lg: 3 }" bordered size="small"><Descriptions.Item label="来源表">{{ sourcePath() }}</Descriptions.Item>
+          <Descriptions.Item label="目标表">{{ targetPath() }}</Descriptions.Item><Descriptions.Item label="同步模式">{{ modeLabel() }}</Descriptions.Item><Descriptions.Item label="任务状态">{{ statusLabel() }}</Descriptions.Item><Descriptions.Item label="目标源">{{ targetSourceLabel() }}</Descriptions.Item><Descriptions.Item label="调度">{{ job.schedule?.enabled ? job.schedule.cron : '单次执行' }}</Descriptions.Item></Descriptions></Card>
 
       <a-tabs :active-key="activeKey" @change="handleTabChange">
         <a-tab-pane key="info" tab="基本信息">
@@ -841,7 +992,7 @@ watch(
               :artifact="(artifact as any)"
               artifact-error=""
               :job="(job as any)"
-              :runs="({ recentRuns: runs } as any)"
+              :runs="null"
               :sources="jobSources"
             />
           </Card>
@@ -854,9 +1005,10 @@ watch(
               :data-source="runs"
               :default-expanded-row-keys="[]"
               :pagination="false"
-              :scroll="{ x: 1200 }"
+              :scroll="{ x: 1280 }"
               row-key="id"
               size="small"
+              table-layout="fixed"
             >
               <template #expandedRowRender="{ record }">
                 <AntJobRunEvents :events="(record.events ?? []) as any" />
@@ -864,14 +1016,12 @@ watch(
               <template #bodyCell="{ column, record }">
                 <template v-if="column.key === 'status'"><Tag :color="runColor(record.status)">{{ runLabel(record.status) }}</Tag></template>
                 <template v-else-if="column.key === 'triggeredAt'"><span class="text-xs">{{ formatDate(record.triggeredAt) }}</span></template>
-                <template v-else-if="column.key === 'duration'">
-                  <div class="text-xs leading-5">
-                    <div>{{ formatRunDuration(record.startedAt, record.finishedAt) }}</div>
-                  </div>
-                </template>
+                <template v-else-if="column.key === 'duration'"><span class="text-xs">{{ runDurationText(record) }}</span></template>
+                <template v-else-if="column.key === 'startedAt'"><span class="text-xs">{{ formatDate(record.startedAt) }}</span></template>
+                <template v-else-if="column.key === 'finishedAt'"><span class="text-xs">{{ formatDate(record.finishedAt) }}</span></template>
                 <template v-else-if="column.key === 'flinkJobId'"><span class="font-mono text-xs" :title="record.flinkJobId || '-'">{{ record.flinkJobId || '-' }}</span></template>
                 <template v-else-if="column.key === 'kubernetesJobName'"><span class="font-mono text-xs" :title="record.kubernetesJobName || '-'">{{ record.kubernetesJobName || '-' }}</span></template>
-                <template v-else-if="column.key === 'errorSummary'"><span class="text-xs text-red-600" :title="record.errorSummary || '-'">{{ record.errorSummary || '-' }}</span></template>
+                <template v-else-if="column.key === 'errorSummary'"><JobErrorSummary :value="record.errorSummary" /></template>
               </template>
             </Table>
             <a-empty v-if="!runs.length" description="暂无执行记录" />
@@ -938,9 +1088,6 @@ watch(
           <Card :bordered="false" title="运行日志">
             <template #extra>
               <Space v-if="!runtimeLogsUnavailable">
-                <Tag :color="runtimeLogFollowTail ? 'processing' : 'default'">
-                  {{ runtimeLogFollowTail ? '跟随底部' : '已暂停跟随' }}
-                </Tag>
                 <Button :disabled="!runtimeLogs?.content" @click="copyRuntimeLogs">{{ logsCopied ? '已复制' : '复制' }}</Button>
                 <Button :loading="logsLoading" @click="loadRuntimeLogs()">刷新</Button>
               </Space>
@@ -1002,8 +1149,9 @@ watch(
             >
               <template #bodyCell="{ column, record }">
                 <template v-if="column.key === 'version'"><strong>v{{ record.version }}</strong></template>
+                <template v-else-if="column.key === 'createdBy'"><span class="text-xs">{{ releasePublisher(record) }}</span></template>
                 <template v-else-if="column.key === 'createdAt'"><span class="text-xs">{{ formatDate(record.createdAt) }}</span></template>
-                <template v-else-if="column.key === 'sql'"><span class="line-clamp-2 font-mono text-xs">{{ record.sql || '-' }}</span></template>
+                <template v-else-if="column.key === 'status'"><Tag :color="releaseStatusColorFor(record)">{{ releaseStatus(record) }}</Tag></template>
                 <template v-else-if="column.key === 'actions'">
                   <Space :size="0">
                     <Button
@@ -1102,6 +1250,12 @@ watch(
 </template>
 
 <style scoped>
+.job-detail-action-btn {
+  height: 32px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
 .job-detail-title {
   display: inline-flex;
   align-items: center;
