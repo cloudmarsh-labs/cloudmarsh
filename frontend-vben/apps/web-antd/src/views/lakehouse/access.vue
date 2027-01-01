@@ -796,11 +796,11 @@ function databaseOptionsFor(rule: PermissionRuleRow) {
 }
 
 function ruleFilterTabLabel(rule: PermissionRuleRow) {
-  return rule.filter?.trim() ? '行过滤 · 1' : '行过滤';
+  return rule.filter?.trim() ? '行过滤（1）' : '行过滤';
 }
 
 function ruleColumnsTabLabel(rule: PermissionRuleRow) {
-  return rule.columns.length ? `列配置 · ${rule.columns.length}` : '列配置';
+  return rule.columns.length ? `列配置（${rule.columns.length}）` : '列配置';
 }
 
 function resetTenantForm() {
@@ -1295,7 +1295,7 @@ onMounted(load);
 </script>
 
 <template>
-  <Page title="租户与权限">
+  <Page>
     <div class="access-workspace">
       <div class="access-toolbar">
         <div class="access-tabs" role="tablist" aria-label="管理视图">
@@ -1368,11 +1368,11 @@ onMounted(load);
             <div v-if="filteredUsers.length" class="table-scroll">
               <table aria-label="账号列表" class="access-table members">
                 <colgroup>
-                  <col style="width: 22%" />
+                  <col style="width: 21%" />
                   <col style="width: 11%" />
                   <col style="width: 23%" />
-                  <col style="width: 17%" />
-                  <col style="width: 12%" />
+                  <col style="width: 15%" />
+                  <col style="width: 15%" />
                   <col style="width: 15%" />
                 </colgroup>
                 <thead>
@@ -1484,17 +1484,19 @@ onMounted(load);
             <div v-if="filteredGroups.length" class="table-scroll">
               <table aria-label="权限组列表" class="access-table groups">
                 <colgroup>
+                  <col style="width: 20%" />
+                  <col style="width: 13%" />
                   <col style="width: 22%" />
-                  <col style="width: 12%" />
-                  <col style="width: 40%" />
-                  <col style="width: 10%" />
-                  <col style="width: 16%" />
+                  <col style="width: 23%" />
+                  <col style="width: 8%" />
+                  <col style="width: 14%" />
                 </colgroup>
                 <thead>
                   <tr>
                     <th scope="col">权限组</th>
                     <th scope="col">所属租户</th>
-                    <th scope="col">库表权限</th>
+                    <th scope="col">库表</th>
+                    <th scope="col">操作权限</th>
                     <th scope="col">成员</th>
                     <th scope="col"><span class="sr-only">操作</span></th>
                   </tr>
@@ -1507,9 +1509,6 @@ onMounted(load);
                   >
                     <td>
                       <div class="cell-primary" :title="group.name">{{ group.name }}</div>
-                      <div v-if="group.description" class="cell-sub" :title="group.description">
-                        {{ group.description }}
-                      </div>
                     </td>
                     <td>
                       <div class="tenant-cell">
@@ -1540,6 +1539,8 @@ onMounted(load);
                         </template>
                         <span v-else class="muted">未配置规则</span>
                       </div>
+                    </td>
+                    <td>
                       <div v-if="groupRules(group).length" class="scope-meta">
                         <span class="scope-actions">{{ actionsLabel(unionActions(groupRules(group))) || '未配置操作' }}</span>
                         <span v-if="permissionGroupFilterCount(group)" class="ctl ctl-filter">
@@ -1552,6 +1553,7 @@ onMounted(load);
                           隐藏 {{ permissionGroupHiddenCount(group) }}
                         </span>
                       </div>
+                      <span v-else class="muted">—</span>
                     </td>
                     <td>
                       <span class="cell-count">{{ groupMemberCount(group) }} 人</span>
@@ -1590,13 +1592,12 @@ onMounted(load);
             <div v-if="filteredTenants.length" class="table-scroll">
               <table aria-label="租户列表" class="access-table tenants">
                 <colgroup>
-                  <col style="width: 21%" />
-                  <col style="width: 10%" />
-                  <col style="width: 9%" />
-                  <col style="width: 9%" />
-                  <col style="width: 17%" />
-                  <col style="width: 18%" />
-                  <col style="width: 16%" />
+                  <col style="width: 26%" />
+                  <col style="width: 13%" />
+                  <col style="width: 12%" />
+                  <col style="width: 11%" />
+                  <col style="width: 24%" />
+                  <col style="width: 14%" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1605,7 +1606,6 @@ onMounted(load);
                     <th scope="col">账号成员</th>
                     <th scope="col">权限组</th>
                     <th scope="col">数据资源</th>
-                    <th scope="col">说明</th>
                     <th scope="col"><span class="sr-only">操作</span></th>
                   </tr>
                 </thead>
@@ -1635,12 +1635,6 @@ onMounted(load);
                         <span><b>{{ tenant.sourceCount }}</b> 个数据源</span>
                         <span><b>{{ tenant.jobCount }}</b> 个任务</span>
                       </span>
-                    </td>
-                    <td class="col-desc">
-                      <span v-if="tenant.description" class="desc-text" :title="tenant.description">
-                        {{ tenant.description }}
-                      </span>
-                      <span v-else class="muted">—</span>
                     </td>
                     <td>
                       <div class="row-actions">
@@ -2416,7 +2410,7 @@ onMounted(load);
   border-radius: 6px;
   background: transparent;
   color: hsl(var(--muted-foreground));
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -2445,7 +2439,7 @@ onMounted(load);
   border-radius: 999px;
   background: hsl(var(--muted));
   color: hsl(var(--muted-foreground));
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -2488,14 +2482,14 @@ onMounted(load);
 
 .access-table {
   width: 100%;
-  min-width: 880px;
+  min-width: 820px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
 }
 
 .access-table.members {
-  min-width: 920px;
+  min-width: 880px;
 }
 
 .access-table.groups {
@@ -2503,7 +2497,7 @@ onMounted(load);
 }
 
 .access-table.tenants {
-  min-width: 920px;
+  min-width: 760px;
 }
 
 .access-table thead th {
@@ -2512,7 +2506,7 @@ onMounted(load);
   border-bottom: 1px solid hsl(var(--border));
   background: hsl(var(--card));
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.03em;
   text-align: left;
@@ -2540,7 +2534,7 @@ onMounted(load);
   padding: 7px 10px;
   border-bottom: 1px solid hsl(var(--border) / 0.65);
   color: hsl(var(--foreground));
-  font-size: 13px;
+  font-size: 13.5px;
   vertical-align: middle;
 }
 
@@ -2550,10 +2544,6 @@ onMounted(load);
 
 .access-table tbody tr:last-child td {
   border-bottom: 0;
-}
-
-.access-table tbody td.col-desc {
-  overflow: hidden;
 }
 
 .sr-only {
@@ -2584,7 +2574,7 @@ onMounted(load);
   border-radius: 5px;
   background: transparent;
   color: hsl(var(--muted-foreground));
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 550;
   line-height: 1;
   white-space: nowrap;
@@ -2616,17 +2606,17 @@ onMounted(load);
   border-radius: 8px;
   background: hsl(var(--primary) / 0.12);
   color: hsl(var(--primary));
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 650;
   line-height: 1;
   user-select: none;
 }
 
 .avatar.sm {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .account-cell {
@@ -2656,7 +2646,7 @@ onMounted(load);
   overflow: hidden;
   color: hsl(var(--muted-foreground));
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1.2;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2666,7 +2656,7 @@ onMounted(load);
   margin-top: 3px;
   overflow: hidden;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 400;
   line-height: 1.3;
   white-space: nowrap;
@@ -2685,7 +2675,7 @@ onMounted(load);
   padding: 0 7px;
   border: 1px solid transparent;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -2730,10 +2720,10 @@ onMounted(load);
 }
 
 .rel-tenant {
-  max-width: 118px;
+  max-width: 132px;
   overflow: hidden;
   color: hsl(var(--foreground));
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2748,7 +2738,7 @@ onMounted(load);
   padding: 0 5px;
   border: 1px solid transparent;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 550;
   line-height: 1;
   white-space: nowrap;
@@ -2758,7 +2748,7 @@ onMounted(load);
   height: 24px;
   padding: 0 8px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 .role-pill.is-admin,
@@ -2785,7 +2775,7 @@ onMounted(load);
   border-radius: 4px;
   background: hsl(var(--muted) / 0.45);
   color: hsl(var(--muted-foreground));
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -2809,7 +2799,7 @@ onMounted(load);
   border-radius: 5px;
   background: hsl(var(--success) / 0.12);
   color: hsl(var(--success));
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   line-height: 20px;
   white-space: nowrap;
@@ -2829,16 +2819,18 @@ onMounted(load);
   border: 1px dashed hsl(var(--border));
   border-radius: 5px;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1;
   white-space: nowrap;
 }
 
 .cell-time {
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cell-time.is-empty {
@@ -2847,7 +2839,7 @@ onMounted(load);
 
 .cell-count {
   color: hsl(var(--foreground));
-  font-size: 12.5px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2863,7 +2855,7 @@ onMounted(load);
   min-width: 0;
   overflow: hidden;
   color: hsl(var(--foreground));
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -2887,14 +2879,16 @@ onMounted(load);
 .scope-resources {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
   min-width: 0;
-  overflow: hidden;
 }
 
 .res-chip {
   display: inline-block;
-  max-width: 154px;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
   height: 21px;
   padding: 0 6px;
   overflow: hidden;
@@ -2903,7 +2897,7 @@ onMounted(load);
   background: hsl(var(--muted) / 0.45);
   color: hsl(var(--foreground));
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 19px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2915,14 +2909,13 @@ onMounted(load);
   flex-wrap: wrap;
   gap: 4px 7px;
   min-width: 0;
-  margin-top: 4px;
   line-height: 1.2;
 }
 
 .scope-actions {
   color: hsl(var(--muted-foreground));
-  font-size: 11px;
-  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 .ctl {
@@ -2932,7 +2925,7 @@ onMounted(load);
   padding: 0 5px;
   border: 1px solid transparent;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 550;
   line-height: 1;
   white-space: nowrap;
@@ -2958,7 +2951,7 @@ onMounted(load);
 
 .muted {
   color: hsl(var(--muted-foreground));
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .res-summary {
@@ -2966,22 +2959,13 @@ onMounted(load);
   align-items: center;
   gap: 9px;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
 .res-summary b {
   color: hsl(var(--foreground));
   font-weight: 600;
-}
-
-.desc-text {
-  display: block;
-  overflow: hidden;
-  color: hsl(var(--muted-foreground));
-  font-size: 12.5px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .empty-state {
@@ -2993,7 +2977,7 @@ onMounted(load);
   min-height: 180px;
   padding: 28px 20px;
   color: hsl(var(--muted-foreground));
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: center;
 }
 
@@ -3015,7 +2999,7 @@ onMounted(load);
 
 .drawer-sub {
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -3042,7 +3026,7 @@ onMounted(load);
 
 .section-title {
   color: hsl(var(--foreground));
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -3050,7 +3034,7 @@ onMounted(load);
 .section-count {
   margin-left: 5px;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -3063,7 +3047,7 @@ onMounted(load);
   border-radius: 5px;
   background: transparent;
   color: hsl(var(--primary));
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 550;
   line-height: 1.3;
   cursor: pointer;
@@ -3080,14 +3064,14 @@ onMounted(load);
 
 .inline-empty {
   color: hsl(var(--muted-foreground));
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.6;
 }
 
 .drawer-lead {
   margin: 0 0 12px;
   color: hsl(var(--foreground) / 0.82);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -3106,21 +3090,21 @@ onMounted(load);
   display: block;
   margin-bottom: 3px;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
 .kv-value {
   display: block;
   color: hsl(var(--foreground));
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .kv-value.mono {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .relation-list,
@@ -3166,7 +3150,7 @@ onMounted(load);
   border-radius: 7px;
   background: hsl(var(--primary) / 0.12);
   color: hsl(var(--primary));
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 650;
   line-height: 1;
   user-select: none;
@@ -3186,7 +3170,7 @@ onMounted(load);
 
 .tenant-name {
   color: hsl(var(--foreground));
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -3196,7 +3180,7 @@ onMounted(load);
   margin-top: 2px;
   color: hsl(var(--muted-foreground));
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -3243,7 +3227,7 @@ onMounted(load);
 .assignment-meta {
   overflow: hidden;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -3264,7 +3248,7 @@ onMounted(load);
   display: block;
   overflow: hidden;
   color: hsl(var(--foreground));
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 550;
   line-height: 1.35;
   white-space: nowrap;
@@ -3277,7 +3261,7 @@ onMounted(load);
   overflow: hidden;
   color: hsl(var(--muted-foreground));
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.25;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -3306,7 +3290,7 @@ onMounted(load);
 }
 
 .meta-item .kv-value {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .rule-card {
@@ -3331,7 +3315,7 @@ onMounted(load);
   background: hsl(var(--muted) / 0.5);
   color: hsl(var(--foreground));
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -3352,7 +3336,7 @@ onMounted(load);
   border-radius: 4px;
   background: hsl(var(--primary) / 0.1);
   color: hsl(var(--primary));
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -3368,7 +3352,7 @@ onMounted(load);
 
 .rule-block-label {
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
@@ -3379,7 +3363,7 @@ onMounted(load);
   gap: 4px 8px;
   min-width: 0;
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.55;
 }
 
@@ -3396,7 +3380,7 @@ onMounted(load);
 .mask-item code {
   color: hsl(var(--foreground) / 0.88);
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -3406,7 +3390,7 @@ onMounted(load);
   align-items: center;
   gap: 4px;
   color: hsl(var(--muted-foreground));
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .rule-column-line {
@@ -3446,7 +3430,7 @@ onMounted(load);
   border-radius: 4px;
   background: hsl(var(--muted) / 0.45);
   color: hsl(var(--muted-foreground));
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -3496,7 +3480,7 @@ onMounted(load);
   overflow: hidden;
   color: hsl(var(--muted-foreground));
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -3549,7 +3533,7 @@ onMounted(load);
 .membership-head {
   margin-bottom: 5px;
   color: hsl(var(--muted-foreground));
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.3;
 }
 
@@ -3580,7 +3564,7 @@ onMounted(load);
   border-radius: 6px;
   background: hsl(var(--muted) / 0.28);
   color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1;
   cursor: pointer;
   user-select: none;
@@ -3609,13 +3593,13 @@ onMounted(load);
 .pick-check {
   display: grid;
   place-items: center;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   flex: none;
   border: 1px solid hsl(var(--muted-foreground) / 0.55);
   border-radius: 3px;
   color: transparent;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
 }
@@ -3629,7 +3613,7 @@ onMounted(load);
 .pick-tenant {
   margin-left: 1px;
   color: hsl(var(--muted-foreground));
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .rule-edit-list {
