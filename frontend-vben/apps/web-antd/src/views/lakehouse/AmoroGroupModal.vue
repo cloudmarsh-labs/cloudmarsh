@@ -5,8 +5,17 @@ import { message } from 'ant-design-vue';
 
 import {
   api,
+  type AmoroGroupMutationPayload,
   type AmoroNativeOptimizerGroup,
 } from '#/lakehouse-api';
+
+import AmoroGroupResourceFields from './components/AmoroGroupResourceFields.vue';
+import {
+  amoroGroupContainerKind,
+  amoroGroupResourceDefaults,
+  buildAmoroGroupProperties,
+  validateAmoroGroupResourceValues,
+} from './utils/amoroGroupProperties';
 
 const props = defineProps<{
   open: boolean;
@@ -23,40 +32,48 @@ const emit = defineEmits<{
 }>();
 
 const saving = ref(false);
-const form = reactive({ name: '', container: '' });
+const form = reactive<{
+  name: string;
+  container: string;
+  memory: number | null;
+  cpuFactor: number | null;
+  jvmHeapRatio: number | null;
+}>({
+  name: '',
+  container: '',
+  memory: 1024,
+  cpuFactor: 1,
+  jvmHeapRatio: 0.8,
+});
 
 const editing = computed(() => Boolean(props.group));
+const containerKind = computed(() => amoroGroupContainerKind(form.container));
 const containerOptions = computed(() =>
   [...new Set([...props.containers, form.container].map((item) => item.trim()).filter(Boolean))].sort(),
 );
 
-function errorText(cause: unknown, fallback: string) {
-  const value = cause as {
-    message?: string;
-    response?: { data?: { error?: string; message?: string } };
-  };
-  return value?.response?.data?.message || value?.response?.data?.error || value?.message || fallback;
-}
-
 function resetForm() {
   form.name = props.group?.name ?? '';
   form.container = props.group?.container || props.containers[0] || '';
+  const defaults = amoroGroupResourceDefaults(props.group?.properties);
+  form.memory = defaults.memory;
+  form.cpuFactor = defaults.cpuFactor;
+  form.jvmHeapRatio = defaults.jvmHeapRatio;
 }
 
 watch(
-  [() => props.open, () => props.group, () => props.containers],
+  () => [props.open, props.group] as const,
   ([open]) => {
-    if (!open) return;
-    if (!form.name && !props.group) resetForm();
-    if (!form.container && props.containers.length) form.container = props.containers[0] || '';
+    if (open) resetForm();
   },
   { immediate: true },
 );
 
 watch(
-  () => props.open,
-  (open) => {
-    if (open) resetForm();
+  () => props.containers,
+  (containers) => {
+    if (!props.open || form.container) return;
+    form.container = containers[0] || '';
   },
 );
 
@@ -72,26 +89,41 @@ async function submitGroup() {
     message.warning('请选择容器');
     return;
   }
+  const kind = amoroGroupContainerKind(container);
+  const values = {
+    memory: form.memory,
+    cpuFactor: form.cpuFactor,
+    jvmHeapRatio: form.jvmHeapRatio,
+  };
+  const validationError = validateAmoroGroupResourceValues(kind, values);
+  if (validationError) {
+    message.warning(validationError);
+    return;
+  }
+  const properties = buildAmoroGroupProperties(kind, values);
+  const payload: AmoroGroupMutationPayload = {
+    name: props.group ? props.group.name : name,
+    container,
+  };
+  if (Object.keys(properties).length > 0) {
+    payload.properties = properties;
+  }
   saving.value = true;
   try {
     if (props.group) {
       await api.updateAmoroNativeOptimizerGroup(
         props.group.id || `amoro-group-${props.group.name}`,
-        {
-          name: props.group.name,
-          container,
-          properties: { ...(props.group.properties ?? {}) },
-        },
+        payload,
       );
       message.success('优化组已更新');
     } else {
-      await api.createAmoroNativeOptimizerGroup({ name, container });
+      await api.createAmoroNativeOptimizerGroup(payload);
       message.success('优化组已创建');
     }
     emit('saved');
     emit('update:open', false);
-  } catch (cause) {
-    message.error(errorText(cause, '保存优化组失败'));
+  } catch {
+    // 通用请求拦截器已提示错误，这里不再重复弹出 toast。
   } finally {
     saving.value = false;
   }
@@ -119,7 +151,7 @@ function closeModal() {
       <a-form-item label="优化组名称" required>
         <a-input
           v-model:value="form.name"
-          :disabled="editing"
+          :disabled="editing || saving"
           :maxlength="80"
           placeholder="请输入优化组名称"
         />
@@ -127,6 +159,7 @@ function closeModal() {
       <a-form-item label="容器" required>
         <a-select
           v-model:value="form.container"
+          :disabled="saving"
           :loading="containerLoading"
           placeholder="请选择容器"
           show-search
@@ -144,6 +177,17 @@ function closeModal() {
           暂无可用容器
         </div>
       </a-form-item>
+      <AmoroGroupResourceFields
+        :container-kind="containerKind"
+        :cpu-factor="form.cpuFactor"
+        :disabled="saving"
+        :jvm-heap-ratio="form.jvmHeapRatio"
+        :memory="form.memory"
+        :reset-key="`${open}:${group?.name ?? ''}`"
+        @update:cpu-factor="form.cpuFactor = $event"
+        @update:jvm-heap-ratio="form.jvmHeapRatio = $event"
+        @update:memory="form.memory = $event"
+      />
     </a-form>
   </a-modal>
 </template>

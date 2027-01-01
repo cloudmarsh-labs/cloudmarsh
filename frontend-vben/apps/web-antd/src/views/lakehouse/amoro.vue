@@ -500,7 +500,6 @@ function confirmDeleteGroup(group: AmoroNativeOptimizerGroup) {
         message.success('优化组已删除');
         await loadOverview({ resetOptimizerPage: true });
       } catch (cause) {
-        message.error(errorText(cause, '删除优化组失败'));
         throw cause;
       }
     },
@@ -516,11 +515,22 @@ function viewGroupOptimizers(group: AmoroNativeOptimizerGroup) {
 
 function openCreateOptimizer() {
   if (!canManage.value) return;
-  if (!groupOptions.value.length) {
+  if (!groups.value.length) {
     message.warning('请先创建优化组');
     return;
   }
   optimizerModalOpen.value = true;
+}
+
+function handleOptimizerGroupUpdated(group: AmoroNativeOptimizerGroup) {
+  if (!overview.value) return;
+  const currentGroups = overview.value.groups ?? [];
+  const index = currentGroups.findIndex((item) => item.name === group.name);
+  if (index === -1) return;
+  const nextGroups = currentGroups.slice();
+  nextGroups[index] = group;
+  overview.value = { ...overview.value, groups: nextGroups };
+  if (selectedGroup.value?.name === group.name) selectedGroup.value = group;
 }
 
 async function handleOptimizerSubmitted(payload: AmoroOptimizerCreatePayload) {
@@ -670,7 +680,7 @@ watch(
               暂无执行器
             </span>
             <span class="toolbar-spacer"></span>
-            <Button v-if="canManage" :disabled="!groupOptions.length" type="primary" @click="openCreateOptimizer">
+            <Button v-if="canManage" :disabled="!groups.length" type="primary" @click="openCreateOptimizer">
               创建优化器
             </Button>
           </div>
@@ -793,7 +803,8 @@ watch(
     <AmoroOptimizerCreateModal
       v-model:open="optimizerModalOpen"
       :default-group="selectedOptimizerGroup"
-      :groups="groupOptions"
+      :groups="groups"
+      @group-updated="handleOptimizerGroupUpdated"
       @submitted="handleOptimizerSubmitted"
     />
   </Page>
