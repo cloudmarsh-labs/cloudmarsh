@@ -54,6 +54,7 @@ const optimizerPageSize = ref(20);
 const optimizerTotal = ref(0);
 const optimizerModalOpen = ref(false);
 const optimizerPendingGroup = ref<string | undefined>();
+const releasingOptimizerIds = ref<Set<string>>(new Set());
 
 let overviewRequestId = 0;
 let optimizerRequestId = 0;
@@ -173,7 +174,7 @@ const tableColumns = [
   { title: '操作', key: 'actions', width: 110, fixed: 'right' as const },
 ];
 
-const optimizerColumns = [
+const optimizerBaseColumns = [
   { title: '优化组', key: 'group', width: 180 },
   { title: '容器', key: 'container', width: 120 },
   { title: '并行度', key: 'parallelism', width: 90, align: 'right' as const },
@@ -182,6 +183,14 @@ const optimizerColumns = [
   { title: '最近心跳', key: 'touchTime', width: 180 },
   { title: '资源 ID', key: 'resourceId', width: 210 },
 ];
+const optimizerColumns = computed(() =>
+  canManage.value
+    ? [
+        ...optimizerBaseColumns,
+        { title: '操作', key: 'actions', width: 100, fixed: 'right' as const },
+      ]
+    : optimizerBaseColumns,
+);
 
 const groupColumns = [
   { title: '优化组', key: 'name', width: 200 },
@@ -260,6 +269,18 @@ function formatBytes(value?: number) {
 function formatMemory(value?: number) {
   if (value === undefined || value === null || !Number.isFinite(value)) return '-';
   return `${value.toLocaleString('zh-CN')} MB`;
+}
+
+function optimizerResourceId(record: AmoroOptimizer) {
+  const value = record.resourceId;
+  if (typeof value !== 'string' || !value || value.length > 255) return '';
+  if (value === '.' || value === '..') return '';
+  if (/[\s/\\%?#\u0000-\u001f\u007f]/.test(value)) return '';
+  return value;
+}
+
+function isOptimizerReleasing(resourceId: string) {
+  return Boolean(resourceId) && releasingOptimizerIds.value.has(resourceId);
 }
 
 function tableKey(item: AmoroNativeTable) {
@@ -604,6 +625,53 @@ function confirmDeleteGroup(group: AmoroNativeOptimizerGroup) {
   });
 }
 
+function confirmReleaseOptimizer(record: AmoroOptimizer) {
+  if (!canManage.value) return;
+  const resourceId = optimizerResourceId(record);
+  if (!resourceId || isOptimizerReleasing(resourceId)) return;
+  const lastHint = isLastOptimizerInGroup(record.group)
+    ? '这是该优化组最后一个执行器，释放后该优化组将暂停合并。'
+    : '';
+  Modal.confirm({
+    title: '释放优化器',
+    content: `确认释放优化组“${record.group}”的执行器（资源 ID：${resourceId}）？释放后仅移除该执行器，优化组会保留。${lastHint}`,
+    okType: 'danger',
+    okText: '释放',
+    cancelText: '取消',
+    async onOk() {
+      if (!canManage.value || isOptimizerReleasing(resourceId)) return;
+      const next = new Set(releasingOptimizerIds.value);
+      next.add(resourceId);
+      releasingOptimizerIds.value = next;
+      try {
+        await api.releaseAmoroOptimizer(resourceId);
+        message.success('优化器已释放');
+        await refreshAfterOptimizerRelease(record.group);
+      } finally {
+        const remaining = new Set(releasingOptimizerIds.value);
+        remaining.delete(resourceId);
+        releasingOptimizerIds.value = remaining;
+      }
+    },
+  });
+}
+
+async function refreshAfterOptimizerRelease(group: string) {
+  await loadOverview();
+  if (
+    selectedOptimizerGroup.value !== group ||
+    optimizerLoadedGroup !== group ||
+    optimizerError.value ||
+    optimizerPage.value <= 1
+  ) {
+    return;
+  }
+  const pageCount = Math.max(1, Math.ceil(optimizerTotal.value / optimizerPageSize.value));
+  if (optimizerPage.value > pageCount) {
+    await loadOptimizers(group, pageCount, optimizerPageSize.value);
+  }
+}
+
 function viewGroupOptimizers(group: AmoroNativeOptimizerGroup) {
   if (group.name !== selectedOptimizerGroup.value) stopOptimizerPolling();
   selectedOptimizerGroup.value = group.name;
@@ -639,6 +707,11 @@ function knownOptimizerTotal(group: string) {
     return target.optimizerCount;
   }
   return null;
+}
+
+function isLastOptimizerInGroup(group: string) {
+  const total = knownOptimizerTotal(group);
+  return total !== null && total <= 1;
 }
 
 async function handleOptimizerSubmitted(payload: AmoroOptimizerCreatePayload) {
@@ -853,7 +926,7 @@ watch(
             }"
             :pagination="optimizerPagination"
             :row-key="(record: AmoroOptimizer) => `${record.group}-${record.resourceId ?? record.startTime ?? record.parallelism ?? '-'}`"
-            :scroll="{ x: 1120 }"
+            :scroll="{ x: 1220 }"
             size="middle"
             @change="handleOptimizerTableChange"
           >
@@ -866,6 +939,18 @@ watch(
               <template v-else-if="column.key === 'touchTime'">{{ formatDate(record.touchTime) }}</template>
               <template v-else-if="column.key === 'resourceId'">
                 <code class="resource-name" :title="record.resourceId">{{ record.resourceId || '-' }}</code>
+              </template>
+              <template v-else-if="column.key === 'actions'">
+                <Button
+                  danger
+                  size="small"
+                  type="link"
+                  :disabled="!optimizerResourceId(record as AmoroOptimizer) || isOptimizerReleasing(optimizerResourceId(record as AmoroOptimizer))"
+                  :loading="isOptimizerReleasing(optimizerResourceId(record as AmoroOptimizer))"
+                  @click="confirmReleaseOptimizer(record as AmoroOptimizer)"
+                >
+                  释放
+                </Button>
               </template>
             </template>
           </a-table>

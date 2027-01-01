@@ -1742,6 +1742,9 @@ export const api = {
   createAmoroOptimizer(payload: AmoroOptimizerCreatePayload) {
     return requestClient.post<unknown>('/amoro/optimizers', payload);
   },
+  releaseAmoroOptimizer(resourceId: string) {
+    return requestClient.delete<void>(`/amoro/optimizers/${encodeURIComponent(resourceId)}`);
+  },
   listAmoroOptimizingProcesses(query: {
     catalog: string;
     database: string;
