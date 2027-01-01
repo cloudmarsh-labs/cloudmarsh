@@ -48,61 +48,73 @@ type JobPageFilter struct {
 }
 
 type CreateJobInput struct {
-	JobType        domain.JobType              `json:"jobType"`
-	Name           string                      `json:"name"`
-	SourceID       string                      `json:"sourceId"`
-	SourceTableID  string                      `json:"sourceTableId"`
-	SourceCatalog  string                      `json:"sourceCatalog"`
-	SourceDatabase string                      `json:"sourceDatabase"`
-	SourceTable    string                      `json:"sourceTable"`
-	TargetSourceID string                      `json:"targetSourceId"`
-	TargetCatalog  string                      `json:"targetCatalog"`
-	TargetDatabase string                      `json:"targetDatabase"`
-	TargetTable    string                      `json:"targetTable"`
-	SyncMode       domain.SyncMode             `json:"syncMode"`
-	SQLMode        domain.SQLMode              `json:"sqlMode"`
-	Schedule       domain.ScheduleSpec         `json:"schedule"`
-	Resources      domain.ResourceSpec         `json:"resources"`
-	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
-	Incremental    domain.IncrementalConfig    `json:"incremental"`
-	CDC            domain.CDCConfig            `json:"cdc"`
-	Kafka          domain.KafkaJobConfig       `json:"kafka,omitempty"`
-	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
-	SQLOverride    string                      `json:"sqlOverride"`
+	JobType         domain.JobType              `json:"jobType"`
+	CreationPurpose string                      `json:"creationPurpose"`
+	Name            string                      `json:"name"`
+	SourceID        string                      `json:"sourceId"`
+	SourceTableID   string                      `json:"sourceTableId"`
+	SourceCatalog   string                      `json:"sourceCatalog"`
+	SourceDatabase  string                      `json:"sourceDatabase"`
+	SourceTable     string                      `json:"sourceTable"`
+	TargetSourceID  string                      `json:"targetSourceId"`
+	TargetCatalog   string                      `json:"targetCatalog"`
+	TargetDatabase  string                      `json:"targetDatabase"`
+	TargetTable     string                      `json:"targetTable"`
+	SyncMode        domain.SyncMode             `json:"syncMode"`
+	SQLMode         domain.SQLMode              `json:"sqlMode"`
+	Schedule        domain.ScheduleSpec         `json:"schedule"`
+	Resources       domain.ResourceSpec         `json:"resources"`
+	ClickHouseSink  domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	Incremental     domain.IncrementalConfig    `json:"incremental"`
+	CDC             domain.CDCConfig            `json:"cdc"`
+	Kafka           domain.KafkaJobConfig       `json:"kafka,omitempty"`
+	CDCYAML         domain.CDCYAMLJobConfig     `json:"cdcYaml"`
+	SQLOverride     string                      `json:"sqlOverride"`
 
 	allocateCDCServerID bool
 }
 
 type UpdateJobInput struct {
-	JobType        domain.JobType              `json:"jobType"`
-	Name           string                      `json:"name"`
-	SourceID       string                      `json:"sourceId"`
-	SourceTableID  string                      `json:"sourceTableId"`
-	SourceCatalog  string                      `json:"sourceCatalog"`
-	SourceDatabase string                      `json:"sourceDatabase"`
-	SourceTable    string                      `json:"sourceTable"`
-	TargetSourceID string                      `json:"targetSourceId"`
-	TargetCatalog  string                      `json:"targetCatalog"`
-	TargetDatabase string                      `json:"targetDatabase"`
-	TargetTable    string                      `json:"targetTable"`
-	SyncMode       domain.SyncMode             `json:"syncMode"`
-	Schedule       domain.ScheduleSpec         `json:"schedule"`
-	Resources      domain.ResourceSpec         `json:"resources"`
-	ClickHouseSink domain.ClickHouseSinkConfig `json:"clickHouseSink"`
-	Incremental    domain.IncrementalConfig    `json:"incremental"`
-	CDC            domain.CDCConfig            `json:"cdc"`
-	Kafka          domain.KafkaJobConfig       `json:"kafka,omitempty"`
-	CDCYAML        domain.CDCYAMLJobConfig     `json:"cdcYaml"`
+	JobType           domain.JobType              `json:"jobType"`
+	CreationPurpose   string                      `json:"creationPurpose"`
+	Name              string                      `json:"name"`
+	SourceID          string                      `json:"sourceId"`
+	SourceTableID     string                      `json:"sourceTableId"`
+	SourceCatalog     string                      `json:"sourceCatalog"`
+	SourceDatabase    string                      `json:"sourceDatabase"`
+	SourceTable       string                      `json:"sourceTable"`
+	TargetSourceID    string                      `json:"targetSourceId"`
+	TargetCatalog     string                      `json:"targetCatalog"`
+	TargetDatabase    string                      `json:"targetDatabase"`
+	TargetTable       string                      `json:"targetTable"`
+	SyncMode          domain.SyncMode             `json:"syncMode"`
+	Schedule          domain.ScheduleSpec         `json:"schedule"`
+	Resources         domain.ResourceSpec         `json:"resources"`
+	ClickHouseSink    domain.ClickHouseSinkConfig `json:"clickHouseSink"`
+	Incremental       domain.IncrementalConfig    `json:"incremental"`
+	CDC               domain.CDCConfig            `json:"cdc"`
+	Kafka             domain.KafkaJobConfig       `json:"kafka,omitempty"`
+	CDCYAML           domain.CDCYAMLJobConfig     `json:"cdcYaml"`
+	SQLMode           domain.SQLMode              `json:"sqlMode"`
+	SQLOverride       *string                     `json:"sqlOverride"`
+	ArtifactOverrides *JobArtifactOverrides       `json:"artifactOverrides"`
+	ExpectedUpdatedAt string                      `json:"expectedUpdatedAt"`
 }
 
 type UpdateJobArtifactsInput struct {
 	SQL                 string `json:"sql"`
 	FlinkDeploymentYAML string `json:"flinkDeploymentYaml"`
 	CronJobYAML         string `json:"cronJobYaml"`
+	ExpectedUpdatedAt   string `json:"expectedUpdatedAt"`
+}
+
+type ResetJobArtifactsInput struct {
+	ExpectedUpdatedAt string `json:"expectedUpdatedAt"`
 }
 
 type ApplyAISQLInput struct {
-	SQL string `json:"sql"`
+	SQL               string `json:"sql"`
+	ExpectedUpdatedAt string `json:"expectedUpdatedAt"`
 }
 
 type GenerateAISQLInput struct {
@@ -162,17 +174,19 @@ func (s *JobService) RunTracker() *JobRunTrackerService {
 }
 
 func (s *JobService) List(auth AuthContext) ([]domain.SyncJob, error) {
-	jobs, err := s.store.ListJobs(auth.CurrentTenantID)
+	jobs, err := s.store.ListJobs(auth.CurrentTenantID, s.cdcYAMLComponentMetricsDefault())
 	if err != nil {
 		return nil, err
 	}
 	if s.runs == nil {
+		hydrateCDCExecutionEngines(jobs)
 		return omitCDCYAMLTableTransforms(jobs), nil
 	}
 	jobs, err = s.runs.AttachLatestRuns(auth.CurrentTenantID, jobs)
 	if err != nil {
 		return nil, err
 	}
+	hydrateCDCExecutionEngines(jobs)
 	return omitCDCYAMLTableTransforms(jobs), nil
 }
 
@@ -186,12 +200,13 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 	if pageSize > 100 {
 		pageSize = 100
 	}
+	cdcMetricsDefault := s.cdcYAMLComponentMetricsDefault()
 	jobs, total, err := s.store.ListJobsPage(auth.CurrentTenantID, page, pageSize, store.JobListFilter{
 		Query:                 filter.Query,
 		SyncMode:              filter.SyncMode,
 		LastRunStatus:         filter.LastRunStatus,
 		IncludeBackfillClones: filter.IncludeBackfillClones,
-	})
+	}, cdcMetricsDefault)
 	if err != nil {
 		return JobPage{}, err
 	}
@@ -202,7 +217,7 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 			SyncMode:              filter.SyncMode,
 			LastRunStatus:         filter.LastRunStatus,
 			IncludeBackfillClones: filter.IncludeBackfillClones,
-		})
+		}, cdcMetricsDefault)
 		if err != nil {
 			return JobPage{}, err
 		}
@@ -213,6 +228,7 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 			return JobPage{}, err
 		}
 	}
+	hydrateCDCExecutionEngines(jobs)
 	jobs = omitCDCYAMLTableTransforms(jobs)
 	return JobPage{
 		Items:    jobs,
@@ -223,8 +239,42 @@ func (s *JobService) ListPage(auth AuthContext, page int, pageSize int, filter J
 }
 
 func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.SyncJob, error) {
-	input = normalizeCreateJobInput(input)
 	jobType := normalizeJobType(input.JobType)
+	purpose, err := parseCreationPurpose(input.CreationPurpose)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if purpose == domain.CreationPurposeSQL && jobType == domain.JobTypeSQLSync && strings.TrimSpace(input.SQLOverride) == "" {
+		return domain.SyncJob{}, errors.New("SQL 加工任务需要填写 SQL 正文")
+	}
+	if purpose == domain.CreationPurposeCDC && jobType == domain.JobTypeCDCYAML {
+		if err := validateExplicitCDCYAMLCreateInput(input); err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	if err := s.applyCDCExecutionEngineOnCreate(auth, &input); err != nil {
+		return domain.SyncJob{}, err
+	}
+	jobType = normalizeJobType(input.JobType)
+	if purpose == domain.CreationPurposeCDC && jobType == domain.JobTypeCDCYAML {
+		if err := validateExplicitCDCYAMLCreateInput(input); err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	input = normalizeCreateJobInput(input)
+	jobID := store.NewID("job")
+	input = applyKafkaConsumerGroupDefaultOnCreate(input, jobID)
+	if purpose == domain.CreationPurposeSQL {
+		// SQL processing starts from a blank canvas; its body is always the
+		// user's own text once provided.
+		input.SQLMode = domain.SQLModeCustom
+		if input.SyncMode == "" {
+			input.SyncMode = domain.SyncModeOverwrite
+		}
+	}
+	if purpose == domain.CreationPurposeBatch && (input.SQLMode == domain.SQLModeCustom || strings.TrimSpace(input.SQLOverride) != "") {
+		return domain.SyncJob{}, errBatchJobSQLReadOnly
+	}
 	if jobType == domain.JobTypeAcceleration {
 		input.SourceID = domain.LakehouseSourceID
 		input.SourceTableID = ""
@@ -237,9 +287,9 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		input.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
 		input.CDC = domain.CDCConfig{}
 	}
-	var err error
 	if jobType == domain.JobTypeCDCYAML {
-		input, err = s.normalizeCDCYAMLCreateInput(auth, input)
+		var err error
+		input, err = s.normalizeCDCYAMLCreateInput(auth, input, purpose)
 		if err != nil {
 			return domain.SyncJob{}, err
 		}
@@ -252,7 +302,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 			input.SourceTable = table.TableName
 		}
 	}
-	if err := s.validateJobEndpoints(auth, jobType, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
+	if err := s.validateJobEndpoints(auth, jobType, purpose, input.SourceID, input.SourceTableID, input.TargetSourceID, input.SourceCatalog, input.SourceDatabase, input.SourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
 	if err := s.validateSyncModeForSource(auth, input.SyncMode, input.SourceID, input.TargetSourceID); err != nil {
@@ -266,6 +316,13 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		if err != nil {
 			return domain.SyncJob{}, err
 		}
+		if input.SyncMode == domain.SyncModeCDC {
+			cdc.ExecutionEngine = input.CDC.ExecutionEngine
+			cdc.SourceTableIDs = append([]string(nil), input.CDC.SourceTableIDs...)
+		}
+	}
+	if err := validateCreationPurpose(purpose, jobType, input.SyncMode, cdc); err != nil {
+		return domain.SyncJob{}, err
 	}
 	var incremental domain.IncrementalConfig
 	if jobType == domain.JobTypeAcceleration {
@@ -281,7 +338,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		return domain.SyncJob{}, err
 	}
 
-	now := time.Now()
+	now := jobUpdatedAtNow()
 	tenantID, scope := auth.TenantScope()
 	schedule := normalizeSchedule(input.Schedule)
 	if input.SyncMode == domain.SyncModeCDC {
@@ -290,13 +347,13 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	if err := validateSchedule(schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
-	jobID := store.NewID("job")
 	job := domain.SyncJob{
 		ID:                      jobID,
 		TenantID:                tenantID,
 		ResourceScope:           scope,
 		CreatedBy:               auth.User.ID,
 		JobType:                 jobType,
+		CreationPurpose:         purpose,
 		Name:                    input.Name,
 		RuntimeName:             newJobRuntimeName(jobID),
 		SourceID:                input.SourceID,
@@ -317,7 +374,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		Incremental:             incremental,
 		CDC:                     cdc,
 		Kafka:                   cdc.Kafka,
-		SQLOverride:             stripManagedBootstrapSQL(input.SQLOverride),
+		SQLOverride:             createdSQLOverride(purpose, input.SQLOverride),
 		FlinkDeploymentOverride: "",
 		CronJobOverride:         "",
 		CreatedAt:               now,
@@ -338,7 +395,16 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 		}
 		job.CDCYAMLConfig = normalizeCDCYAMLConfigInput(input.CDCYAML, job, selection.anchorTable(), selection.Tables, now)
 		job.CDCYAMLConfig.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
+		if strings.TrimSpace(job.SQLOverride) != "" {
+			if err := validateCDCYAMLPipelineYAML(job.SQLOverride); err != nil {
+				return domain.SyncJob{}, err
+			}
+		}
 	}
+	if err := s.preparePostgreSQLCDCJob(auth, &job); err != nil {
+		return domain.SyncJob{}, err
+	}
+	s.applyCDCYAMLComponentMetrics(&job)
 	var created domain.SyncJob
 	if jobType == domain.JobTypeCDCYAML {
 		if input.allocateCDCServerID {
@@ -357,6 +423,7 @@ func (s *JobService) Create(auth AuthContext, input CreateJobInput) (domain.Sync
 	}
 	rebuildLineageBestEffort(s.lineage, auth, created, "")
 	attachCDCYAMLTableTransforms(&created)
+	hydrateCDCExecutionEngine(&created)
 	return created, nil
 }
 
@@ -365,8 +432,39 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
+	original := job
+	expected, err := parseExpectedUpdatedAt(input.ExpectedUpdatedAt)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if err := ensureJobExpectedVersion(job, expected); err != nil {
+		return domain.SyncJob{}, err
+	}
+	if strings.TrimSpace(input.CreationPurpose) != "" {
+		submitted, err := parseCreationPurpose(input.CreationPurpose)
+		if err != nil {
+			return domain.SyncJob{}, err
+		}
+		if submitted != job.CreationPurpose {
+			return domain.SyncJob{}, errors.New("creationPurpose 创建后不可修改")
+		}
+	}
+	if isBatchPurposeJob(job) {
+		if !artifactEditMode(input) {
+			legacySQL := input.SQLOverride != nil && strings.TrimSpace(*input.SQLOverride) != ""
+			if legacySQL || input.SQLMode == domain.SQLModeCustom {
+				return domain.SyncJob{}, errBatchJobSQLReadOnly
+			}
+		}
+	}
+	if err := validateCDCExecutionEngineOnUpdate(job, input.CDC.ExecutionEngine); err != nil {
+		return domain.SyncJob{}, err
+	}
 	if isCDCYAMLJob(job) {
-		return s.updateCDCYAMLJob(auth, job, input)
+		return s.updateCDCYAMLJob(auth, job, input, expected)
+	}
+	if input.SyncMode == "" {
+		input.SyncMode = job.SyncMode
 	}
 	if isAccelerationJob(job) {
 		input.SourceID = domain.LakehouseSourceID
@@ -385,7 +483,7 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	scheduleChanged := job.Schedule.Enabled != nextSchedule.Enabled || job.Schedule.Cron != nextSchedule.Cron
 	sourceID := job.SourceID
 	sourceTableID := job.SourceTableID
-	if job.Status == domain.JobStatusDraft {
+	if job.Status == domain.JobStatusDraft || artifactEditMode(input) {
 		if strings.TrimSpace(input.SourceID) != "" {
 			sourceID = normalizeEndpointID(input.SourceID)
 		}
@@ -421,19 +519,25 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 		sourceDatabase = table.DatabaseName
 		sourceTable = table.TableName
 	}
+	if err := s.applyCDCExecutionEngineOnUpdate(auth, job, &input, sourceID, &sourceTableID, &sourceDatabase, &sourceTable); err != nil {
+		return domain.SyncJob{}, err
+	}
+	if input.SyncMode == domain.SyncModeCDC && input.CDC.ServerID == "" && job.CDC.ServerID != "" {
+		input.CDC.ServerID = job.CDC.ServerID
+	}
 	clickHouseSink := normalizeClickHouseSinkInput(input.ClickHouseSink)
-	if err := s.validateJobEndpoints(auth, normalizeJobType(job.JobType), sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
+	if err := s.validateJobEndpoints(auth, normalizeJobType(job.JobType), job.CreationPurpose, sourceID, sourceTableID, targetSourceID, sourceCatalog, sourceDatabase, sourceTable, input.TargetDatabase, input.TargetTable); err != nil {
 		return domain.SyncJob{}, err
 	}
 	if err := s.validateSyncModeForSource(auth, input.SyncMode, sourceID, targetSourceID); err != nil {
 		return domain.SyncJob{}, err
 	}
-	input.Kafka = normalizeKafkaJobInput(input.Kafka, input.CDC.Kafka)
-	if !isEmptyKafkaJobConfig(input.Kafka) {
-		input.CDC.Kafka = &input.Kafka
-	}
+	input = applyKafkaConsumerGroupDefaultOnUpdate(input, job)
 	cdc, err := s.normalizeCDCConfigForJob(auth, input.SyncMode, sourceID, sourceTableID, targetSourceID, input.CDC)
 	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if err := validateCreationPurpose(job.CreationPurpose, job.JobType, input.SyncMode, cdc); err != nil {
 		return domain.SyncJob{}, err
 	}
 	var incremental domain.IncrementalConfig
@@ -488,31 +592,63 @@ func (s *JobService) Update(auth AuthContext, id string, input UpdateJobInput) (
 	job.Resources = input.Resources
 	job.ClickHouseSink = clickHouseSink
 	job.Incremental = incremental
-	if input.SyncMode == domain.SyncModeOverwrite {
-		job.SQLMode = domain.SQLModeTemplate
-		job.SQLOverride = ""
-		if keepDeploymentOverride {
-			job.FlinkDeploymentOverride = updateFlinkOverrideResources(job.FlinkDeploymentOverride, previousResources, job.Resources)
-		} else {
-			job.FlinkDeploymentOverride = ""
-		}
-		job.CronJobOverride = ""
+	if strings.TrimSpace(cdc.PublicationName) != "" && strings.TrimSpace(cdc.SlotName) == "" {
+		cdc.SlotName = job.CDC.SlotName
 	}
 	job.CDC = cdc
 	job.Kafka = cdc.Kafka
-	if scheduleChanged {
+	if input.SyncMode == domain.SyncModeOverwrite {
+		if !(job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "") {
+			job.SQLMode = domain.SQLModeTemplate
+			job.SQLOverride = ""
+		}
+		if artifactEditMode(input) {
+			if keepDeploymentOverride {
+				job.FlinkDeploymentOverride = updateFlinkOverrideResources(job.FlinkDeploymentOverride, previousResources, job.Resources)
+			} else {
+				job.FlinkDeploymentOverride = original.FlinkDeploymentOverride
+			}
+			job.CronJobOverride = original.CronJobOverride
+		} else {
+			if keepDeploymentOverride {
+				job.FlinkDeploymentOverride = updateFlinkOverrideResources(job.FlinkDeploymentOverride, previousResources, job.Resources)
+			} else {
+				job.FlinkDeploymentOverride = ""
+			}
+			job.CronJobOverride = ""
+		}
+	}
+	if !artifactEditMode(input) {
+		if err := applySubmittedSQL(&job, input); err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	if err := s.applyArtifactOverrides(&job, original, input); err != nil {
+		return domain.SyncJob{}, err
+	}
+	if scheduleChanged && !artifactEditMode(input) {
 		job.CronJobOverride = ""
 	}
-	job.UpdatedAt = time.Now()
+	job.UpdatedAt = jobUpdatedAtNow()
+	if err := s.preparePostgreSQLCDCJob(auth, &job); err != nil {
+		return domain.SyncJob{}, err
+	}
 
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
-	if err := s.store.UpdateJob(job); err != nil {
+	if artifactEditMode(input) {
+		if err := s.validateJointArtifactEdit(auth, job); err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	saved, err := s.persistJob(job, expected)
+	if err != nil {
 		return domain.SyncJob{}, err
 	}
-	rebuildLineageBestEffort(s.lineage, auth, job, "")
-	return job, nil
+	rebuildLineageBestEffort(s.lineage, auth, saved, "")
+	hydrateCDCExecutionEngine(&saved)
+	return saved, nil
 }
 
 func (s *JobService) Get(auth AuthContext, id string) (domain.SyncJob, error) {
@@ -529,7 +665,9 @@ func (s *JobService) Get(auth AuthContext, id string) (domain.SyncJob, error) {
 			job = jobs[0]
 		}
 	}
+	s.applyCDCYAMLComponentMetrics(&job)
 	attachCDCYAMLTableTransforms(&job)
+	hydrateCDCExecutionEngine(&job)
 	return job, nil
 }
 
@@ -577,6 +715,24 @@ func (s *JobService) buildPreviewWithSourceTableLoaderContext(ctx context.Contex
 		if isLakehouseEndpoint(job.SourceID) {
 			return s.templates.Build(job, domain.SourceInstance{}, domain.SourceTable{})
 		}
+		if isCDCJob(job) && !isCDCYAMLJob(job) && job.CDC.Enabled &&
+			job.CDC.ExecutionEngine != domain.CDCExecutionEngineYAML &&
+			len(job.CDC.SourceTableIDs) > 1 {
+			source, tables, err := s.loadCDCSQLSourceTables(auth, job, loadSourceTable)
+			if err != nil {
+				return domain.ArtifactPreview{}, err
+			}
+			for _, table := range tables {
+				tableJob := job
+				if len(tables) > 1 {
+					tableJob.TargetTable = table.TableName
+				}
+				if err := s.prepareIcebergWriteTargetForPreview(ctx, tableJob, table); err != nil {
+					return domain.ArtifactPreview{}, err
+				}
+			}
+			return s.templates.BuildWithSourceTables(job, source, tables)
+		}
 		source, table, err := loadSourceTable(auth, job.SourceID, job.SourceTableID)
 		if err != nil {
 			return domain.ArtifactPreview{}, err
@@ -595,6 +751,36 @@ func (s *JobService) buildPreviewWithSourceTableLoaderContext(ctx context.Contex
 		return domain.ArtifactPreview{}, err
 	}
 	return s.templates.Build(job, target, targetTable)
+}
+
+func (s *JobService) loadCDCSQLSourceTables(
+	auth AuthContext,
+	job domain.SyncJob,
+	loadSourceTable templateSourceTableLoader,
+) (domain.SourceInstance, []domain.SourceTable, error) {
+	ids := normalizeCDCYAMLSourceTableIDs(job.CDC.SourceTableIDs, job.SourceTableID)
+	if len(ids) == 0 {
+		return domain.SourceInstance{}, nil, errors.New("CDC SQL 任务请选择源表或集合")
+	}
+	var source domain.SourceInstance
+	tables := make([]domain.SourceTable, 0, len(ids))
+	databaseName := ""
+	for index, id := range ids {
+		loadedSource, table, err := loadSourceTable(auth, job.SourceID, id)
+		if err != nil {
+			return domain.SourceInstance{}, nil, err
+		}
+		if index == 0 {
+			source = loadedSource
+		}
+		if databaseName == "" {
+			databaseName = strings.TrimSpace(table.DatabaseName)
+		} else if !strings.EqualFold(databaseName, strings.TrimSpace(table.DatabaseName)) {
+			return domain.SourceInstance{}, nil, errors.New("CDC SQL 任务当前仅支持同一源库下的多张表或集合")
+		}
+		tables = append(tables, table)
+	}
+	return source, tables, nil
 }
 
 func (s *JobService) prepareIcebergWriteTargetForPreview(ctx context.Context, job domain.SyncJob, table domain.SourceTable) error {
@@ -619,6 +805,16 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	expected, err := parseExpectedUpdatedAt(input.ExpectedUpdatedAt)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	if err := ensureJobExpectedVersion(job, expected); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	if isBatchPurposeJob(job) {
+		return domain.ArtifactPreview{}, errBatchJobSQLReadOnly
+	}
 	if isAccelerationJob(job) && job.SyncMode == domain.SyncModeIncremental {
 		return domain.ArtifactPreview{}, errors.New("字段增量加速任务的 SQL 由平台根据已提交游标生成，不能手动覆盖")
 	}
@@ -626,12 +822,27 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if isCDCYAMLJob(job) {
 		cleanSQL = strings.TrimSpace(input.SQL)
 	}
+	if isStandaloneSQLJob(job) {
+		if strings.TrimSpace(input.SQL) == "" {
+			return domain.ArtifactPreview{}, errors.New("SQL 加工任务的 SQL 正文不能为空")
+		}
+		cleanSQL = input.SQL
+	} else if strings.TrimSpace(input.SQL) == "" &&
+		job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
+		// Editing only deployment artifacts must not erase an older saved raw
+		// custom SQL body.
+		cleanSQL = job.SQLOverride
+	}
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = cleanSQL
 	job.FlinkDeploymentOverride = input.FlinkDeploymentYAML
 	job.CronJobOverride = input.CronJobYAML
 	job.ComponentMetricsEnabled = jobHasComponentMetrics(input.FlinkDeploymentYAML)
-	job.UpdatedAt = time.Now()
+	if isCDCYAMLJob(job) {
+		s.applyCDCYAMLComponentMetrics(&job)
+		job.FlinkDeploymentOverride = syncCDCYAMLComponentMetricsLabel(job.FlinkDeploymentOverride, job.ComponentMetricsEnabled)
+	}
+	job.UpdatedAt = jobUpdatedAtNow()
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -640,10 +851,13 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	if err := validateCDCYAMLArtifacts(job, preview); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	if err := s.store.UpdateJob(job); err != nil {
+	if _, err := s.persistJob(job, expected); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
@@ -651,9 +865,16 @@ func (s *JobService) UpdateArtifacts(auth AuthContext, id string, input UpdateJo
 	return s.redactArtifactPreviewCredentials(preview), nil
 }
 
-func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.ArtifactPreview, error) {
+func (s *JobService) ResetArtifacts(auth AuthContext, id string, expectedUpdatedAt string) (domain.ArtifactPreview, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	expected, err := parseExpectedUpdatedAt(expectedUpdatedAt)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	if err := ensureJobExpectedVersion(job, expected); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 
@@ -662,7 +883,8 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	job.FlinkDeploymentOverride = ""
 	job.CronJobOverride = ""
 	job.ComponentMetricsEnabled = false
-	job.UpdatedAt = time.Now()
+	s.applyCDCYAMLComponentMetrics(&job)
+	job.UpdatedAt = jobUpdatedAtNow()
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -671,7 +893,7 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	if err := s.store.UpdateJob(job); err != nil {
+	if _, err := s.persistJob(job, expected); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
@@ -679,21 +901,35 @@ func (s *JobService) ResetArtifacts(auth AuthContext, id string) (domain.Artifac
 	return s.redactArtifactPreviewCredentials(preview), nil
 }
 
-func (s *JobService) PublishFlinkSQL(auth AuthContext, id, sql string) (domain.JobRelease, error) {
-	sql = strings.TrimSpace(sql)
-	if sql == "" {
+func (s *JobService) PublishFlinkSQL(auth AuthContext, id, sql string, expectedUpdatedAt string) (domain.JobRelease, error) {
+	rawSQL := sql
+	if strings.TrimSpace(rawSQL) == "" {
 		return domain.JobRelease{}, errors.New("SQL 不能为空")
+	}
+	expected, err := parseExpectedUpdatedAt(expectedUpdatedAt)
+	if err != nil {
+		return domain.JobRelease{}, err
 	}
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
+	if err := ensureJobExpectedVersion(job, expected); err != nil {
+		return domain.JobRelease{}, err
+	}
 	if isCDCYAMLJob(job) || isAccelerationJob(job) {
 		return domain.JobRelease{}, errors.New("当前任务不支持直接发布 Flink SQL")
 	}
+	if isBatchPurposeJob(job) {
+		return domain.JobRelease{}, errBatchJobSQLReadOnly
+	}
 	job.SQLMode = domain.SQLModeCustom
-	job.SQLOverride = stripManagedBootstrapSQL(sql)
-	job.UpdatedAt = time.Now()
+	if isStandaloneSQLJob(job) {
+		job.SQLOverride = rawSQL
+	} else {
+		job.SQLOverride = stripManagedBootstrapSQL(rawSQL)
+	}
+	job.UpdatedAt = jobUpdatedAtNow()
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -705,19 +941,42 @@ func (s *JobService) PublishFlinkSQL(auth AuthContext, id, sql string) (domain.J
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
 	}
-	if err := s.store.UpdateJob(job); err != nil {
-		return domain.JobRelease{}, err
+	var saved domain.SyncJob
+	if expected == nil {
+		if err := s.store.UpdateJob(job); err != nil {
+			return domain.JobRelease{}, err
+		}
+		saved = job
+	} else {
+		saved, err = s.store.UpdateJobIfUnchanged(job, *expected)
+		if errors.Is(err, store.ErrJobVersionConflict) {
+			err = errJobVersionConflict
+		}
+		if err != nil {
+			return domain.JobRelease{}, err
+		}
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
-	return s.Release(auth, id)
+	if expected == nil {
+		return s.release(auth, id, false, nil)
+	}
+	return s.release(auth, id, false, &saved.UpdatedAt)
 }
 
 func (s *JobService) Release(auth AuthContext, id string) (domain.JobRelease, error) {
-	return s.release(auth, id, false)
+	return s.release(auth, id, false, nil)
+}
+
+func (s *JobService) ReleaseWithExpected(auth AuthContext, id, expectedUpdatedAt string) (domain.JobRelease, error) {
+	expected, err := parseExpectedUpdatedAt(expectedUpdatedAt)
+	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	return s.release(auth, id, false, expected)
 }
 
 func (s *JobService) ReleaseSync(auth AuthContext, id string) (domain.JobRelease, error) {
-	return s.release(auth, id, true)
+	return s.release(auth, id, true, nil)
 }
 
 func (s *JobService) ReleaseSyncWithVariables(auth AuthContext, id string, variables map[string]string) (domain.JobRelease, error) {
@@ -728,9 +987,12 @@ func (s *JobService) ReleaseSyncWithVariables(auth AuthContext, id string, varia
 	return s.releaseSyncWithRuntimeVariables(auth, id, variables)
 }
 
-func (s *JobService) release(auth AuthContext, id string, applySync bool) (domain.JobRelease, error) {
+func (s *JobService) release(auth AuthContext, id string, applySync bool, expected *time.Time) (domain.JobRelease, error) {
 	job, err := s.store.GetJob(auth.CurrentTenantID, id)
 	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := ensureJobExpectedVersion(job, expected); err != nil {
 		return domain.JobRelease{}, err
 	}
 	if isAccelerationJob(job) && job.SyncMode == domain.SyncModeIncremental {
@@ -748,13 +1010,25 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 			return domain.JobRelease{}, err
 		}
 	}
+	if err := s.rejectLegacyMongoYAMLJob(auth, job); err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := s.validatePostgreSQLCDCRelease(auth, job); err != nil {
+		return domain.JobRelease{}, err
+	}
 	releaseCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
 	preview, err := s.buildPreviewContext(releaseCtx, auth, job)
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
+	if err := validateCDCYAMLArtifacts(job, preview); err != nil {
+		return domain.JobRelease{}, err
+	}
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
+	}
+	if strings.TrimSpace(preview.SQL) == "" {
+		return domain.JobRelease{}, errors.New("SQL 不能为空，无法发布")
 	}
 	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
 
@@ -776,8 +1050,16 @@ func (s *JobService) release(auth AuthContext, id string, applySync bool) (domai
 		CreatedAt:           time.Now(),
 	}
 	job.Status = domain.JobStatusPublished
-	job.UpdatedAt = time.Now()
-	savedRelease, err := s.store.RecordRelease(job, release)
+	job.UpdatedAt = jobUpdatedAtNow()
+	var savedRelease domain.JobRelease
+	if expected == nil {
+		savedRelease, err = s.store.RecordRelease(job, release)
+	} else {
+		savedRelease, err = s.store.RecordReleaseIfUnchanged(job, release, *expected)
+		if errors.Is(err, store.ErrJobVersionConflict) {
+			err = errJobVersionConflict
+		}
+	}
 	if err != nil {
 		return domain.JobRelease{}, err
 	}
@@ -821,7 +1103,10 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 		return domain.JobRelease{}, errors.New("启用独立调度的任务不能直接作为回溯感知触发对象，请关闭任务调度或通过 DAG 触发")
 	}
 
-	if err != nil {
+	if err := s.rejectLegacyMongoYAMLJob(auth, job); err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := s.validatePostgreSQLCDCRelease(auth, job); err != nil {
 		return domain.JobRelease{}, err
 	}
 	releaseCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
@@ -831,6 +1116,9 @@ func (s *JobService) releaseSyncWithRuntimeVariables(auth AuthContext, id string
 	}
 	preview.FlinkDeploymentYAML, err = injectFlinkDeploymentRuntimeVariableEnv(preview.FlinkDeploymentYAML, variables)
 	if err != nil {
+		return domain.JobRelease{}, err
+	}
+	if err := validateCDCYAMLArtifacts(job, preview); err != nil {
 		return domain.JobRelease{}, err
 	}
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
@@ -911,7 +1199,7 @@ func (s *JobService) GenerateAISQLSuggestion(auth AuthContext, id string, input 
 		return domain.AISQLSuggestion{}, err
 	}
 	if isCDCYAMLJob(job) {
-		return domain.AISQLSuggestion{}, errors.New("CDC YAML 任务暂不支持 AI 生成 Flink SQL")
+		return domain.AISQLSuggestion{}, errors.New("CDC 任务暂不支持 AI 生成 Flink SQL")
 	}
 	source := domain.SourceInstance{}
 	table := domain.SourceTable{}
@@ -959,23 +1247,36 @@ func (s *JobService) ApplyAISQL(auth AuthContext, id string, input ApplyAISQLInp
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
+	expected, err := parseExpectedUpdatedAt(input.ExpectedUpdatedAt)
+	if err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	if err := ensureJobExpectedVersion(job, expected); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
 	if isCDCYAMLJob(job) {
-		return domain.ArtifactPreview{}, errors.New("CDC YAML 任务暂不支持 AI 应用 Flink SQL")
+		return domain.ArtifactPreview{}, errors.New("CDC 任务暂不支持 AI 应用 Flink SQL")
+	}
+	if isBatchPurposeJob(job) {
+		return domain.ArtifactPreview{}, errBatchJobSQLReadOnly
 	}
 	if input.SQL == "" {
 		return domain.ArtifactPreview{}, errors.New("AI SQL 草稿为空，无法应用")
 	}
 
 	cleanSQL := stripManagedBootstrapSQL(input.SQL)
+	if isStandaloneSQLJob(job) {
+		cleanSQL = input.SQL
+	}
 	job.SQLMode = domain.SQLModeCustom
 	job.SQLOverride = cleanSQL
-	job.UpdatedAt = time.Now()
+	job.UpdatedAt = jobUpdatedAtNow()
 	previewCtx := withIcebergKeyedWriteScope(context.Background(), &icebergKeyedWriteScope{checked: make(map[string]bool)})
 	preview, err := s.buildPreviewContext(previewCtx, auth, job)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
-	if err := s.store.UpdateJob(job); err != nil {
+	if _, err := s.persistJob(job, expected); err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, preview.SQL)
@@ -1012,7 +1313,7 @@ func (s *JobService) DeleteRuntime(auth AuthContext, id string) error {
 	}
 
 	job.Status = domain.JobStatusPaused
-	job.UpdatedAt = time.Now()
+	job.UpdatedAt = jobUpdatedAtNow()
 	if err := s.store.UpdateJob(job); err != nil {
 		return err
 	}
@@ -1052,7 +1353,7 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 	job.FlinkDeploymentOverride = release.FlinkDeploymentYAML
 	job.CronJobOverride = release.CronJobYAML
 	job.Status = domain.JobStatusPublished
-	job.UpdatedAt = time.Now()
+	job.UpdatedAt = jobUpdatedAtNow()
 
 	preview := domain.ArtifactPreview{
 		SQL:                 release.SQL,
@@ -1060,8 +1361,14 @@ func (s *JobService) RollbackRelease(auth AuthContext, id, releaseID string) (do
 		CronJobYAML:         release.CronJobYAML,
 		Resources:           s.templates.ResourceRefs(job),
 	}
+	if err := validateCDCYAMLArtifacts(job, preview); err != nil {
+		return domain.JobRelease{}, err
+	}
 	if err := s.templates.ValidateRuntimeArtifactNames(job, preview.FlinkDeploymentYAML, preview.CronJobYAML); err != nil {
 		return domain.JobRelease{}, err
+	}
+	if strings.TrimSpace(preview.SQL) == "" {
+		return domain.JobRelease{}, errors.New("SQL 不能为空，无法发布")
 	}
 	configMapYAML := s.templates.BuildConfigMapYAML(job, preview)
 
@@ -1363,7 +1670,11 @@ func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
 	input.TargetDatabase = strings.TrimSpace(input.TargetDatabase)
 	input.TargetTable = strings.TrimSpace(input.TargetTable)
 	input.ClickHouseSink = normalizeClickHouseSinkInput(input.ClickHouseSink)
-	input.Resources = normalizeResourceSpec(input.Resources)
+	if input.JobType == domain.JobTypeCDCYAML {
+		input.Resources = normalizeCDCYAMLResources(input.Resources, domain.ResourceSpec{})
+	} else {
+		input.Resources = normalizeResourceSpec(input.Resources)
+	}
 	if isLakehouseEndpoint(input.SourceID) {
 		input.SourceTableID = ""
 		if input.SourceCatalog == "" {
@@ -1377,10 +1688,65 @@ func normalizeCreateJobInput(input CreateJobInput) CreateJobInput {
 }
 
 func normalizeKafkaJobInput(topLevel domain.KafkaJobConfig, nested *domain.KafkaJobConfig) domain.KafkaJobConfig {
-	if isEmptyKafkaJobConfig(topLevel) && nested != nil {
+	if nested == nil {
+		return topLevel
+	}
+	if isEmptyKafkaJobConfig(topLevel) {
 		return *nested
 	}
+	if strings.TrimSpace(topLevel.ConsumerGroup) == "" {
+		topLevel.ConsumerGroup = nested.ConsumerGroup
+	}
+	if strings.TrimSpace(topLevel.StartupMode) == "" {
+		topLevel.StartupMode = nested.StartupMode
+	}
+	if strings.TrimSpace(topLevel.JSONSchema) == "" && len(topLevel.Fields) == 0 {
+		topLevel.JSONSchema = nested.JSONSchema
+		topLevel.Fields = append([]domain.KafkaField(nil), nested.Fields...)
+	}
 	return topLevel
+}
+
+func kafkaGeneratedConsumerGroup(jobID string) string {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return ""
+	}
+	return "lakehouse-" + jobID
+}
+
+func applyKafkaConsumerGroupDefaultOnCreate(input CreateJobInput, jobID string) CreateJobInput {
+	if isEmptyKafkaJobConfig(input.Kafka) && input.CDC.Kafka == nil {
+		return input
+	}
+	config := normalizeKafkaJobInput(input.Kafka, input.CDC.Kafka)
+	if strings.TrimSpace(config.ConsumerGroup) == "" {
+		config.ConsumerGroup = kafkaGeneratedConsumerGroup(jobID)
+	}
+	input.Kafka = config
+	nested := config
+	input.CDC.Kafka = &nested
+	return input
+}
+
+func applyKafkaConsumerGroupDefaultOnUpdate(input UpdateJobInput, job domain.SyncJob) UpdateJobInput {
+	input.Kafka = normalizeKafkaJobInput(input.Kafka, input.CDC.Kafka)
+	if isKafkaJob(job) && strings.TrimSpace(input.Kafka.ConsumerGroup) == "" {
+		savedGroup := strings.TrimSpace(kafkaConfigFromJob(job).ConsumerGroup)
+		if savedGroup == "" && job.CDC.Kafka != nil {
+			savedGroup = strings.TrimSpace(job.CDC.Kafka.ConsumerGroup)
+		}
+		if savedGroup != "" {
+			input.Kafka.ConsumerGroup = savedGroup
+		} else {
+			input.Kafka.ConsumerGroup = kafkaGeneratedConsumerGroup(job.ID)
+		}
+	}
+	if !isEmptyKafkaJobConfig(input.Kafka) {
+		nested := input.Kafka
+		input.CDC.Kafka = &nested
+	}
+	return input
 }
 
 func isEmptyKafkaJobConfig(config domain.KafkaJobConfig) bool {
@@ -1452,21 +1818,28 @@ func (s *JobService) normalizeIncrementalConfigForJob(auth AuthContext, syncMode
 	}, nil
 }
 
-func (s *JobService) validateJobEndpoints(auth AuthContext, jobType domain.JobType, sourceID string, sourceTableID string, targetSourceID string, sourceCatalog string, sourceDatabase string, sourceTable string, targetDatabase string, targetTable string) error {
+func (s *JobService) validateJobEndpoints(auth AuthContext, jobType domain.JobType, purpose domain.CreationPurpose, sourceID string, sourceTableID string, targetSourceID string, sourceCatalog string, sourceDatabase string, sourceTable string, targetDatabase string, targetTable string) error {
 	sourceIsLakehouse := isLakehouseEndpoint(sourceID)
 	targetIsLakehouse := isLakehouseEndpoint(targetSourceID)
+	standaloneSQL := purpose == domain.CreationPurposeSQL && normalizeJobType(jobType) == domain.JobTypeSQLSync
+	if standaloneSQL && sourceIsLakehouse && targetIsLakehouse &&
+		strings.TrimSpace(sourceTable) == "" && strings.TrimSpace(targetTable) == "" {
+		// A standalone SQL job may start from a blank canvas and save its
+		// custom body before source/target metadata is chosen.
+		return nil
+	}
 	if normalizeJobType(jobType) == domain.JobTypeCDCYAML {
 		if sourceIsLakehouse {
-			return errors.New("CDC YAML 的同步源必须是外部数据库")
+			return errors.New("CDC 任务的同步源必须是外部数据库")
 		}
 		if sourceDatabase == "" || sourceTable == "" {
-			return errors.New("CDC YAML 请选择源库和同步范围")
+			return errors.New("CDC 任务请选择源库和同步范围")
 		}
 		if _, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID); err != nil {
 			return err
 		}
 		if targetDatabase == "" || targetTable == "" {
-			return errors.New("CDC YAML 请填写目标库和目标表或集合")
+			return errors.New("CDC 任务请填写目标库和目标表或集合")
 		}
 		if targetIsLakehouse {
 			return nil
@@ -1516,14 +1889,20 @@ func (s *JobService) validateJobEndpoints(auth AuthContext, jobType domain.JobTy
 		if _, err := s.store.GetUsableSource(auth.CurrentTenantID, sourceID); err != nil {
 			return err
 		}
-		if _, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, sourceTableID); err != nil {
-			return err
+		if strings.TrimSpace(sourceTableID) != "" {
+			if _, err := s.store.GetUsableTable(auth.CurrentTenantID, sourceID, sourceTableID); err != nil {
+				return err
+			}
+		} else if !standaloneSQL {
+			return errors.New("请选择源表")
 		}
 		return nil
 	}
 
-	if sourceCatalog == "" || sourceDatabase == "" || sourceTable == "" {
-		return errors.New("同步源选择湖仓时，请填写湖仓 Catalog、库和表")
+	if !standaloneSQL || strings.TrimSpace(sourceTable) != "" {
+		if sourceCatalog == "" || sourceDatabase == "" || sourceTable == "" {
+			return errors.New("同步源选择湖仓时，请填写湖仓 Catalog、库和表")
+		}
 	}
 	if targetDatabase == "" || targetTable == "" {
 		return errors.New("请填写目标库和目标表")

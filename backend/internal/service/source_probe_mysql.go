@@ -190,47 +190,15 @@ func (p mysqlSourceProbe) openDatabase(databaseName string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	for key, value := range options.values {
-		switch key {
-		case "charset":
-			cfg.Params["charset"] = value
-		case "parseTime":
-			cfg.ParseTime = strings.EqualFold(value, "true")
-		case "loc":
-			location, err := time.LoadLocation(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid MySQL loc option: %w", err)
-			}
-			cfg.Loc = location
-		case "timeout":
-			duration, err := time.ParseDuration(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid MySQL timeout option: %w", err)
-			}
-			cfg.Timeout = duration
-		case "readTimeout":
-			duration, err := time.ParseDuration(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid MySQL readTimeout option: %w", err)
-			}
-			cfg.ReadTimeout = duration
-		case "writeTimeout":
-			duration, err := time.ParseDuration(value)
-			if err != nil {
-				return nil, fmt.Errorf("invalid MySQL writeTimeout option: %w", err)
-			}
-			cfg.WriteTimeout = duration
-		case "tls":
-			cfg.TLSConfig = value
-		case "allowCleartextPasswords":
-			cfg.AllowCleartextPasswords = strings.EqualFold(value, "true")
-		}
+	if err := options.applyGoConfig(cfg, p.source.Host); err != nil {
+		return nil, err
 	}
 
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	connector, err := mysqlDriver.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open mysql connection: %w", err)
 	}
+	db := sql.OpenDB(connector)
 	configureProbePool(db)
 	return db, nil
 }

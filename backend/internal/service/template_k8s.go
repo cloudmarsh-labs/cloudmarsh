@@ -62,6 +62,12 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJ
 	if isAccelerationJob(job) {
 		return s.buildGeneratedDefaultFlinkDeployment(job)
 	}
+	if isPostgreSQLCDCJob(job) {
+		// Route PostgreSQL CDC before the generic Kafka/CDC branches: a
+		// self-contained PostgreSQL CDC deployment must strip the legacy
+		// downloader regardless of any Kafka config attached to the job.
+		return s.patchPostgreSQLCDCDeployment(job, s.buildGeneratedDefaultFlinkDeployment(job))
+	}
 	if isKafkaJob(job) {
 		return s.patchKafkaDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))
 	}

@@ -1,6 +1,12 @@
 package service
 
-import "strings"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"lakehouse-platform/backend/internal/domain"
+)
 
 func (s *ArtifactTemplateService) patchCDCDeploymentRuntime(yaml string) string {
 	yaml = upsertFlinkConfigurationEntry(yaml, "execution.runtime-mode", "STREAMING")
@@ -9,6 +15,26 @@ func (s *ArtifactTemplateService) patchCDCDeploymentRuntime(yaml string) string 
 	if strings.EqualFold(strings.TrimSpace(s.cfg.FlinkArtifactMode), "image") {
 		yaml = stripFlinkSharedArtifacts(yaml)
 	}
+	return yaml
+}
+
+func (s *ArtifactTemplateService) patchPostgreSQLCDCDeployment(job domain.SyncJob, yaml string) string {
+	parallelism := job.Resources.Parallelism
+	if parallelism < 1 {
+		parallelism = 1
+	}
+	yaml = upsertFlinkConfigurationEntry(yaml, "execution.runtime-mode", "STREAMING")
+	yaml = regexp.MustCompile(`(?m)^(\s*upgradeMode:\s*).*$`).ReplaceAllString(yaml, "${1}last-state")
+	// Keep the SQL source parallelism identical to the preflight slot model:
+	// one global slot plus one incremental snapshot slot per parallelism.
+	yaml = upsertFlinkConfigurationEntry(yaml, "table.exec.resource.default-parallelism", fmt.Sprintf(`"%d"`, parallelism))
+	yaml = upsertFlinkConfigurationEntry(yaml, "execution.checkpointing.externalized-checkpoint-retention", `"RETAIN_ON_CANCELLATION"`)
+	yaml = upsertFlinkConfigurationEntry(yaml, "execution.checkpointing.tolerable-failed-checkpoints", `"10"`)
+	yaml = upsertFlinkConfigurationEntry(yaml, "execution.checkpointing.min-pause", `"5s"`)
+	// The PostgreSQL CDC image is approved only after it ships the connector
+	// jar. Remove the generic downloader/PVC path so the runtime cannot fetch
+	// conflicting MySQL/MongoDB jars or depend on a pre-populated volume.
+	yaml = stripFlinkSharedArtifacts(yaml)
 	return yaml
 }
 

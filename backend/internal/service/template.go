@@ -26,13 +26,22 @@ func NewArtifactTemplateService(cfg config.Config) *ArtifactTemplateService {
 }
 
 func (s *ArtifactTemplateService) Build(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (domain.ArtifactPreview, error) {
-	sql, err := s.buildPrimaryArtifact(job, source, table)
+	return s.BuildWithSourceTables(job, source, []domain.SourceTable{table})
+}
+
+// BuildWithSourceTables renders a job from an ordered source table list. It is
+// used by MongoDB CDC SQL jobs that explicitly selected multiple collections.
+func (s *ArtifactTemplateService) BuildWithSourceTables(job domain.SyncJob, source domain.SourceInstance, tables []domain.SourceTable) (domain.ArtifactPreview, error) {
+	if len(tables) == 0 {
+		tables = []domain.SourceTable{{}}
+	}
+	sql, err := s.buildPrimaryArtifactWithTables(job, source, tables)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
 	preview := s.buildArtifactPreview(job, sql)
 	if isPaimonSource(source) {
-		return s.preparePaimonArtifacts(job, source, table, preview)
+		return s.preparePaimonArtifacts(job, source, tables[0], preview)
 	}
 	return preview, nil
 }
@@ -54,6 +63,11 @@ func (s *ArtifactTemplateService) buildArtifactPreview(job domain.SyncJob, sql s
 	resources := s.ResourceRefs(job)
 
 	flinkDeploymentYAML := s.buildGeneratedFlinkDeployment(job)
+	if isFlinkArtifactImageMode(s.cfg.FlinkArtifactMode) {
+		flinkDeploymentYAML = stripFlinkSharedArtifacts(flinkDeploymentYAML)
+	} else {
+		flinkDeploymentYAML = ensurePostgreSQLDriverArtifacts(flinkDeploymentYAML, s.cfg.PostgreSQLDriverJarURL)
+	}
 	if override := strings.TrimSpace(job.FlinkDeploymentOverride); override != "" &&
 		(!isAccelerationJob(job) || !isLegacyAccelerationFlinkDeployment(override)) {
 		flinkDeploymentYAML = override
@@ -61,7 +75,7 @@ func (s *ArtifactTemplateService) buildArtifactPreview(job domain.SyncJob, sql s
 
 	cronJobYAML := s.buildGeneratedCronJob(job)
 	if isCDCYAMLJob(job) {
-		cronJobYAML = "# CDC YAML tasks run as a long-lived FlinkDeployment; CronJob disabled."
+		cronJobYAML = "# CDC tasks run as a long-lived FlinkDeployment; CronJob disabled."
 	} else if isAccelerationJob(job) {
 		cronJobYAML = "# Acceleration tasks require ClickHouse preparation before each run; CronJob disabled."
 	}
@@ -84,11 +98,20 @@ func isLegacyAccelerationFlinkDeployment(value string) bool {
 }
 
 func (s *ArtifactTemplateService) buildPrimaryArtifact(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	return s.buildPrimaryArtifactWithTables(job, source, []domain.SourceTable{table})
+}
+
+func (s *ArtifactTemplateService) buildPrimaryArtifactWithTables(job domain.SyncJob, source domain.SourceInstance, tables []domain.SourceTable) (string, error) {
+	table := tables[0]
 	if isCDCYAMLJob(job) {
 		return s.buildCDCYAML(job, source, table)
 	}
 	if isAccelerationJob(job) {
 		return s.buildAccelerationSQL(job, source, table)
+	}
+	if isCDCJob(job) && source.Type == domain.SourceTypeMongoDB && len(tables) > 1 &&
+		!(job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "") {
+		return s.buildMongoDBCDCSQLForTables(job, source, tables)
 	}
 	return s.buildSQL(job, source, table)
 }
@@ -108,11 +131,21 @@ func (s *ArtifactTemplateService) ResourceRefs(job domain.SyncJob) domain.Artifa
 }
 
 func (s *ArtifactTemplateService) buildSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	if source.Type == domain.SourceTypeMySQL {
+		if _, err := parseMySQLConnectionOptions(source.ConnectionOptions); err != nil {
+			return "", err
+		}
+	}
 	if isKafkaSource(source) || isKafkaJob(job) {
 		if source.Type != domain.SourceTypeKafka {
 			return "", errors.New("Kafka 任务的同步源必须是 Kafka 数据源")
 		}
 		return s.buildKafkaSQL(job, source, table)
+	}
+	if isStandaloneSQLJob(job) && strings.TrimSpace(job.SQLOverride) == "" &&
+		(strings.TrimSpace(job.SourceDatabase) == "" || strings.TrimSpace(job.SourceTable) == "" ||
+			strings.TrimSpace(job.TargetDatabase) == "" || strings.TrimSpace(job.TargetTable) == "") {
+		return "", nil
 	}
 	if isCDCJob(job) {
 		if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {

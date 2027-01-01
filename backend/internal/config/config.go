@@ -68,6 +68,8 @@ type Config struct {
 	FlinkKafkaConnectorJarURL            string
 	FlinkMySQLCDCJarURL                  string
 	FlinkMongoDBCDCJarURL                string
+	PostgreSQLCDCEnabled                 bool
+	PostgreSQLCDCApprovedImages          []string
 	FlinkCDCDistJarURL                   string
 	FlinkCDCPipelineMySQLJarURL          string
 	FlinkCDCPipelineIcebergJarURL        string
@@ -184,6 +186,8 @@ func Load() Config {
 	flinkKafkaConnectorJarURL := firstNonEmpty(os.Getenv("FLINK_KAFKA_CONNECTOR_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-kafka.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.4.0-1.20/flink-sql-connector-kafka-3.4.0-1.20.jar"))
 	flinkMySQLCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MYSQL_CDC_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-mysql-cdc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mysql-cdc/3.7.0-1.20/flink-sql-connector-mysql-cdc-3.7.0-1.20.jar"))
 	flinkMongoDBCDCJarURL := firstNonEmpty(os.Getenv("FLINK_MONGODB_CDC_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-sql-connector-mongodb-cdc.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-mongodb-cdc/3.7.0-1.20/flink-sql-connector-mongodb-cdc-3.7.0-1.20.jar"))
+	postgreSQLCDCEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("POSTGRES_CDC_ENABLED")), "true")
+	postgreSQLCDCApprovedImages := splitCommaSeparated(os.Getenv("POSTGRES_CDC_APPROVED_IMAGES"))
 	flinkCDCDistJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_DIST_JAR_URL"), flinkArtifactDefault("file:///opt/flink/lib/flink-cdc-dist.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-dist/3.7.0-1.20/flink-cdc-dist-3.7.0-1.20.jar"))
 	flinkCDCPipelineMySQLJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_MYSQL_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-pipeline-connector-mysql.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-mysql/3.7.0-1.20/flink-cdc-pipeline-connector-mysql-3.7.0-1.20.jar"))
 	flinkCDCPipelineIcebergJarURL := firstNonEmpty(os.Getenv("FLINK_CDC_PIPELINE_ICEBERG_JAR_URL"), flinkArtifactDefault("local:///opt/flink/lib/flink-cdc-pipeline-connector-iceberg.jar", "https://repo.maven.apache.org/maven2/org/apache/flink/flink-cdc-pipeline-connector-iceberg/3.7.0-1.20/flink-cdc-pipeline-connector-iceberg-3.7.0-1.20.jar"))
@@ -311,6 +315,8 @@ func Load() Config {
 			FlinkKafkaConnectorJarURL:            flinkKafkaConnectorJarURL,
 			FlinkMySQLCDCJarURL:                  flinkMySQLCDCJarURL,
 			FlinkMongoDBCDCJarURL:                flinkMongoDBCDCJarURL,
+			PostgreSQLCDCEnabled:                 postgreSQLCDCEnabled,
+			PostgreSQLCDCApprovedImages:          postgreSQLCDCApprovedImages,
 			FlinkCDCDistJarURL:                   flinkCDCDistJarURL,
 			FlinkCDCPipelineMySQLJarURL:          flinkCDCPipelineMySQLJarURL,
 			FlinkCDCPipelineIcebergJarURL:        flinkCDCPipelineIcebergJarURL,
@@ -419,6 +425,8 @@ func Load() Config {
 		FlinkKafkaConnectorJarURL:            flinkKafkaConnectorJarURL,
 		FlinkMySQLCDCJarURL:                  flinkMySQLCDCJarURL,
 		FlinkMongoDBCDCJarURL:                flinkMongoDBCDCJarURL,
+		PostgreSQLCDCEnabled:                 postgreSQLCDCEnabled,
+		PostgreSQLCDCApprovedImages:          postgreSQLCDCApprovedImages,
 		FlinkCDCDistJarURL:                   flinkCDCDistJarURL,
 		FlinkCDCPipelineMySQLJarURL:          flinkCDCPipelineMySQLJarURL,
 		FlinkCDCPipelineIcebergJarURL:        flinkCDCPipelineIcebergJarURL,
@@ -506,6 +514,20 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func splitCommaSeparated(raw string) []string {
+	values := make([]string, 0)
+	seen := map[string]bool{}
+	for _, value := range strings.Split(raw, ",") {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		values = append(values, value)
+	}
+	return values
 }
 
 // normalizeTrinoBaseURL keeps the local default usable when no environment

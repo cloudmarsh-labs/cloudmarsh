@@ -24,7 +24,7 @@ func normalizeCDCYAMLTableTransforms(
 		}
 		table, ok := tablesByID[tableID]
 		if !ok {
-			return nil, fmt.Errorf("CDC YAML 入湖规则对应的源表 %s 未被当前任务选中", tableID)
+			return nil, fmt.Errorf("CDC 任务入湖规则对应的源表 %s 未被当前任务选中", tableID)
 		}
 		if value.PrimaryKeys != nil && len(value.PrimaryKeys) == 0 {
 			return nil, fmt.Errorf("源表 %s 的自定义唯一键至少需要选择一个字段", table.TableName)

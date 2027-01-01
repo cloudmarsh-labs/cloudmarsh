@@ -41,7 +41,7 @@ func (s *ArtifactTemplateService) buildCDCYAMLForTables(
 
 	config := normalizeCDCYAMLConfig(job)
 	if !isCDCYAMLDatabaseScope(config) && len(tables) == 0 {
-		return "", fmt.Errorf("CDC YAML 表级入湖至少需要一张源表或集合")
+		return "", fmt.Errorf("CDC 任务表级入湖至少需要一张源表或集合")
 	}
 
 	table := domain.SourceTable{}
@@ -58,7 +58,7 @@ func (s *ArtifactTemplateService) buildCDCYAMLForTables(
 	sourceTable := cdcYAMLSourceSelectorForTables(job, source, tables, config)
 	targetTable := cdcYAMLTargetSelectorForTables(job, tables, config)
 	if sourceTable == "" || targetTable == "" {
-		return "", fmt.Errorf("CDC YAML 缺少有效的源或目标对象")
+		return "", fmt.Errorf("CDC 任务缺少有效的源或目标对象")
 	}
 	lines, err := buildCDCYAMLSourceLines(source, job.SourceDatabase, sourceTable, config, cdc)
 	if err != nil {
@@ -127,6 +127,7 @@ func normalizeCDCYAMLConfig(job domain.SyncJob) domain.CDCYAMLJobConfig {
 	if len(config.SourceTableIDs) > 1 || config.CaptureScope == domain.CDCYAMLCaptureScopeDatabase {
 		config.RouteMode = domain.CDCYAMLRouteSameName
 	}
+	config.RouteMode = normalizeCDCYAMLRouteMode(config.RouteMode)
 	if config.SchemaEvolution == "" {
 		config.SchemaEvolution = domain.CDCYAMLSchemaEvolutionLenient
 	}
@@ -152,7 +153,12 @@ func targetTableNameForCDCYAML(job domain.SyncJob, table domain.SourceTable, con
 	case domain.CDCYAMLRouteDatabasePrefix:
 		database := valueOrDefault(table.DatabaseName, job.SourceDatabase)
 		return sqlIdentifier(strings.Join(nonEmptyStrings(database, table.TableName), "_"))
+	case domain.CDCYAMLRouteCustomTable, domain.CDCYAMLRouteCustom:
+		return valueOrDefault(job.TargetTable, table.TableName)
 	default:
+		// Legacy tasks persisted before route modes existed only have the
+		// top-level targetTable. Keep honoring it; create/update canonicalize
+		// same-name jobs to the source table name.
 		return valueOrDefault(job.TargetTable, table.TableName)
 	}
 }

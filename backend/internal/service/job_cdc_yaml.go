@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,7 +10,28 @@ import (
 	"lakehouse-platform/backend/internal/store"
 )
 
-func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJobInput) (CreateJobInput, error) {
+func validateExplicitCDCYAMLCreateInput(input CreateJobInput) error {
+	if strings.TrimSpace(input.SourceID) == "" || isLakehouseEndpoint(input.SourceID) {
+		return errors.New("CDC 任务请选择同步源数据库实例")
+	}
+	if strings.TrimSpace(input.TargetSourceID) == "" {
+		return errors.New("CDC 任务请选择同步目标")
+	}
+	if isCDCYAMLDefaultDatabase(input.SourceDatabase) {
+		return errors.New("CDC 任务请选择源库，不能使用 default_database 占位值")
+	}
+	if isCDCYAMLDefaultDatabase(input.TargetDatabase) {
+		return errors.New("CDC 任务请填写目标库，不能使用 default_database 占位值")
+	}
+	return nil
+}
+
+func isCDCYAMLDefaultDatabase(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || strings.EqualFold(value, "default_database")
+}
+
+func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJobInput, purpose domain.CreationPurpose) (CreateJobInput, error) {
 	input.JobType = domain.JobTypeCDCYAML
 	input.TargetSourceID = normalizeEndpointID(input.TargetSourceID)
 	input.SyncMode = domain.SyncModeCDC
@@ -17,6 +39,20 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 	input.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
 	input.CDCYAML.CaptureScope = normalizeCDCYAMLCaptureScope(input.CDCYAML.CaptureScope)
 
+	if strings.TrimSpace(input.Name) == "" {
+		return input, errors.New("任务名不能为空")
+	}
+	if purpose == domain.CreationPurposeCDC {
+		// A new purpose=cdc task must name its source library, target library
+		// and endpoints explicitly. Do not derive them from data source
+		// defaults or the old default_database placeholder.
+		if isCDCYAMLDefaultDatabase(input.SourceDatabase) {
+			return input, errors.New("CDC 任务请选择源库")
+		}
+		if isCDCYAMLDefaultDatabase(input.TargetDatabase) {
+			return input, errors.New("CDC 任务请填写目标库")
+		}
+	}
 	selection, err := s.loadCDCYAMLSourceSelection(
 		auth,
 		input.SourceID,
@@ -34,16 +70,32 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 
 	input.SourceTableID, input.SourceDatabase, input.SourceTable = cdcYAMLSourceJobFields(selection)
 	input.SourceCatalog = ""
-	input.TargetCatalog, input.TargetDatabase, input.TargetTable = normalizeCDCYAMLTargetFields(
+	mapping, err := resolveCDCYAMLTargetMapping(
 		input.TargetSourceID,
 		target,
 		selection,
+		input.CDCYAML.RouteMode,
 		input.TargetCatalog,
 		input.TargetDatabase,
 		input.TargetTable,
+		false,
 	)
+	if err != nil {
+		return input, err
+	}
+	input.TargetCatalog, input.TargetDatabase, input.TargetTable = mapping.Catalog, mapping.Database, mapping.Table
+	input.CDCYAML.RouteMode = mapping.RouteMode
 	input.CDCYAML.SourceTableIDs = cdcYAMLSelectionTableIDs(selection)
+	if selection.Scope != domain.CDCYAMLCaptureScopeDatabase {
+		if err := validateCDCYAMLTransformInput(input.CDCYAML, selection.Tables); err != nil {
+			return input, err
+		}
+	}
 	input.CDC = normalizeCDCYAMLCDCConfig(input.CDC)
+	input.CDC, err = normalizeMySQLCDCConnectionOptionsForSource(selection.Source.Type, selection.Source.ConnectionOptions, input.CDC)
+	if err != nil {
+		return input, err
+	}
 	input.allocateCDCServerID = selection.Source.Type == domain.SourceTypeMySQL
 	if selection.Source.Type == domain.SourceTypeMongoDB {
 		input.CDC.ServerID = ""
@@ -65,7 +117,11 @@ func (s *JobService) normalizeCDCYAMLCreateInput(auth AuthContext, input CreateJ
 	return input, nil
 }
 
-func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, input UpdateJobInput) (domain.SyncJob, error) {
+func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, input UpdateJobInput, expected *time.Time) (domain.SyncJob, error) {
+	if isManualCDCYAMLJob(job) && input.ArtifactOverrides == nil {
+		return s.updateManualCDCYAMLJob(auth, job, input, expected)
+	}
+	original := job
 	sourceID := job.SourceID
 	sourceTableID := job.SourceTableID
 	sourceDatabase := job.SourceDatabase
@@ -81,7 +137,7 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 		configInput.CaptureScope = captureScope
 	}
 	captureScope = normalizeCDCYAMLCaptureScope(configInput.CaptureScope)
-	if job.Status == domain.JobStatusDraft {
+	if job.Status == domain.JobStatusDraft || artifactEditMode(input) {
 		if strings.TrimSpace(input.SourceID) != "" {
 			sourceID = normalizeEndpointID(input.SourceID)
 		}
@@ -125,16 +181,90 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 		return domain.SyncJob{}, err
 	}
 
+	routeMode := configInput.RouteMode
+	if strings.TrimSpace(string(routeMode)) == "" && job.CDCYAMLConfig != nil {
+		// Editing an old task must not rewrite its mapping just because the
+		// form omitted the route field.
+		routeMode = job.CDCYAMLConfig.RouteMode
+	}
+	sourceTableChanged := !strings.EqualFold(strings.TrimSpace(selection.anchorTable().TableName), strings.TrimSpace(job.SourceTable))
+	preserveLegacyTargetTable := !sourceTableChanged &&
+		(strings.TrimSpace(string(input.CDCYAML.RouteMode)) == "" ||
+			(strings.TrimSpace(input.TargetTable) != "" &&
+				strings.TrimSpace(input.TargetTable) == strings.TrimSpace(job.TargetTable)))
+	targetCatalogInput := valueOrDefault(strings.TrimSpace(input.TargetCatalog), job.TargetCatalog)
+	targetDatabaseInput := valueOrDefault(strings.TrimSpace(input.TargetDatabase), job.TargetDatabase)
+	targetTableInput := valueOrDefault(strings.TrimSpace(input.TargetTable), job.TargetTable)
+	mapping, err := resolveCDCYAMLTargetMapping(
+		targetSourceID,
+		target,
+		selection,
+		routeMode,
+		targetCatalogInput,
+		targetDatabaseInput,
+		targetTableInput,
+		preserveLegacyTargetTable,
+	)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	configInput.RouteMode = mapping.RouteMode
+	if job.CDCYAMLConfig != nil {
+		if configInput.SchemaEvolution == "" {
+			configInput.SchemaEvolution = job.CDCYAMLConfig.SchemaEvolution
+		}
+		if strings.TrimSpace(configInput.IcebergFormatVersion) == "" {
+			configInput.IcebergFormatVersion = job.CDCYAMLConfig.IcebergFormatVersion
+		}
+		if strings.TrimSpace(configInput.CheckpointInterval) == "" {
+			configInput.CheckpointInterval = job.CDCYAMLConfig.CheckpointInterval
+		}
+	}
+
 	cdcInput := input.CDC
+	if cdcInput.StartupMode == "" {
+		cdcInput.StartupMode = job.CDC.StartupMode
+	}
+	if cdcInput.StartupMode == job.CDC.StartupMode {
+		if cdcInput.StartupTimestampMillis == "" {
+			cdcInput.StartupTimestampMillis = job.CDC.StartupTimestampMillis
+		}
+		if cdcInput.StartupOffsetFile == "" {
+			cdcInput.StartupOffsetFile = job.CDC.StartupOffsetFile
+		}
+		if cdcInput.StartupOffsetPos == "" {
+			cdcInput.StartupOffsetPos = job.CDC.StartupOffsetPos
+		}
+	}
 	if cdcInput.UpgradeMode == "" {
 		cdcInput.UpgradeMode = job.CDC.UpgradeMode
 	}
-	cdc := normalizeCDCYAMLCDCConfig(cdcInput)
+	if selection.Scope != domain.CDCYAMLCaptureScopeDatabase {
+		if err := validateCDCYAMLTransformInput(configInput, selection.Tables); err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	cdc := normalizeCDCYAMLCDCConfigForUpdate(cdcInput)
+	cdc, err = normalizeMySQLCDCConnectionOptionsForSource(selection.Source.Type, selection.Source.ConnectionOptions, cdc)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if strings.TrimSpace(string(cdc.ExecutionEngine)) == "" {
+		cdc.ExecutionEngine = job.CDC.ExecutionEngine
+	}
+	cdc.SourceTableIDs = nil
 	requestedTransforms := configInput.TableTransforms
 	if requestedTransforms == nil {
 		requestedTransforms = job.CDC.TableTransforms
 		if requestedTransforms == nil && job.CDCYAMLConfig != nil {
 			requestedTransforms = legacyCDCYAMLTableTransforms(*job.CDCYAMLConfig)
+		}
+		if artifactEditMode(input) {
+			requestedTransforms = inheritedCDCYAMLTableTransforms(
+				requestedTransforms,
+				strings.TrimSpace(sourceID) == strings.TrimSpace(job.SourceID),
+				selection.Tables,
+			)
 		}
 	}
 	tableTransforms, err := normalizeCDCYAMLTransformsForTarget(targetSourceID, selection, requestedTransforms)
@@ -156,16 +286,8 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if err := validateCDCStartupConfig(selection.Source.Type, cdc); err != nil {
 		return domain.SyncJob{}, err
 	}
-	now := time.Now()
+	now := jobUpdatedAtNow()
 	sourceTableID, normalizedSourceDatabase, sourceTable := cdcYAMLSourceJobFields(selection)
-	targetCatalog, targetDatabase, targetTable := normalizeCDCYAMLTargetFields(
-		targetSourceID,
-		target,
-		selection,
-		input.TargetCatalog,
-		input.TargetDatabase,
-		input.TargetTable,
-	)
 	job.JobType = domain.JobTypeCDCYAML
 	job.Name = strings.TrimSpace(input.Name)
 	job.SourceID = sourceID
@@ -174,12 +296,13 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	job.SourceDatabase = normalizedSourceDatabase
 	job.SourceTable = sourceTable
 	job.TargetSourceID = targetSourceID
-	job.TargetCatalog = targetCatalog
-	job.TargetDatabase = targetDatabase
-	job.TargetTable = targetTable
+	job.TargetCatalog = mapping.Catalog
+	job.TargetDatabase = mapping.Database
+	job.TargetTable = mapping.Table
 	job.SyncMode = domain.SyncModeCDC
 	job.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
-	job.Resources = normalizeResourceSpec(input.Resources)
+	job.Resources = normalizeCDCYAMLResources(input.Resources, job.Resources)
+	s.applyCDCYAMLComponentMetrics(&job)
 	job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
 	job.CDC = cdc
 	configInput.SourceTableIDs = cdcYAMLSelectionTableIDs(selection)
@@ -195,8 +318,186 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 	if err := validateSchedule(job.Schedule); err != nil {
 		return domain.SyncJob{}, err
 	}
-	if err := s.store.UpdateCDCYAMLJob(job, selection.Source.Type == domain.SourceTypeMySQL); err != nil {
+	if artifactEditMode(input) {
+		if err := s.applyArtifactOverrides(&job, original, input); err != nil {
+			return domain.SyncJob{}, err
+		}
+		if err := s.validateJointArtifactEdit(auth, job); err != nil {
+			return domain.SyncJob{}, err
+		}
+	}
+	var updateErr error
+	if expected == nil {
+		updateErr = s.store.UpdateCDCYAMLJob(job, selection.Source.Type == domain.SourceTypeMySQL)
+	} else {
+		updateErr = s.store.UpdateCDCYAMLJobIfUnchanged(job, selection.Source.Type == domain.SourceTypeMySQL, *expected)
+		if errors.Is(updateErr, store.ErrJobVersionConflict) {
+			updateErr = errJobVersionConflict
+		}
+	}
+	if updateErr != nil {
+		return domain.SyncJob{}, updateErr
+	}
+	rebuildLineageBestEffort(s.lineage, auth, job, "")
+	attachCDCYAMLTableTransforms(&job)
+	return job, nil
+}
+
+// inheritedCDCYAMLTableTransforms keeps only saved table rules that still
+// belong to the selected source and selected tables. Migrating a task to a
+// different table or source must not move old per-table rules onto the new
+// selection; explicit submitted rules are still validated normally.
+func inheritedCDCYAMLTableTransforms(
+	transforms []domain.CDCYAMLTableTransform,
+	sameSource bool,
+	tables []domain.SourceTable,
+) []domain.CDCYAMLTableTransform {
+	if !sameSource || len(transforms) == 0 {
+		return nil
+	}
+	selected := make(map[string]bool, len(tables))
+	for _, table := range tables {
+		selected[table.ID] = true
+	}
+	result := make([]domain.CDCYAMLTableTransform, 0, len(transforms))
+	for _, transform := range transforms {
+		if selected[strings.TrimSpace(transform.SourceTableID)] {
+			result = append(result, transform)
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return cloneCDCYAMLTableTransforms(result)
+}
+
+func isManualCDCYAMLJob(job domain.SyncJob) bool {
+	return job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != ""
+}
+
+func (s *JobService) updateManualCDCYAMLJob(auth AuthContext, job domain.SyncJob, input UpdateJobInput, expected *time.Time) (domain.SyncJob, error) {
+	source, err := s.store.GetUsableSource(auth.CurrentTenantID, job.SourceID)
+	if err != nil {
 		return domain.SyncJob{}, err
+	}
+
+	storedConfig := domain.CDCYAMLJobConfig{CaptureScope: domain.CDCYAMLCaptureScopeTable}
+	if job.CDCYAMLConfig != nil {
+		storedConfig = *job.CDCYAMLConfig
+		storedConfig.SourceTableIDs = append([]string(nil), job.CDCYAMLConfig.SourceTableIDs...)
+		storedConfig.TransformPrimaryKeys = append([]string(nil), job.CDCYAMLConfig.TransformPrimaryKeys...)
+		storedConfig.TransformPartitionKeys = append([]string(nil), job.CDCYAMLConfig.TransformPartitionKeys...)
+		storedConfig.TransformPartitionExpressions = append([]domain.CDCYAMLPartitionExpr(nil), job.CDCYAMLConfig.TransformPartitionExpressions...)
+		storedConfig.TableTransforms = cloneCDCYAMLTableTransforms(job.CDCYAMLConfig.TableTransforms)
+	}
+
+	cdcInput := input.CDC
+	if cdcInput.StartupMode == "" {
+		cdcInput.StartupMode = job.CDC.StartupMode
+	}
+	if cdcInput.StartupMode == job.CDC.StartupMode {
+		if cdcInput.StartupTimestampMillis == "" {
+			cdcInput.StartupTimestampMillis = job.CDC.StartupTimestampMillis
+		}
+		if cdcInput.StartupOffsetFile == "" {
+			cdcInput.StartupOffsetFile = job.CDC.StartupOffsetFile
+		}
+		if cdcInput.StartupOffsetPos == "" {
+			cdcInput.StartupOffsetPos = job.CDC.StartupOffsetPos
+		}
+	}
+	if cdcInput.UpgradeMode == "" {
+		cdcInput.UpgradeMode = job.CDC.UpgradeMode
+	}
+	cdc := normalizeCDCYAMLCDCConfigForUpdate(cdcInput)
+	cdc, err = normalizeMySQLCDCConnectionOptionsForSource(source.Type, source.ConnectionOptions, cdc)
+	if err != nil {
+		return domain.SyncJob{}, err
+	}
+	if strings.TrimSpace(string(cdc.ExecutionEngine)) == "" {
+		cdc.ExecutionEngine = job.CDC.ExecutionEngine
+	}
+	cdc.SourceTableIDs = nil
+	if source.Type == domain.SourceTypeMySQL {
+		if cdc.ServerID == "" {
+			cdc.ServerID = job.CDC.ServerID
+			if cdc.ServerID == "" {
+				cdc.ServerID = storedConfig.ServerID
+			}
+		}
+	} else {
+		cdc.ServerID = ""
+		cdc.ServerTimeZone = ""
+	}
+	storedTransforms := job.CDC.TableTransforms
+	if len(storedTransforms) == 0 && job.CDCYAMLConfig != nil {
+		storedTransforms = job.CDCYAMLConfig.TableTransforms
+		if len(storedTransforms) == 0 {
+			storedTransforms = legacyCDCYAMLTableTransforms(*job.CDCYAMLConfig)
+		}
+	}
+	cdc.TableTransforms = cloneCDCYAMLTableTransforms(storedTransforms)
+	if err := validateCDCStartupConfig(source.Type, cdc); err != nil {
+		return domain.SyncJob{}, err
+	}
+
+	now := jobUpdatedAtNow()
+	config := storedConfig
+	if config.ID == "" {
+		config.ID = store.NewID("cdcyaml")
+	}
+	if config.CreatedAt.IsZero() {
+		config.CreatedAt = now
+	}
+	config.JobID = job.ID
+	config.TenantID = job.TenantID
+	config.ResourceScope = job.ResourceScope
+	config.CaptureScope = normalizeCDCYAMLCaptureScope(config.CaptureScope)
+	config.ServerID = cdc.ServerID
+	if strings.TrimSpace(string(input.CDCYAML.SchemaEvolution)) != "" {
+		config.SchemaEvolution = input.CDCYAML.SchemaEvolution
+	}
+	if strings.TrimSpace(input.CDCYAML.IcebergFormatVersion) != "" {
+		config.IcebergFormatVersion = input.CDCYAML.IcebergFormatVersion
+	}
+	if strings.TrimSpace(input.CDCYAML.CheckpointInterval) != "" {
+		config.CheckpointInterval = input.CDCYAML.CheckpointInterval
+	}
+	config.SchemaEvolution = normalizeCDCYAMLSchemaEvolution(config.SchemaEvolution)
+	config.IcebergFormatVersion = "2"
+	config.CheckpointInterval = normalizeCDCYAMLCheckpointInterval(config.CheckpointInterval)
+	config.RouteMode = normalizeCDCYAMLRouteMode(config.RouteMode)
+	config.TableTransforms = cloneCDCYAMLTableTransforms(storedTransforms)
+	config.UpdatedAt = now
+
+	job.JobType = domain.JobTypeCDCYAML
+	job.Name = strings.TrimSpace(input.Name)
+	job.SyncMode = domain.SyncModeCDC
+	job.Schedule = domain.ScheduleSpec{Enabled: false, Cron: ""}
+	job.Resources = normalizeCDCYAMLResources(input.Resources, job.Resources)
+	s.applyCDCYAMLComponentMetrics(&job)
+	job.Incremental = domain.IncrementalConfig{Enabled: false, Conditions: []domain.IncrementalCondition{}}
+	job.CDC = cdc
+	job.CDCYAMLConfig = &config
+	job.UpdatedAt = now
+
+	if job.Name == "" {
+		return domain.SyncJob{}, errors.New("任务名不能为空")
+	}
+	if err := validateSchedule(job.Schedule); err != nil {
+		return domain.SyncJob{}, err
+	}
+	var updateErr error
+	if expected == nil {
+		updateErr = s.store.UpdateCDCYAMLJob(job, source.Type == domain.SourceTypeMySQL)
+	} else {
+		updateErr = s.store.UpdateCDCYAMLJobIfUnchanged(job, source.Type == domain.SourceTypeMySQL, *expected)
+		if errors.Is(updateErr, store.ErrJobVersionConflict) {
+			updateErr = errJobVersionConflict
+		}
+	}
+	if updateErr != nil {
+		return domain.SyncJob{}, updateErr
 	}
 	rebuildLineageBestEffort(s.lineage, auth, job, "")
 	attachCDCYAMLTableTransforms(&job)
@@ -204,11 +505,26 @@ func (s *JobService) updateCDCYAMLJob(auth AuthContext, job domain.SyncJob, inpu
 }
 
 func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
+	return normalizeCDCYAMLCDCConfigWithUpgradeDefault(input, domain.CDCUpgradeModeLastState)
+}
+
+func normalizeCDCYAMLCDCConfigForUpdate(input domain.CDCConfig) domain.CDCConfig {
+	// Existing tasks used "savepoint" as the implicit default. Keep that
+	// fallback when an old task has no persisted upgrade mode; explicit
+	// savepoint/last-state/stateless values are carried over untouched.
+	return normalizeCDCYAMLCDCConfigWithUpgradeDefault(input, domain.CDCUpgradeModeSavepoint)
+}
+
+func normalizeCDCYAMLCDCConfigWithUpgradeDefault(input domain.CDCConfig, defaultUpgrade domain.CDCUpgradeMode) domain.CDCConfig {
 	tableTransforms := cloneCDCYAMLTableTransforms(input.TableTransforms)
+	upgradeMode := strings.TrimSpace(string(input.UpgradeMode))
 	if input.StartupMode == "" {
 		input.StartupMode = domain.CDCStartupModeInitial
 	}
 	input = normalizeCDCConfig(input)
+	if upgradeMode == "" {
+		input.UpgradeMode = normalizeCDCUpgradeMode(defaultUpgrade)
+	}
 	if input.StartupMode != domain.CDCStartupModeTimestamp {
 		input.StartupTimestampMillis = ""
 	}
@@ -218,6 +534,67 @@ func normalizeCDCYAMLCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 	}
 	input.TableTransforms = tableTransforms
 	return input
+}
+
+func validateCDCYAMLTransformInput(config domain.CDCYAMLJobConfig, tables []domain.SourceTable) error {
+	table := domain.SourceTable{}
+	if len(tables) > 0 {
+		table = tables[0]
+	}
+
+	derivedFields := make([]string, 0, len(config.TransformPartitionExpressions))
+	for _, expression := range config.TransformPartitionExpressions {
+		field := strings.TrimSpace(expression.Field)
+		sql := strings.TrimSpace(expression.Expression)
+		if field == "" && sql == "" {
+			continue
+		}
+		if field == "" || sql == "" {
+			return errors.New("CDC 任务的分区表达式需要同时填写输出字段和表达式")
+		}
+		if normalizeGeneratedTransformField(field) == "" {
+			return fmt.Errorf("CDC 任务的分区输出字段 %q 不合法", field)
+		}
+		derivedFields = append(derivedFields, field)
+	}
+
+	if config.TransformFilterEnabled && strings.TrimSpace(config.TransformFilter) == "" {
+		return errors.New("启用 CDC 任务过滤条件后需要填写过滤表达式")
+	}
+	if config.TransformPrimaryKeysEnabled {
+		if len(config.TransformPrimaryKeys) == 0 {
+			return errors.New("启用 CDC 任务自定义唯一键后至少需要选择一个字段")
+		}
+		for _, field := range config.TransformPrimaryKeys {
+			if !cdcYAMLTransformFieldExists(field, table, derivedFields) {
+				return fmt.Errorf("CDC 任务自定义唯一键字段 %q 不存在", strings.TrimSpace(field))
+			}
+		}
+	}
+	if config.TransformPartitionKeysEnabled {
+		usesLegacySourceField := len(config.TransformPartitionKeys) == 0 && len(derivedFields) == 0
+		if usesLegacySourceField && strings.TrimSpace(config.TransformPartitionSourceField) == "" {
+			return errors.New("启用 CDC 任务分区后至少需要选择一个分区字段或配置分区表达式")
+		}
+		for _, field := range config.TransformPartitionKeys {
+			if !cdcYAMLTransformFieldExists(field, table, derivedFields) {
+				return fmt.Errorf("CDC 任务分区字段 %q 不存在", strings.TrimSpace(field))
+			}
+		}
+		if usesLegacySourceField &&
+			strings.TrimSpace(config.TransformPartitionSourceField) != "" &&
+			normalizeSourceTransformField(config.TransformPartitionSourceField, table) == "" {
+			return fmt.Errorf("CDC 任务分区源字段 %q 不存在", strings.TrimSpace(config.TransformPartitionSourceField))
+		}
+	}
+	return nil
+}
+
+func cdcYAMLTransformFieldExists(value string, table domain.SourceTable, derivedFields []string) bool {
+	if normalizeSourceTransformField(value, table) != "" {
+		return true
+	}
+	return normalizeDerivedTransformField(value, derivedFields) != ""
 }
 
 func normalizeCDCYAMLConfigInput(input domain.CDCYAMLJobConfig, job domain.SyncJob, table domain.SourceTable, selectedTables []domain.SourceTable, now time.Time) *domain.CDCYAMLJobConfig {
@@ -320,7 +697,7 @@ func resolveCDCYAMLSelectedTableIDs(existing []string, primary string, values []
 
 func normalizeCDCYAMLRouteMode(value domain.CDCYAMLRouteMode) domain.CDCYAMLRouteMode {
 	switch value {
-	case domain.CDCYAMLRouteDatabasePrefix, domain.CDCYAMLRouteCustom:
+	case domain.CDCYAMLRouteDatabasePrefix, domain.CDCYAMLRouteCustomTable, domain.CDCYAMLRouteCustom:
 		return value
 	default:
 		return domain.CDCYAMLRouteSameName
@@ -370,7 +747,32 @@ func (s *JobService) buildCDCYAMLPreview(auth AuthContext, job domain.SyncJob) (
 	if job.SQLMode == domain.SQLModeCustom && strings.TrimSpace(job.SQLOverride) != "" {
 		return s.templates.BuildCDCYAML(job, selection.Source, target, selection.Tables)
 	}
-	tableTransforms, err := normalizeCDCYAMLTransformsForTarget(job.TargetSourceID, selection, job.CDC.TableTransforms)
+	routeMode := domain.CDCYAMLRouteSameName
+	if job.CDCYAMLConfig != nil {
+		routeMode = job.CDCYAMLConfig.RouteMode
+	}
+	// Preview/release must reject the same mapping conflicts create/update
+	// reject, including tasks persisted before this validation existed.
+	if _, err := resolveCDCYAMLTargetMapping(
+		job.TargetSourceID,
+		target,
+		selection,
+		routeMode,
+		job.TargetCatalog,
+		job.TargetDatabase,
+		job.TargetTable,
+		true,
+	); err != nil {
+		return domain.ArtifactPreview{}, err
+	}
+	requestedTransforms := job.CDC.TableTransforms
+	if requestedTransforms == nil && job.CDCYAMLConfig != nil {
+		// Get() moves persisted transforms from CDC to CDCYAMLConfig; use the
+		// same saved rules for preview, publish and detail instead of silently
+		// rendering without them.
+		requestedTransforms = job.CDCYAMLConfig.TableTransforms
+	}
+	tableTransforms, err := normalizeCDCYAMLTransformsForTarget(job.TargetSourceID, selection, requestedTransforms)
 	if err != nil {
 		return domain.ArtifactPreview{}, err
 	}
@@ -395,4 +797,15 @@ func normalizeResourceSpec(resources domain.ResourceSpec) domain.ResourceSpec {
 		resources.Parallelism = 1
 	}
 	return resources
+}
+
+// CDC YAML defaults apply only to missing memory; edits inherit saved values.
+func normalizeCDCYAMLResources(resources, previous domain.ResourceSpec) domain.ResourceSpec {
+	if strings.TrimSpace(resources.JobManagerMemory) == "" {
+		resources.JobManagerMemory = defaultString(strings.TrimSpace(previous.JobManagerMemory), "1024m")
+	}
+	if strings.TrimSpace(resources.TaskManagerMemory) == "" {
+		resources.TaskManagerMemory = defaultString(strings.TrimSpace(previous.TaskManagerMemory), "2048m")
+	}
+	return normalizeResourceSpec(resources)
 }

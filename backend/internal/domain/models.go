@@ -77,6 +77,18 @@ const (
 	JobTypeAcceleration JobType = "acceleration"
 )
 
+// CreationPurpose records which creation entry produced a job. It is optional:
+// jobs created before the field existed keep an empty value and are never
+// reclassified from their SQL text or execution engine.
+type CreationPurpose string
+
+const (
+	CreationPurposeBatch CreationPurpose = "batch"
+	CreationPurposeKafka CreationPurpose = "kafka"
+	CreationPurposeSQL   CreationPurpose = "sql"
+	CreationPurposeCDC   CreationPurpose = "cdc"
+)
+
 const LakehouseSourceID = "__lakehouse__"
 
 type JobStatus string
@@ -364,14 +376,27 @@ type KafkaJobConfig struct {
 	Fields        []KafkaField `json:"fields,omitempty"`
 }
 
+type CDCExecutionEngine string
+
+const (
+	CDCExecutionEngineAuto CDCExecutionEngine = "auto"
+	CDCExecutionEngineYAML CDCExecutionEngine = "yaml"
+	CDCExecutionEngineSQL  CDCExecutionEngine = "sql"
+)
+
 type CDCConfig struct {
 	Enabled                bool                    `json:"enabled"`
+	ExecutionEngine        CDCExecutionEngine      `json:"executionEngine,omitempty"`
+	SourceTableIDs         []string                `json:"sourceTableIds,omitempty"`
 	StartupMode            CDCStartupMode          `json:"startupMode"`
 	StartupTimestampMillis string                  `json:"startupTimestampMillis,omitempty"`
 	StartupOffsetFile      string                  `json:"startupOffsetFile,omitempty"`
 	StartupOffsetPos       string                  `json:"startupOffsetPos,omitempty"`
 	ServerID               string                  `json:"serverId,omitempty"`
 	ServerTimeZone         string                  `json:"serverTimeZone,omitempty"`
+	MySQLConnectionOptions string                  `json:"mysqlConnectionOptions,omitempty"`
+	SlotName               string                  `json:"slotName,omitempty"`
+	PublicationName        string                  `json:"publicationName,omitempty"`
 	UpgradeMode            CDCUpgradeMode          `json:"upgradeMode,omitempty"`
 	Kafka                  *KafkaJobConfig         `json:"kafka,omitempty"`
 	TableTransforms        []CDCYAMLTableTransform `json:"tableTransforms,omitempty"`
@@ -382,7 +407,10 @@ type CDCYAMLRouteMode string
 const (
 	CDCYAMLRouteSameName       CDCYAMLRouteMode = "same-name"
 	CDCYAMLRouteDatabasePrefix CDCYAMLRouteMode = "database-prefix"
-	CDCYAMLRouteCustom         CDCYAMLRouteMode = "custom"
+	CDCYAMLRouteCustomTable    CDCYAMLRouteMode = "custom-table"
+	// CDCYAMLRouteCustom is the legacy "advanced YAML" route. It is kept only
+	// for existing jobs; new tasks use custom-table for a single explicit name.
+	CDCYAMLRouteCustom CDCYAMLRouteMode = "custom"
 )
 
 type CDCYAMLSchemaEvolution string
@@ -460,6 +488,7 @@ type SyncJob struct {
 	ResourceScope           ResourceScope        `gorm:"type:varchar(32);index;not null;default:platform_internal" json:"resourceScope"`
 	CreatedBy               string               `gorm:"type:varchar(64);index;default:''" json:"createdBy"`
 	JobType                 JobType              `gorm:"type:varchar(32);index;not null;default:sql_sync" json:"jobType"`
+	CreationPurpose         CreationPurpose      `gorm:"type:varchar(32);not null;default:''" json:"creationPurpose,omitempty"`
 	Name                    string               `gorm:"type:varchar(128);index;not null" json:"name"`
 	RuntimeName             string               `gorm:"type:varchar(40);index;not null;default:''" json:"runtimeName,omitempty"`
 	CloneSourceJobID        string               `gorm:"type:varchar(64);index;not null;default:''" json:"cloneSourceJobId,omitempty"`

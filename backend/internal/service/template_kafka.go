@@ -22,9 +22,13 @@ func (s *ArtifactTemplateService) buildKafkaSQL(job domain.SyncJob, source domai
 		return s.buildCustomCDCSQL(job, source, table, job.SQLOverride)
 	}
 	sourceTableName := kafkaSourceTableName(job, table)
+	sourceBootstrapSQL, err := buildManagedKafkaSourceBootstrapSQL(job, source, table, sourceTableName, config)
+	if err != nil {
+		return "", err
+	}
 	sections := []string{
 		s.buildManagedCatalogBootstrapSQL(job),
-		buildManagedKafkaSourceBootstrapSQL(job, source, table, sourceTableName, config),
+		sourceBootstrapSQL,
 		s.buildManagedContextBootstrapSQL(job),
 	}
 	// Kafka is an unbounded stream. Reuse the existing Iceberg sink generator
@@ -38,7 +42,11 @@ func (s *ArtifactTemplateService) buildKafkaSQL(job domain.SyncJob, source domai
 	return wrapManagedBootstrapSQL(sections) + "\n\n" + userSQL, nil
 }
 
-func buildManagedKafkaSourceBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, sourceTableName string, config domain.KafkaJobConfig) string {
+func buildManagedKafkaSourceBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, sourceTableName string, config domain.KafkaJobConfig) (string, error) {
+	options, err := kafkaConnectorOptionsWithJobID(source, table, config, job.ID)
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf(`DROP TABLE IF EXISTS default_catalog.default_database.%s;
 CREATE TABLE default_catalog.default_database.%s (
 %s
@@ -48,11 +56,16 @@ CREATE TABLE default_catalog.default_database.%s (
 		sourceTableName,
 		sourceTableName,
 		strings.Join(sourceColumnDefs(table, source), ",\n"),
-		strings.Join(kafkaConnectorOptions(source, table, config), ",\n"),
-	)
+		strings.Join(options, ",\n"),
+	), nil
 }
 
 func kafkaConnectorOptions(source domain.SourceInstance, table domain.SourceTable, config domain.KafkaJobConfig) []string {
+	options, _ := kafkaConnectorOptionsWithJobID(source, table, config, "")
+	return options
+}
+
+func kafkaConnectorOptionsWithJobID(source domain.SourceInstance, table domain.SourceTable, config domain.KafkaJobConfig, jobID string) ([]string, error) {
 	topic := strings.TrimSpace(source.Topic)
 	if topic == "" {
 		topic = strings.TrimSpace(table.TableName)
@@ -67,17 +80,39 @@ func kafkaConnectorOptions(source domain.SourceInstance, table domain.SourceTabl
 		fmt.Sprintf("  'properties.bootstrap.servers' = '%s'", escapeSQLString(brokers)),
 		fmt.Sprintf("  'properties.group.id' = '%s'", escapeSQLString(config.ConsumerGroup)),
 		fmt.Sprintf("  'scan.startup.mode' = '%s'", escapeSQLString(config.StartupMode)),
+	}
+	connectionOptions, connectionErr := parseKafkaConnectionOptions(source.ConnectionOptions)
+	autoOffsetReset := ""
+	if strings.EqualFold(strings.TrimSpace(config.StartupMode), "group-offsets") {
+		if connectionErr != nil {
+			return options, fmt.Errorf("Kafka 连接参数解析失败: %w", connectionErr)
+		}
+		explicitReset := strings.TrimSpace(connectionOptions.values["auto.offset.reset"])
+		if explicitReset != "" {
+			switch strings.ToLower(explicitReset) {
+			case "earliest", "latest", "none":
+				autoOffsetReset = strings.ToLower(explicitReset)
+			default:
+				return options, fmt.Errorf("Kafka 连接参数 auto.offset.reset=%q 不支持，请使用 earliest、latest 或 none", explicitReset)
+			}
+		} else if generatedGroup := kafkaGeneratedConsumerGroup(jobID); generatedGroup != "" && strings.TrimSpace(config.ConsumerGroup) == generatedGroup {
+			autoOffsetReset = "earliest"
+		}
+	}
+	if autoOffsetReset != "" {
+		options = append(options, fmt.Sprintf("  'properties.auto.offset.reset' = '%s'", autoOffsetReset))
+	}
+	options = append(options,
 		"  'format' = 'json'",
 		"  'json.ignore-parse-errors' = 'false'",
 		"  'json.fail-on-missing-field' = 'false'",
-	}
+	)
 	protocol := strings.ToUpper(strings.TrimSpace(source.SecurityProtocol))
 	if protocol == "" {
 		protocol = string(domain.KafkaSecurityProtocolPlaintext)
 	}
 	options = append(options, fmt.Sprintf("  'properties.security.protocol' = '%s'", escapeSQLString(protocol)))
-	connectionOptions, err := parseKafkaConnectionOptions(source.ConnectionOptions)
-	if err == nil {
+	if connectionErr == nil {
 		keys := make([]string, 0, len(connectionOptions.values))
 		for key := range connectionOptions.values {
 			keys = append(keys, key)
@@ -97,7 +132,7 @@ func kafkaConnectorOptions(source domain.SourceInstance, table domain.SourceTabl
 	}
 	if strings.HasPrefix(protocol, "SASL_") && (source.Username != "" || source.Password != "") {
 		mechanism := "PLAIN"
-		if err == nil && strings.TrimSpace(connectionOptions.values["sasl.mechanism"]) != "" {
+		if connectionErr == nil && strings.TrimSpace(connectionOptions.values["sasl.mechanism"]) != "" {
 			mechanism = strings.TrimSpace(connectionOptions.values["sasl.mechanism"])
 		}
 		loginModule := "org.apache.kafka.common.security.plain.PlainLoginModule"
@@ -110,7 +145,7 @@ func kafkaConnectorOptions(source domain.SourceInstance, table domain.SourceTabl
 			fmt.Sprintf("  'properties.sasl.jaas.config' = '%s'", escapeSQLString(jaas)),
 		)
 	}
-	return options
+	return options, nil
 }
 
 func escapeKafkaJaasValue(value string) string {
@@ -129,6 +164,16 @@ func (s *ArtifactTemplateService) buildGeneratedUserSQLForSourceTable(job domain
 		"  'write.upsert.enabled' = 'false'",
 	}
 	sinkDefs := append([]string{}, sinkColumnDefs(table)...)
+	sinkDefs = append(sinkDefs,
+		"  data_source STRING",
+		"  ingest_ts TIMESTAMP(3)",
+		"  cdc_op STRING",
+		"  cdc_op_ts TIMESTAMP(3)",
+		"  window_start TIMESTAMP(3)",
+		"  window_end TIMESTAMP(3)",
+		"  batch_id STRING",
+		"  dt STRING",
+	)
 	if len(primaryKeys) > 0 {
 		cdcOp = "UPSERT"
 		tableProperties = icebergKeyedWriteMode()
@@ -153,16 +198,7 @@ SELECT
   DATE_FORMAT(CURRENT_TIMESTAMP, 'yyyy-MM-dd') AS dt
 FROM default_catalog.default_database.%s;`,
 		quoteColumn(job.TargetTable),
-		strings.Join(append(sinkDefs,
-			"  data_source STRING",
-			"  ingest_ts TIMESTAMP(3)",
-			"  cdc_op STRING",
-			"  cdc_op_ts TIMESTAMP(3)",
-			"  window_start TIMESTAMP(3)",
-			"  window_end TIMESTAMP(3)",
-			"  batch_id STRING",
-			"  dt STRING",
-		), ",\n"),
+		strings.Join(sinkDefs, ",\n"),
 		strings.Join(tableProperties, ",\n"),
 		modeVerb,
 		quoteColumn(job.TargetTable),

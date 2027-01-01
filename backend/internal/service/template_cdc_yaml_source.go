@@ -16,6 +16,11 @@ func buildCDCYAMLSourceLines(
 ) ([]string, error) {
 	switch source.Type {
 	case domain.SourceTypeMySQL:
+		options, err := effectiveMySQLConnectionOptions(source.ConnectionOptions, cdc.MySQLConnectionOptions)
+		if err != nil {
+			return nil, err
+		}
+		_, _, debeziumSSLMode := options.cdcSSLProperties()
 		lines := []string{
 			"source:",
 			"  type: mysql",
@@ -27,9 +32,15 @@ func buildCDCYAMLSourceLines(
 			fmt.Sprintf("  tables: %s", yamlString(sourceSelector)),
 			fmt.Sprintf("  server-id: %s", yamlString(config.ServerID)),
 			fmt.Sprintf("  server-time-zone: %s", yamlString(cdc.ServerTimeZone)),
+		}
+		for _, property := range options.cdcJDBCProperties() {
+			lines = append(lines, fmt.Sprintf("  jdbc.properties.%s: '%s'", property[0], property[1]))
+		}
+		lines = append(lines,
+			fmt.Sprintf("  debezium.database.ssl.mode: '%s'", debeziumSSLMode),
 			fmt.Sprintf("  treat-tinyint1-as-boolean.enabled: %s", yamlString("false")),
 			fmt.Sprintf("  scan.startup.mode: %s", yamlString(string(cdc.StartupMode))),
-		}
+		)
 		if cdc.StartupMode == domain.CDCStartupModeTimestamp && cdc.StartupTimestampMillis != "" {
 			lines = append(lines, fmt.Sprintf("  scan.startup.timestamp-millis: %s", yamlString(cdc.StartupTimestampMillis)))
 		}
@@ -59,7 +70,7 @@ func buildCDCYAMLSourceLines(
 		return lines, nil
 
 	default:
-		return nil, fmt.Errorf("CDC YAML 当前不支持源类型 %s", source.Type)
+		return nil, fmt.Errorf("CDC 任务当前不支持源类型 %s", source.Type)
 	}
 }
 

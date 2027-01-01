@@ -16,7 +16,7 @@ func (s *JobService) loadCDCYAMLTargetSource(auth AuthContext, targetSourceID st
 		return domain.SourceInstance{}, err
 	}
 	if target.Type != domain.SourceTypeMongoDB {
-		return domain.SourceInstance{}, errors.New("CDC YAML 外部目标当前仅支持 MongoDB")
+		return domain.SourceInstance{}, errors.New("CDC 任务外部目标当前仅支持 MongoDB")
 	}
 	return target, nil
 }
@@ -58,39 +58,15 @@ func cdcYAMLSelectionTableIDs(selection cdcYAMLSourceSelection) []string {
 	return ids
 }
 
-func normalizeCDCYAMLTargetFields(
-	targetSourceID string,
-	target domain.SourceInstance,
-	selection cdcYAMLSourceSelection,
-	targetCatalog string,
-	targetDatabase string,
-	targetTable string,
-) (string, string, string) {
-	targetDatabase = strings.TrimSpace(targetDatabase)
-	targetTable = strings.TrimSpace(targetTable)
-	if isLakehouseEndpoint(targetSourceID) {
-		targetCatalog = valueOrDefault(strings.TrimSpace(targetCatalog), "lakehouse")
-		targetDatabase = valueOrDefault(targetDatabase, cdcYAMLDefaultLakehouseDatabase(selection.Source.Type, selection.Database))
-	} else {
-		targetCatalog = ""
-		targetDatabase = valueOrDefault(targetDatabase, strings.TrimSpace(target.DatabaseName))
-	}
-
-	if selection.Scope == domain.CDCYAMLCaptureScopeDatabase || len(selection.Tables) > 1 {
-		targetTable = "*"
-	} else {
-		targetTable = valueOrDefault(targetTable, selection.anchorTable().TableName)
-	}
-	return targetCatalog, targetDatabase, targetTable
-}
-
 func cdcYAMLDefaultLakehouseDatabase(sourceType domain.SourceType, sourceDatabase string) string {
 	prefix := "mysql_sync"
 	if sourceType == domain.SourceTypeMongoDB {
 		prefix = "mongodb_sync"
 	}
 	if strings.TrimSpace(sourceDatabase) == "" {
-		return "default_database"
+		// Never persist the old "default_database" placeholder as a real
+		// target; required-field validation reports it instead.
+		return ""
 	}
 	return prefix + "_" + strings.TrimSpace(sourceDatabase)
 }

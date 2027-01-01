@@ -23,6 +23,9 @@ func (s *JobService) Clone(auth AuthContext, id string, input CloneJobInput) (do
 	if err != nil {
 		return domain.SyncJob{}, err
 	}
+	if err := s.rejectLegacyMongoYAMLJob(auth, sourceJob); err != nil {
+		return domain.SyncJob{}, err
+	}
 
 	name, err := s.nextCloneJobName(auth, sourceJob.Name, input.Name)
 	if err != nil {
@@ -52,9 +55,14 @@ func cloneJobCreateInput(job domain.SyncJob, name string, input CloneJobInput) C
 	}
 	cdcYAML := cloneCDCYAMLConfig(job.CDCYAMLConfig)
 	cdcYAML.TableTransforms = cloneCDCYAMLTableTransforms(job.CDC.TableTransforms)
+	cdcConfig := cloneCDCConfig(job.CDC)
+	if strings.TrimSpace(string(cdcConfig.ExecutionEngine)) == "" && job.SyncMode == domain.SyncModeCDC && job.CDC.Enabled {
+		cdcConfig.ExecutionEngine = cdcEngineFromJobType(job.JobType)
+	}
 
 	return CreateJobInput{
 		JobType:             normalizeJobType(job.JobType),
+		CreationPurpose:     string(job.CreationPurpose),
 		Name:                name,
 		SourceID:            job.SourceID,
 		SourceTableID:       job.SourceTableID,
@@ -71,7 +79,7 @@ func cloneJobCreateInput(job domain.SyncJob, name string, input CloneJobInput) C
 		Resources:           job.Resources,
 		ClickHouseSink:      job.ClickHouseSink,
 		Incremental:         job.Incremental,
-		CDC:                 cloneCDCConfig(job.CDC),
+		CDC:                 cdcConfig,
 		CDCYAML:             cdcYAML,
 		SQLOverride:         sqlOverride,
 		allocateCDCServerID: job.SyncMode == domain.SyncModeCDC && !isCDCYAMLJob(job),
@@ -101,7 +109,8 @@ func (s *JobService) applyClonedArtifactOverrides(auth AuthContext, sourceJob do
 		created.CronJobOverride = s.rewriteClonedRuntimeYAML(sourceJob, *created, sourceJob.CronJobOverride)
 	}
 	created.ComponentMetricsEnabled = jobHasComponentMetrics(created.FlinkDeploymentOverride)
-	created.UpdatedAt = time.Now()
+	s.applyCDCYAMLComponentMetrics(created)
+	created.UpdatedAt = jobUpdatedAtNow()
 	restoreCDCYAMLTableTransformsForPersistence(created)
 
 	if err := s.templates.ValidateRuntimeArtifactNames(*created, created.FlinkDeploymentOverride, created.CronJobOverride); err != nil {
@@ -151,6 +160,9 @@ func replacementPairs(values ...[2]string) []string {
 }
 
 func clonePrimaryArtifactOverride(job domain.SyncJob) string {
+	if isStandaloneSQLJob(job) {
+		return job.SQLOverride
+	}
 	if isCDCYAMLJob(job) {
 		return strings.TrimSpace(job.SQLOverride)
 	}
@@ -174,6 +186,7 @@ func rewriteClonedSnapshotTableReference(sourceJob, clonedJob domain.SyncJob, sq
 
 func cloneCDCConfig(config domain.CDCConfig) domain.CDCConfig {
 	config.ServerID = ""
+	config.SlotName = ""
 	config.TableTransforms = cloneCDCYAMLTableTransforms(config.TableTransforms)
 	return config
 }

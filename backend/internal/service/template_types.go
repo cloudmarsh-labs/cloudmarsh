@@ -9,6 +9,9 @@ import (
 
 func mapSourceType(sourceType domain.SourceType, dataType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(dataType))
+	if sourceType == domain.SourceTypePostgreSQL {
+		return mapPostgreSQLSourceType(normalized)
+	}
 	if sourceType == domain.SourceTypeClickHouse {
 		return mapClickHouseSourceType(normalized)
 	}
@@ -32,6 +35,8 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 		return "SMALLINT"
 	case strings.Contains(normalized, "bigint"):
 		return "BIGINT"
+	case strings.HasPrefix(normalized, "interval"):
+		return "STRING"
 	case strings.Contains(normalized, "smallint"):
 		return "SMALLINT"
 	case strings.Contains(normalized, "tinyint"):
@@ -42,6 +47,8 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 		return "FLOAT"
 	case strings.Contains(normalized, "double"), strings.Contains(normalized, "float"):
 		return "DOUBLE"
+	case strings.HasPrefix(normalized, "numeric"):
+		return postgreSQLDecimalType(normalized)
 	case strings.Contains(normalized, "decimal"), strings.Contains(normalized, "numeric"):
 		return "DECIMAL(20, 6)"
 	case strings.Contains(normalized, "timestamp"), strings.Contains(normalized, "datetime"):
@@ -54,6 +61,74 @@ func mapSourceType(sourceType domain.SourceType, dataType string) string {
 		}
 		return "STRING"
 	}
+}
+
+func mapPostgreSQLSourceType(normalized string) string {
+	return mapPostgreSQLType(normalized)
+}
+
+func mapPostgreSQLSinkType(normalized string) string {
+	return mapPostgreSQLType(strings.ToLower(strings.TrimSpace(normalized)))
+}
+
+func mapPostgreSQLType(normalized string) string {
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	if strings.HasSuffix(normalized, "[]") || strings.HasPrefix(normalized, "array") {
+		return "STRING"
+	}
+	switch {
+	case strings.HasPrefix(normalized, "interval"):
+		return "STRING"
+	case strings.HasPrefix(normalized, "smallint"), strings.HasPrefix(normalized, "int2"),
+		strings.HasPrefix(normalized, "smallserial"), strings.HasPrefix(normalized, "serial2"):
+		return "SMALLINT"
+	case strings.HasPrefix(normalized, "bigint"), strings.HasPrefix(normalized, "int8"),
+		strings.HasPrefix(normalized, "bigserial"), strings.HasPrefix(normalized, "serial8"):
+		return "BIGINT"
+	case strings.HasPrefix(normalized, "integer"), strings.HasPrefix(normalized, "int4"),
+		strings.HasPrefix(normalized, "serial"), strings.HasPrefix(normalized, "int"):
+		return "INT"
+	case normalized == "real", strings.HasPrefix(normalized, "real("), strings.HasPrefix(normalized, "float4"):
+		return "FLOAT"
+	case strings.HasPrefix(normalized, "double precision"), strings.HasPrefix(normalized, "float8"):
+		return "DOUBLE"
+	case strings.HasPrefix(normalized, "numeric"), strings.HasPrefix(normalized, "decimal"):
+		return postgreSQLDecimalType(normalized)
+	case normalized == "boolean", normalized == "bool":
+		return "BOOLEAN"
+	case strings.Contains(normalized, "with time zone"):
+		return "TIMESTAMP_LTZ(3)"
+	case strings.HasPrefix(normalized, "timestamp"), strings.HasPrefix(normalized, "datetime"):
+		return "TIMESTAMP(3)"
+	case strings.HasPrefix(normalized, "time"), strings.HasPrefix(normalized, "timetz"):
+		return "TIME(3)"
+	case strings.HasPrefix(normalized, "date"):
+		return "DATE"
+	case strings.HasPrefix(normalized, "bytea"):
+		return "BYTES"
+	case strings.HasPrefix(normalized, "bool"):
+		return "BOOLEAN"
+	default:
+		return "STRING"
+	}
+}
+
+func postgreSQLDecimalType(normalized string) string {
+	start := strings.Index(normalized, "(")
+	end := strings.LastIndex(normalized, ")")
+	if start < 0 || end <= start+1 {
+		return "DECIMAL(38, 18)"
+	}
+	parts := strings.Split(normalized[start+1:end], ",")
+	if len(parts) < 2 {
+		return "DECIMAL(38, 18)"
+	}
+	precision := strings.TrimSpace(parts[0])
+	scale := strings.TrimSpace(parts[1])
+	if precision == "" || scale == "" {
+		return "DECIMAL(38, 18)"
+	}
+	return fmt.Sprintf("DECIMAL(%s, %s)", precision, scale)
 }
 
 func mapClickHouseSourceType(normalized string) string {
@@ -202,8 +277,16 @@ func mapSinkType(dataType string) string {
 		return "DOUBLE"
 	case strings.Contains(normalized, "decimal"), strings.Contains(normalized, "numeric"):
 		return "DECIMAL(20, 6)"
+	case strings.Contains(normalized, "with time zone"):
+		return "TIMESTAMP_LTZ(3)"
 	case strings.Contains(normalized, "timestamp"), strings.Contains(normalized, "datetime"):
 		return "TIMESTAMP(3)"
+	case strings.HasPrefix(normalized, "time"):
+		return "TIME(3)"
+	case strings.HasPrefix(normalized, "bytea"):
+		return "BYTES"
+	case normalized == "real" || strings.HasPrefix(normalized, "real(") || strings.HasPrefix(normalized, "float4"):
+		return "FLOAT"
 	case strings.Contains(normalized, "date"):
 		return "DATE"
 	default:

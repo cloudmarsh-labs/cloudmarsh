@@ -218,6 +218,7 @@ func renderFlinkDeploymentFormat(template string, resources domain.ResourceSpec,
 		}
 	}
 	protected = normalizeRenderSQLLogCommands(protected)
+	protected = normalizeFetchDepsTraceCommands(protected)
 	return strings.NewReplacer(
 		flinkJobManagerCPUPlaceholder, renderResourceCPU(resources.JobManagerCPU),
 		flinkJobManagerMemoryPlaceholder, renderResourceMemory(resources.JobManagerMemory),

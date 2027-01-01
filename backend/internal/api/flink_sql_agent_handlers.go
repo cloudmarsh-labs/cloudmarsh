@@ -49,7 +49,8 @@ func (h *Handler) flinkSQLAgentChat(c *gin.Context) {
 }
 
 type flinkSQLPublishInput struct {
-	SQL string `json:"sql"`
+	SQL               string `json:"sql"`
+	ExpectedUpdatedAt string `json:"expectedUpdatedAt"`
 }
 
 func (h *Handler) publishFlinkSQL(c *gin.Context) {
@@ -67,7 +68,7 @@ func (h *Handler) publishFlinkSQL(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("SQL 不能为空"))
 		return
 	}
-	release, err := h.jobs.PublishFlinkSQL(authContext, c.Param("id"), input.SQL)
+	release, err := h.jobs.PublishFlinkSQL(authContext, c.Param("id"), input.SQL, input.ExpectedUpdatedAt)
 	if err != nil {
 		writeError(c, statusForError(err), err)
 		return
