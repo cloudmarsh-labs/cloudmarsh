@@ -153,17 +153,25 @@ const routes: RouteRecordRaw[] = [
         component: () => import('#/views/lakehouse/access.vue'),
         meta: {
           authority: ['super_admin', 'tenant_admin'],
+          fullPathKey: false,
           icon: 'lucide:users-round',
+          keepAlive: true,
           title: $t('page.lakehouse.access'),
         },
       },
       {
         name: 'LakehouseMasking',
         path: '/lakehouse/masking',
-        component: () => import('#/views/lakehouse/components/MaskingPermissions.vue'),
+        redirect: (to) => ({
+          path: '/lakehouse/access',
+          query: {
+            ...to.query,
+            tab: 'groups',
+          },
+        }),
         meta: {
           authority: ['super_admin', 'tenant_admin'],
-          icon: 'lucide:eye-off',
+          hideInMenu: true,
           title: $t('page.lakehouse.masking'),
         },
       },

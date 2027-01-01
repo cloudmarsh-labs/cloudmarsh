@@ -1,5 +1,6 @@
 <script lang="ts" setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import { SearchOutlined } from '@ant-design/icons-vue';
 import { Page } from '@vben/common-ui';
@@ -23,6 +24,7 @@ import { authState, isSuperAdmin } from '#/auth';
 type MembershipRow = MembershipPayload & { key: string };
 type ColumnMode = 'visible' | 'hidden' | 'mask';
 type ActionPreset = 'read' | 'readWrite' | 'manage' | 'custom';
+type RuleTab = 'columns' | 'permission' | 'row';
 type ViewKey = 'members' | 'groups' | 'tenants';
 type DrawerKind = 'user' | 'group' | 'tenant';
 type DrawerMode = 'view' | 'edit' | 'create';
@@ -37,10 +39,21 @@ type PermissionRuleRow = {
   table: string;
   actions: DataPermissionAction[];
   actionPreset: ActionPreset;
+  activeTab: RuleTab;
   columns: PermissionColumnRow[];
   filter?: string;
   filterEnvironment: { user: string };
 };
+type MaskedColumnItem = {
+  column: string;
+  key: string;
+  mask: string;
+  rule: string;
+  user: string;
+};
+
+const route = useRoute();
+const router = useRouter();
 
 const loading = ref(false);
 const saving = ref(false);
@@ -52,7 +65,22 @@ const users = ref<ManagedUser[]>([]);
 const permissionGroups = ref<PermissionGroup[]>([]);
 const catalogDatabases = ref<Array<{ name: string; tables: string[] }>>([]);
 
-const activeView = ref<ViewKey>('members');
+const superAdmin = computed(() => isSuperAdmin());
+
+function normalizeView(value: unknown): ViewKey {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (raw === 'groups') return 'groups';
+  if (raw === 'tenants') return 'tenants';
+  return 'members';
+}
+
+function routeView(): ViewKey {
+  const view = normalizeView(route.query.tab);
+  if (view === 'tenants' && !isSuperAdmin()) return 'members';
+  return view;
+}
+
+const activeView = ref<ViewKey>(routeView());
 const queries = reactive<Record<ViewKey, string>>({
   members: '',
   groups: '',
@@ -127,11 +155,6 @@ const actionOrder: DataPermissionAction[] = [
   'drop',
 ];
 
-const superAdmin = computed(() => isSuperAdmin());
-const roleLabel = computed(() => {
-  if (superAdmin.value) return '超级管理员';
-  return authState.currentTenantRole === 'admin' ? '租户管理员' : '成员';
-});
 const tenantOptions = computed(() =>
   superAdmin.value
     ? tenants.value
@@ -175,7 +198,7 @@ const currentQuery = computed({
 });
 const searchPlaceholder = computed(() => {
   if (activeView.value === 'groups') return '搜索权限组、库表或操作';
-  if (activeView.value === 'tenants') return '搜索租户名称、编码或说明';
+  if (activeView.value === 'tenants') return '搜索租户名称或编码';
   return '搜索账号、租户或权限组';
 });
 const primaryLabel = computed(() => {
@@ -193,16 +216,6 @@ const selectedGroup = computed(
 const selectedTenant = computed(
   () => tenants.value.find((tenant) => tenant.id === drawerId.value) ?? null,
 );
-const drawerEyebrow = computed(() => {
-  const kindLabel =
-    drawerKind.value === 'group'
-      ? '权限组'
-      : drawerKind.value === 'tenant'
-        ? '租户'
-        : '账号';
-  if (drawerMode.value === 'view') return `${kindLabel}详情`;
-  return drawerMode.value === 'edit' ? `编辑${kindLabel}` : `新增${kindLabel}`;
-});
 const drawerTitle = computed(() => {
   if (drawerMode.value === 'create') {
     if (drawerKind.value === 'group') return '新建权限组';
@@ -214,11 +227,7 @@ const drawerTitle = computed(() => {
   return selectedUser.value?.displayName || '账号';
 });
 const drawerSub = computed(() => {
-  if (drawerMode.value === 'create') {
-    if (drawerKind.value === 'group') return '按租户配置库表权限';
-    if (drawerKind.value === 'tenant') return '创建独立租户空间';
-    return '创建登录账号';
-  }
+  if (drawerMode.value === 'create') return '';
   if (drawerKind.value === 'group') {
     return selectedGroup.value ? tenantName(selectedGroup.value.tenantId) : '';
   }
@@ -226,9 +235,9 @@ const drawerSub = computed(() => {
   return selectedUser.value?.username || '';
 });
 const drawerWidth = computed(() => {
-  if (drawerKind.value === 'group') return 'min(860px, 100vw)';
-  if (drawerKind.value === 'tenant') return 'min(520px, 100vw)';
-  return 'min(640px, 100vw)';
+  if (drawerKind.value === 'group') return 'min(880px, 100vw)';
+  if (drawerKind.value === 'tenant') return 'min(540px, 100vw)';
+  return 'min(660px, 100vw)';
 });
 const editButtonLabel = computed(() => {
   if (drawerKind.value === 'group') return '编辑权限组';
@@ -301,30 +310,29 @@ const filteredTenants = computed(() => {
     (tenant) => !query || tenantHaystack(tenant).includes(query),
   );
 });
-const currentListLength = computed(() => {
-  if (activeView.value === 'groups') return filteredGroups.value.length;
-  if (activeView.value === 'tenants') return filteredTenants.value.length;
-  return filteredUsers.value.length;
+const hasActiveFilters = computed(() => {
+  if (activeView.value === 'members') {
+    return Boolean(queries.members.trim()) || roleFilter.value !== 'all';
+  }
+  if (activeView.value === 'groups') {
+    return Boolean(queries.groups.trim()) || groupTenantFilter.value !== 'all';
+  }
+  return Boolean(queries.tenants.trim());
 });
-const currentTotal = computed(() => {
-  if (activeView.value === 'groups') return permissionGroups.value.length;
-  if (activeView.value === 'tenants') return tenants.value.length;
-  return users.value.length;
-});
-const currentUnit = computed(() => {
-  if (activeView.value === 'groups') return '个权限组';
-  if (activeView.value === 'tenants') return '个租户';
-  return '个账号';
-});
-const footText = computed(() =>
-  currentListLength.value === currentTotal.value
-    ? `共 ${currentTotal.value} ${currentUnit.value}`
-    : `显示 ${currentListLength.value} / ${currentTotal.value} ${currentUnit.value}`,
-);
-const emptyNoun = computed(() => {
-  if (activeView.value === 'groups') return '权限组';
-  if (activeView.value === 'tenants') return '租户';
-  return '账号';
+const emptyText = computed(() => {
+  const noun =
+    activeView.value === 'groups'
+      ? '权限组'
+      : activeView.value === 'tenants'
+        ? '租户'
+        : '账号';
+  const total =
+    activeView.value === 'groups'
+      ? permissionGroups.value.length
+      : activeView.value === 'tenants'
+        ? tenants.value.length
+        : users.value.length;
+  return total ? `未找到匹配的${noun}` : `暂无${noun}`;
 });
 
 function normalize(value: string | undefined) {
@@ -411,11 +419,7 @@ function permissionGroupFilterCount(group: PermissionGroup | null | undefined) {
 }
 
 function permissionGroupMaskCount(group: PermissionGroup | null | undefined) {
-  return groupRules(group).reduce(
-    (count, rule) =>
-      count + (rule.columns ?? []).filter((column) => column.mask?.trim()).length,
-    0,
-  );
+  return maskedColumns(group).length;
 }
 
 function permissionGroupHiddenCount(group: PermissionGroup | null | undefined) {
@@ -426,8 +430,38 @@ function permissionGroupHiddenCount(group: PermissionGroup | null | undefined) {
   );
 }
 
+function maskedColumns(group: PermissionGroup | null | undefined): MaskedColumnItem[] {
+  const result: MaskedColumnItem[] = [];
+  for (const rule of groupRules(group)) {
+    for (const column of rule.columns ?? []) {
+      const mask = column.mask?.trim();
+      if (!mask) continue;
+      result.push({
+        column: column.name,
+        key: `${rule.id || 'rule'}-${rule.database}.${rule.table}-${column.name}-${result.length}`,
+        mask,
+        rule: resourceLabel(rule),
+        user: column.maskEnvironment?.user?.trim() ?? '',
+      });
+    }
+  }
+  return result;
+}
+
 function ruleColumns(rule: { columns?: DataPermissionColumn[] }) {
   return (rule.columns ?? []).filter((column) => column.name?.trim());
+}
+
+function columnModeLabel(column: DataPermissionColumn) {
+  if (column.allow === false) return '隐藏';
+  if (column.mask?.trim()) return '脱敏';
+  return '可见';
+}
+
+function columnModeTone(column: DataPermissionColumn) {
+  if (column.allow === false) return 'is-hidden';
+  if (column.mask?.trim()) return 'is-mask';
+  return 'is-visible';
 }
 
 function groupMemberCount(group: PermissionGroup | null | undefined) {
@@ -602,6 +636,7 @@ function createRule(): PermissionRuleRow {
     table: '',
     actions: ['select'],
     actionPreset: 'read',
+    activeTab: 'permission',
     columns: [],
     filter: '',
     filterEnvironment: { user: '' },
@@ -760,6 +795,14 @@ function databaseOptionsFor(rule: PermissionRuleRow) {
   return ['*', ...names];
 }
 
+function ruleFilterTabLabel(rule: PermissionRuleRow) {
+  return rule.filter?.trim() ? '行过滤 · 1' : '行过滤';
+}
+
+function ruleColumnsTabLabel(rule: PermissionRuleRow) {
+  return rule.columns.length ? `列配置 · ${rule.columns.length}` : '列配置';
+}
+
 function resetTenantForm() {
   Object.assign(tenantForm, { code: '', name: '', description: '' });
 }
@@ -826,15 +869,19 @@ function openGroupEdit(group: PermissionGroup) {
     tenantId: group.tenantId,
     name: group.name,
     description: group.description,
-    rules: groupRules(group).map((rule) => ({
-      ...rule,
-      actions: [...(rule.actions ?? [])],
-      actionPreset: actionPreset(rule.actions ?? []),
-      columns: (rule.columns ?? [])
+    rules: groupRules(group).map((rule) => {
+      const columns = (rule.columns ?? [])
         .filter((column) => column.name?.trim())
-        .map(normalizeColumn),
-      filterEnvironment: { user: rule.filterEnvironment?.user ?? '' },
-    })),
+        .map(normalizeColumn);
+      return {
+        ...rule,
+        actions: [...(rule.actions ?? [])],
+        actionPreset: actionPreset(rule.actions ?? []),
+        activeTab: columns.length ? 'columns' : rule.filter?.trim() ? 'row' : 'permission',
+        columns,
+        filterEnvironment: { user: rule.filterEnvironment?.user ?? '' },
+      } as PermissionRuleRow;
+    }),
   });
   drawerOpen.value = true;
 }
@@ -914,7 +961,21 @@ function onPrimaryAction() {
 
 function setView(view: ViewKey) {
   if (view === 'tenants' && !superAdmin.value) return;
+  if (activeView.value === view) return;
   activeView.value = view;
+  const query = { ...route.query };
+  if (view === 'members') {
+    delete query.tab;
+  } else {
+    query.tab = view;
+  }
+  void router.replace({ path: route.path, query });
+}
+
+function syncViewFromRoute() {
+  if (route.name !== 'LakehouseAccess') return;
+  const next = routeView();
+  if (activeView.value !== next) activeView.value = next;
 }
 
 function clearCurrentFilters() {
@@ -1213,24 +1274,30 @@ function deleteCurrent() {
   }
 }
 
+watch(() => route.query.tab, syncViewFromRoute);
+onActivated(syncViewFromRoute);
+watch(
+  () => authState.currentTenantId,
+  () => {
+    drawerOpen.value = false;
+    drawerId.value = null;
+    users.value = [];
+    permissionGroups.value = [];
+    tenants.value = [];
+    catalogDatabases.value = [];
+    error.value = '';
+    permissionGroupError.value = '';
+    catalogError.value = '';
+    void load();
+  },
+);
 onMounted(load);
 </script>
 
 <template>
   <Page title="租户与权限">
     <div class="access-workspace">
-      <header class="access-head">
-        <div class="access-title-group">
-          <h1>租户与权限</h1>
-          <span class="access-scope">{{ superAdmin ? '全局视角' : roleLabel }}</span>
-        </div>
-        <div class="access-head-actions">
-          <Button :loading="loading" type="text" @click="load">刷新</Button>
-          <Button type="primary" @click="onPrimaryAction">{{ primaryLabel }}</Button>
-        </div>
-      </header>
-
-      <div class="access-bar">
+      <div class="access-toolbar">
         <div class="access-tabs" role="tablist" aria-label="管理视图">
           <button
             v-for="tab in visibleTabs"
@@ -1281,10 +1348,19 @@ onMounted(load);
               {{ tenant.name }}
             </a-select-option>
           </a-select>
+          <Button :loading="loading" @click="load">刷新</Button>
+          <Button type="primary" @click="onPrimaryAction">{{ primaryLabel }}</Button>
         </div>
       </div>
 
       <a-alert v-if="error" :message="error" class="access-alert" show-icon type="error" />
+      <a-alert
+        v-if="permissionGroupError && activeView === 'groups'"
+        :message="permissionGroupError"
+        class="access-alert"
+        show-icon
+        type="warning"
+      />
 
       <div class="access-table-wrap">
         <a-spin :spinning="loading">
@@ -1292,12 +1368,12 @@ onMounted(load);
             <div v-if="filteredUsers.length" class="table-scroll">
               <table aria-label="账号列表" class="access-table members">
                 <colgroup>
-                  <col style="width: 23%" />
-                  <col style="width: 12%" />
-                  <col style="width: 26%" />
-                  <col style="width: 19%" />
+                  <col style="width: 22%" />
                   <col style="width: 11%" />
-                  <col style="width: 9%" />
+                  <col style="width: 23%" />
+                  <col style="width: 17%" />
+                  <col style="width: 12%" />
+                  <col style="width: 15%" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1351,7 +1427,7 @@ onMounted(load);
                           </span>
                         </div>
                       </div>
-                      <span v-else class="unassigned">未加入租户</span>
+                      <span v-else class="unassigned">未加入</span>
                     </td>
                     <td>
                       <div v-if="userAssignedGroups(user).length" class="grp-cell">
@@ -1374,23 +1450,33 @@ onMounted(load);
                       </span>
                     </td>
                     <td>
-                      <button
-                        aria-label="查看账号"
-                        class="row-open"
-                        type="button"
-                        @click.stop="openUserView(user)"
-                      >
-                        查看
-                      </button>
+                      <div class="row-actions">
+                        <button
+                          :disabled="!canManageUser(user)"
+                          :title="canManageUser(user) ? undefined : '租户管理员不能编辑超级管理员账号'"
+                          class="row-action is-primary"
+                          type="button"
+                          @click.stop="openUserEdit(user)"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          aria-label="查看账号"
+                          class="row-action"
+                          type="button"
+                          @click.stop="openUserView(user)"
+                        >
+                          查看
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <div v-else class="empty-state">
-              <div class="empty-title">没有找到匹配的{{ emptyNoun }}</div>
-              <div class="empty-sub">可更换关键词或清除当前筛选条件</div>
-              <Button size="small" @click="clearCurrentFilters">清除搜索和筛选</Button>
+              <span>{{ emptyText }}</span>
+              <Button v-if="hasActiveFilters" size="small" @click="clearCurrentFilters">清除筛选</Button>
             </div>
           </template>
 
@@ -1398,11 +1484,11 @@ onMounted(load);
             <div v-if="filteredGroups.length" class="table-scroll">
               <table aria-label="权限组列表" class="access-table groups">
                 <colgroup>
-                  <col style="width: 24%" />
-                  <col style="width: 13%" />
-                  <col style="width: 45%" />
-                  <col style="width: 9%" />
-                  <col style="width: 9%" />
+                  <col style="width: 22%" />
+                  <col style="width: 12%" />
+                  <col style="width: 40%" />
+                  <col style="width: 10%" />
+                  <col style="width: 16%" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1421,8 +1507,8 @@ onMounted(load);
                   >
                     <td>
                       <div class="cell-primary" :title="group.name">{{ group.name }}</div>
-                      <div :class="['cell-sub', group.description ? '' : 'is-empty']" :title="group.description || '暂无描述'">
-                        {{ group.description || '暂无描述' }}
+                      <div v-if="group.description" class="cell-sub" :title="group.description">
+                        {{ group.description }}
                       </div>
                     </td>
                     <td>
@@ -1452,7 +1538,7 @@ onMounted(load);
                             +{{ permissionRuleResources(group).length - 2 }}
                           </span>
                         </template>
-                        <span v-else class="muted">未配置库表规则</span>
+                        <span v-else class="muted">未配置规则</span>
                       </div>
                       <div v-if="groupRules(group).length" class="scope-meta">
                         <span class="scope-actions">{{ actionsLabel(unionActions(groupRules(group))) || '未配置操作' }}</span>
@@ -1471,23 +1557,32 @@ onMounted(load);
                       <span class="cell-count">{{ groupMemberCount(group) }} 人</span>
                     </td>
                     <td>
-                      <button
-                        aria-label="查看权限组"
-                        class="row-open"
-                        type="button"
-                        @click.stop="openGroupView(group)"
-                      >
-                        查看
-                      </button>
+                      <div class="row-actions">
+                        <button
+                          aria-label="编辑权限组"
+                          class="row-action is-primary"
+                          type="button"
+                          @click.stop="openGroupEdit(group)"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          aria-label="查看权限组"
+                          class="row-action"
+                          type="button"
+                          @click.stop="openGroupView(group)"
+                        >
+                          查看
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <div v-else class="empty-state">
-              <div class="empty-title">没有找到匹配的{{ emptyNoun }}</div>
-              <div class="empty-sub">可更换关键词或清除当前筛选条件</div>
-              <Button size="small" @click="clearCurrentFilters">清除搜索和筛选</Button>
+              <span>{{ emptyText }}</span>
+              <Button v-if="hasActiveFilters" size="small" @click="clearCurrentFilters">清除筛选</Button>
             </div>
           </template>
 
@@ -1495,13 +1590,13 @@ onMounted(load);
             <div v-if="filteredTenants.length" class="table-scroll">
               <table aria-label="租户列表" class="access-table tenants">
                 <colgroup>
-                  <col style="width: 24%" />
-                  <col style="width: 12%" />
+                  <col style="width: 21%" />
                   <col style="width: 10%" />
                   <col style="width: 9%" />
-                  <col style="width: 20%" />
-                  <col style="width: 16%" />
                   <col style="width: 9%" />
+                  <col style="width: 17%" />
+                  <col style="width: 18%" />
+                  <col style="width: 16%" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1542,37 +1637,42 @@ onMounted(load);
                       </span>
                     </td>
                     <td class="col-desc">
-                      <span :class="['desc-text', tenant.description ? '' : 'is-empty']" :title="tenant.description || '暂无说明'">
-                        {{ tenant.description || '暂无说明' }}
+                      <span v-if="tenant.description" class="desc-text" :title="tenant.description">
+                        {{ tenant.description }}
                       </span>
+                      <span v-else class="muted">—</span>
                     </td>
                     <td>
-                      <button
-                        aria-label="查看租户"
-                        class="row-open"
-                        type="button"
-                        @click.stop="openTenantView(tenant)"
-                      >
-                        查看
-                      </button>
+                      <div class="row-actions">
+                        <button
+                          aria-label="编辑租户"
+                          class="row-action is-primary"
+                          type="button"
+                          @click.stop="openTenantEdit(tenant)"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          aria-label="查看租户"
+                          class="row-action"
+                          type="button"
+                          @click.stop="openTenantView(tenant)"
+                        >
+                          查看
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <div v-else class="empty-state">
-              <div class="empty-title">没有找到匹配的{{ emptyNoun }}</div>
-              <div class="empty-sub">可更换关键词或清除当前筛选条件</div>
-              <Button size="small" @click="clearCurrentFilters">清除搜索和筛选</Button>
+              <span>{{ emptyText }}</span>
+              <Button v-if="hasActiveFilters" size="small" @click="clearCurrentFilters">清除筛选</Button>
             </div>
           </template>
         </a-spin>
       </div>
-
-      <footer class="access-foot">
-        <span class="foot-count">{{ footText }}</span>
-        <span class="foot-hint">点击行查看详情后编辑</span>
-      </footer>
     </div>
 
     <Drawer
@@ -1584,7 +1684,6 @@ onMounted(load);
     >
       <template #title>
         <div class="drawer-heading">
-          <span class="drawer-eyebrow">{{ drawerEyebrow }}</span>
           <h2>{{ drawerTitle }}</h2>
           <div v-if="drawerSub" class="drawer-sub">{{ drawerSub }}</div>
         </div>
@@ -1592,18 +1691,19 @@ onMounted(load);
 
       <div v-if="drawerKind === 'user' && drawerMode === 'view' && selectedUser" class="drawer-content">
         <section class="drawer-section">
-          <div class="role-summary">
-            <span :class="['badge', selectedUser.globalRole === 'super_admin' ? 'badge-super' : 'badge-user']">
-              {{ globalRoleLabel(selectedUser.globalRole) }}
-            </span>
-            <span class="role-summary-text">
-              {{ selectedUser.globalRole === 'super_admin' ? '可跨租户管理账号、租户与权限组' : '仅进入已加入的租户，能力由租户角色和权限组决定' }}
-            </span>
-          </div>
+          <div class="section-head"><span class="section-title">账号</span></div>
           <div class="kv-grid">
             <div class="kv">
               <span class="kv-label">登录账号</span>
               <span class="kv-value mono">{{ selectedUser.username }}</span>
+            </div>
+            <div class="kv">
+              <span class="kv-label">全局角色</span>
+              <span class="kv-value">
+                <span :class="['badge', selectedUser.globalRole === 'super_admin' ? 'badge-super' : 'badge-user']">
+                  {{ globalRoleLabel(selectedUser.globalRole) }}
+                </span>
+              </span>
             </div>
             <div class="kv">
               <span class="kv-label">会话期限</span>
@@ -1625,7 +1725,6 @@ onMounted(load);
             <span class="section-title">
               租户关系<span class="section-count">{{ selectedUser.memberships?.length ?? 0 }}</span>
             </span>
-            <span class="section-note">租户角色仅在所属租户内生效</span>
           </div>
           <div v-if="selectedUser.memberships?.length" class="relation-list">
             <div
@@ -1647,7 +1746,7 @@ onMounted(load);
               </span>
             </div>
           </div>
-          <div v-else class="inline-empty">尚未加入任何租户</div>
+          <div v-else class="inline-empty">未加入租户</div>
         </section>
 
         <section class="drawer-section">
@@ -1671,7 +1770,7 @@ onMounted(load);
               <span aria-hidden="true" class="chev">›</span>
             </button>
           </div>
-          <div v-else class="inline-empty">未分配权限组，仅保留租户成员的基础访问权限</div>
+          <div v-else class="inline-empty">未分配权限组</div>
         </section>
       </div>
 
@@ -1705,7 +1804,6 @@ onMounted(load);
               <a-form-item label="会话永不过期">
                 <div class="switch-row">
                   <a-switch v-model:checked="userForm.sessionNeverExpires" />
-                  <span class="field-note">{{ userForm.sessionNeverExpires ? '永不过期' : '跟随系统默认期限' }}</span>
                 </div>
               </a-form-item>
             </div>
@@ -1773,12 +1871,11 @@ onMounted(load);
               <span class="section-title">
                 权限组<span class="section-count">{{ availableUserGroups.length }}</span>
               </span>
-              <span class="section-note">仅显示已加入租户的权限组</span>
             </div>
             <a-alert
               v-if="permissionGroupError"
               :message="permissionGroupError"
-              class="mb-3"
+              class="form-alert"
               show-icon
               type="warning"
             />
@@ -1798,7 +1895,7 @@ onMounted(load);
                 <span class="pick-tenant">{{ tenantName(group.tenantId) }}</span>
               </label>
             </div>
-            <div v-else class="inline-empty">所选租户下暂无可分配的权限组</div>
+            <div v-else class="inline-empty">暂无可分配权限组</div>
           </section>
         </a-form>
       </div>
@@ -1827,13 +1924,12 @@ onMounted(load);
             <span class="section-title">
               权限规则<span class="section-count">{{ groupRules(selectedGroup).length }}</span>
             </span>
-            <span class="section-note">库表级操作授权</span>
           </div>
           <div v-if="groupRules(selectedGroup).length" class="rule-list">
-            <div
+            <article
               v-for="(rule, index) in groupRules(selectedGroup)"
               :key="rule.id || index"
-              class="rule-item"
+              class="rule-card"
             >
               <div class="rule-head">
                 <code class="rule-resource">{{ resourceLabel(rule) }}</code>
@@ -1847,38 +1943,74 @@ onMounted(load);
                   </span>
                 </div>
               </div>
-              <div v-if="rule.filter?.trim()" class="rule-extra">
-                <span class="rule-extra-label">行过滤</span>
-                <code>{{ rule.filter }}</code>
-                <span v-if="rule.filterEnvironment?.user" class="rule-extra-meta">
-                  执行身份 {{ rule.filterEnvironment.user }}
-                </span>
-              </div>
-              <div v-if="ruleColumns(rule).length" class="rule-columns">
-                <div
-                  v-for="column in ruleColumns(rule)"
-                  :key="column.name"
-                  class="rule-column-line"
-                >
-                  <code>{{ column.name }}</code>
-                  <span class="rule-column-mode">
-                    {{ column.allow === false ? '隐藏' : column.mask?.trim() ? '脱敏' : '可见' }}
-                  </span>
-                  <code v-if="column.mask?.trim()">{{ column.mask }}</code>
-                  <span v-if="column.mask?.trim() && column.maskEnvironment?.user" class="rule-extra-meta">
-                    执行身份 {{ column.maskEnvironment.user }}
+              <div v-if="rule.filter?.trim()" class="rule-block">
+                <span class="rule-block-label">行过滤</span>
+                <div class="rule-block-body">
+                  <code>{{ rule.filter }}</code>
+                  <span v-if="rule.filterEnvironment?.user" class="rule-identity">
+                    执行身份 <code>{{ rule.filterEnvironment.user }}</code>
                   </span>
                 </div>
               </div>
-            </div>
+              <div v-if="ruleColumns(rule).length" class="rule-block">
+                <span class="rule-block-label">列配置</span>
+                <div class="rule-block-body column-lines">
+                  <div
+                    v-for="column in ruleColumns(rule)"
+                    :key="column.name"
+                    class="rule-column-line"
+                  >
+                    <div class="rule-column-main">
+                      <code class="rule-column-name">{{ column.name }}</code>
+                      <span :class="['mode-tag', columnModeTone(column)]">
+                        {{ columnModeLabel(column) }}
+                      </span>
+                    </div>
+                    <div v-if="column.mask?.trim()" class="rule-column-extra">
+                      <code>{{ column.mask }}</code>
+                      <span v-if="column.maskEnvironment?.user" class="rule-identity">
+                        执行身份 <code>{{ column.maskEnvironment.user }}</code>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
           </div>
-          <div v-else class="inline-empty">暂未配置库表权限规则</div>
+          <div v-else class="inline-empty">暂无规则</div>
         </section>
 
         <section class="drawer-section">
           <div class="section-head">
             <span class="section-title">
-              已绑定账号<span class="section-count">{{ groupMembers(selectedGroup.id).length }}</span>
+              脱敏配置<span class="section-count">{{ maskedColumns(selectedGroup).length }}</span>
+            </span>
+          </div>
+          <div v-if="maskedColumns(selectedGroup).length" class="mask-list">
+            <div
+              v-for="item in maskedColumns(selectedGroup)"
+              :key="item.key"
+              class="mask-item"
+            >
+              <div class="mask-item-main">
+                <code class="mask-item-column">{{ item.column }}</code>
+                <span class="mask-item-rule">{{ item.rule }}</span>
+              </div>
+              <div class="mask-item-detail">
+                <code>{{ item.mask }}</code>
+                <span v-if="item.user" class="rule-identity">
+                  执行身份 <code>{{ item.user }}</code>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div v-else class="inline-empty">暂无脱敏列</div>
+        </section>
+
+        <section class="drawer-section">
+          <div class="section-head">
+            <span class="section-title">
+              成员授权<span class="section-count">{{ groupMembers(selectedGroup.id).length }}</span>
             </span>
           </div>
           <div v-if="groupMembers(selectedGroup.id).length" class="member-list">
@@ -1899,7 +2031,7 @@ onMounted(load);
               <span aria-hidden="true" class="chev">›</span>
             </button>
           </div>
-          <div v-else class="inline-empty">暂无账号绑定该权限组</div>
+          <div v-else class="inline-empty">暂无成员</div>
         </section>
       </div>
 
@@ -1946,7 +2078,7 @@ onMounted(load);
             <a-alert
               v-if="catalogError"
               :message="catalogError"
-              class="mb-3"
+              class="form-alert"
               show-icon
               type="warning"
             />
@@ -1954,7 +2086,7 @@ onMounted(load);
               <div
                 v-for="(rule, index) in groupForm.rules"
                 :key="rule.id"
-                class="rule-edit"
+                class="rule-edit-card"
               >
                 <div class="rule-edit-head">
                   <a-form-item class="mb-0" label="库">
@@ -1992,108 +2124,115 @@ onMounted(load);
                   <Button class="rule-remove" danger type="text" @click="removeRule(index)">移除</Button>
                 </div>
 
-                <div class="rule-edit-block">
-                  <span class="field-label">操作权限</span>
-                  <div class="rule-action-row">
-                    <a-radio-group
-                      v-model:value="rule.actionPreset"
-                      button-style="solid"
-                      @change="(event: { target: { value: string } }) => applyActionPreset(rule, event.target.value)"
-                    >
-                      <a-radio-button value="read">只读</a-radio-button>
-                      <a-radio-button value="readWrite">读写</a-radio-button>
-                      <a-radio-button value="manage">管理</a-radio-button>
-                      <a-radio-button value="custom">自定义</a-radio-button>
-                    </a-radio-group>
-                    <a-checkbox-group
-                      v-if="rule.actionPreset === 'custom'"
-                      v-model:value="rule.actions"
-                      :options="permissionActionOptions"
-                      @change="rule.actionPreset = 'custom'"
-                    />
-                  </div>
-                </div>
-
-                <div class="rule-extras">
-                  <a-form-item class="mb-0" label="行过滤">
-                    <a-input
-                      v-model:value="rule.filter"
-                      placeholder="例如 tenant_id = 'growth'"
-                    />
-                  </a-form-item>
-                  <a-form-item
-                    v-if="rule.filter?.trim()"
-                    class="mb-0"
-                    label="执行身份"
-                  >
-                    <a-input
-                      v-model:value="rule.filterEnvironment.user"
-                      placeholder="可选"
-                    />
-                  </a-form-item>
-                </div>
-
-                <div class="rule-edit-block">
-                  <div class="rule-column-head">
-                    <span class="field-label">列处理</span>
-                    <div class="rule-column-actions">
-                      <Button size="small" @click="addColumn(rule)">添加列</Button>
-                      <Button size="small" type="dashed" @click="addColumn(rule, 'mask')">添加脱敏列</Button>
-                    </div>
-                  </div>
-                  <div v-if="rule.columns.length" class="column-list">
-                    <div
-                      v-for="(column, columnIndex) in rule.columns"
-                      :key="column.key"
-                      class="column-row"
-                    >
-                      <a-form-item class="column-name mb-0" label="列名">
-                        <a-input v-model:value="column.name" placeholder="例如 email" />
-                      </a-form-item>
-                      <a-form-item class="column-mode mb-0" label="处理方式">
-                        <a-select
-                          :value="column.mode"
-                          @change="(value: string) => setColumnMode(column, value)"
-                        >
-                          <a-select-option
-                            v-for="option in columnModeOptions"
-                            :key="option.value"
-                            :value="option.value"
-                          >
-                            {{ option.label }}
-                          </a-select-option>
-                        </a-select>
-                      </a-form-item>
-                      <a-form-item
-                        v-if="column.mode === 'mask'"
-                        class="column-mask mb-0"
-                        label="脱敏表达式"
+                <a-tabs v-model:activeKey="rule.activeTab" class="rule-tabs" size="small">
+                  <a-tab-pane key="permission" tab="操作权限">
+                    <div class="rule-action-row">
+                      <a-radio-group
+                        v-model:value="rule.actionPreset"
+                        button-style="solid"
+                        @change="(event: { target: { value: string } }) => applyActionPreset(rule, event.target.value)"
                       >
+                        <a-radio-button value="read">只读</a-radio-button>
+                        <a-radio-button value="readWrite">读写</a-radio-button>
+                        <a-radio-button value="manage">管理</a-radio-button>
+                        <a-radio-button value="custom">自定义</a-radio-button>
+                      </a-radio-group>
+                      <a-checkbox-group
+                        v-if="rule.actionPreset === 'custom'"
+                        v-model:value="rule.actions"
+                        :options="permissionActionOptions"
+                        @change="rule.actionPreset = 'custom'"
+                      />
+                    </div>
+                  </a-tab-pane>
+
+                  <a-tab-pane key="row" :tab="ruleFilterTabLabel(rule)">
+                    <div class="rule-field-grid">
+                      <a-form-item class="mb-0" label="过滤条件">
                         <a-input
-                          v-model:value="column.mask"
-                          placeholder="例如 substr(email, 1, 2) || '***'"
+                          v-model:value="rule.filter"
+                          placeholder="例如 tenant_id = 'growth'"
                         />
                       </a-form-item>
                       <a-form-item
-                        v-if="column.mode === 'mask' && column.mask?.trim()"
-                        class="column-identity mb-0"
+                        v-if="rule.filter?.trim()"
+                        class="mb-0"
                         label="执行身份"
                       >
                         <a-input
-                          v-model:value="column.maskEnvironment.user"
+                          v-model:value="rule.filterEnvironment.user"
                           placeholder="可选"
                         />
                       </a-form-item>
-                      <Button class="column-remove" danger type="text" @click="removeColumn(rule, columnIndex)">
-                        移除
+                    </div>
+                  </a-tab-pane>
+
+                  <a-tab-pane key="columns" :tab="ruleColumnsTabLabel(rule)">
+                    <div class="rule-column-actions">
+                      <Button size="small" @click="addColumn(rule)">添加列</Button>
+                      <Button size="small" type="dashed" @click="addColumn(rule, 'mask')">
+                        添加脱敏列
                       </Button>
                     </div>
-                  </div>
-                  <div v-else class="inline-empty">暂无列处理</div>
-                </div>
+                    <div v-if="rule.columns.length" class="column-list">
+                      <div
+                        v-for="(column, columnIndex) in rule.columns"
+                        :key="column.key"
+                        :class="['column-row', `is-${column.mode}`]"
+                      >
+                        <a-form-item class="column-name mb-0" label="列名">
+                          <a-input v-model:value="column.name" placeholder="例如 email" />
+                        </a-form-item>
+                        <a-form-item class="column-mode mb-0" label="处理方式">
+                          <a-select
+                            :value="column.mode"
+                            @change="(value: string) => setColumnMode(column, value)"
+                          >
+                            <a-select-option
+                              v-for="option in columnModeOptions"
+                              :key="option.value"
+                              :value="option.value"
+                            >
+                              {{ option.label }}
+                            </a-select-option>
+                          </a-select>
+                        </a-form-item>
+                        <a-form-item
+                          v-if="column.mode === 'mask'"
+                          class="column-mask mb-0"
+                          label="脱敏表达式"
+                        >
+                          <a-input
+                            v-model:value="column.mask"
+                            placeholder="例如 substr(email, 1, 2) || '***'"
+                          />
+                        </a-form-item>
+                        <a-form-item
+                          v-if="column.mode === 'mask' && column.mask?.trim()"
+                          class="column-identity mb-0"
+                          label="执行身份"
+                        >
+                          <a-input
+                            v-model:value="column.maskEnvironment.user"
+                            placeholder="可选"
+                          />
+                        </a-form-item>
+                        <Button
+                          class="column-remove"
+                          danger
+                          type="text"
+                          @click="removeColumn(rule, columnIndex)"
+                        >
+                          移除
+                        </Button>
+                      </div>
+                    </div>
+                    <div v-else class="inline-empty">暂无列处理</div>
+                  </a-tab-pane>
+                </a-tabs>
               </div>
             </div>
-            <div v-else class="inline-empty">暂无规则，请添加一条库表权限规则</div>
+            <div v-else class="inline-empty">暂无规则</div>
           </section>
         </a-form>
       </div>
@@ -2126,7 +2265,6 @@ onMounted(load);
             <span class="section-title">
               账号成员<span class="section-count">{{ tenantMembers(selectedTenant.id).length }}</span>
             </span>
-            <span class="section-note">租户角色在空间内生效</span>
           </div>
           <div v-if="tenantMembers(selectedTenant.id).length" class="member-list">
             <button
@@ -2148,7 +2286,7 @@ onMounted(load);
               </span>
             </button>
           </div>
-          <div v-else class="inline-empty">暂无账号加入该租户</div>
+          <div v-else class="inline-empty">暂无成员</div>
         </section>
 
         <section class="drawer-section">
@@ -2247,61 +2385,15 @@ onMounted(load);
   color: hsl(var(--foreground));
 }
 
-.access-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 58px;
-  padding: 12px 16px;
-  border-bottom: 1px solid hsl(var(--border) / 0.65);
-}
-
-.access-title-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.access-title-group h1 {
-  margin: 0;
-  color: hsl(var(--foreground));
-  font-size: 18px;
-  font-weight: 650;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.access-scope {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 999px;
-  background: hsl(var(--muted) / 0.45);
-  color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-
-.access-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.access-bar {
+.access-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 9px 16px;
+  gap: 8px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid hsl(var(--border) / 0.65);
-  background: hsl(var(--muted) / 0.32);
+  background: hsl(var(--muted) / 0.28);
 }
 
 .access-tabs {
@@ -2368,21 +2460,21 @@ onMounted(load);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .access-search {
-  width: 258px;
+  width: 220px;
   max-width: 100%;
 }
 
 .access-filter {
-  width: 132px;
+  width: 116px;
 }
 
 .access-alert {
-  margin: 12px 16px 0;
+  margin: 12px 12px 0;
 }
 
 .access-table-wrap {
@@ -2396,22 +2488,22 @@ onMounted(load);
 
 .access-table {
   width: 100%;
-  min-width: 820px;
+  min-width: 880px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
 }
 
 .access-table.members {
-  min-width: 860px;
+  min-width: 920px;
 }
 
 .access-table.groups {
-  min-width: 800px;
+  min-width: 860px;
 }
 
 .access-table.tenants {
-  min-width: 820px;
+  min-width: 920px;
 }
 
 .access-table thead th {
@@ -2429,12 +2521,12 @@ onMounted(load);
 
 .access-table thead th:first-child,
 .access-table tbody td:first-child {
-  padding-left: 16px;
+  padding-left: 14px;
 }
 
 .access-table thead th:last-child,
 .access-table tbody td:last-child {
-  padding-right: 16px;
+  padding-right: 12px;
   text-align: right;
 }
 
@@ -2445,7 +2537,7 @@ onMounted(load);
 
 .access-table tbody td {
   height: 58px;
-  padding: 7px 12px;
+  padding: 7px 10px;
   border-bottom: 1px solid hsl(var(--border) / 0.65);
   color: hsl(var(--foreground));
   font-size: 13px;
@@ -2476,16 +2568,22 @@ onMounted(load);
   border: 0;
 }
 
-.row-open {
+.row-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  white-space: nowrap;
+}
+
+.row-action {
+  display: inline-flex;
+  align-items: center;
   height: 26px;
-  padding: 0 4px 0 8px;
+  padding: 0 6px;
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: hsl(var(--primary));
+  color: hsl(var(--muted-foreground));
   font-size: 12.5px;
   font-weight: 550;
   line-height: 1;
@@ -2494,15 +2592,18 @@ onMounted(load);
   transition: background 0.14s ease, color 0.14s ease;
 }
 
-.row-open::after {
-  content: '›';
-  margin-top: -1px;
-  font-size: 15px;
-  line-height: 1;
+.row-action.is-primary {
+  color: hsl(var(--primary));
 }
 
-.row-open:hover {
+.row-action:hover:not(:disabled) {
   background: hsl(var(--primary) / 0.1);
+  color: hsl(var(--primary));
+}
+
+.row-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .avatar {
@@ -2570,10 +2671,6 @@ onMounted(load);
   line-height: 1.3;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.cell-sub.is-empty {
-  opacity: 0.72;
 }
 
 .cell-sub.mono,
@@ -2887,58 +2984,17 @@ onMounted(load);
   text-overflow: ellipsis;
 }
 
-.desc-text.is-empty {
-  opacity: 0.7;
-}
-
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 300px;
-  padding: 48px 20px;
+  gap: 10px;
+  min-height: 180px;
+  padding: 28px 20px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12.5px;
   text-align: center;
-}
-
-.empty-title {
-  color: hsl(var(--foreground));
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.empty-sub {
-  color: hsl(var(--muted-foreground));
-  font-size: 12px;
-}
-
-.empty-state .ant-btn {
-  margin-top: 10px;
-}
-
-.access-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 36px;
-  padding: 0 16px;
-  border-top: 1px solid hsl(var(--border) / 0.65);
-  background: hsl(var(--muted) / 0.25);
-  color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
-  line-height: 1.3;
-}
-
-.foot-count {
-  color: hsl(var(--foreground) / 0.78);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.foot-hint {
-  white-space: nowrap;
 }
 
 .drawer-heading {
@@ -2946,12 +3002,6 @@ onMounted(load);
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.drawer-eyebrow {
-  color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
-  line-height: 1.3;
 }
 
 .drawer-heading h2 {
@@ -2991,10 +3041,9 @@ onMounted(load);
 }
 
 .section-title {
-  color: hsl(var(--muted-foreground));
-  font-size: 12px;
+  color: hsl(var(--foreground));
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.03em;
   line-height: 1.4;
 }
 
@@ -3003,13 +3052,6 @@ onMounted(load);
   color: hsl(var(--muted-foreground));
   font-size: 11.5px;
   font-weight: 500;
-}
-
-.section-note {
-  color: hsl(var(--muted-foreground));
-  font-size: 11px;
-  line-height: 1.4;
-  white-space: nowrap;
 }
 
 .link-btn {
@@ -3050,27 +3092,10 @@ onMounted(load);
   overflow-wrap: anywhere;
 }
 
-.role-summary {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
-  background: hsl(var(--muted) / 0.32);
-}
-
-.role-summary-text {
-  color: hsl(var(--muted-foreground));
-  font-size: 12px;
-  line-height: 1.55;
-}
-
 .kv-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px 18px;
-  margin-top: 14px;
 }
 
 .kv {
@@ -3101,7 +3126,8 @@ onMounted(load);
 .relation-list,
 .assignment-list,
 .rule-list,
-.member-list {
+.member-list,
+.mask-list {
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -3283,7 +3309,7 @@ onMounted(load);
   font-size: 12.5px;
 }
 
-.rule-item {
+.rule-card {
   padding: 10px 11px;
   border: 1px solid hsl(var(--border));
   border-radius: 8px;
@@ -3331,56 +3357,87 @@ onMounted(load);
   white-space: nowrap;
 }
 
-.rule-extra {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 7px;
+.rule-block {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed hsl(var(--border));
+}
+
+.rule-block-label {
   color: hsl(var(--muted-foreground));
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
-.rule-extra-label {
-  flex: none;
+.rule-block-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
   color: hsl(var(--muted-foreground));
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
-.rule-extra code,
-.rule-column-line code {
-  color: hsl(var(--foreground) / 0.85);
+.rule-block-body.column-lines {
+  align-items: stretch;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.rule-block-body code,
+.rule-identity code,
+.rule-column-name,
+.mask-item code {
+  color: hsl(var(--foreground) / 0.88);
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
   font-size: 11px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
-.rule-extra-meta {
+.rule-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: hsl(var(--muted-foreground));
   font-size: 11px;
 }
 
-.rule-columns {
+.rule-column-line {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed hsl(var(--border));
+  gap: 3px;
+  min-width: 0;
 }
 
-.rule-column-line {
+.rule-column-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rule-column-extra {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
-  line-height: 1.5;
+  padding-left: 2px;
 }
 
-.rule-column-mode {
+.rule-column-name {
+  color: hsl(var(--foreground));
+  font-weight: 550;
+}
+
+.mode-tag {
   display: inline-flex;
   align-items: center;
   height: 18px;
@@ -3391,6 +3448,65 @@ onMounted(load);
   color: hsl(var(--muted-foreground));
   font-size: 10.5px;
   line-height: 1;
+  white-space: nowrap;
+}
+
+.mode-tag.is-visible {
+  border-color: hsl(var(--success) / 0.3);
+  background: hsl(var(--success) / 0.1);
+  color: hsl(var(--success));
+}
+
+.mode-tag.is-mask {
+  border-color: rgb(155 123 224 / 0.35);
+  background: rgb(155 123 224 / 0.12);
+  color: #9b7be0;
+}
+
+.mode-tag.is-hidden {
+  border-color: hsl(var(--border));
+  background: hsl(var(--muted) / 0.5);
+  color: hsl(var(--muted-foreground));
+}
+
+.mask-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 7px;
+  background: hsl(var(--muted) / 0.28);
+}
+
+.mask-item-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mask-item-column {
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+
+.mask-item-rule {
+  overflow: hidden;
+  color: hsl(var(--muted-foreground));
+  font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mask-item-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
 .form-grid {
@@ -3411,16 +3527,15 @@ onMounted(load);
   padding-bottom: 4px;
 }
 
+.form-alert {
+  margin-bottom: 12px;
+}
+
 .switch-row {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
-}
-
-.field-note {
-  color: hsl(var(--muted-foreground));
-  font-size: 11.5px;
 }
 
 .membership-head,
@@ -3520,11 +3635,11 @@ onMounted(load);
 .rule-edit-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
-.rule-edit {
-  padding: 10px;
+.rule-edit-card {
+  padding: 10px 11px 4px;
   border: 1px solid hsl(var(--border));
   border-radius: 8px;
   background: hsl(var(--muted) / 0.28);
@@ -3538,7 +3653,7 @@ onMounted(load);
 }
 
 .rule-edit-head :deep(.ant-select),
-.rule-edit-block :deep(.ant-select) {
+.rule-field-grid :deep(.ant-select) {
   width: 100%;
 }
 
@@ -3548,17 +3663,16 @@ onMounted(load);
   padding-inline: 4px;
 }
 
-.rule-edit-block {
+.rule-tabs {
   margin-top: 10px;
 }
 
-.field-label {
-  display: block;
-  margin-bottom: 5px;
-  color: hsl(var(--foreground) / 0.82);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.35;
+.rule-tabs :deep(.ant-tabs-nav) {
+  margin-bottom: 10px;
+}
+
+.rule-tabs :deep(.ant-tabs-tab) {
+  padding: 4px 0;
 }
 
 .rule-action-row {
@@ -3568,36 +3682,24 @@ onMounted(load);
   gap: 8px;
 }
 
-.rule-extras {
+.rule-field-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-top: 8px;
-}
-
-.rule-column-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  margin-bottom: 6px;
-}
-
-.rule-column-head .field-label {
-  margin-bottom: 0;
 }
 
 .rule-column-actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+  margin-bottom: 8px;
 }
 
 .column-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .column-row {
@@ -3605,6 +3707,10 @@ onMounted(load);
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 6px;
+  padding: 8px;
+  border: 1px solid hsl(var(--border) / 0.75);
+  border-radius: 7px;
+  background: hsl(var(--card) / 0.5);
 }
 
 .column-name {
@@ -3651,13 +3757,8 @@ onMounted(load);
 }
 
 @media (max-width: 680px) {
-  .access-head {
-    min-height: 54px;
-    padding: 11px 12px;
-  }
-
-  .access-bar {
-    padding: 9px 12px;
+  .access-toolbar {
+    padding: 8px 10px;
   }
 
   .access-tools {
@@ -3670,16 +3771,8 @@ onMounted(load);
     min-width: 150px;
   }
 
-  .access-foot {
-    padding: 0 12px;
-  }
-
-  .foot-hint {
-    display: none;
-  }
-
   .form-grid,
-  .rule-extras {
+  .rule-field-grid {
     grid-template-columns: 1fr;
   }
 
@@ -3698,14 +3791,6 @@ onMounted(load);
 }
 
 @media (max-width: 520px) {
-  .access-scope {
-    display: none;
-  }
-
-  .access-title-group h1 {
-    font-size: 17px;
-  }
-
   .membership-head,
   .membership-edit-row {
     grid-template-columns: minmax(0, 1fr) 104px auto;
