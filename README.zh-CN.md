@@ -1,6 +1,6 @@
 # 云泽管理平台（CloudMarsh）
 
-[English](README.md) | 简体中文 | **[在线文档](https://cloudmarsh-labs.github.io/)**
+[English](README.md) | 简体中文
 
 云泽管理平台（CloudMarsh）是运行在 Kubernetes 上的云原生湖仓数据平台。平台使用 Apache Flink 实现流批一体，数据存储在 Iceberg 中，并由 Amoro 自动合并小文件。
 

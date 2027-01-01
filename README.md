@@ -1,6 +1,6 @@
 # CloudMarsh
 
-English | [简体中文](README.zh-CN.md) | **[Documentation](https://cloudmarsh-labs.github.io/)**
+English | [简体中文](README.zh-CN.md)
 
 CloudMarsh (云泽管理平台) is a cloud-native lakehouse data platform built on Kubernetes. It uses Apache Flink for unified stream and batch processing, stores data in Iceberg, and relies on Amoro to merge small files automatically.
 
