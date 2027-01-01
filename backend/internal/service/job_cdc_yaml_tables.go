@@ -12,10 +12,11 @@ import (
 const cdcYAMLSameNameReplaceSymbol = "<>"
 
 type cdcYAMLSourceSelection struct {
-	Source   domain.SourceInstance
-	Tables   []domain.SourceTable
-	Database string
-	Scope    domain.CDCYAMLCaptureScope
+	Source         domain.SourceInstance
+	Tables         []domain.SourceTable
+	DatabaseTables []domain.SourceTable
+	Database       string
+	Scope          domain.CDCYAMLCaptureScope
 }
 
 func (selection cdcYAMLSourceSelection) anchorTable() domain.SourceTable {
@@ -46,10 +47,21 @@ func (s *JobService) loadCDCYAMLSourceSelection(
 		if databaseName == "" {
 			return cdcYAMLSourceSelection{}, errors.New("请选择源库")
 		}
+		available, err := s.store.ListUsableTableSummaries(auth.CurrentTenantID, sourceID)
+		if err != nil {
+			return cdcYAMLSourceSelection{}, err
+		}
+		databaseTables := make([]domain.SourceTable, 0, len(available))
+		for _, table := range available {
+			if strings.EqualFold(strings.TrimSpace(table.DatabaseName), databaseName) {
+				databaseTables = append(databaseTables, table)
+			}
+		}
 		return cdcYAMLSourceSelection{
-			Source:   source,
-			Database: databaseName,
-			Scope:    scope,
+			Source:         source,
+			DatabaseTables: databaseTables,
+			Database:       databaseName,
+			Scope:          scope,
 		}, nil
 	}
 
@@ -68,7 +80,7 @@ func (s *JobService) loadCDCYAMLSourceSelection(
 		if databaseName == "" {
 			databaseName = table.DatabaseName
 		} else if !strings.EqualFold(databaseName, table.DatabaseName) {
-			return cdcYAMLSourceSelection{}, fmt.Errorf("CDC YAML 当前仅支持同一源库下的多张表或集合")
+			return cdcYAMLSourceSelection{}, fmt.Errorf("CDC 任务当前仅支持同一源库下的多张表或集合")
 		}
 		tables = append(tables, table)
 	}
@@ -86,7 +98,7 @@ func validateCDCYAMLSourceType(source domain.SourceInstance) error {
 	case domain.SourceTypeMySQL, domain.SourceTypeMongoDB:
 		return nil
 	default:
-		return errors.New("CDC YAML 当前仅支持 MySQL 或 MongoDB 数据源")
+		return errors.New("CDC 任务当前仅支持 MySQL 或 MongoDB 数据源")
 	}
 }
 
@@ -100,7 +112,7 @@ func validateCDCYAMLSourceWithTransforms(
 	}
 	for _, table := range tables {
 		if len(primaryKeyColumns(table)) == 0 && !cdcYAMLTableHasCustomPrimaryKeys(table.ID, transforms) {
-			return fmt.Errorf("CDC YAML 入湖需要源表或集合 %s 存在主键或配置自定义唯一键，用于 Iceberg upsert", table.TableName)
+			return fmt.Errorf("CDC 任务入湖需要源表或集合 %s 存在主键或配置自定义唯一键，用于 Iceberg upsert", table.TableName)
 		}
 	}
 	return nil

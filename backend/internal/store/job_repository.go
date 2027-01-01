@@ -47,11 +47,33 @@ var jobListColumns = []string{
 	"updated_at",
 }
 
-func (r *Repository) ListJobs(tenantID string) ([]domain.SyncJob, error) {
+// Keep list projections lightweight. Only the metrics bit is exposed, never
+// the deployment override that determines it.
+func jobListColumnsWithCDCMetrics(defaults []bool) []string {
+	if len(defaults) == 0 {
+		return jobListColumns
+	}
+	fallback := "FALSE"
+	if defaults[0] {
+		fallback = "TRUE"
+	}
+	columns := append([]string(nil), jobListColumns...)
+	for i, col := range columns {
+		if col == "component_metrics_enabled" {
+			columns[i] = "CASE WHEN job_type <> 'cdc_yaml' THEN component_metrics_enabled " +
+				"WHEN COALESCE(flink_deployment_override, '') !~ '[^[:space:]]' THEN " + fallback +
+				" ELSE strpos(flink_deployment_override, 'metrics.reporter.prom.factory.class') > 0 END AS component_metrics_enabled"
+			break
+		}
+	}
+	return columns
+}
+
+func (r *Repository) ListJobs(tenantID string, cdcMetricsDefault ...bool) ([]domain.SyncJob, error) {
 	var jobs []domain.SyncJob
 	if err := applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID).
 		Where("clone_kind = ''").
-		Select(jobListColumns).
+		Select(jobListColumnsWithCDCMetrics(cdcMetricsDefault)).
 		Order("created_at desc").
 		Find(&jobs).Error; err != nil {
 		return nil, err
@@ -78,7 +100,7 @@ func (r *Repository) JobSummariesByIDs(tenantID string, ids []string) (map[strin
 	return result, nil
 }
 
-func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filter JobListFilter) ([]domain.SyncJob, int64, error) {
+func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filter JobListFilter, cdcMetricsDefault ...bool) ([]domain.SyncJob, int64, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -97,7 +119,7 @@ func (r *Repository) ListJobsPage(tenantID string, page int, pageSize int, filte
 
 	var jobs []domain.SyncJob
 	if err := applyJobListFilter(applyResourceScope(r.db.Model(&domain.SyncJob{}), tenantID), filter).
-		Select(jobListColumns).
+		Select(jobListColumnsWithCDCMetrics(cdcMetricsDefault)).
 		Order("created_at desc").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).

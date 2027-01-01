@@ -14,7 +14,7 @@ func (s *ArtifactTemplateService) buildMongoDBTargetCDCYAML(
 	tables []domain.SourceTable,
 ) (string, error) {
 	if target.Type != domain.SourceTypeMongoDB {
-		return "", fmt.Errorf("CDC YAML 外部目标当前仅支持 MongoDB")
+		return "", fmt.Errorf("CDC 任务外部目标当前仅支持 MongoDB")
 	}
 	if err := validateCDCYAMLSourceType(source); err != nil {
 		return "", err
@@ -22,14 +22,14 @@ func (s *ArtifactTemplateService) buildMongoDBTargetCDCYAML(
 
 	config := normalizeCDCYAMLConfig(job)
 	if !isCDCYAMLDatabaseScope(config) && len(tables) == 0 {
-		return "", fmt.Errorf("CDC YAML 表级同步至少需要一张源表或集合")
+		return "", fmt.Errorf("CDC 任务表级同步至少需要一张源表或集合")
 	}
 
 	cdc := normalizeCDCConfig(job.CDC)
 	sourceTable := cdcYAMLSourceSelectorForTables(job, source, tables, config)
 	targetTable := cdcYAMLTargetSelectorForTables(job, tables, config)
 	if sourceTable == "" || targetTable == "" {
-		return "", fmt.Errorf("CDC YAML 缺少有效的源或目标对象")
+		return "", fmt.Errorf("CDC 任务缺少有效的源或目标对象")
 	}
 
 	lines, err := buildCDCYAMLSourceLines(source, job.SourceDatabase, sourceTable, config, cdc)

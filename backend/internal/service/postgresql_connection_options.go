@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -34,22 +35,25 @@ func parsePostgreSQLConnectionOptions(raw string) (postgreSQLConnectionOptions, 
 		return r == '&' || r == ';' || r == '\n' || r == '\r'
 	})
 	for _, part := range parts {
-		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if !ok {
-			return result, fmt.Errorf("PostgreSQL 连接参数 %q 格式错误，请使用 key=value", part)
-		}
+		trimmed := strings.TrimSpace(part)
+		key, value, ok := strings.Cut(trimmed, "=")
 		key = strings.ToLower(strings.TrimSpace(key))
-		value = strings.TrimSpace(value)
-		if key == "" {
-			continue
+		if isPostgreSQLDeploymentConfigKey(key) {
+			// POSTGRES_CDC_* belongs to platform deployment, not to a source
+			// connection. Never echo the submitted key/value back to the user.
+			return result, errors.New("这是平台部署配置，不能作为数据库连接参数")
 		}
+		if !ok || key == "" {
+			return result, errors.New("PostgreSQL 连接参数格式错误，请使用 key=value")
+		}
+		value = strings.TrimSpace(value)
 		if _, ok := supportedPostgreSQLConnectionOptions[key]; !ok {
-			return result, fmt.Errorf("PostgreSQL 连接参数 %q 暂不支持", key)
+			return result, errors.New("PostgreSQL 连接参数暂不支持该项")
 		}
 		if value == "" {
 			return result, fmt.Errorf("PostgreSQL 连接参数 %q 不能为空", key)
 		}
-		if strings.HasSuffix(key, "_timeout") && key != "application_name" && key != "timezone" && key != "options" {
+		if strings.HasSuffix(key, "_timeout") {
 			if _, err := strconv.Atoi(value); err != nil {
 				return result, fmt.Errorf("PostgreSQL 连接参数 %q 必须是秒数", key)
 			}
@@ -61,12 +65,17 @@ func parsePostgreSQLConnectionOptions(raw string) (postgreSQLConnectionOptions, 
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	parts = parts[:0]
+	normalized := make([]string, 0, len(keys))
 	for _, key := range keys {
-		parts = append(parts, key+"="+result.values[key])
+		normalized = append(normalized, key+"="+result.values[key])
 	}
-	result.normalizedInput = strings.Join(parts, "\n")
+	result.normalizedInput = strings.Join(normalized, "\n")
 	return result, nil
+}
+
+func isPostgreSQLDeploymentConfigKey(key string) bool {
+	key = strings.ToLower(strings.TrimSpace(key))
+	return key == "postgres_cdc" || strings.HasPrefix(key, "postgres_cdc_")
 }
 
 func buildPostgreSQLDSN(sourceHost string, sourcePort int, databaseName, username, password, rawOptions string) (string, error) {
@@ -88,4 +97,17 @@ func buildPostgreSQLDSN(sourceHost string, sourcePort int, databaseName, usernam
 		connectionURL.User = url.UserPassword(username, password)
 	}
 	return connectionURL.String(), nil
+}
+
+func buildPostgreSQLJDBCURL(sourceHost string, sourcePort int, databaseName, rawOptions string) string {
+	base := fmt.Sprintf("jdbc:postgresql://%s:%d/%s", sourceHost, sourcePort, databaseName)
+	options, err := parsePostgreSQLConnectionOptions(rawOptions)
+	if err != nil || len(options.values) == 0 {
+		return base
+	}
+	query := url.Values{}
+	for key, value := range options.values {
+		query.Set(key, value)
+	}
+	return base + "?" + query.Encode()
 }

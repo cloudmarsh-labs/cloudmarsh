@@ -62,6 +62,12 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJ
 	if isAccelerationJob(job) {
 		return s.buildGeneratedDefaultFlinkDeployment(job)
 	}
+	if isPostgreSQLCDCJob(job) {
+		// Route PostgreSQL CDC before the generic Kafka/CDC branches: a
+		// self-contained PostgreSQL CDC deployment must strip the legacy
+		// downloader regardless of any Kafka config attached to the job.
+		return s.patchPostgreSQLCDCDeployment(job, s.buildGeneratedDefaultFlinkDeployment(job))
+	}
 	if isKafkaJob(job) {
 		return s.patchKafkaDeploymentRuntime(s.buildGeneratedDefaultFlinkDeployment(job))
 	}
@@ -76,28 +82,34 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeployment(job domain.SyncJ
 
 func (s *ArtifactTemplateService) buildGeneratedDefaultFlinkDeployment(job domain.SyncJob) string {
 	template := s.flinkDeploymentTemplateFormat()
-	if isKafkaJob(job) || isCDCJob(job) || isAccelerationJob(job) {
+	if isKafkaJob(job) || isCDCJob(job) {
 		template = withoutBuiltinBatchTuning(template)
-	} else if isLegacyBatchTemplate(template) {
-		template = withFlinkBatchTuning(defaultFlinkDeploymentTemplate())
 	}
 	return s.buildGeneratedFlinkDeploymentWithTemplate(job, template)
 }
 
 func (s *ArtifactTemplateService) buildGeneratedLakehouseFlinkDeployment(job domain.SyncJob) string {
 	template := s.lakehouseFlinkDeploymentTemplateFormat()
-	if isLegacyBatchTemplate(template) {
-		template = defaultLakehouseFlinkDeploymentTemplate()
-	}
 	return s.buildGeneratedFlinkDeploymentWithTemplate(job, template)
 }
 
+// withoutBuiltinBatchTuning derives the streaming baseline from the built-in
+// batch-tuned default. Customized templates are left untouched.
 func withoutBuiltinBatchTuning(template string) string {
-	builtin := withFlinkBatchTuning(defaultFlinkDeploymentTemplate())
-	if template == builtin || template == normalizeFlinkDeploymentFetchDepsTemplate(builtin) {
-		return defaultFlinkDeploymentTemplate()
+	if isBuiltinFlinkDefaultTemplate(template) {
+		return streamingFlinkDeploymentTemplate()
 	}
 	return template
+}
+
+// isDumpFlinkDeploymentRenderTemplate reports whether the template is one of
+// the dump-built deployment baselines. Those templates must render the exact
+// form resources and original Flink memory configuration without injecting
+// extra JVM memory keys or raising process memory minimums.
+func isDumpFlinkDeploymentRenderTemplate(template string) bool {
+	return template == defaultFlinkDeploymentTemplate() ||
+		template == defaultLakehouseFlinkDeploymentTemplate() ||
+		template == streamingFlinkDeploymentTemplate()
 }
 
 func (s *ArtifactTemplateService) buildGeneratedAccelerationFlinkDeployment(job domain.SyncJob) string {
@@ -149,7 +161,12 @@ func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplate(job 
 func (s *ArtifactTemplateService) buildGeneratedFlinkDeploymentWithTemplateAndRunner(job domain.SyncJob, template string, runnerJarURL string) string {
 	resources := s.ResourceRefs(job)
 	runtimeResources := normalizeFlinkRuntimeResources(job.Resources)
-	rendered := renderFlinkDeploymentTemplate(template, runtimeResources,
+	tuneMemory := true
+	if isDumpFlinkDeploymentRenderTemplate(template) {
+		runtimeResources = job.Resources
+		tuneMemory = false
+	}
+	rendered := renderFlinkDeploymentTemplateWithMemoryTuning(template, runtimeResources, tuneMemory,
 		resources.FlinkDeploymentName,
 		s.cfg.KubernetesNamespace,
 		s.resourceLabelsYAML(job, 4),

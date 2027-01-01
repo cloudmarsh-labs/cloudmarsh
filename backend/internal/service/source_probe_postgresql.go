@@ -43,8 +43,9 @@ func (p postgreSQLSourceProbe) DiscoverDatabases(ctx context.Context) ([]string,
 	defer db.Close()
 	rows, err := db.QueryContext(ctx, `
 		SELECT datname
-		FROM pg_database
+		FROM pg_catalog.pg_database
 		WHERE datallowconn = true AND datistemplate = false
+		  AND has_database_privilege(oid, 'CONNECT')
 		ORDER BY datname ASC
 	`)
 	if err != nil {
@@ -76,10 +77,14 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	tableMap := map[string]*domain.SourceTable{}
 	order := make([]string, 0)
 	tableRows, err := db.QueryContext(ctx, `
-		SELECT table_schema, table_name
-		FROM information_schema.tables
-		WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_type = 'BASE TABLE'
-		ORDER BY table_schema ASC, table_name ASC
+		SELECT n.nspname, c.relname
+		FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p')
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+		  AND has_schema_privilege(n.oid, 'USAGE')
+		  AND has_table_privilege(c.oid, 'SELECT')
+		ORDER BY n.nspname ASC, c.relname ASC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("query postgresql tables: %w", err)
@@ -92,9 +97,13 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 		}
 		tableName := schemaName + "." + rawTableName
 		tableMap[tableName] = &domain.SourceTable{
-			ID:       stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
-			SourceID: p.source.ID, DatabaseName: p.source.DatabaseName, TableName: tableName,
-			Columns: []domain.SourceColumn{}, Indexes: []domain.SourceIndex{}, LastDiscoveredAt: now,
+			ID:               stableTableIDForDatabase(p.source.ID, p.defaultDatabaseName, p.source.DatabaseName, tableName),
+			SourceID:         p.source.ID,
+			DatabaseName:     p.source.DatabaseName,
+			TableName:        tableName,
+			Columns:          []domain.SourceColumn{},
+			Indexes:          []domain.SourceIndex{},
+			LastDiscoveredAt: now,
 		}
 		order = append(order, tableName)
 	}
@@ -105,17 +114,27 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	tableRows.Close()
 
 	columnRows, err := db.QueryContext(ctx, `
-		SELECT table_schema, table_name, column_name, data_type, is_nullable, udt_name
-		FROM information_schema.columns
-		WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
-		ORDER BY table_schema ASC, table_name ASC, ordinal_position ASC
+		SELECT n.nspname, c.relname, a.attname,
+		       pg_catalog.format_type(a.atttypid, a.atttypmod),
+		       NOT a.attnotnull,
+		       COALESCE(pg_catalog.col_description(c.oid, a.attnum), '')
+		FROM pg_catalog.pg_attribute a
+		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p')
+		  AND a.attnum > 0 AND NOT a.attisdropped
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+		  AND has_schema_privilege(n.oid, 'USAGE')
+		  AND has_table_privilege(c.oid, 'SELECT')
+		ORDER BY n.nspname ASC, c.relname ASC, a.attnum ASC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("query postgresql columns: %w", err)
 	}
 	for columnRows.Next() {
-		var schemaName, rawTableName, columnName, dataType, nullable, udtName string
-		if err := columnRows.Scan(&schemaName, &rawTableName, &columnName, &dataType, &nullable, &udtName); err != nil {
+		var schemaName, rawTableName, columnName, dataType, comment string
+		var nullable bool
+		if err := columnRows.Scan(&schemaName, &rawTableName, &columnName, &dataType, &nullable, &comment); err != nil {
 			columnRows.Close()
 			return nil, fmt.Errorf("scan postgresql column: %w", err)
 		}
@@ -123,10 +142,12 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 		if table == nil {
 			continue
 		}
-		if dataType == "USER-DEFINED" && udtName != "" {
-			dataType = udtName
-		}
-		table.Columns = append(table.Columns, domain.SourceColumn{Name: columnName, DataType: dataType, Nullable: strings.EqualFold(nullable, "YES")})
+		table.Columns = append(table.Columns, domain.SourceColumn{
+			Name:     columnName,
+			DataType: dataType,
+			Nullable: nullable,
+			Comment:  strings.TrimSpace(comment),
+		})
 	}
 	if err := columnRows.Err(); err != nil {
 		columnRows.Close()
@@ -134,15 +155,20 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	}
 	columnRows.Close()
 
+	// Read primary keys from pg_catalog. information_schema.table_constraints is
+	// filtered by role membership and is frequently empty for a read-only account.
 	pkRows, err := db.QueryContext(ctx, `
-		SELECT tc.table_schema, tc.table_name, kcu.column_name
-		FROM information_schema.table_constraints tc
-		JOIN information_schema.key_column_usage kcu
-		  ON tc.constraint_name = kcu.constraint_name
-		 AND tc.table_schema = kcu.table_schema
-		 AND tc.table_name = kcu.table_name
-		WHERE tc.table_schema NOT IN ('pg_catalog', 'information_schema') AND tc.constraint_type = 'PRIMARY KEY'
-		ORDER BY tc.table_schema ASC, tc.table_name ASC, kcu.ordinal_position ASC
+		SELECT n.nspname, c.relname, a.attname, k.ord
+		FROM pg_catalog.pg_index i
+		JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+		JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+		WHERE i.indisprimary
+		  AND c.relkind IN ('r', 'p')
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+		  AND has_table_privilege(c.oid, 'SELECT')
+		ORDER BY n.nspname ASC, c.relname ASC, k.ord ASC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("query postgresql primary keys: %w", err)
@@ -150,7 +176,8 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	pkMap := map[string][]string{}
 	for pkRows.Next() {
 		var schemaName, rawTableName, columnName string
-		if err := pkRows.Scan(&schemaName, &rawTableName, &columnName); err != nil {
+		var ordinal int
+		if err := pkRows.Scan(&schemaName, &rawTableName, &columnName, &ordinal); err != nil {
 			pkRows.Close()
 			return nil, fmt.Errorf("scan postgresql primary key: %w", err)
 		}
@@ -163,13 +190,14 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 	pkRows.Close()
 
 	for tableName, columns := range pkMap {
-		if table := tableMap[tableName]; table != nil {
-			table.PrimaryKey = strings.Join(columns, ",")
-			for i := range table.Columns {
-				for _, column := range columns {
-					if table.Columns[i].Name == column {
-						table.Columns[i].IsPrimaryKey = true
-					}
+		table := tableMap[tableName]
+		if table == nil {
+			continue
+		}
+		for i := range table.Columns {
+			for _, column := range columns {
+				if table.Columns[i].Name == column {
+					table.Columns[i].IsPrimaryKey = true
 				}
 			}
 		}
@@ -193,19 +221,19 @@ func (p postgreSQLSourceProbe) Discover(ctx context.Context) ([]domain.SourceTab
 func (p postgreSQLSourceProbe) discoverIndexes(ctx context.Context, db *sql.DB, schemaName, tableName string) ([]domain.SourceIndex, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT indexname, indexdef
-		FROM pg_indexes
+		FROM pg_catalog.pg_indexes
 		WHERE schemaname = $1 AND tablename = $2
 		ORDER BY indexname ASC
 	`, schemaName, tableName)
 	if err != nil {
-		return nil, fmt.Errorf("query postgresql indexes for %s: %w", tableName, err)
+		return nil, fmt.Errorf("query postgresql indexes for %s.%s: %w", schemaName, tableName, err)
 	}
 	defer rows.Close()
 	var indexes []domain.SourceIndex
 	for rows.Next() {
 		var name, definition string
 		if err := rows.Scan(&name, &definition); err != nil {
-			return nil, fmt.Errorf("scan postgresql index for %s: %w", tableName, err)
+			return nil, fmt.Errorf("scan postgresql index for %s.%s: %w", schemaName, tableName, err)
 		}
 		upper := strings.ToUpper(definition)
 		unique := strings.Contains(upper, "CREATE UNIQUE INDEX")
@@ -230,15 +258,15 @@ func (p postgreSQLSourceProbe) discoverIndexes(ctx context.Context, db *sql.DB, 
 		indexes = append(indexes, domain.SourceIndex{Name: name, Type: indexType, Columns: columns, Unique: unique})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate postgresql indexes for %s: %w", tableName, err)
+		return nil, fmt.Errorf("iterate postgresql indexes for %s.%s: %w", schemaName, tableName, err)
 	}
 	return indexes, nil
 }
 
 func splitPostgreSQLTableName(value string) (string, string) {
-	parts := strings.SplitN(value, ".", 2)
-	if len(parts) != 2 {
-		return "public", value
+	parts := strings.SplitN(strings.TrimSpace(value), ".", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "public", strings.TrimSpace(value)
 	}
-	return parts[0], parts[1]
+	return strings.Trim(strings.TrimSpace(parts[0]), `"`), strings.Trim(strings.TrimSpace(parts[1]), `"`)
 }

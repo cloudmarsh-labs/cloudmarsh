@@ -36,10 +36,8 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 	if err != nil {
 		return domain.CDCConfig{}, err
 	}
-	if source.Type != domain.SourceTypeMySQL && source.Type != domain.SourceTypeMongoDB {
-		if source.Type != domain.SourceTypeKafka {
-			return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 MySQL、MongoDB 或 Kafka 数据源")
-		}
+	if source.Type == domain.SourceTypePostgreSQL {
+		return s.normalizePostgreSQLCDCConfig(input, table)
 	}
 	if source.Type == domain.SourceTypeKafka {
 		config, _, err := normalizeKafkaJobConfig(valueOrKafkaConfig(input.Kafka), source, table)
@@ -48,7 +46,11 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 		}
 		return domain.CDCConfig{Enabled: false, Kafka: &config}, nil
 	}
-	if len(primaryKeyColumns(table)) == 0 {
+	if source.Type != domain.SourceTypeMySQL && source.Type != domain.SourceTypeMongoDB {
+		return domain.CDCConfig{}, errors.New("CDC 任务当前仅支持 PostgreSQL、MySQL、MongoDB 或 Kafka 数据源")
+	}
+	if len(primaryKeyColumns(table)) == 0 ||
+		(source.Type == domain.SourceTypeMongoDB && !mongoDBCDCCollectionHasIDPrimaryKey(primaryKeyColumns(table))) {
 		return domain.CDCConfig{}, fmt.Errorf("CDC 任务需要源表 %s 存在主键，用于 Iceberg upsert", table.TableName)
 	}
 
@@ -61,8 +63,28 @@ func (s *JobService) normalizeCDCConfigForJob(auth AuthContext, syncMode domain.
 		config.ServerID = ""
 		config.ServerTimeZone = ""
 	}
+	config, err = normalizeMySQLCDCConnectionOptionsForSource(source.Type, source.ConnectionOptions, config)
+	if err != nil {
+		return domain.CDCConfig{}, err
+	}
 	if err := validateCDCStartupConfig(source.Type, config); err != nil {
 		return domain.CDCConfig{}, err
+	}
+	return config, nil
+}
+
+func normalizeMySQLCDCConnectionOptionsForSource(sourceType domain.SourceType, sourceOptions string, config domain.CDCConfig) (domain.CDCConfig, error) {
+	if sourceType != domain.SourceTypeMySQL {
+		config.MySQLConnectionOptions = ""
+		return config, nil
+	}
+	normalized, err := normalizeMySQLConnectionOptions(config.MySQLConnectionOptions)
+	if err != nil {
+		return config, err
+	}
+	config.MySQLConnectionOptions = normalized
+	if _, err := effectiveMySQLConnectionOptions(sourceOptions, normalized); err != nil {
+		return config, err
 	}
 	return config, nil
 }
@@ -76,12 +98,15 @@ func valueOrKafkaConfig(config *domain.KafkaJobConfig) domain.KafkaJobConfig {
 
 func normalizeCDCConfig(input domain.CDCConfig) domain.CDCConfig {
 	input.Enabled = true
+	input.PublicationName = ""
+	input.SlotName = ""
 	input.StartupMode = domain.CDCStartupMode(strings.TrimSpace(string(input.StartupMode)))
 	input.StartupTimestampMillis = strings.TrimSpace(input.StartupTimestampMillis)
 	input.StartupOffsetFile = strings.TrimSpace(input.StartupOffsetFile)
 	input.StartupOffsetPos = strings.TrimSpace(input.StartupOffsetPos)
 	input.ServerID = strings.TrimSpace(input.ServerID)
 	input.ServerTimeZone = strings.TrimSpace(input.ServerTimeZone)
+	input.MySQLConnectionOptions = strings.TrimSpace(input.MySQLConnectionOptions)
 	input.UpgradeMode = normalizeCDCUpgradeMode(input.UpgradeMode)
 	if input.StartupMode == "" {
 		input.StartupMode = domain.CDCStartupModeTimestamp

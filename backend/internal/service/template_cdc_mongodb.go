@@ -9,24 +9,116 @@ import (
 )
 
 func (s *ArtifactTemplateService) buildMongoDBCDCSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) (string, error) {
+	return s.buildMongoDBCDCSQLForTables(job, source, []domain.SourceTable{table})
+}
+
+// buildMongoDBCDCSQLForTables generates one SQL job for one or more MongoDB
+// collections in the same source database. Every collection gets its own
+// source table, sink table and column-comment metadata; all INSERTs are
+// combined into a single EXECUTE STATEMENT SET when there is more than one
+// collection. Single-collection output keeps the historical plain INSERT.
+func (s *ArtifactTemplateService) buildMongoDBCDCSQLForTables(job domain.SyncJob, source domain.SourceInstance, tables []domain.SourceTable) (string, error) {
 	if source.Type != domain.SourceTypeMongoDB {
 		return "", errors.New("MongoDB CDC SQL 仅支持 MongoDB 数据源")
 	}
-	primaryKeys := primaryKeyColumns(table)
-	if len(primaryKeys) == 0 {
-		return "", fmt.Errorf("CDC 任务需要源表 %s 存在主键", table.TableName)
+	if len(tables) == 0 {
+		return "", errors.New("MongoDB CDC SQL 需要至少选择一个源集合")
 	}
+	if len(tables) > 1 {
+		if job.TargetTable != "" && job.TargetTable != "*" {
+			return "", errors.New("MongoDB 多集合 SQL 任务仅支持同名路由，targetTable 必须为 *")
+		}
+		if err := validateCDCYAMLSourceTableNameConflicts(tables, job.TargetDatabase); err != nil {
+			return "", err
+		}
+	}
+	sourceSQLs := make([]string, 0, len(tables))
+	targetSQLs := make([]string, 0, len(tables))
+	inserts := make([]string, 0, len(tables))
+	usedSourceNames := make(map[string]bool, len(tables))
+	for _, table := range tables {
+		primaryKeys := primaryKeyColumns(table)
+		if !mongoDBCDCCollectionHasIDPrimaryKey(primaryKeys) {
+			return "", fmt.Errorf("MongoDB CDC 任务需要源集合 %s 存在主键（_id）", table.TableName)
+		}
+		targetTable := strings.TrimSpace(job.TargetTable)
+		if len(tables) > 1 {
+			targetTable = strings.TrimSpace(table.TableName)
+		}
+		if targetTable == "" {
+			targetTable = strings.TrimSpace(table.TableName)
+		}
+		if len(tables) > 1 {
+			if err := validateCDCYAMLCustomTableName(targetTable); err != nil {
+				return "", fmt.Errorf("集合 %s 不能作为合法的同名目标表：%w", table.TableName, err)
+			}
+		}
+		sourceTableName := uniqueMongoDBCDCSourceTableName(job, table, usedSourceNames)
+		sourceSQLs = append(sourceSQLs, s.buildManagedMongoDBCDCSourceBootstrapSQL(job, source, table, sourceTableName))
+		tableJob := job
+		tableJob.TargetTable = targetTable
+		userSQL := s.buildGeneratedMongoDBCDCUserSQL(tableJob, source, table, sourceTableName, primaryKeys)
+		userSQL = s.injectManagedMetadataSQL(tableJob, table, userSQL)
 
-	sourceTableName := cdcSourceTableName(job, table)
+		targetSQL, insertSQL, ok := splitMongoDBCDCGeneratedUserSQL(userSQL)
+		if !ok {
+			return "", fmt.Errorf("MongoDB CDC 任务生成 %s 的 INSERT 语句失败", table.TableName)
+		}
+		targetSQLs = append(targetSQLs, targetSQL)
+		inserts = append(inserts, insertSQL)
+	}
 	sections := []string{
 		s.buildManagedCatalogBootstrapSQL(job),
-		s.buildManagedMongoDBCDCSourceBootstrapSQL(job, source, table, sourceTableName),
-		s.buildManagedContextBootstrapSQL(job),
 	}
+	sections = append(sections, sourceSQLs...)
+	sections = append(sections, s.buildManagedContextBootstrapSQL(job))
+	bootstrapSQL := wrapManagedBootstrapSQL(sections)
 
-	userSQL := s.buildGeneratedMongoDBCDCUserSQL(job, source, table, sourceTableName, primaryKeys)
-	userSQL = s.injectManagedMetadataSQL(job, table, userSQL)
-	return wrapManagedBootstrapSQL(sections) + "\n\n" + userSQL, nil
+	if len(tables) == 1 {
+		return bootstrapSQL + "\n\n" + targetSQLs[0] + "\n\n" + inserts[0], nil
+	}
+	userSQL := strings.Join(targetSQLs, "\n\n") + "\n\n" +
+		"EXECUTE STATEMENT SET BEGIN\n" +
+		strings.Join(inserts, "\n") + "\n" +
+		"END;"
+	return bootstrapSQL + "\n\n" + userSQL, nil
+}
+
+func mongoDBCDCCollectionHasIDPrimaryKey(primaryKeys []string) bool {
+	for _, key := range primaryKeys {
+		if strings.EqualFold(strings.TrimSpace(key), "_id") {
+			return true
+		}
+	}
+	return false
+}
+
+func uniqueMongoDBCDCSourceTableName(job domain.SyncJob, table domain.SourceTable, used map[string]bool) string {
+	base := cdcSourceTableName(job, table)
+	name := base
+	for index := 2; used[name]; index++ {
+		suffix := fmt.Sprintf("_%d", index)
+		trimmed := base
+		if len(trimmed)+len(suffix) > 63 {
+			trimmed = trimmed[:63-len(suffix)]
+		}
+		name = trimmed + suffix
+	}
+	used[name] = true
+	return name
+}
+
+func splitMongoDBCDCGeneratedUserSQL(userSQL string) (string, string, bool) {
+	index := strings.LastIndex(userSQL, "\nINSERT INTO ")
+	if index < 0 {
+		return "", "", false
+	}
+	targetSQL := strings.TrimSpace(userSQL[:index])
+	insertSQL := strings.TrimSpace(userSQL[index+1:])
+	if targetSQL == "" || insertSQL == "" {
+		return "", "", false
+	}
+	return targetSQL, insertSQL, true
 }
 
 func (s *ArtifactTemplateService) buildManagedMongoDBCDCSourceBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, cdcTableName string) string {

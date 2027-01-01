@@ -44,9 +44,6 @@ func normalizeKafkaJobConfig(input domain.KafkaJobConfig, source domain.SourceIn
 	input.StartupMode = strings.ToLower(strings.TrimSpace(input.StartupMode))
 	input.JSONSchema = strings.TrimSpace(input.JSONSchema)
 	if input.ConsumerGroup == "" {
-		input.ConsumerGroup = strings.TrimSpace(source.ConsumerGroup)
-	}
-	if input.ConsumerGroup == "" {
 		return input, table, errors.New("Kafka 任务需要填写 Consumer Group")
 	}
 	if input.StartupMode == "" {

@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 
 	"lakehouse-platform/backend/internal/domain"
@@ -86,10 +85,6 @@ func sourceConnectorOptions(source domain.SourceInstance, table domain.SourceTab
 			"  'driver' = 'org.postgresql.Driver'",
 			"  'scan.fetch-size' = '2000'",
 		)
-		options = append(options,
-			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
-			"  'scan.fetch-size' = '2000'",
-		)
 	default:
 		options = append(options,
 			"  'driver' = 'com.mysql.cj.jdbc.Driver'",
@@ -112,41 +107,14 @@ func buildSourceJDBCURL(source domain.SourceInstance, databaseName string) strin
 	case domain.SourceTypeClickHouse:
 		return buildClickHouseJDBCURL(source, databaseName)
 	case domain.SourceTypePostgreSQL:
-		jdbcURL := fmt.Sprintf("jdbc:postgresql://%s:%d/%s", source.Host, source.Port, databaseName)
-		options, err := parsePostgreSQLConnectionOptions(source.ConnectionOptions)
-		if err != nil {
-			return jdbcURL
-		}
-		return appendJDBCParams(jdbcURL, options.values)
+		return buildPostgreSQLJDBCURL(source.Host, source.Port, databaseName, source.ConnectionOptions)
 	default:
-		jdbcURL := fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&zeroDateTimeBehavior=convertToNull&tinyInt1isBit=false", source.Host, source.Port, databaseName)
-		options, err := parseMySQLConnectionOptions(source.ConnectionOptions)
+		jdbcURL, err := buildMySQLJDBCURL(source.Host, source.Port, databaseName, source.ConnectionOptions)
 		if err != nil {
-			return jdbcURL
+			jdbcURL, _ = buildMySQLJDBCURL(source.Host, source.Port, databaseName, "")
 		}
-		return appendJDBCParams(jdbcURL, options.values)
-	}
-}
-
-func appendJDBCParams(jdbcURL string, params map[string]string) string {
-	if len(params) == 0 {
 		return jdbcURL
 	}
-	base, rawQuery, _ := strings.Cut(jdbcURL, "?")
-	query, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		query = url.Values{}
-	}
-	for key, value := range params {
-		if strings.TrimSpace(value) != "" {
-			query.Set(key, value)
-		}
-	}
-	encoded := query.Encode()
-	if encoded == "" {
-		return base
-	}
-	return base + "?" + encoded
 }
 
 func effectiveSourceDatabase(source domain.SourceInstance, table domain.SourceTable) string {

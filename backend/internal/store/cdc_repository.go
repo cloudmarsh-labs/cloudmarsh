@@ -64,6 +64,14 @@ func (r *Repository) CreateCDCYAMLJob(job domain.SyncJob) (domain.SyncJob, error
 }
 
 func (r *Repository) UpdateCDCYAMLJob(job domain.SyncJob, allocateServerID bool) error {
+	return r.updateCDCYAMLJob(job, allocateServerID, nil)
+}
+
+func (r *Repository) UpdateCDCYAMLJobIfUnchanged(job domain.SyncJob, allocateServerID bool, expectedUpdatedAt time.Time) error {
+	return r.updateCDCYAMLJob(job, allocateServerID, &expectedUpdatedAt)
+}
+
+func (r *Repository) updateCDCYAMLJob(job domain.SyncJob, allocateServerID bool, expectedUpdatedAt *time.Time) error {
 	config := job.CDCYAMLConfig
 	job.CDCYAMLConfig = nil
 	return normalizeNotFound(r.db.Transaction(func(tx *gorm.DB) error {
@@ -86,7 +94,7 @@ func (r *Repository) UpdateCDCYAMLJob(job domain.SyncJob, allocateServerID bool)
 			}
 		}
 
-		if err := tx.Omit("CDCYAMLConfig").Save(&job).Error; err != nil {
+		if err := saveJobTx(tx, job, expectedUpdatedAt); err != nil {
 			return err
 		}
 		if config != nil {

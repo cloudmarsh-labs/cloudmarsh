@@ -16,12 +16,14 @@ func (s *ArtifactTemplateService) buildCDCSQL(job domain.SyncJob, source domain.
 	switch source.Type {
 	case domain.SourceTypeMySQL:
 		return s.buildMySQLCDCSQL(job, source, table)
+	case domain.SourceTypePostgreSQL:
+		return s.buildPostgreSQLCDCSQL(job, source, table)
 	case domain.SourceTypeMongoDB:
 		return s.buildMongoDBCDCSQL(job, source, table)
 	case domain.SourceTypeKafka:
 		return s.buildKafkaSQL(job, source, table)
 	default:
-		return "", errors.New("CDC SQL 仅支持 MySQL、MongoDB 或 Kafka 数据源")
+		return "", errors.New("CDC SQL 仅支持 PostgreSQL、MySQL、MongoDB 或 Kafka 数据源")
 	}
 }
 
@@ -46,9 +48,13 @@ func (s *ArtifactTemplateService) buildCDCManagedBootstrapSQL(job domain.SyncJob
 		if err != nil {
 			return "", err
 		}
+		kafkaSourceSQL, err := buildManagedKafkaSourceBootstrapSQL(job, source, table, kafkaSourceTableName(job, table), config)
+		if err != nil {
+			return "", err
+		}
 		return wrapManagedBootstrapSQL([]string{
 			s.buildManagedCatalogBootstrapSQL(job),
-			buildManagedKafkaSourceBootstrapSQL(job, source, table, kafkaSourceTableName(job, table), config),
+			kafkaSourceSQL,
 			s.buildManagedContextBootstrapSQL(job),
 		}), nil
 	}
@@ -64,9 +70,13 @@ func (s *ArtifactTemplateService) buildCDCManagedBootstrapSQL(job domain.SyncJob
 	}
 	switch source.Type {
 	case domain.SourceTypeMySQL:
+		mysqlSourceSQL, err := s.buildManagedCDCSourceBootstrapSQL(job, source, table, sourceTableName)
+		if err != nil {
+			return "", err
+		}
 		sections = []string{
 			s.buildManagedCatalogBootstrapSQL(job),
-			s.buildManagedCDCSourceBootstrapSQL(job, source, table, sourceTableName),
+			mysqlSourceSQL,
 			s.buildManagedContextBootstrapSQL(job),
 		}
 	case domain.SourceTypeMongoDB:
@@ -75,8 +85,14 @@ func (s *ArtifactTemplateService) buildCDCManagedBootstrapSQL(job domain.SyncJob
 			s.buildManagedMongoDBCDCSourceBootstrapSQL(job, source, table, sourceTableName),
 			s.buildManagedContextBootstrapSQL(job),
 		}
+	case domain.SourceTypePostgreSQL:
+		sections = []string{
+			s.buildManagedCatalogBootstrapSQL(job),
+			s.buildManagedPostgreSQLCDCSourceBootstrapSQL(job, source, table, sourceTableName),
+			s.buildManagedContextBootstrapSQL(job),
+		}
 	default:
-		return "", errors.New("CDC SQL 仅支持 MySQL、MongoDB 或 Kafka 数据源")
+		return "", errors.New("CDC SQL 仅支持 PostgreSQL、MySQL、MongoDB 或 Kafka 数据源")
 	}
 	return wrapManagedBootstrapSQL(sections), nil
 }
@@ -91,9 +107,13 @@ func (s *ArtifactTemplateService) buildMySQLCDCSQL(job domain.SyncJob, source do
 	}
 
 	sourceTableName := cdcSourceTableName(job, table)
+	mysqlSourceSQL, err := s.buildManagedCDCSourceBootstrapSQL(job, source, table, sourceTableName)
+	if err != nil {
+		return "", err
+	}
 	sections := []string{
 		s.buildManagedCatalogBootstrapSQL(job),
-		s.buildManagedCDCSourceBootstrapSQL(job, source, table, sourceTableName),
+		mysqlSourceSQL,
 		s.buildManagedContextBootstrapSQL(job),
 	}
 
@@ -102,7 +122,11 @@ func (s *ArtifactTemplateService) buildMySQLCDCSQL(job domain.SyncJob, source do
 	return wrapManagedBootstrapSQL(sections) + "\n\n" + userSQL, nil
 }
 
-func (s *ArtifactTemplateService) buildManagedCDCSourceBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, cdcTableName string) string {
+func (s *ArtifactTemplateService) buildManagedCDCSourceBootstrapSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, cdcTableName string) (string, error) {
+	connectorOptions, err := mysqlCDCConnectorOptions(job, source, table)
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf(`DROP TABLE IF EXISTS default_catalog.default_database.%s;
 CREATE TABLE default_catalog.default_database.%s (
 %s
@@ -112,8 +136,8 @@ CREATE TABLE default_catalog.default_database.%s (
 		cdcTableName,
 		cdcTableName,
 		strings.Join(cdcSourceColumnDefs(table, source), ",\n"),
-		strings.Join(mysqlCDCConnectorOptions(job, source, table), ",\n"),
-	)
+		strings.Join(connectorOptions, ",\n"),
+	), nil
 }
 
 func (s *ArtifactTemplateService) buildGeneratedMySQLCDCUserSQL(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable, cdcTableName string, primaryKeys []string) string {
@@ -196,8 +220,13 @@ func cdcSinkPrimaryKeyColumns(primaryKeys []string) []string {
 	return append(keys, "dt")
 }
 
-func mysqlCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) []string {
+func mysqlCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance, table domain.SourceTable) ([]string, error) {
 	config := normalizeCDCConfig(job.CDC)
+	mysqlOptions, err := effectiveMySQLConnectionOptions(source.ConnectionOptions, config.MySQLConnectionOptions)
+	if err != nil {
+		return nil, err
+	}
+	_, _, debeziumSSLMode := mysqlOptions.cdcSSLProperties()
 	options := []string{
 		"  'connector' = 'mysql-cdc'",
 		fmt.Sprintf("  'hostname' = '%s'", escapeSQLString(source.Host)),
@@ -207,8 +236,14 @@ func mysqlCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance, 
 		fmt.Sprintf("  'database-name' = '%s'", escapeSQLString(effectiveSourceDatabase(source, table))),
 		fmt.Sprintf("  'table-name' = '%s'", escapeSQLString(table.TableName)),
 		fmt.Sprintf("  'server-time-zone' = '%s'", escapeSQLString(config.ServerTimeZone)),
-		fmt.Sprintf("  'scan.startup.mode' = '%s'", escapeSQLString(string(config.StartupMode))),
 	}
+	for _, property := range mysqlOptions.cdcJDBCProperties() {
+		options = append(options, fmt.Sprintf("  'jdbc.properties.%s' = '%s'", property[0], escapeSQLString(property[1])))
+	}
+	options = append(options,
+		fmt.Sprintf("  'debezium.database.ssl.mode' = '%s'", escapeSQLString(debeziumSSLMode)),
+		fmt.Sprintf("  'scan.startup.mode' = '%s'", escapeSQLString(string(config.StartupMode))),
+	)
 	if config.ServerID != "" {
 		options = append(options, fmt.Sprintf("  'server-id' = '%s'", escapeSQLString(config.ServerID)))
 	}
@@ -221,7 +256,7 @@ func mysqlCDCConnectorOptions(job domain.SyncJob, source domain.SourceInstance, 
 			fmt.Sprintf("  'scan.startup.specific-offset.pos' = '%s'", escapeSQLString(config.StartupOffsetPos)),
 		)
 	}
-	return options
+	return options, nil
 }
 
 func primaryKeyColumns(table domain.SourceTable) []string {

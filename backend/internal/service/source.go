@@ -18,12 +18,13 @@ type SourceService struct {
 }
 
 type UsableSource struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Type         domain.SourceType `json:"type"`
-	DatabaseName string            `json:"databaseName"`
-	Databases    []string          `json:"databases,omitempty"`
-	Scope        string            `json:"scope"`
+	ID                string            `json:"id"`
+	Name              string            `json:"name"`
+	Type              domain.SourceType `json:"type"`
+	DatabaseName      string            `json:"databaseName"`
+	Databases         []string          `json:"databases,omitempty"`
+	Scope             string            `json:"scope"`
+	ConnectionOptions string            `json:"connectionOptions,omitempty"`
 }
 
 type UsableSourceTable struct {
@@ -150,14 +151,18 @@ func (s *SourceService) ListUsable(auth AuthContext) ([]UsableSource, error) {
 		if source.ResourceScope == domain.ResourceScopePlatformInternal {
 			scope = "平台托管"
 		}
-		result = append(result, UsableSource{
+		usable := UsableSource{
 			ID:           source.ID,
 			Name:         source.Name,
 			Type:         source.Type,
 			DatabaseName: source.DatabaseName,
 			Databases:    sourceDatabases[source.ID],
 			Scope:        scope,
-		})
+		}
+		if source.Type == domain.SourceTypeMySQL {
+			usable.ConnectionOptions = sanitizedMySQLConnectionOptionsForPreview(source.ConnectionOptions)
+		}
+		result = append(result, usable)
 	}
 	return result, nil
 }
@@ -236,11 +241,7 @@ func (s *SourceService) Update(auth AuthContext, id string, input UpdateSourceIn
 	source.DatabaseName = input.DatabaseName
 	source.DiscoveredDatabases = normalizeDatabaseNameList(nil, source.DatabaseName)
 	source.Username = input.Username
-	if input.Type == domain.SourceTypeMongoDB {
-		source.Password = input.Password
-	} else if input.Password != "" {
-		source.Password = input.Password
-	}
+	source.Password = updatedSourcePassword(input.Type, source.Password, input.Password)
 	source.Brokers = input.Brokers
 	source.Topic = input.Topic
 	source.ConsumerGroup = input.ConsumerGroup
@@ -579,6 +580,13 @@ func mergeDatabaseNames(fallback string, groups ...[]string) []string {
 	return normalizeDatabaseNameList(values, fallback)
 }
 
+func updatedSourcePassword(sourceType domain.SourceType, existingPassword, inputPassword string) string {
+	if sourceType == domain.SourceTypeMongoDB || inputPassword != "" {
+		return inputPassword
+	}
+	return existingPassword
+}
+
 func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, error) {
 	switch input.Type {
 	case domain.SourceTypeKafka:
@@ -593,6 +601,9 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 		input.Host = strings.TrimSuffix(strings.TrimPrefix(input.Host, "https://"), "/")
 		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
 		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
+		if input.Type == domain.SourceTypePostgreSQL && input.Port == 0 {
+			input.Port = 5432
+		}
 		if input.Type == domain.SourceTypeClickHouse {
 			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
 			if err != nil {
@@ -605,12 +616,12 @@ func normalizeCreateSourceInput(input CreateSourceInput) (CreateSourceInput, err
 				return input, err
 			}
 			input.ConnectionOptions = options.normalizedInput
-		} else if input.Type != domain.SourceTypePaimon {
-			options, err := parseMySQLConnectionOptions(input.ConnectionOptions)
+		} else if input.Type == domain.SourceTypeMySQL {
+			normalizedOptions, err := normalizeMySQLConnectionOptionsForCreate(input.ConnectionOptions)
 			if err != nil {
 				return input, err
 			}
-			input.ConnectionOptions = options.normalizedInput
+			input.ConnectionOptions = normalizedOptions
 		}
 		return input, nil
 	case domain.SourceTypeMongoDB:
@@ -634,6 +645,9 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 		input.Host = strings.TrimSuffix(strings.TrimPrefix(input.Host, "https://"), "/")
 		input.Protocol = normalizeSourceProtocol(input.Type, input.Protocol)
 		input.ConnectionOptions = strings.TrimSpace(input.ConnectionOptions)
+		if input.Type == domain.SourceTypePostgreSQL && input.Port == 0 {
+			input.Port = 5432
+		}
 		if input.Type == domain.SourceTypeClickHouse {
 			options, err := parseClickHouseConnectionOptions(input.ConnectionOptions)
 			if err != nil {
@@ -646,12 +660,12 @@ func normalizeUpdateSourceInput(existing domain.SourceInstance, input UpdateSour
 				return input, err
 			}
 			input.ConnectionOptions = options.normalizedInput
-		} else if input.Type != domain.SourceTypePaimon {
-			options, err := parseMySQLConnectionOptions(input.ConnectionOptions)
+		} else if input.Type == domain.SourceTypeMySQL {
+			normalizedOptions, err := normalizeMySQLConnectionOptions(input.ConnectionOptions)
 			if err != nil {
 				return input, err
 			}
-			input.ConnectionOptions = options.normalizedInput
+			input.ConnectionOptions = normalizedOptions
 		}
 		return input, nil
 	case domain.SourceTypeMongoDB:
