@@ -1,4 +1,4 @@
-export type SourceProbeKind = 'table' | 'topic';
+export type SourceProbeKind = 'collection' | 'table' | 'topic';
 
 export interface SourceProbeColumn {
   dataIndex?: string;
@@ -22,6 +22,7 @@ export interface SourceProbeLabels {
 export function sourceProbeKind(type?: string | null): SourceProbeKind {
   const normalized = String(type ?? '').trim().toLowerCase();
   if (normalized === 'kafka') return 'topic';
+  if (normalized === 'mongodb') return 'collection';
   return 'table';
 }
 
@@ -38,6 +39,19 @@ export function sourceProbeLabels(type?: string | null): SourceProbeLabels {
       searchPlaceholder: '搜索 Topic',
       showDatabase: false,
       title: 'Topic',
+    };
+  }
+  if (kind === 'collection') {
+    return {
+      action: '探测集合',
+      discover: '重新探测集合',
+      discoverFailed: '探测集合失败',
+      discoverSuccess: (count) => `探测完成，发现 ${count} 个集合`,
+      loadFailed: '集合加载失败',
+      nameHeader: '集合',
+      searchPlaceholder: '搜索集合名',
+      showDatabase: true,
+      title: '集合',
     };
   }
   return {

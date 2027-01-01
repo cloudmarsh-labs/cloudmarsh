@@ -1,12 +1,14 @@
 import YAML from 'yaml'
 import type { UsableSourceTable } from '../components/legacy-form-types'
-import type {
-  CdcYamlCaptureScope,
-  CdcYamlRouteMode,
-  CdcYamlTableTransform
-} from '../components/legacy-form-types'
+import type { CdcYamlCaptureScope, CdcYamlTableTransform } from '../components/legacy-form-types'
+import type { CdcRouteMode } from './cdcTargetMapping'
+import {
+  parseMySqlConnectionOptions,
+  readMysqlYamlConnectionOptions,
+  YAML_JDBC_CONNECTION_KEYS,
+} from '../mysqlConnectionOptions'
 
-type CdcYamlEndpointType = 'mysql' | 'mongodb' | 'lakehouse' | 'unknown'
+type CdcYamlEndpointType = 'lakehouse' | 'mongodb' | 'mysql' | 'postgresql' | 'unknown'
 type CdcYamlUpgradeMode = 'savepoint' | 'last-state' | 'stateless'
 
 interface CdcYamlFormValues {
@@ -20,7 +22,7 @@ interface CdcYamlFormValues {
   targetCatalog: string
   targetDatabase: string
   targetTable: string
-  routeMode: CdcYamlRouteMode
+  routeMode: CdcRouteMode
   schemaEvolution: 'lenient' | 'evolve' | 'try_evolve' | 'exception' | 'ignore'
   icebergFormatVersion: '2'
   startupMode: 'initial' | 'earliest-offset' | 'latest-offset' | 'specific-offset' | 'timestamp'
@@ -29,6 +31,11 @@ interface CdcYamlFormValues {
   startupOffsetPos: string
   serverId: string
   serverTimeZone: string
+  mysqlConnectionOptions?: string
+  mysqlConnectionInherit?: boolean
+  mysqlSslMode?: string
+  mysqlAllowPublicKeyRetrieval?: boolean
+  mysqlExtraOptions?: string
   upgradeMode: CdcYamlUpgradeMode
   checkpointInterval: '30s' | '60s' | '5min'
   parallelism: number
@@ -82,7 +89,10 @@ export function readCdcYamlFormFromArtifacts(
       : []
 
   const targetRoute = parseRouteTarget(textValue(route['sink-table']))
-  const targetDatabase = textValue(sink.database) || targetRoute.database || context.current.targetDatabase
+  const sinkDatabase = textValue(sink.database)
+  const targetDatabase = context.targetType === 'lakehouse'
+    ? targetRoute.database || sinkDatabase || context.current.targetDatabase
+    : sinkDatabase || targetRoute.database || context.current.targetDatabase
   const targetTable = targetRoute.table === '<>' ? '' : targetRoute.table || context.current.targetTable
   const routeMode = inferRouteMode(
     context,
@@ -108,8 +118,38 @@ export function readCdcYamlFormFromArtifacts(
     context.current.taskManagerReplicas
   )
 
+  const currentMysqlOptions = context.current.mysqlConnectionOptions ?? ''
+  const currentMysql = parseMySqlConnectionOptions(currentMysqlOptions)
+  const yamlMysql = context.sourceType === 'mysql'
+    ? readMysqlYamlConnectionOptions(source)
+    : null
+  const hasYamlMysql = Boolean(yamlMysql?.mysqlConnectionOptions.trim())
+  const mysqlLines: string[] = []
+  if (hasYamlMysql && yamlMysql) {
+    mysqlLines.push(yamlMysql.mysqlConnectionOptions)
+    const yamlKeys = new Set<string>(YAML_JDBC_CONNECTION_KEYS)
+    const preservedExtras = currentMysql.extraEntries.filter((entry) =>
+      !yamlKeys.has(entry.key) &&
+      !(entry.key === 'tls' && yamlMysql.sslMode !== undefined)
+    )
+    if (preservedExtras.length > 0) {
+      mysqlLines.push(
+        preservedExtras.map((entry) => `${entry.key}=${entry.value}`).join('\n')
+      )
+    }
+  }
+  const mysqlConnectionOptions = hasYamlMysql
+    ? mysqlLines.join('\n')
+    : currentMysqlOptions
+  const parsedMysql = parseMySqlConnectionOptions(mysqlConnectionOptions)
+
   return {
     ...context.current,
+    mysqlConnectionOptions,
+    mysqlConnectionInherit: !mysqlConnectionOptions.trim(),
+    mysqlSslMode: parsedMysql.sslMode,
+    mysqlAllowPublicKeyRetrieval: parsedMysql.allowPublicKeyRetrieval,
+    mysqlExtraOptions: parsedMysql.extraOptions,
     name: textValue(pipelineConfig.name) || context.current.name,
     captureScope,
     sourceDatabase,
@@ -246,7 +286,13 @@ function inferRouteMode(
   sourceTableIds: string[],
   sourceTables: ReadonlyArray<UsableSourceTable>,
   rawTargetTable: string
-): CdcYamlRouteMode {
+): CdcRouteMode {
+  // A task whose route was authored directly in pipeline.yaml keeps the
+  // legacy custom mode. The form treats it as read-only instead of guessing a
+  // route from whichever table currently happens to be selected.
+  if (context.current.routeMode === 'custom') {
+    return 'custom'
+  }
   if (context.targetType !== 'lakehouse' || !targetTable || rawTargetTable === '<>') {
     return context.current.routeMode
   }
@@ -257,7 +303,7 @@ function inferRouteMode(
   if (targetTable === `${sourceTable.databaseName}_${sourceTable.tableName}`) {
     return 'database-prefix'
   }
-  return 'custom'
+  return 'custom-table'
 }
 
 function readUpgradeMode(value: unknown, fallback: CdcYamlUpgradeMode) {

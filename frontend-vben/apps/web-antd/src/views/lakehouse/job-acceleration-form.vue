@@ -10,6 +10,7 @@ import { message } from 'ant-design-vue';
 import LegacyAccelerationForm from './components/AntAccelerationJobForm.vue';
 import { api } from '#/lakehouse-api';
 import { patchAccelerationArtifactFromForm, readArtifactResources } from './utils/jobArtifactPreview';
+import { patchJobSqlFields, readJobSqlFields } from './utils/jobEditMapping';
 import {
   NEW_JOB_RESOURCE_DEFAULTS,
   resourceFormValuesForEdit,
@@ -57,6 +58,16 @@ const form = reactive({
   transferMode: 'full' as 'full' | 'incremental',
   cursorFields: [] as string[],
 });
+let artifactSnapshot: Partial<ArtifactPreview> | null = null;
+let syncedFormSnapshot: Record<string, any> | null = null;
+
+function isAccelerationYamlDocument(sql?: string) {
+  return /^\s*(?:iceberg|clickhouse|sync)\s*:/m.test(String(sql ?? ''));
+}
+
+function cloneFormSnapshot() {
+  return JSON.parse(JSON.stringify(form)) as Record<string, any>;
+}
 
 const targetOptions = computed(() =>
   sources.value
@@ -149,36 +160,141 @@ function applyJob(job: SyncJob) {
     transferMode: job.syncMode === 'incremental' ? 'incremental' : 'full',
     cursorFields: (job.incremental?.conditions ?? []).map((condition) => condition.field),
   });
+  syncedFormSnapshot = cloneFormSnapshot();
 }
 
-function applyArtifact(artifact: ArtifactPreview) {
-  const resources = readArtifactResources(artifact);
-  Object.assign(form.resources, {
-    ...Object.fromEntries(
-      Object.entries(resources).filter(([, value]) => value !== undefined),
-    ),
-  });
+function applyArtifact(
+  artifact: ArtifactPreview,
+  options: { markCustom?: boolean; previous?: ArtifactPreview } = {},
+) {
+  if (!artifact) return;
+  const previous = options.previous ?? artifactSnapshot;
+  const deploymentChanged =
+    !previous || artifact.flinkDeploymentYaml !== previous.flinkDeploymentYaml;
+  const sqlChanged = !previous || artifact.sql !== previous.sql;
+  if (deploymentChanged) {
+    const resources = readArtifactResources(artifact);
+    Object.assign(form.resources, {
+      ...Object.fromEntries(
+        Object.entries(resources).filter(([, value]) => value !== undefined),
+      ),
+    });
+  }
   // The acceleration runner config is the primary artifact shown in the
   // editor. Keep its persisted source/target values round-trippable when the
   // operator explicitly edits and saves the artifact.
-  try {
-    const parsed = YAML.parse(artifact.sql ?? '') as Record<string, any>;
-    const iceberg = parsed?.iceberg ?? {};
-    const clickhouse = parsed?.clickhouse ?? {};
-    if (iceberg.catalogName) form.sourceCatalog = String(iceberg.catalogName);
-    if (iceberg.database) form.sourceDatabase = String(iceberg.database);
-    if (iceberg.table) form.sourceTable = String(iceberg.table);
-    if (clickhouse.database) form.sourceDatabase = String(iceberg.database ?? form.sourceDatabase);
-    if (parsed?.sync?.startMode === 'table_scan_then_incremental') {
-      form.transferMode = 'incremental';
+  if (sqlChanged) {
+    if (isAccelerationYamlDocument(artifact.sql)) {
+      try {
+        const document = YAML.parseDocument(artifact.sql ?? '');
+        if (!document.errors.length) {
+          const parsed = document.toJS() as Record<string, any>;
+          const iceberg = parsed?.iceberg ?? {};
+          if (iceberg.catalogName) form.sourceCatalog = String(iceberg.catalogName);
+          if (iceberg.database) form.sourceDatabase = String(iceberg.database);
+          if (iceberg.table) form.sourceTable = String(iceberg.table);
+          if (parsed?.sync?.startMode === 'table_scan_then_incremental') {
+            form.transferMode = 'incremental';
+          }
+        }
+      } catch {
+        // Keep the database-backed form when a draft artifact is incomplete.
+      }
+    } else {
+      const mapped = readJobSqlFields(artifact.sql ?? '', form);
+      for (const key of ['sourceCatalog', 'sourceDatabase', 'sourceTable'] as const) {
+        const value = mapped[key];
+        if (typeof value === 'string' && value) {
+          form[key] = value;
+        }
+      }
+      if (
+        mapped.incremental?.enabled &&
+        Array.isArray(mapped.incremental.conditions) &&
+        mapped.incremental.conditions.length
+      ) {
+        form.transferMode = 'incremental';
+        form.cursorFields = mapped.incremental.conditions
+          .map((condition: any) => condition?.field)
+          .filter((field: unknown): field is string => typeof field === 'string' && Boolean(field));
+      }
     }
-  } catch {
-    // Keep the database-backed form when a draft artifact is incomplete.
   }
+  artifactSnapshot = { ...artifact };
+  syncedFormSnapshot = cloneFormSnapshot();
 }
 
 function syncArtifactFromForm(artifact: ArtifactPreview) {
-  return patchAccelerationArtifactFromForm(artifact, form);
+  const previousForm = syncedFormSnapshot ?? cloneFormSnapshot();
+  const result: Partial<
+    Pick<ArtifactPreview, 'sql' | 'flinkDeploymentYaml' | 'cronJobYaml'>
+  > = {};
+  const configChanged = (
+    ['sourceCatalog', 'sourceDatabase', 'sourceTable', 'transferMode'] as const
+  ).some(
+    (key) =>
+      JSON.stringify((form as any)[key]) !==
+      JSON.stringify(previousForm[key]),
+  );
+  if (configChanged) {
+    if (isAccelerationYamlDocument(artifact.sql)) {
+      try {
+        const document = YAML.parseDocument(artifact.sql ?? '');
+        if (!document.errors.length) {
+          if (
+            JSON.stringify(form.sourceCatalog) !==
+            JSON.stringify(previousForm.sourceCatalog)
+          ) {
+            document.setIn(['iceberg', 'catalogName'], form.sourceCatalog);
+          }
+          if (
+            JSON.stringify(form.sourceDatabase) !==
+            JSON.stringify(previousForm.sourceDatabase)
+          ) {
+            document.setIn(['iceberg', 'database'], form.sourceDatabase);
+          }
+          if (
+            JSON.stringify(form.sourceTable) !==
+            JSON.stringify(previousForm.sourceTable)
+          ) {
+            document.setIn(['iceberg', 'table'], form.sourceTable);
+          }
+          if (
+            JSON.stringify(form.transferMode) !==
+            JSON.stringify(previousForm.transferMode) &&
+            form.transferMode === 'incremental'
+          ) {
+            document.setIn(['sync', 'startMode'], 'table_scan_then_incremental');
+          }
+          const patchedSql = document.toString();
+          if (patchedSql !== (artifact.sql ?? '')) result.sql = patchedSql;
+        }
+      } catch {
+        // Leave invalid/incomplete YAML drafts untouched.
+      }
+    } else {
+      const patchedSql = patchJobSqlFields(
+        artifact.sql ?? '',
+        form,
+        previousForm,
+      );
+      if (patchedSql !== (artifact.sql ?? '')) result.sql = patchedSql;
+    }
+  }
+  const resourcesChanged =
+    JSON.stringify(form.resources) !== JSON.stringify(previousForm.resources);
+  if (resourcesChanged) {
+    const patched = patchAccelerationArtifactFromForm(artifact, form);
+    if (
+      patched.flinkDeploymentYaml !== undefined &&
+      patched.flinkDeploymentYaml !== artifact.flinkDeploymentYaml
+    ) {
+      result.flinkDeploymentYaml = patched.flinkDeploymentYaml;
+    }
+  }
+  syncedFormSnapshot = cloneFormSnapshot();
+  artifactSnapshot = { ...artifact, ...result };
+  return result;
 }
 
 async function initialize() {
@@ -189,11 +305,20 @@ async function initialize() {
     }
     await loadStructure();
   } finally {
+    syncedFormSnapshot = cloneFormSnapshot();
     resolveReady();
   }
 }
 
-async function submit() {
+interface AccelerationFormSubmitOptions {
+  artifactOverrides?: Partial<
+    Pick<ArtifactPreview, 'sql' | 'flinkDeploymentYaml' | 'cronJobYaml'>
+  >;
+  expectedUpdatedAt?: string;
+  sql?: string;
+}
+
+async function submit(options: AccelerationFormSubmitOptions = {}) {
   if (!form.name.trim()) {
     message.warning('请输入任务名');
     return;
@@ -245,16 +370,18 @@ async function submit() {
         upgradeMode: 'savepoint',
       },
     };
-    // Match the legacy detail form: a published/paused task keeps its source
-    // identity immutable, while a draft may still carry the lakehouse source
-    // fields during editing.
-    if (props.mode === 'create' || props.job?.status === 'draft') {
-      payload.sourceId = '__lakehouse__';
-      payload.sourceTableId = '';
+    payload.sourceId = '__lakehouse__';
+    payload.sourceTableId = '';
+    if (props.mode === 'edit' && props.job) {
+      payload.artifactOverrides = options.artifactOverrides ?? {};
     }
     const saved =
       props.mode === 'edit' && props.job
-        ? await api.updateJob(props.job.id, payload as any)
+        ? await api.updateJob(
+            props.job.id,
+            payload as any,
+            options.expectedUpdatedAt ?? props.job.updatedAt,
+          )
         : await api.createJob({ ...payload, jobType: 'acceleration' } as any);
     message.success(props.mode === 'edit' ? '数据加速配置已保存' : '数据加速任务已创建');
     emit('saved', saved);
@@ -262,6 +389,12 @@ async function submit() {
     message.error(cause instanceof Error ? cause.message : '数据加速保存失败');
   } finally {
     saving.value = false;
+  }
+}
+
+function handleLegacySubmit() {
+  if (props.mode === 'create') {
+    void submit();
   }
 }
 
@@ -310,6 +443,6 @@ defineExpose({
     submit-label="保存"
     @back="emit('back')"
     @cancel="emit('cancel')"
-    @submit="submit"
+    @submit="handleLegacySubmit"
   />
 </template>

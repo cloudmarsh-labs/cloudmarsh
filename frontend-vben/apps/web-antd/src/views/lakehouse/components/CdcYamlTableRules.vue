@@ -5,7 +5,12 @@
     </div>
 
     <div v-else class="cdc-table-rules-list">
-      <section v-for="table in tables" :key="table.id" class="cdc-table-rule">
+      <section
+        v-for="table in tables"
+        :key="table.id"
+        class="cdc-table-rule"
+        :data-cdc-table-id="table.id"
+      >
         <button class="cdc-table-rule-head" type="button" @click="toggleTable(table.id)">
           <span class="cdc-table-rule-arrow" :class="{ expanded: expandedTableIds.includes(table.id) }">›</span>
           <span class="cdc-table-rule-title">
@@ -21,20 +26,55 @@
 
         <div v-if="expandedTableIds.includes(table.id)" class="cdc-table-rule-body">
           <a-spin :spinning="isLoading(table.id)">
+            <a-alert
+              v-if="errorFor(table.id, 'rule')"
+              :message="errorFor(table.id, 'rule')"
+              class="cdc-table-rule-alert"
+              show-icon
+              type="error"
+            />
             <div class="cdc-table-rule-grid">
-              <a-form-item label="唯一键策略">
+              <a-form-item
+                :help="errorFor(table.id, 'primaryKey')"
+                :label="sourceOnlyPrimaryKey ? '唯一键（源表真实主键）' : '唯一键策略'"
+                :validate-status="errorFor(table.id, 'primaryKey') ? 'error' : undefined"
+              >
+                <template v-if="sourceOnlyPrimaryKey">
+                  <div class="cdc-table-rule-switch">
+                    <a-tag :color="realPrimaryKeys(table).length ? 'blue' : 'red'">
+                      {{ realPrimaryKeySummary(table) }}
+                    </a-tag>
+                    <span>PostgreSQL CDC 仅使用源表真实主键</span>
+                  </div>
+                  <a-alert
+                    v-if="!realPrimaryKeys(table).length"
+                    message="源表未检测到真实主键，不能启用 PostgreSQL CDC"
+                    class="cdc-table-rule-alert"
+                    show-icon
+                    type="error"
+                  />
+                </template>
                 <a-segmented
-                  :value="primaryKeyMode(table.id)"
+                  v-else
+                  :disabled="readonly"
                   :options="primaryKeyModeOptions"
+                  :value="primaryKeyMode(table.id)"
                   @change="setPrimaryKeyMode(table.id, String($event))"
                 />
               </a-form-item>
-              <a-form-item v-if="primaryKeyMode(table.id) === 'custom'" label="唯一键字段">
+              <a-form-item
+                v-if="!sourceOnlyPrimaryKey && primaryKeyMode(table.id) === 'custom'"
+                :help="errorFor(table.id, 'primaryKeys')"
+                label="唯一键字段"
+                required
+                :validate-status="errorFor(table.id, 'primaryKeys') ? 'error' : undefined"
+              >
                 <a-select
-                  :value="ruleFor(table.id).primaryKeys ?? []"
-                  :options="partitionKeyOptions(table.id)"
-                  :filter-option="filterSelectOption"
+                  :disabled="readonly"
                   :loading="isLoading(table.id)"
+                  :options="fieldOptions(table.id)"
+                  :value="ruleFor(table.id).primaryKeys ?? []"
+                  :filter-option="filterSelectOption"
                   mode="multiple"
                   placeholder="选择一个或多个字段"
                   show-search
@@ -46,17 +86,25 @@
                 <div class="cdc-table-rule-switch">
                   <a-switch
                     :checked="partitionEnabled(table.id)"
+                    :disabled="readonly"
                     @update:checked="setPartitionEnabled(table.id, $event)"
                   />
                   <span>{{ partitionEnabled(table.id) ? '已启用' : '不分区' }}</span>
                 </div>
               </a-form-item>
-              <a-form-item v-if="partitionEnabled(table.id)" label="分区字段">
+              <a-form-item
+                v-if="partitionEnabled(table.id)"
+                :help="errorFor(table.id, 'partitionKeys')"
+                :required="partitionEnabled(table.id)"
+                label="分区字段"
+                :validate-status="errorFor(table.id, 'partitionKeys') ? 'error' : undefined"
+              >
                 <a-select
-                  :value="ruleFor(table.id).partitionKeys ?? []"
-                  :options="partitionKeyOptions(table.id)"
-                  :filter-option="filterSelectOption"
+                  :disabled="readonly"
                   :loading="isLoading(table.id)"
+                  :options="partitionKeyOptions(table.id)"
+                  :value="ruleFor(table.id).partitionKeys ?? []"
+                  :filter-option="filterSelectOption"
                   mode="multiple"
                   placeholder="选择源字段或表达式输出字段"
                   show-search
@@ -67,7 +115,7 @@
               <div v-if="partitionEnabled(table.id)" class="cdc-table-rule-expressions">
                 <div class="cdc-table-rule-expressions-head">
                   <span>分区表达式</span>
-                  <a-button size="small" @click="addPartitionExpression(table.id)">新增表达式</a-button>
+                  <a-button :disabled="readonly" size="small" @click="addPartitionExpression(table.id)">新增表达式</a-button>
                 </div>
                 <div
                   v-for="(expression, index) in ruleFor(table.id).partitionExpressions ?? []"
@@ -75,22 +123,28 @@
                   class="cdc-table-rule-expression"
                 >
                   <a-input
+                    :disabled="readonly"
                     :value="expression.field"
                     placeholder="输出字段，如 dt"
                     @update:value="updatePartitionExpression(table.id, index, 'field', $event)"
                   />
                   <a-textarea
+                    :disabled="readonly"
                     :value="expression.expression"
                     :auto-size="{ minRows: 1, maxRows: 3 }"
                     placeholder="表达式，如 DATE_FORMAT(updated_at, 'yyyy-MM-dd')"
                     @update:value="updatePartitionExpression(table.id, index, 'expression', $event)"
                   />
-                  <a-button danger @click="removePartitionExpression(table.id, index)">删除</a-button>
+                  <a-button danger :disabled="readonly" @click="removePartitionExpression(table.id, index)">删除</a-button>
+                </div>
+                <div v-if="errorFor(table.id, 'partitionExpressions')" class="cdc-table-rule-error">
+                  {{ errorFor(table.id, 'partitionExpressions') }}
                 </div>
               </div>
 
               <a-form-item class="cdc-table-rule-filter" label="过滤条件">
                 <a-textarea
+                  :disabled="readonly"
                   :value="ruleFor(table.id).filter ?? ''"
                   :auto-size="{ minRows: 2, maxRows: 4 }"
                   placeholder="留空表示不过滤，如 status <> 'DELETED'"
@@ -109,6 +163,7 @@
 import { computed, ref, watch } from 'vue'
 import type { UsableSourceTable, UsableSourceTableDetail } from './legacy-form-types'
 import type { CdcYamlTableTransform } from './legacy-form-types'
+import { primaryKeysForTable } from '../utils/cdcFormValidation'
 
 interface SelectOption {
   label: string
@@ -118,18 +173,23 @@ interface SelectOption {
 }
 
 const props = defineProps<{
-  tables: ReadonlyArray<UsableSourceTable>
-  rules: ReadonlyArray<CdcYamlTableTransform>
-  tableDetails: Readonly<Record<string, UsableSourceTableDetail>>
+  errors?: Readonly<Record<string, string>>
   loadingTableIds?: ReadonlyArray<string>
+  primaryKeyPolicy?: 'custom' | 'source-only'
+  readonly?: boolean
+  rules: ReadonlyArray<CdcYamlTableTransform>
   sourceEntityLabel?: string
+  tableDetails: Readonly<Record<string, UsableSourceTableDetail>>
+  tables: ReadonlyArray<UsableSourceTable>
 }>()
 
 const sourceEntityLabel = computed(() => props.sourceEntityLabel ?? '表')
+const sourceOnlyPrimaryKey = computed(() => props.primaryKeyPolicy === 'source-only')
+const readonly = computed(() => props.readonly === true)
 
 const emit = defineEmits<{
-  (event: 'update:rules', value: CdcYamlTableTransform[]): void
   (event: 'load-table', tableId: string): void
+  (event: 'update:rules', value: CdcYamlTableTransform[]): void
 }>()
 
 const expandedTableIds = ref<string[]>([])
@@ -148,6 +208,19 @@ watch(
   }
 )
 
+watch(
+  () => props.errors,
+  (errors) => {
+    if (!errors) return
+    const errorTableIds = Object.keys(errors)
+      .map((key) => key.startsWith('table:') ? key.split(':')[1] : '')
+      .filter((id): id is string => Boolean(id))
+    if (errorTableIds.length === 0) return
+    expandedTableIds.value = [...new Set([...expandedTableIds.value, ...errorTableIds])]
+  },
+  { deep: true }
+)
+
 function emptyRule(tableId: string): CdcYamlTableTransform {
   return { sourceTableId: tableId }
 }
@@ -156,7 +229,12 @@ function ruleFor(tableId: string) {
   return rulesByTable.value.get(tableId) ?? emptyRule(tableId)
 }
 
+function errorFor(tableId: string, key: string) {
+  return props.errors?.[`table:${tableId}:${key}`] ?? ''
+}
+
 function updateRule(tableId: string, updater: (rule: CdcYamlTableTransform) => CdcYamlTableTransform) {
+  if (readonly.value) return
   const next = props.rules.filter((rule) => rule.sourceTableId !== tableId).map(cloneRule)
   const updated = updater(cloneRule(ruleFor(tableId)))
   if (hasConfiguredRule(updated)) {
@@ -201,6 +279,7 @@ function primaryKeyMode(tableId: string) {
 }
 
 function setPrimaryKeyMode(tableId: string, mode: string) {
+  if (sourceOnlyPrimaryKey.value) return
   updateRule(tableId, (rule) => ({
     ...rule,
     primaryKeys: mode === 'custom' ? rule.primaryKeys ?? [] : undefined
@@ -289,13 +368,27 @@ function partitionKeyOptions(tableId: string): SelectOption[] {
   return options
 }
 
+function realPrimaryKeys(table: UsableSourceTable) {
+  return primaryKeysForTable(table, props.tableDetails[table.id])
+}
+
+function realPrimaryKeySummary(table: UsableSourceTable) {
+  const keys = realPrimaryKeys(table)
+  return keys.length ? `真实主键 ${keys.join(' + ')}` : '未检测到真实主键'
+}
+
 function primaryKeySummary(table: UsableSourceTable) {
+  if (sourceOnlyPrimaryKey.value) return realPrimaryKeySummary(table)
   const keys = ruleFor(table.id).primaryKeys ?? []
   if (keys.length) return `唯一键 ${keys.join(' + ')}`
   return table.primaryKey ? `继承主键 ${table.primaryKey}` : '继承源主键'
 }
 
 function primaryKeyTagColor(tableId: string) {
+  if (sourceOnlyPrimaryKey.value) {
+    const table = props.tables.find((item) => item.id === tableId)
+    return table && realPrimaryKeys(table).length ? 'blue' : 'red'
+  }
   return primaryKeyMode(tableId) === 'custom' ? 'blue' : undefined
 }
 
@@ -415,6 +508,7 @@ function filterSelectOption(input: string, option?: SelectOption) {
 .cdc-table-rule-switch {
   min-height: 32px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   color: #475569;
@@ -444,6 +538,21 @@ function filterSelectOption(input: string, option?: SelectOption) {
   grid-template-columns: minmax(140px, 0.35fr) minmax(240px, 1fr) auto;
   gap: 10px;
   align-items: start;
+}
+
+.cdc-table-rule-alert {
+  margin-bottom: 12px;
+}
+
+.cdc-table-rule-error {
+  color: #ff4d4f;
+  font-size: 12px;
+}
+
+.cdc-required-mark {
+  color: #ff4d4f;
+  font-family: SimSun, sans-serif;
+  margin-inline-end: 4px;
 }
 
 @media (max-width: 820px) {

@@ -1,30 +1,39 @@
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 
 import JobAccelerationForm from './job-acceleration-form.vue';
 import JobCdcYamlForm from './job-cdc-yaml-form.vue';
 import JobSqlForm from './job-sql-form.vue';
-import {
-  isCdcSourceType,
-  isKafkaSourceType,
-  isPostgresSourceType,
-  sourceAllowedForEntry,
-  type JobCreationPurpose,
-} from './utils/jobCreation';
 import { patchFlinkDeploymentComponentMetrics } from './utils/flinkComponentMetrics';
 import JobConfigPanel from './job-config-panel.vue';
-
-import { authState } from '#/auth';
+import {
+  isKafkaSourceType,
+  isPostgresSourceType,
+  jobModeColor,
+  jobModeLabel,
+  sourceAllowedForEntry,
+  type JobEntrySourceKind,
+} from './utils/jobCreation';
+import {
+  normalizePostgresCdcCapability,
+  postgresCdcCapabilityFromError,
+} from './utils/postgresCdc';
+import { parseJobSaveError } from './utils/jobSaveError';
+import { isLegacyMongoCdcYamlJob } from './utils/cdcExecutionEngine';
+import { normalizeEndpointType } from './utils/cdcTargetMapping';
 
 import { Button, Card, Checkbox, Modal, Space, Tag, message } from 'ant-design-vue';
 
 import {
   api,
+  type ArtifactPreview,
+  type JobCreationPurpose,
   type LakehouseSource,
   type JobRunStatus,
+  type PostgresCdcCapability,
   type SyncJob,
   type SyncMode,
 } from '#/lakehouse-api';
@@ -32,6 +41,7 @@ import {
 const router = useRouter();
 const configOpen = ref(false);
 const configJobId = ref('');
+const configPanelRef = ref<{ hasUnsavedChanges?: boolean } | null>(null);
 const loading = ref(false);
 const error = ref('');
 const jobs = ref<SyncJob[]>([]);
@@ -43,10 +53,9 @@ const syncMode = ref<SyncMode | undefined>();
 const lastRunStatus = ref<JobRunStatus | undefined>();
 const sources = ref<LakehouseSource[]>([]);
 const metricsTogglingJobId = ref('');
-const hasLoadedJobs = ref(false);
 const createOpen = ref(false);
+const createFormRef = ref<{ hasUnsavedChanges?: boolean } | null>(null);
 const createError = ref('');
-const createSourcesLoading = ref(false);
 const actionLoading = reactive<Record<string, boolean>>({});
 const batchMode = ref(false);
 const selectedJobIds = ref<string[]>([]);
@@ -57,60 +66,164 @@ const cloneOptions = reactive({ copySqlOverride: true, copyFlinkDeploymentOverri
 type CreateEntry = 'acceleration' | 'sql' | 'sync';
 type SyncKind = 'batch' | 'stream';
 type CreateStep = 'entry' | 'source' | 'sync-kind';
+
 const createStep = ref<CreateStep>('entry');
 const createEntry = ref<CreateEntry>('sync');
 const syncKind = ref<SyncKind>('batch');
+const createSourceId = ref('');
 const createKind = ref<'picker' | 'sql_sync' | 'cdc_yaml' | 'acceleration'>('picker');
+const createCopyJob = ref<SyncJob | null>(null);
 const createPurpose = ref<JobCreationPurpose | undefined>();
-const createSourceId = ref<string>();
+const pgCapability = ref<PostgresCdcCapability>({
+  enabled: false,
+  reason: '',
+});
+const pgCapabilityLoading = ref(false);
+// The platform lakehouse is only usable once its Iceberg catalog metadata is
+// available. Keep the default target blank until that is confirmed so a
+// genuinely missing catalog configuration still shows the empty-target hint.
+const lakehouseAvailable = ref(false);
+const lakehouseCatalog = ref('');
+const lakehouseCatalogLoaded = ref(false);
+let lakehouseCatalogTask: null | Promise<void> = null;
 
-async function loadCreateSources() {
-  if (createSourcesLoading.value) return;
-  createSourcesLoading.value = true;
-  createError.value = '';
+const selectedCreateSource = computed(
+  () => sources.value.find((source) => source.id === createSourceId.value) ?? null,
+);
+const sourceStepOptions = computed(() => {
+  const isStream = createEntry.value === 'sync' && syncKind.value === 'stream';
+  const entry: JobEntrySourceKind =
+    createEntry.value === 'sql'
+      ? 'sql'
+      : syncKind.value === 'batch'
+        ? 'batch'
+        : 'cdc';
+  return sources.value
+    .filter((source) =>
+      isStream
+        ? sourceAllowedForEntry('cdc', source.type) ||
+          sourceAllowedForEntry('kafka', source.type)
+        : sourceAllowedForEntry(entry, source.type),
+    )
+    .map((source) => {
+      const isPostgres = isPostgresSourceType(source.type);
+      const cdcBlocked =
+        (entry === 'cdc' || isStream) &&
+        isPostgres &&
+        !pgCapability.value.enabled;
+      return {
+        label: `${source.name}（${isPostgres ? 'PostgreSQL' : source.type}）${cdcBlocked ? ' · CDC 未开通' : ''}`,
+        value: source.id,
+        disabled: cdcBlocked,
+      };
+    });
+});
+const createTitle = computed(() => {
+  if (createKind.value === 'acceleration') return '新建数据加速任务';
+  if (createPurpose.value === 'batch') return '新建批同步任务';
+  if (createPurpose.value === 'sql') return '新建 SQL 加工任务';
+  if (createPurpose.value === 'kafka' || createPurpose.value === 'cdc') {
+    return '新建流式同步任务';
+  }
+  if (createEntry.value === 'sync' && syncKind.value === 'stream') {
+    return '新建流式同步任务';
+  }
+  if (createStep.value === 'sync-kind') return '数据同步 · 选择方式';
+  if (createStep.value === 'source') {
+    if (createEntry.value === 'sql') return 'SQL 加工 · 选择同步源';
+    if (syncKind.value === 'batch') return '批同步 · 选择同步源';
+  }
+  return '新建任务';
+});
+
+async function loadSources() {
   try {
-    sources.value = await api.getUsableSources();
-    if (
-      createSourceId.value &&
-      !sourceStepOptions.value.some((option) => option.value === createSourceId.value)
-    ) {
-      createSourceId.value = undefined;
-    }
+    sources.value = (await api.getUsableSources()) as typeof sources.value;
   } catch (cause) {
     createError.value = cause instanceof Error ? cause.message : '数据源加载失败';
-  } finally {
-    createSourcesLoading.value = false;
   }
 }
 
-function openCreate() {
-  createOpen.value = true;
-  resetCreateFlow();
-  if (!sources.value.length) void loadCreateSources();
+async function loadPostgresCdcCapability() {
+  pgCapabilityLoading.value = true;
+  try {
+    pgCapability.value = normalizePostgresCdcCapability(
+      await api.getPostgresCdcCapability(),
+    );
+  } catch (cause) {
+    pgCapability.value = postgresCdcCapabilityFromError(cause);
+  } finally {
+    pgCapabilityLoading.value = false;
+  }
 }
 
-function resetCreateFlow() {
+function loadLakehouseAvailability(): Promise<void> {
+  if (lakehouseCatalogTask) return lakehouseCatalogTask;
+  lakehouseCatalogTask = (async () => {
+    try {
+      const tables = await api.getLakehouseCatalogTables();
+      const catalog = (tables ?? [])
+        .map((table) => String(table?.catalog ?? '').trim())
+        .find(Boolean) ?? '';
+      // A successful catalog response (even an empty table list) means the
+      // backend is connected to the built-in platform lakehouse.
+      lakehouseCatalog.value = catalog || 'lakehouse';
+      lakehouseAvailable.value = true;
+      lakehouseCatalogLoaded.value = true;
+    } catch {
+      // Missing or failed catalog configuration: leave the default empty and
+      // let the CDC form surface the unavailable-catalog warning.
+      lakehouseCatalog.value = '';
+      lakehouseAvailable.value = false;
+    }
+  })().finally(() => {
+    lakehouseCatalogTask = null;
+  });
+  return lakehouseCatalogTask;
+}
+
+function ensureLakehouseAvailability(): Promise<void> {
+  if (lakehouseCatalogLoaded.value) return Promise.resolve();
+  return loadLakehouseAvailability();
+}
+
+function createSourceTypeOf(job: SyncJob) {
+  return normalizeEndpointType(
+    sources.value.find((source) => source.id === job.sourceId)?.type,
+  );
+}
+
+function isLegacyMongoYamlJob(job: SyncJob) {
+  return isLegacyMongoCdcYamlJob(job, createSourceTypeOf(job));
+}
+
+function openCreate() {
+  createCopyJob.value = null;
+  createError.value = '';
   createStep.value = 'entry';
   createEntry.value = 'sync';
   syncKind.value = 'batch';
-  createSourceId.value = undefined;
+  createSourceId.value = '';
   createPurpose.value = undefined;
-  createError.value = '';
   createKind.value = 'picker';
+  createOpen.value = true;
+  if (!sources.value.length) void loadSources();
+  void loadPostgresCdcCapability();
 }
 
 function chooseEntry(entry: CreateEntry) {
   createEntry.value = entry;
-  createSourceId.value = undefined;
-  createPurpose.value = undefined;
   createError.value = '';
-  createKind.value = 'picker';
+  createSourceId.value = '';
   if (entry === 'acceleration') {
     createKind.value = 'acceleration';
+    createPurpose.value = undefined;
     return;
   }
   if (entry === 'sql') {
-    createStep.value = 'source';
+    createPurpose.value = 'sql';
+    createKind.value = 'sql_sync';
+    createSourceId.value = '';
     return;
   }
   createStep.value = 'sync-kind';
@@ -118,31 +231,44 @@ function chooseEntry(entry: CreateEntry) {
 
 function chooseSyncKind(kind: SyncKind) {
   syncKind.value = kind;
-  createSourceId.value = undefined;
-  createPurpose.value = undefined;
   createError.value = '';
+  createSourceId.value = '';
+  createPurpose.value = undefined;
   createKind.value = 'picker';
+  createCopyJob.value = null;
   createStep.value = 'source';
 }
 
 function stepBack() {
   createError.value = '';
-  createSourceId.value = undefined;
-  createPurpose.value = undefined;
-  createKind.value = 'picker';
-  if (createStep.value === 'source' && createEntry.value !== 'sql') {
-    createStep.value = 'sync-kind';
+  if (createStep.value === 'source') {
+    if (createEntry.value === 'sql') {
+      createStep.value = 'entry';
+    } else {
+      createStep.value = 'sync-kind';
+    }
     return;
   }
-  resetCreateFlow();
+  createStep.value = 'entry';
 }
 
-function confirmCreateSource() {
+async function confirmSource() {
   createError.value = '';
-  if (!createSourceId.value) {
+  const source = selectedCreateSource.value;
+  if (!source) {
     createError.value = '请选择同步源';
     return;
   }
+  if (
+    createEntry.value === 'sync' &&
+    syncKind.value === 'stream' &&
+    isPostgresSourceType(source.type) &&
+    !pgCapability.value.enabled
+  ) {
+    createError.value = '当前环境未启用 PostgreSQL CDC';
+    return;
+  }
+  createSourceId.value = source.id;
   if (createEntry.value === 'sql') {
     createPurpose.value = 'sql';
     createKind.value = 'sql_sync';
@@ -153,127 +279,132 @@ function confirmCreateSource() {
     createKind.value = 'sql_sync';
     return;
   }
-  const source = sources.value.find((item) => item.id === createSourceId.value);
-  if (!source) {
-    createSourceId.value = undefined;
-    createError.value = '所选数据源已不可用，请重新选择';
-    return;
-  }
   if (isKafkaSourceType(source.type)) {
     createPurpose.value = 'kafka';
     createKind.value = 'sql_sync';
     return;
   }
-  if (isCdcSourceType(source.type)) {
-    createPurpose.value = 'cdc';
-    createKind.value = 'cdc_yaml';
-    return;
-  }
-  createError.value = '当前数据源暂不支持流式同步';
-}
-
-function backFromCreateForm() {
-  if (createKind.value === 'acceleration') {
-    resetCreateFlow();
-    return;
-  }
-  createError.value = '';
-  createPurpose.value = undefined;
-  createKind.value = 'picker';
-  createStep.value = 'source';
+  // Wait for catalog availability so the CDC form mounts with the real
+  // platform state instead of briefly showing an empty target.
+  await ensureLakehouseAvailability();
+  if (
+    !createOpen.value ||
+    createEntry.value !== 'sync' ||
+    syncKind.value !== 'stream' ||
+    createStep.value !== 'source' ||
+    createSourceId.value !== source.id
+  ) return;
+  createPurpose.value = 'cdc';
+  createKind.value = 'cdc_yaml';
 }
 
 function closeCreate() {
+  if (
+    createFormRef.value?.hasUnsavedChanges &&
+    (createPurpose.value === 'sql' || createPurpose.value === 'batch')
+  ) {
+    Modal.confirm({
+      title: '有未保存的内容',
+      content:
+        createPurpose.value === 'batch'
+          ? '当前批同步表单尚未保存，关闭后将丢失填写内容。确认关闭吗？'
+          : '当前 SQL 表单尚未保存，关闭后将丢失填写内容。确认关闭吗？',
+      okText: '放弃并关闭',
+      okType: 'danger',
+      cancelText: '继续编辑',
+      onOk: () => {
+        createOpen.value = false;
+      },
+    });
+    return;
+  }
   createOpen.value = false;
-  resetCreateFlow();
 }
 
-async function handleCreateSaved() {
-  closeCreate();
+function resetToEntries() {
+  createCopyJob.value = null;
+  createKind.value = 'picker';
+  createPurpose.value = undefined;
+  createSourceId.value = '';
+  createError.value = '';
+  createStep.value = 'entry';
+}
+
+function backToEntries() {
+  if (
+    createFormRef.value?.hasUnsavedChanges &&
+    (createPurpose.value === 'sql' || createPurpose.value === 'batch')
+  ) {
+    Modal.confirm({
+      title: '有未保存的内容',
+      content:
+        createPurpose.value === 'batch'
+          ? '当前批同步表单尚未保存，重新选择任务类型后将丢失填写内容。确认返回吗？'
+          : '当前 SQL 表单尚未保存，重新选择任务类型后将丢失填写内容。确认返回吗？',
+      okText: '放弃并返回',
+      okType: 'danger',
+      cancelText: '继续编辑',
+      onOk: () => {
+        resetToEntries();
+      },
+    });
+    return;
+  }
+  resetToEntries();
+}
+
+function handleCreateFormBack() {
+  if (
+    createEntry.value === 'sync' &&
+    syncKind.value === 'stream' &&
+    !createCopyJob.value
+  ) {
+    createCopyJob.value = null;
+    createKind.value = 'picker';
+    createPurpose.value = undefined;
+    createSourceId.value = '';
+    createError.value = '';
+    createStep.value = 'source';
+    return;
+  }
+  backToEntries();
+}
+
+async function handleCreateSqlSaved() {
+  createOpen.value = false;
   await loadJobs(1);
+}
+
+async function handleCreateAccelerationSaved() {
+  createOpen.value = false;
+  await loadJobs(1);
+}
+
+async function handleCreateCdcSaved() {
+  createOpen.value = false;
+  createCopyJob.value = null;
+  await loadJobs(1);
+}
+
+async function openCopyCdcJob(job: SyncJob) {
+  await ensureLakehouseAvailability();
+  createCopyJob.value = job;
+  createError.value = '';
+  createEntry.value = 'sync';
+  syncKind.value = 'stream';
+  createPurpose.value = 'cdc';
+  createKind.value = 'cdc_yaml';
+  createSourceId.value = job.sourceId ?? '';
+  createOpen.value = true;
 }
 
 onMounted(() => {
   void loadJobs();
-  void loadCreateSources();
+  void loadSources();
+  void loadPostgresCdcCapability();
 });
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
-const hasFilters = computed(
-  () => Boolean(search.value.trim() || syncMode.value || lastRunStatus.value),
-);
-const emptyDescription = computed(() => {
-  const tenant = authState.currentTenantName || '当前空间';
-  return hasFilters.value
-    ? `空间“${tenant}”没有符合筛选条件的同步任务`
-    : `空间“${tenant}”还没有同步任务`;
-});
-const sourceTypeLabels: Record<string, string> = {
-  mysql: 'MySQL',
-  postgresql: 'PostgreSQL',
-  mongodb: 'MongoDB',
-  kafka: 'Kafka',
-  clickhouse: 'ClickHouse',
-  excel: 'Excel',
-};
-
-function createSourceTypeLabel(type?: string) {
-  const normalized = String(type ?? '').toLowerCase();
-  if (isKafkaSourceType(normalized)) return 'Kafka';
-  if (isPostgresSourceType(normalized)) return 'PostgreSQL';
-  return sourceTypeLabels[normalized] ?? type ?? '';
-}
-
-const sourceStepOptions = computed(() => {
-  if (createEntry.value === 'sql' && createStep.value === 'source') {
-    return [
-      { label: '平台湖仓 lakehouse', value: '__lakehouse__' },
-      ...sources.value.map((source) => ({
-        label: `${source.name}（${createSourceTypeLabel(source.type)}）`,
-        value: source.id,
-      })),
-    ];
-  }
-  const stream = createEntry.value === 'sync' && syncKind.value === 'stream';
-  const entry = stream ? 'cdc' : 'batch';
-  return sources.value
-    .filter((source) =>
-      stream
-        ? sourceAllowedForEntry('kafka', source.type) ||
-          sourceAllowedForEntry('cdc', source.type)
-        : sourceAllowedForEntry(entry, source.type),
-    )
-    .map((source) => ({
-      label: `${source.name}（${createSourceTypeLabel(source.type)}）`,
-      value: source.id,
-    }));
-});
-
-const createTitle = computed(() => {
-  if (createKind.value === 'acceleration') return '新建数据加速任务';
-  if (createPurpose.value === 'batch') return '新建批同步任务';
-  if (createPurpose.value === 'sql') return '新建 SQL 加工任务';
-  if (createPurpose.value === 'kafka' || createPurpose.value === 'cdc') {
-    return '新建流式同步任务';
-  }
-  if (createStep.value === 'sync-kind') return '数据同步 · 选择同步方式';
-  if (createStep.value === 'source') {
-    if (createEntry.value === 'sql') return 'SQL 加工 · 选择同步源';
-    if (createEntry.value === 'sync' && syncKind.value === 'batch') {
-      return '批同步 · 选择同步源';
-    }
-    return '流式同步 · 选择同步源';
-  }
-  return '新建任务';
-});
-
-const sourceStepPlaceholder = computed(() => {
-  if (createEntry.value === 'sql') return '请选择同步源';
-  if (createEntry.value === 'sync' && syncKind.value === 'batch') {
-    return '请选择 MySQL / PostgreSQL 数据源';
-  }
-  return '请选择 Kafka / MySQL / MongoDB 数据源';
-});
 const columns = [
   { title: '任务名', key: 'name', width: 280 },
   { title: '目标表', key: 'target', width: 240 },
@@ -326,14 +457,11 @@ function targetColor(job: SyncJob) {
 }
 
 function modeLabel(job: SyncJob) {
-  if (job.jobType === 'acceleration') return '数据加速';
-  if (job.jobType === 'cdc_yaml') return 'CDC YAML';
-  return { cdc: 'CDC 实时', incremental: '增量', overwrite: '全量' }[job.syncMode] ?? job.syncMode;
+  return jobModeLabel(job);
 }
 
 function modeColor(job: SyncJob) {
-  if (job.jobType === 'acceleration') return 'gold';
-  return { cdc: 'purple', incremental: 'green', overwrite: 'blue' }[job.syncMode] ?? 'default';
+  return jobModeColor(job);
 }
 
 function scheduleLabel(job: SyncJob) {
@@ -350,7 +478,7 @@ function statusColor(status: string) {
 
 function runLabel(status?: JobRunStatus) {
   return status
-    ? { deploying: '发布中', running: '运行中', success: '成功', failed: '失败', canceled: '已取消', offline: '已下线' }[status] ?? status
+    ? { deploying: '发布中', running: '运行中', success: '成功', failed: '失败', canceled: '已取消', offline: '已停止' }[status] ?? status
     : '暂无记录';
 }
 
@@ -364,13 +492,6 @@ function formatDate(value?: string) {
 }
 
 function applyFilters() {
-  void loadJobs(1);
-}
-
-function clearFilters() {
-  search.value = '';
-  syncMode.value = undefined;
-  lastRunStatus.value = undefined;
   void loadJobs(1);
 }
 
@@ -401,9 +522,7 @@ async function loadJobs(targetPage = page.value) {
     jobs.value = response.items;
     total.value = response.total;
     page.value = targetPage;
-    hasLoadedJobs.value = true;
   } catch (cause) {
-    hasLoadedJobs.value = false;
     error.value = cause instanceof Error ? cause.message : '任务列表加载失败';
   } finally {
     loading.value = false;
@@ -413,11 +532,17 @@ async function loadJobs(targetPage = page.value) {
 async function runJobAction(job: SyncJob, action: 'release') {
   actionLoading[actionKey(job.id, action)] = true;
   try {
-    await api.releaseJob(job.id);
+    await api.releaseJob(job.id, job.updatedAt);
     message.success('任务已发布');
     await loadJobs();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '操作失败');
+    const info = parseJobSaveError(cause);
+    if (info.conflict) {
+      message.warning(`${info.message} 列表已刷新，请确认最新内容后再发布。`);
+      await loadJobs();
+    } else {
+      message.error(info.message || '操作失败');
+    }
   } finally {
     actionLoading[actionKey(job.id, action)] = false;
   }
@@ -428,10 +553,10 @@ async function runOfflineAction(job: SyncJob) {
   actionLoading[key] = true;
   try {
     await api.deleteJobRuntime(job.id);
-    message.success('任务已下线，运行资源已清理');
+    message.success('任务已停止，运行资源已清理');
     await loadJobs();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '任务下线失败');
+    message.error(cause instanceof Error ? cause.message : '任务停止失败');
   } finally {
     actionLoading[key] = false;
   }
@@ -452,10 +577,9 @@ function confirmPublish(job: SyncJob) {
 
 function confirmOffline(job: SyncJob) {
   Modal.confirm({
-    title: '下线任务',
-    content: `确认下线任务“${job.name}”并清理 Kubernetes 运行资源吗？任务配置、历史版本和运行记录会保留。`,
-    okText: '确认下线',
-    okType: 'danger',
+    title: '停止任务',
+    content: `确认停止任务“${job.name}”并清理 Kubernetes 运行资源吗？任务配置、历史版本和运行记录会保留。`,
+    okText: '确认停止',
     cancelText: '取消',
     onOk: () => runOfflineAction(job),
   });
@@ -477,10 +601,9 @@ function runBatchOffline() {
   if (!selectedJobIds.value.length) return;
   const ids = [...selectedJobIds.value];
   Modal.confirm({
-    title: '批量下线同步任务',
-    content: `确认下线选中的 ${ids.length} 个同步任务并清理运行资源吗？任务配置会保留。`,
-    okText: '确认下线',
-    okType: 'danger',
+    title: '批量停止同步任务',
+    content: `确认停止选中的 ${ids.length} 个同步任务并清理运行资源吗？任务配置会保留。`,
+    okText: '确认停止',
     cancelText: '取消',
     onOk: () => performBatchOffline(ids),
   });
@@ -491,7 +614,12 @@ async function performBatch() {
   const ids = [...selectedJobIds.value];
   try {
     await Promise.all(
-      ids.map((id) => api.releaseJob(id)),
+      ids.map((id) =>
+        api.releaseJob(
+          id,
+          jobs.value.find((job) => job.id === id)?.updatedAt,
+        ),
+      ),
     );
     message.success(`已发布 ${ids.length} 个任务`);
     selectedJobIds.value = [];
@@ -507,13 +635,32 @@ async function performBatchOffline(ids: string[]) {
     const successCount = results.filter((result) => result.status === 'fulfilled').length;
     const failedCount = results.length - successCount;
     message[failedCount ? 'warning' : 'success'](
-      failedCount ? `批量下线完成：成功 ${successCount} 个，失败 ${failedCount} 个` : `已下线 ${successCount} 个任务`,
+      failedCount ? `批量停止完成：成功 ${successCount} 个，失败 ${failedCount} 个` : `已停止 ${successCount} 个任务`,
     );
     selectedJobIds.value = [];
     await loadJobs();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '批量下线失败');
+    message.error(cause instanceof Error ? cause.message : '批量停止失败');
   }
+}
+
+function sameArtifactPreview(
+  left: Partial<ArtifactPreview> | null | undefined,
+  right: Partial<ArtifactPreview> | null | undefined,
+) {
+  if (!left || !right) return false;
+  if ((left.sql ?? '') !== (right.sql ?? '')) return false;
+  if ((left.flinkDeploymentYaml ?? '') !== (right.flinkDeploymentYaml ?? '')) return false;
+  if ((left.cronJobYaml ?? '') !== (right.cronJobYaml ?? '')) return false;
+  const leftResources = (left.resources ?? {}) as Record<string, unknown>;
+  const rightResources = (right.resources ?? {}) as Record<string, unknown>;
+  const keys = new Set([...Object.keys(leftResources), ...Object.keys(rightResources)]);
+  for (const key of keys) {
+    if (String(leftResources[key] ?? '') !== String(rightResources[key] ?? '')) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function toggleJobComponentMetrics(job: SyncJob) {
@@ -533,7 +680,7 @@ function toggleJobComponentMetrics(job: SyncJob) {
       metricsTogglingJobId.value = job.id;
       try {
         const preview = await api.previewJob(job.id);
-        await api.updateJobArtifacts(job.id, {
+        const desiredArtifacts = {
           cronJobYaml: preview.cronJobYaml,
           flinkDeploymentYaml: patchFlinkDeploymentComponentMetrics(
             preview.flinkDeploymentYaml,
@@ -541,14 +688,35 @@ function toggleJobComponentMetrics(job: SyncJob) {
           ),
           sql: preview.sql,
           resources: preview.resources,
-        });
-        await api.releaseJob(job.id);
+        };
+        const savedArtifacts =
+          (await api.updateJobArtifacts(job.id, desiredArtifacts, job.updatedAt)) ??
+          desiredArtifacts;
+        const latestPreview = await api.previewJob(job.id);
+        const latest = await api.getJob(job.id);
+        if (!sameArtifactPreview(latestPreview, savedArtifacts)) {
+          message.error('任务产物在保存后已被改动，已取消本次发布，请刷新后重试');
+          await loadJobs();
+          return;
+        }
+        if (!latest.updatedAt) {
+          message.error('未获取到任务最新版本，已取消本次发布，请刷新后重试');
+          await loadJobs();
+          return;
+        }
+        await api.releaseJob(job.id, latest.updatedAt);
         message.success(
           enabled ? '组件监控已启用并重新发布' : '组件监控已关闭并重新发布',
         );
         await loadJobs();
       } catch (cause) {
-        message.error(cause instanceof Error ? cause.message : '组件监控更新失败');
+        const info = parseJobSaveError(cause);
+        if (info.conflict) {
+          message.error(`${info.message} 已取消组件监控发布，请刷新后重试。`);
+          await loadJobs();
+        } else {
+          message.error(info.message || '组件监控更新失败');
+        }
       } finally {
         metricsTogglingJobId.value = '';
       }
@@ -562,8 +730,12 @@ function handleMenuClick(event: { key: string }, job: SyncJob) {
   if (key === 'metrics') toggleJobComponentMetrics(job);
   if (key === 'offline') confirmOffline(job);
   if (key === 'clone') {
+    if (isLegacyMongoYamlJob(job)) {
+      void openCopyCdcJob(job);
+      return;
+    }
     cloneSource.value = job;
-    cloneName.value = `${job.name}-副本`;
+    cloneName.value = '';
     cloneOpen.value = true;
   }
   if (key === 'delete') {
@@ -583,6 +755,10 @@ function handleMenuClick(event: { key: string }, job: SyncJob) {
 
 async function submitClone() {
   if (!cloneSource.value) return;
+  if (!cloneName.value.trim()) {
+    message.warning('请输入新任务名');
+    return;
+  }
   const id = cloneSource.value.id;
   actionLoading[actionKey(id, 'clone')] = true;
   try {
@@ -601,11 +777,65 @@ async function submitClone() {
 }
 
 function openJobConfig(job: SyncJob) {
+  if (
+    configOpen.value &&
+    configJobId.value &&
+    configJobId.value !== job.id &&
+    configPanelRef.value?.hasUnsavedChanges
+  ) {
+    Modal.confirm({
+      title: '切换任务前有未保存修改',
+      content: '当前任务的 SQL 或产物尚未保存，切换后将丢失这些修改。确认切换吗？',
+      okText: '放弃修改并切换',
+      okType: 'danger',
+      cancelText: '继续编辑',
+      onOk: () => {
+        configJobId.value = job.id;
+      },
+    });
+    return;
+  }
   configJobId.value = job.id;
   configOpen.value = true;
 }
 
+onBeforeRouteLeave((to) => {
+  const dirty =
+    (configOpen.value && configPanelRef.value?.hasUnsavedChanges) ||
+    (createOpen.value &&
+      createFormRef.value?.hasUnsavedChanges &&
+      (createPurpose.value === 'sql' || createPurpose.value === 'batch'));
+  if (!dirty) return true;
+  Modal.confirm({
+    title: '离开前有未保存修改',
+    content: '当前 SQL 或表单内容尚未保存，离开后将丢失。确认离开吗？',
+    okText: '放弃修改并离开',
+    okType: 'danger',
+    cancelText: '留在当前页',
+    onOk: () => {
+      configOpen.value = false;
+      createOpen.value = false;
+      void router.push(to.fullPath);
+    },
+  });
+  return false;
+});
+
 function closeJobConfig() {
+  if (configPanelRef.value?.hasUnsavedChanges) {
+    Modal.confirm({
+      title: '有未保存的修改',
+      content: '当前 SQL 或任务产物尚未保存，关闭后将丢失这些修改。确认关闭吗？',
+      okText: '放弃修改并关闭',
+      okType: 'danger',
+      cancelText: '继续编辑',
+      onOk: () => {
+        configOpen.value = false;
+        configJobId.value = '';
+      },
+    });
+    return;
+  }
   configOpen.value = false;
   configJobId.value = '';
 }
@@ -630,7 +860,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       <div class="mb-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <span class="text-base font-medium">任务列表</span>
-          <span class="text-sm text-muted-foreground">{{ total }} 个任务</span>
+          <Tag color="blue">{{ total }} 个任务</Tag>
         </div>
       </div>
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -651,7 +881,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
           >
             <a-select-option value="overwrite">全量覆盖</a-select-option>
             <a-select-option value="incremental">增量同步</a-select-option>
-            <a-select-option value="cdc">CDC 实时</a-select-option>
+            <a-select-option value="cdc">CDC 任务</a-select-option>
           </a-select>
           <a-select
             v-model:value="lastRunStatus"
@@ -665,7 +895,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
             <a-select-option value="failed">失败</a-select-option>
             <a-select-option value="deploying">发布中</a-select-option>
             <a-select-option value="canceled">已取消</a-select-option>
-            <a-select-option value="offline">已下线</a-select-option>
+            <a-select-option value="offline">已停止</a-select-option>
           </a-select>
         </Space>
         <Space>
@@ -680,7 +910,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
           <template #action>
             <Space>
               <Button size="small" :disabled="!selectedJobIds.length" @click="runBatch">发布选中</Button>
-              <Button danger size="small" :disabled="!selectedJobIds.length" @click="runBatchOffline">下线选中</Button>
+              <Button size="small" :disabled="!selectedJobIds.length" @click="runBatchOffline">停止选中</Button>
             </Space>
           </template>
       </a-alert>
@@ -697,20 +927,11 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
         :scroll="{ x: 1600 }"
         row-key="id"
       >
-        <template #emptyText>
-          <div class="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground">
-            <span>{{ loading ? '正在加载同步任务…' : error ? '同步任务暂时无法加载' : emptyDescription }}</span>
-            <Space v-if="!loading">
-              <Button v-if="hasFilters && !error" size="small" @click="clearFilters">清除筛选</Button>
-              <Button size="small" @click="loadJobs(1)">{{ error ? '重试' : '刷新' }}</Button>
-            </Space>
-          </div>
-        </template>
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
-            <div class="min-w-0" :title="`${record.name} · ${record.id}`">
-              <div class="truncate font-medium">{{ record.name }}</div>
-              <div class="truncate font-mono text-xs text-muted-foreground" :title="record.id">{{ record.id }}</div>
+            <div class="min-w-0">
+              <div class="truncate font-medium" :title="record.name">{{ record.name }}</div>
+              <div class="truncate text-xs text-muted-foreground" :title="record.id">{{ record.id }}</div>
             </div>
           </template>
           <template v-else-if="column.key === 'target'">
@@ -786,17 +1007,16 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
                 <template #overlay>
                   <a-menu @click="handleMenuClick($event, record)">
                     <a-menu-item key="monitor" :disabled="record.status !== 'published'">同步状态</a-menu-item>
-                    <a-menu-item
-                      key="offline"
-                      danger
-                      :disabled="record.status !== 'published' || actionLoading[actionKey(record.id, 'offline')]"
-                    >
-                      {{ actionLoading[actionKey(record.id, 'offline')] ? '下线中...' : '下线任务' }}
-                    </a-menu-item>
                     <a-menu-item v-if="record.syncMode === 'cdc'" key="metrics" :disabled="metricsTogglingJobId === record.id">
                       {{ metricsTogglingJobId === record.id ? '更新中...' : record.componentMetricsEnabled ? '关闭组件监控' : '启用组件监控' }}
                     </a-menu-item>
                     <a-menu-item key="clone">克隆任务</a-menu-item>
+                    <a-menu-item
+                      key="offline"
+                      :disabled="record.status !== 'published' || actionLoading[actionKey(record.id, 'offline')]"
+                    >
+                      {{ actionLoading[actionKey(record.id, 'offline')] ? '停止中...' : '停止任务' }}
+                    </a-menu-item>
                     <a-menu-item danger key="delete">删除任务</a-menu-item>
                   </a-menu>
                 </template>
@@ -807,12 +1027,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       </a-table>
 
       <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <span class="text-sm text-muted-foreground">
-          <template v-if="hasLoadedJobs">
-            第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个任务 · {{ authState.currentTenantName || '当前空间' }}
-          </template>
-          <template v-else>任务数量暂不可用 · {{ authState.currentTenantName || '当前空间' }}</template>
-        </span>
+        <span class="text-sm text-muted-foreground">第 {{ page }} / {{ pageCount }} 页 · 共 {{ total }} 个任务</span>
         <a-pagination
           :current="page"
           :page-size="pageSize"
@@ -833,14 +1048,9 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
       :body-style="{ maxHeight: '68vh', overflowY: 'auto' }"
       centered
       :width="780"
-      destroy-on-close
       @cancel="closeCreate"
     >
-      <a-alert v-if="createError" :message="createError" class="mb-4" show-icon type="error">
-        <template v-if="createStep === 'source' && !sourceStepOptions.length" #action>
-          <Button size="small" @click="loadCreateSources">重试</Button>
-        </template>
-      </a-alert>
+      <a-alert v-if="createError" :message="createError" class="mb-4" show-icon type="error" />
       <template v-if="createKind === 'picker'">
         <div v-if="createStep === 'entry'" class="grid grid-cols-1 gap-4 md:grid-cols-3">
           <a-card hoverable class="cursor-pointer" @click="chooseEntry('sync')">
@@ -849,7 +1059,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
           </a-card>
           <a-card hoverable class="cursor-pointer" @click="chooseEntry('sql')">
             <template #title>SQL 加工</template>
-            <div class="text-sm text-muted-foreground">选择同步源，自己定义清洗、关联、聚合和建模逻辑。</div>
+            <div class="text-sm text-muted-foreground">自己定义清洗、关联、聚合和建模逻辑。</div>
           </a-card>
           <a-card hoverable class="cursor-pointer" @click="chooseEntry('acceleration')">
             <template #title>数据加速</template>
@@ -860,7 +1070,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
         <div v-else-if="createStep === 'sync-kind'" class="grid grid-cols-1 gap-4 md:grid-cols-2">
           <a-card hoverable class="cursor-pointer" @click="chooseSyncKind('batch')">
             <template #title>批同步</template>
-            <div class="text-sm text-muted-foreground">一次性、定时或按字段增量搬表，支持 MySQL / PostgreSQL 等批源。</div>
+            <div class="text-sm text-muted-foreground">一次性、定时或按字段增量搬表，支持 PostgreSQL 的库 / Schema / 表。</div>
           </a-card>
           <a-card hoverable class="cursor-pointer" @click="chooseSyncKind('stream')">
             <template #title>流式同步</template>
@@ -869,51 +1079,67 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
         </div>
 
         <div v-else class="space-y-4">
-          <a-alert v-if="createSourcesLoading" :message="sources.length ? '正在刷新数据源' : '正在加载数据源'" show-icon type="info" />
-          <a-form v-else-if="sourceStepOptions.length" layout="vertical">
-            <a-form-item label="同步源">
-              <a-select v-model:value="createSourceId" :options="sourceStepOptions" option-filter-prop="label" :placeholder="sourceStepPlaceholder" show-search />
-            </a-form-item>
-          </a-form>
-          <a-empty v-else :description="createEntry === 'sql' ? '暂无可用数据源' : syncKind === 'batch' ? '暂无 MySQL 或 PostgreSQL 批同步数据源' : '暂无 Kafka、MySQL 或 MongoDB 数据源'" />
+          <a-spin :spinning="pgCapabilityLoading">
+            <a-select
+              v-model:value="createSourceId"
+              class="w-full"
+              option-label-prop="label"
+              placeholder="选择同步源"
+              :options="sourceStepOptions"
+              show-search
+            />
+          </a-spin>
         </div>
 
         <div class="mt-5 flex justify-end gap-2">
           <Button @click="closeCreate">取消</Button>
           <Button v-if="createStep !== 'entry'" @click="stepBack">上一步</Button>
-          <Button v-if="createStep === 'source'" :disabled="!createSourceId" type="primary" @click="confirmCreateSource">下一步</Button>
+          <Button
+            v-if="createStep === 'source'"
+            type="primary"
+            @click="confirmSource"
+          >下一步</Button>
         </div>
       </template>
 
+
       <JobAccelerationForm
-        v-else-if="createKind === 'acceleration'"
+        v-if="createKind === 'acceleration'"
         mode="create"
         show-back
-        @back="backFromCreateForm"
+        @back="backToEntries"
         @cancel="closeCreate"
-        @saved="handleCreateSaved"
+        @saved="handleCreateAccelerationSaved"
       />
+
       <JobCdcYamlForm
         v-else-if="createKind === 'cdc_yaml'"
-        :key="`cdc-${createSourceId ?? ''}`"
-        :initial-source-id="createSourceId ?? ''"
-        mode="create"
+        :key="createCopyJob ? `cdc-copy-${createCopyJob.id}` : `cdc-${createPurpose}`"
+        :default-target-catalog="lakehouseCatalog"
+        :initial-source-id="createSourceId"
+        :job="createCopyJob ?? undefined"
+        :lakehouse-available="lakehouseAvailable"
+        :mode="createCopyJob ? 'copy' : 'create'"
         show-back
-        @back="backFromCreateForm"
+        @back="handleCreateFormBack"
         @cancel="closeCreate"
-        @saved="handleCreateSaved"
+        @saved="handleCreateCdcSaved"
       />
+
       <JobSqlForm
         v-else-if="createKind === 'sql_sync'"
-        :key="`sql-${createPurpose ?? ''}-${createSourceId ?? ''}`"
+        ref="createFormRef"
+        :key="`sql-${createPurpose}`"
+        :batch-readonly="createPurpose === 'batch'"
         :creation-purpose="createPurpose"
-        :initial-source-id="createSourceId ?? ''"
+        :initial-source-id="createSourceId"
         mode="create"
         show-back
-        @back="backFromCreateForm"
+        @back="handleCreateFormBack"
         @cancel="closeCreate"
-        @saved="handleCreateSaved"
+        @saved="handleCreateSqlSaved"
       />
+
     </a-modal>
 
     <a-drawer
@@ -926,6 +1152,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
     >
       <JobConfigPanel
         v-if="configJobId"
+        ref="configPanelRef"
         :job-id="configJobId"
         @close="closeJobConfig"
         @saved="handleJobConfigSaved"
@@ -935,7 +1162,7 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
 
     <a-modal v-model:open="cloneOpen" title="克隆同步任务" :confirm-loading="Boolean(cloneSource && actionLoading[actionKey(cloneSource.id, 'clone')])" @ok="submitClone">
       <a-form layout="vertical">
-        <a-form-item label="新任务名" required><a-input v-model:value="cloneName" /></a-form-item>
+        <a-form-item label="新任务名" required><a-input v-model:value="cloneName" placeholder="请输入新任务名" /></a-form-item>
         <a-form-item label="继承内容"><Space direction="vertical"><Checkbox v-model:checked="cloneOptions.copySqlOverride">SQL 产物</Checkbox><Checkbox v-model:checked="cloneOptions.copyFlinkDeploymentOverride">FlinkDeployment 产物</Checkbox><Checkbox v-model:checked="cloneOptions.copyCronJobOverride">CronJob 产物</Checkbox></Space></a-form-item>
       </a-form>
     </a-modal>
