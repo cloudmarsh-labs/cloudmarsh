@@ -22,6 +22,7 @@ var jobListColumns = []string{
 	"resource_scope",
 	"created_by",
 	"job_type",
+	"creation_purpose",
 	"name",
 	"runtime_name",
 	"clone_source_job_id",
