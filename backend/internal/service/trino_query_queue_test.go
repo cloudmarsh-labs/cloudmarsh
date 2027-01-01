@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,73 @@ func TestTrinoQueryQueueCompleteFlow(t *testing.T) {
 	}
 	if _, err := queue.Result(second.ID, owner); err == nil {
 		t.Fatal("cancelled query returned a result")
+	}
+}
+
+func TestTrinoQueryQueueStartBeforeSubmitAndResubmitAfterIdle(t *testing.T) {
+	keyPath := writeTestPrivateKey(t, newTestRSAKey(t))
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"trino-query","columns":[{"name":"status","type":"varchar"}],"data":[["complete"]],"stats":{"state":"FINISHED"}}`))
+	}))
+	defer server.Close()
+	cfg := testTrinoConfig(server.URL, keyPath)
+	queue := NewTrinoQueryQueue(cfg, NewTrinoQueryService(cfg, newTestAuthService(t, keyPath)))
+	owner := AuthContext{User: AuthUser{ID: "owner", Username: "owner"}, CurrentTenantID: "tenant"}
+	queue.Start()
+	defer queue.Stop()
+
+	// Give the started workers time to idle-wait before the first submission.
+	time.Sleep(50 * time.Millisecond)
+
+	first, err := queue.Submit(owner, TrinoQuerySubmitInput{SQL: "SELECT 1", GroupID: "adhoc"})
+	if err != nil {
+		t.Fatalf("Submit(first) error = %v", err)
+	}
+	if _, err := waitTrinoQueueEntries(queue, owner, 1); err != nil {
+		t.Fatalf("wait for first query: %v", err)
+	}
+	if _, err := queue.Result(first.ID, owner); err != nil {
+		t.Fatalf("Result(first) error = %v", err)
+	}
+
+	// Let the worker return to idle after the first completion and submit again.
+	time.Sleep(50 * time.Millisecond)
+
+	second, err := queue.Submit(owner, TrinoQuerySubmitInput{SQL: "SELECT 2", GroupID: "adhoc"})
+	if err != nil {
+		t.Fatalf("Submit(second) error = %v", err)
+	}
+	if _, err := waitTrinoQueueEntries(queue, owner, 2); err != nil {
+		t.Fatalf("wait for second query: %v", err)
+	}
+	result, err := queue.Result(second.ID, owner)
+	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != "complete" {
+		t.Fatalf("Result(second) = %#v, error = %v", result, err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("Trino request count = %d, want 2", got)
+	}
+}
+
+func TestTrinoQueryQueueStopWakesIdleWorkers(t *testing.T) {
+	keyPath := writeTestPrivateKey(t, newTestRSAKey(t))
+	cfg := testTrinoConfig("http://127.0.0.1:1", keyPath)
+	queue := NewTrinoQueryQueue(cfg, NewTrinoQueryService(cfg, newTestAuthService(t, keyPath)))
+	queue.Start()
+	time.Sleep(50 * time.Millisecond)
+
+	done := make(chan struct{})
+	go func() {
+		queue.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop did not unblock idle workers")
 	}
 }
 
