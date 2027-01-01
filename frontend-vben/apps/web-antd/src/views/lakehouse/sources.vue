@@ -14,6 +14,11 @@ import {
   type SourceTable,
   type UpdateSourcePayload,
 } from '#/lakehouse-api';
+import {
+  sourceProbeDatabaseNames,
+  sourceProbeLabels,
+  sourceProbeTableColumns,
+} from './utils/sourceProbe';
 
 const loading = ref(false);
 const saving = ref(false);
@@ -35,6 +40,8 @@ const excelMessage = ref<{ text: string; type: 'error' | 'info' | 'success' } | 
 
 const tablesOpen = ref(false);
 const tablesLoading = ref(false);
+let tablesRequestSeq = 0;
+let discoveryRequestSeq = 0;
 const discoveryLoading = ref(false);
 const activeSource = ref<LakehouseSource | null>(null);
 const tables = ref<SourceTable[]>([]);
@@ -71,13 +78,17 @@ const sourceColumns = [
   { title: '状态 / 最近测试', key: 'status', width: 200 },
   { title: '操作', key: 'actions', width: 260, fixed: 'right' as const },
 ];
-const tableColumns = [
-  { title: '数据库', dataIndex: 'databaseName', key: 'databaseName', width: 160 },
-  { title: '表名', dataIndex: 'tableName', key: 'tableName', width: 220 },
-  { title: '主键', dataIndex: 'primaryKey', key: 'primaryKey', width: 140 },
-  { title: '更新时间字段', dataIndex: 'updateColumn', key: 'updateColumn', width: 160 },
-  { title: '最近探测', dataIndex: 'lastDiscoveredAt', key: 'lastDiscoveredAt' },
-];
+const probeLabels = computed(() => sourceProbeLabels(activeSource.value?.type));
+const tableColumns = computed(() =>
+  sourceProbeTableColumns(activeSource.value?.type),
+);
+const probeDrawerTitle = computed(
+  () => `${activeSource.value?.name ?? '数据源'} · ${probeLabels.value.title}`,
+);
+
+function sourceProbeActionLabel(type?: string | null) {
+  return sourceProbeLabels(type).action;
+}
 
 function resetForm() {
   Object.assign(sourceForm, { name: '', type: 'mysql', protocol: undefined, host: '', port: 3306, databaseName: '', username: '', password: '', connectionUri: '', connectionOptions: '', brokers: '', topic: '', consumerGroup: '', securityProtocol: 'PLAINTEXT' as KafkaSecurityProtocol });
@@ -323,47 +334,86 @@ async function testSource(source: LakehouseSource) {
 function closeTables() {
   tablesOpen.value = false;
   activeSource.value = null;
+  discoveryRequestSeq += 1;
+  discoveryLoading.value = false;
 }
 
 function openTables(source: LakehouseSource) {
   activeSource.value = source;
   tablesOpen.value = true;
+  tables.value = [];
+  databaseNames.value = [];
+  tableTotal.value = 0;
   tablePage.value = 1;
   tablePageSize.value = 20;
   tableQuery.value = '';
   tableDatabase.value = undefined;
+  discoveryRequestSeq += 1;
+  discoveryLoading.value = false;
   void loadTables();
 }
 
 async function loadTables() {
-  if (!activeSource.value) return;
+  const source = activeSource.value;
+  if (!source) return;
+  const seq = ++tablesRequestSeq;
   tablesLoading.value = true;
   try {
-    const result = await api.getSourceTables(activeSource.value.id, tablePage.value, tablePageSize.value, { query: tableQuery.value, database: tableDatabase.value });
+    const showDatabase = sourceProbeLabels(source.type).showDatabase;
+    const result = await api.getSourceTables(source.id, tablePage.value, tablePageSize.value, {
+      query: tableQuery.value,
+      database: showDatabase ? tableDatabase.value : undefined,
+    });
+    if (seq !== tablesRequestSeq || activeSource.value?.id !== source.id) {
+      return;
+    }
     tables.value = result.items ?? [];
     tableTotal.value = Number(result.total ?? 0);
     tablePage.value = Number(result.page ?? tablePage.value);
     tablePageSize.value = Number(result.pageSize ?? tablePageSize.value);
-    databaseNames.value = result.databaseNames ?? [];
+    databaseNames.value = sourceProbeDatabaseNames(
+      source.type,
+      result.databaseNames,
+    );
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '源表加载失败');
+    if (seq !== tablesRequestSeq || activeSource.value?.id !== source.id) {
+      return;
+    }
+    message.error(
+      cause instanceof Error
+        ? cause.message
+        : sourceProbeLabels(source.type).loadFailed,
+    );
   } finally {
-    tablesLoading.value = false;
+    if (seq === tablesRequestSeq) tablesLoading.value = false;
   }
 }
 
 async function discoverTables() {
-  if (!activeSource.value) return;
+  const source = activeSource.value;
+  if (!source) return;
+  const seq = ++discoveryRequestSeq;
   discoveryLoading.value = true;
+  const labels = sourceProbeLabels(source.type);
   try {
-    const result = await api.discoverSource(activeSource.value.id, tableDatabase.value ? [tableDatabase.value] : undefined);
-    message.success(`探测完成，发现 ${result.discoveredCount} 张表`);
+    const databases =
+      labels.showDatabase && tableDatabase.value
+        ? [tableDatabase.value]
+        : undefined;
+    const result = await api.discoverSource(source.id, databases);
+    if (seq !== discoveryRequestSeq || activeSource.value?.id !== source.id) {
+      return;
+    }
+    message.success(labels.discoverSuccess(result.discoveredCount));
     tablePage.value = 1;
     await loadTables();
   } catch (cause) {
-    message.error(cause instanceof Error ? cause.message : '探表失败');
+    if (seq !== discoveryRequestSeq || activeSource.value?.id !== source.id) {
+      return;
+    }
+    message.error(cause instanceof Error ? cause.message : labels.discoverFailed);
   } finally {
-    discoveryLoading.value = false;
+    if (seq === discoveryRequestSeq) discoveryLoading.value = false;
   }
 }
 
@@ -439,7 +489,7 @@ onMounted(loadSources);
             <Tag :color="sourceColor(record)">{{ sourceStatusLabel(record.status) }}</Tag>
             <div class="mt-1 text-xs text-muted-foreground">{{ record.lastTestedAt ? formatDate(record.lastTestedAt) : '未测试' }}</div>
           </template>
-          <template v-else-if="column.key === 'actions'"><Space :size="0"><a-button type="link" @click="openEdit(record)">编辑</a-button><a-button type="link" @click="testSource(record)">测试</a-button><a-button type="link" @click="openTables(record)">探表</a-button><a-button danger type="link" @click="confirmDelete(record)">删除</a-button></Space></template>
+          <template v-else-if="column.key === 'actions'"><Space :size="0"><a-button type="link" @click="openEdit(record)">编辑</a-button><a-button type="link" @click="testSource(record)">测试</a-button><a-button type="link" @click="openTables(record)">{{ sourceProbeActionLabel(record.type) }}</a-button><a-button danger type="link" @click="confirmDelete(record)">删除</a-button></Space></template>
         </template>
       </a-table>
     </Card>
@@ -465,8 +515,8 @@ onMounted(loadSources);
       </div></a-form>
     </a-modal>
 
-    <a-drawer :open="tablesOpen" :title="`${activeSource?.name ?? '数据源'} · 源表`" width="760px" @close="closeTables">
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3"><Space wrap><a-input-search v-model:value="tableQuery" allow-clear placeholder="搜索库名 / 表名" style="width: 220px" @search="() => { tablePage = 1; loadTables(); }" /><a-select v-model:value="tableDatabase" allow-clear placeholder="数据库" style="width: 150px" @change="() => { tablePage = 1; loadTables(); }"><a-select-option v-for="database in databaseNames" :key="database" :value="database">{{ database }}</a-select-option></a-select></Space><Button :loading="discoveryLoading" type="primary" @click="discoverTables">重新探表</Button></div>
+    <a-drawer :open="tablesOpen" :title="probeDrawerTitle" width="760px" @close="closeTables">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3"><Space wrap><a-input-search v-model:value="tableQuery" allow-clear :placeholder="probeLabels.searchPlaceholder" style="width: 220px" @search="() => { tablePage = 1; loadTables(); }" /><a-select v-if="probeLabels.showDatabase" v-model:value="tableDatabase" allow-clear placeholder="数据库" style="width: 150px" @change="() => { tablePage = 1; loadTables(); }"><a-select-option v-for="database in databaseNames" :key="database" :value="database">{{ database }}</a-select-option></a-select></Space><Button :loading="discoveryLoading" type="primary" @click="discoverTables">{{ probeLabels.discover }}</Button></div>
       <a-table :columns="tableColumns" :data-source="tables" :loading="tablesLoading" :pagination="{ current: tablePage, pageSize: tablePageSize, total: tableTotal, showSizeChanger: true }" :scroll="{ x: 760 }" row-key="id" @change="(pagination: { current?: number; pageSize?: number }) => { tablePage = pagination.current ?? 1; tablePageSize = pagination.pageSize ?? 20; loadTables(); }" />
     </a-drawer>
 

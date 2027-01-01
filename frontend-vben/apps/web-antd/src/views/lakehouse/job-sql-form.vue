@@ -25,6 +25,7 @@ const props = defineProps<{
   mode: 'create' | 'edit';
   saving?: boolean;
   showBack?: boolean;
+  creationPurpose?: 'batch' | 'cdc' | 'kafka' | 'sql';
   initialSourceId?: string;
 }>();
 
@@ -112,6 +113,17 @@ const sourceType = computed(() =>
     : normalizeType(selectedSource.value?.type ?? props.job?.sourceCatalog),
 );
 const isKafkaSource = computed(() => sourceType.value === 'kafka');
+const isBatchCreation = computed(
+  () => props.mode === 'create' && props.creationPurpose === 'batch',
+);
+const taskKindLabel = computed(() => {
+  if (props.mode !== 'create') return 'SQL 加工';
+  if (props.creationPurpose === 'batch') return '批同步';
+  if (props.creationPurpose === 'kafka' || props.creationPurpose === 'cdc') {
+    return '实时同步';
+  }
+  return 'SQL 加工';
+});
 const targetSourceType = computed(
   () => sources.value.find((source) => source.id === form.targetSourceId)?.type ?? '',
 );
@@ -214,6 +226,12 @@ const cdcStartupModeOptions = computed(() =>
 );
 const syncModeOptions = computed(() => {
   const cdc = { label: 'CDC 实时', value: 'cdc' };
+  if (isBatchCreation.value) {
+    return [
+      { label: '全量覆盖', value: 'overwrite' },
+      { label: '增量同步', value: 'incremental' },
+    ];
+  }
   if (sourceType.value === 'kafka') {
     const current = form.syncMode === 'incremental'
       ? { label: '增量同步', value: 'incremental' as const }
@@ -419,8 +437,8 @@ function handleTargetChange() {
 
 function alignEndpointModes() {
   const sourceKind = form.sourceId === '__lakehouse__' ? 'lakehouse' : sourceType.value;
-  const supportsCdc = (sourceKind === 'mysql' || sourceKind === 'mongodb' || sourceKind === 'kafka') && targetIsLakehouse.value;
-  if (sourceKind === 'mongodb' && targetIsLakehouse.value) {
+  const supportsCdc = !isBatchCreation.value && (sourceKind === 'mysql' || sourceKind === 'mongodb' || sourceKind === 'kafka') && targetIsLakehouse.value;
+  if (!isBatchCreation.value && sourceKind === 'mongodb' && targetIsLakehouse.value) {
     form.syncMode = 'cdc';
   } else if (form.syncMode === 'cdc' && !supportsCdc) {
     form.syncMode = 'overwrite';
@@ -529,20 +547,26 @@ async function initialize() {
     if (props.mode === 'edit' && props.job) {
       applyJob(props.job);
     } else {
-      const selectedKafka = sources.value.find(
-        (item) =>
-          item.id === initialCreateSourceId &&
-          normalizeType(item.type) === 'kafka',
-      );
-      const source = initialCreateSourceId
-        ? selectedKafka
-        : sources.value[0];
-      if (initialCreateSourceId && !source) {
+      const isLakehouseInitial = initialCreateSourceId === '__lakehouse__';
+      const initialSource = initialCreateSourceId && !isLakehouseInitial
+        ? sources.value.find((item) => item.id === initialCreateSourceId)
+        : undefined;
+      if (initialCreateSourceId && !isLakehouseInitial && !initialSource) {
         message.error('所选数据源已不可用，请返回重新选择');
         return;
       }
+      const source = initialCreateSourceId
+        ? initialSource
+        : sources.value[0];
       form.sourceId = source?.id ?? '';
-      form.sourceDatabase = source?.databaseName ?? '';
+      if (isLakehouseInitial) {
+        form.sourceId = '__lakehouse__';
+        form.sourceCatalog = 'lakehouse';
+        form.sourceDatabase = '';
+      } else {
+        form.sourceCatalog = source?.type ?? form.sourceCatalog;
+        form.sourceDatabase = source?.databaseName ?? '';
+      }
     }
     if (isKafkaSource.value) {
       form.kafka.consumerGroup = form.kafka.consumerGroup || '';
@@ -962,7 +986,7 @@ defineExpose({ applyArtifact, form, ready, saving, submit, syncArtifactFromForm 
     :show-incremental-config="showIncrementalConfig"
     :show-task-kind-back="showBack ?? false"
     :task-back-label="props.initialSourceId ? '返回数据源选择' : '重新选择任务类型'"
-    :task-kind-label="initialCreateSourceId ? '实时同步' : 'SQL 加工'"
+    :task-kind-label="taskKindLabel"
     :source-database-options="sourceDatabaseOptions"
     :source-is-lakehouse="sourceIsLakehouse"
     :source-lakehouse-options="sourceLakehouseOptions"

@@ -7,6 +7,13 @@ import { Page } from '@vben/common-ui';
 import JobAccelerationForm from './job-acceleration-form.vue';
 import JobCdcYamlForm from './job-cdc-yaml-form.vue';
 import JobSqlForm from './job-sql-form.vue';
+import {
+  isCdcSourceType,
+  isKafkaSourceType,
+  isPostgresSourceType,
+  sourceAllowedForEntry,
+  type JobCreationPurpose,
+} from './utils/jobCreation';
 import { patchFlinkDeploymentComponentMetrics } from './utils/flinkComponentMetrics';
 import JobConfigPanel from './job-config-panel.vue';
 
@@ -47,16 +54,15 @@ const cloneOpen = ref(false);
 const cloneSource = ref<SyncJob | null>(null);
 const cloneName = ref('');
 const cloneOptions = reactive({ copySqlOverride: true, copyFlinkDeploymentOverride: true, copyCronJobOverride: true });
-const createKind = ref<'picker' | 'realtime_source' | 'realtime_kafka' | 'realtime_cdc' | 'sql_sync' | 'acceleration'>('picker');
+type CreateEntry = 'acceleration' | 'sql' | 'sync';
+type SyncKind = 'batch' | 'stream';
+type CreateStep = 'entry' | 'source' | 'sync-kind';
+const createStep = ref<CreateStep>('entry');
+const createEntry = ref<CreateEntry>('sync');
+const syncKind = ref<SyncKind>('batch');
+const createKind = ref<'picker' | 'sql_sync' | 'cdc_yaml' | 'acceleration'>('picker');
+const createPurpose = ref<JobCreationPurpose | undefined>();
 const createSourceId = ref<string>();
-const createTitles = {
-  picker: '新建任务',
-  realtime_source: '新建实时同步任务',
-  realtime_kafka: '新建实时同步任务',
-  realtime_cdc: '新建实时同步任务',
-  sql_sync: '新建同步任务',
-  acceleration: '新建数据加速任务',
-};
 
 async function loadCreateSources() {
   if (createSourcesLoading.value) return;
@@ -64,7 +70,10 @@ async function loadCreateSources() {
   createError.value = '';
   try {
     sources.value = await api.getUsableSources();
-    if (!realtimeSources.value.some((source) => source.id === createSourceId.value)) {
+    if (
+      createSourceId.value &&
+      !sourceStepOptions.value.some((option) => option.value === createSourceId.value)
+    ) {
       createSourceId.value = undefined;
     }
   } catch (cause) {
@@ -75,37 +84,108 @@ async function loadCreateSources() {
 }
 
 function openCreate() {
-  resetCreateKind();
   createOpen.value = true;
+  resetCreateFlow();
+  if (!sources.value.length) void loadCreateSources();
 }
 
-function selectCreateKind(kind: 'acceleration' | 'realtime_source' | 'sql_sync') {
-  createKind.value = kind;
-  if (kind === 'realtime_source') void loadCreateSources();
-}
-
-function resetCreateKind() {
-  createKind.value = 'picker';
+function resetCreateFlow() {
+  createStep.value = 'entry';
+  createEntry.value = 'sync';
+  syncKind.value = 'batch';
   createSourceId.value = undefined;
+  createPurpose.value = undefined;
   createError.value = '';
+  createKind.value = 'picker';
+}
+
+function chooseEntry(entry: CreateEntry) {
+  createEntry.value = entry;
+  createSourceId.value = undefined;
+  createPurpose.value = undefined;
+  createError.value = '';
+  createKind.value = 'picker';
+  if (entry === 'acceleration') {
+    createKind.value = 'acceleration';
+    return;
+  }
+  if (entry === 'sql') {
+    createStep.value = 'source';
+    return;
+  }
+  createStep.value = 'sync-kind';
+}
+
+function chooseSyncKind(kind: SyncKind) {
+  syncKind.value = kind;
+  createSourceId.value = undefined;
+  createPurpose.value = undefined;
+  createError.value = '';
+  createKind.value = 'picker';
+  createStep.value = 'source';
+}
+
+function stepBack() {
+  createError.value = '';
+  createSourceId.value = undefined;
+  createPurpose.value = undefined;
+  createKind.value = 'picker';
+  if (createStep.value === 'source' && createEntry.value !== 'sql') {
+    createStep.value = 'sync-kind';
+    return;
+  }
+  resetCreateFlow();
+}
+
+function confirmCreateSource() {
+  createError.value = '';
+  if (!createSourceId.value) {
+    createError.value = '请选择同步源';
+    return;
+  }
+  if (createEntry.value === 'sql') {
+    createPurpose.value = 'sql';
+    createKind.value = 'sql_sync';
+    return;
+  }
+  if (syncKind.value === 'batch') {
+    createPurpose.value = 'batch';
+    createKind.value = 'sql_sync';
+    return;
+  }
+  const source = sources.value.find((item) => item.id === createSourceId.value);
+  if (!source) {
+    createSourceId.value = undefined;
+    createError.value = '所选数据源已不可用，请重新选择';
+    return;
+  }
+  if (isKafkaSourceType(source.type)) {
+    createPurpose.value = 'kafka';
+    createKind.value = 'sql_sync';
+    return;
+  }
+  if (isCdcSourceType(source.type)) {
+    createPurpose.value = 'cdc';
+    createKind.value = 'cdc_yaml';
+    return;
+  }
+  createError.value = '当前数据源暂不支持流式同步';
 }
 
 function backFromCreateForm() {
-  if (createKind.value === 'realtime_kafka' || createKind.value === 'realtime_cdc') {
-    createKind.value = 'realtime_source';
+  if (createKind.value === 'acceleration') {
+    resetCreateFlow();
     return;
   }
-  resetCreateKind();
-}
-
-function selectRealtimeSource() {
-  const source = realtimeSources.value.find((item) => item.id === createSourceId.value);
-  if (!source) return;
-  createKind.value = source.type === 'kafka' ? 'realtime_kafka' : 'realtime_cdc';
+  createError.value = '';
+  createPurpose.value = undefined;
+  createKind.value = 'picker';
+  createStep.value = 'source';
 }
 
 function closeCreate() {
   createOpen.value = false;
+  resetCreateFlow();
 }
 
 async function handleCreateSaved() {
@@ -128,18 +208,72 @@ const emptyDescription = computed(() => {
     ? `空间“${tenant}”没有符合筛选条件的同步任务`
     : `空间“${tenant}”还没有同步任务`;
 });
-const realtimeSourceTypes = new Map([
-  ['kafka', 'Kafka'],
-  ['mysql', 'MySQL'],
-  ['mongodb', 'MongoDB'],
-]);
-const realtimeSources = computed(() => sources.value.filter((source) => realtimeSourceTypes.has(source.type)));
-const realtimeSourceOptions = computed(() =>
-  realtimeSources.value.map((source) => ({
-    label: `${source.name}（${realtimeSourceTypes.get(source.type)}）`,
-    value: source.id,
-  })),
-);
+const sourceTypeLabels: Record<string, string> = {
+  mysql: 'MySQL',
+  postgresql: 'PostgreSQL',
+  mongodb: 'MongoDB',
+  kafka: 'Kafka',
+  clickhouse: 'ClickHouse',
+  excel: 'Excel',
+};
+
+function createSourceTypeLabel(type?: string) {
+  const normalized = String(type ?? '').toLowerCase();
+  if (isKafkaSourceType(normalized)) return 'Kafka';
+  if (isPostgresSourceType(normalized)) return 'PostgreSQL';
+  return sourceTypeLabels[normalized] ?? type ?? '';
+}
+
+const sourceStepOptions = computed(() => {
+  if (createEntry.value === 'sql' && createStep.value === 'source') {
+    return [
+      { label: '平台湖仓 lakehouse', value: '__lakehouse__' },
+      ...sources.value.map((source) => ({
+        label: `${source.name}（${createSourceTypeLabel(source.type)}）`,
+        value: source.id,
+      })),
+    ];
+  }
+  const stream = createEntry.value === 'sync' && syncKind.value === 'stream';
+  const entry = stream ? 'cdc' : 'batch';
+  return sources.value
+    .filter((source) =>
+      stream
+        ? sourceAllowedForEntry('kafka', source.type) ||
+          sourceAllowedForEntry('cdc', source.type)
+        : sourceAllowedForEntry(entry, source.type),
+    )
+    .map((source) => ({
+      label: `${source.name}（${createSourceTypeLabel(source.type)}）`,
+      value: source.id,
+    }));
+});
+
+const createTitle = computed(() => {
+  if (createKind.value === 'acceleration') return '新建数据加速任务';
+  if (createPurpose.value === 'batch') return '新建批同步任务';
+  if (createPurpose.value === 'sql') return '新建 SQL 加工任务';
+  if (createPurpose.value === 'kafka' || createPurpose.value === 'cdc') {
+    return '新建流式同步任务';
+  }
+  if (createStep.value === 'sync-kind') return '数据同步 · 选择同步方式';
+  if (createStep.value === 'source') {
+    if (createEntry.value === 'sql') return 'SQL 加工 · 选择同步源';
+    if (createEntry.value === 'sync' && syncKind.value === 'batch') {
+      return '批同步 · 选择同步源';
+    }
+    return '流式同步 · 选择同步源';
+  }
+  return '新建任务';
+});
+
+const sourceStepPlaceholder = computed(() => {
+  if (createEntry.value === 'sql') return '请选择同步源';
+  if (createEntry.value === 'sync' && syncKind.value === 'batch') {
+    return '请选择 MySQL / PostgreSQL 数据源';
+  }
+  return '请选择 Kafka / MySQL / MongoDB 数据源';
+});
 const columns = [
   { title: '任务名', key: 'name', width: 280 },
   { title: '目标表', key: 'target', width: 240 },
@@ -695,35 +829,62 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
     <a-modal
       :open="createOpen"
       :footer="null"
-      :title="createTitles[createKind]"
+      :title="createTitle"
       :body-style="{ maxHeight: '68vh', overflowY: 'auto' }"
       centered
-      :width="720"
+      :width="780"
       destroy-on-close
       @cancel="closeCreate"
     >
-      <div v-if="createKind === 'picker'" class="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('sql_sync')"><template #title>SQL 加工任务</template><div class="text-sm text-muted-foreground">批入湖、跑批和常规建模任务</div></a-card>
-        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('realtime_source')"><template #title>实时同步</template><div class="text-sm text-muted-foreground">Kafka / MySQL / MongoDB 实时同步到湖仓</div></a-card>
-        <a-card hoverable class="cursor-pointer" @click="selectCreateKind('acceleration')"><template #title>数据加速任务</template><div class="text-sm text-muted-foreground">湖仓表同步到 ClickHouse</div></a-card>
-      </div>
-      <div v-else-if="createKind === 'realtime_source'" class="space-y-4">
-        <Button type="link" class="px-0" @click="resetCreateKind">重新选择任务类型</Button>
-        <a-alert v-if="createSourcesLoading" :message="sources.length ? '正在刷新数据源' : '正在加载数据源'" show-icon type="info" />
-        <a-alert v-else-if="createError" :message="createError" show-icon type="error">
-          <template #action><Button size="small" @click="loadCreateSources">重试</Button></template>
-        </a-alert>
-        <a-form v-else-if="realtimeSourceOptions.length" layout="vertical">
-          <a-form-item label="同步源">
-            <a-select v-model:value="createSourceId" :options="realtimeSourceOptions" option-filter-prop="label" placeholder="请选择数据源" show-search />
-          </a-form-item>
-          <div class="flex justify-end gap-2">
-            <Button @click="closeCreate">取消</Button>
-            <Button :disabled="!createSourceId" type="primary" @click="selectRealtimeSource">下一步</Button>
-          </div>
-        </a-form>
-        <a-empty v-else description="暂无 Kafka、MySQL 或 MongoDB 数据源" />
-      </div>
+      <a-alert v-if="createError" :message="createError" class="mb-4" show-icon type="error">
+        <template v-if="createStep === 'source' && !sourceStepOptions.length" #action>
+          <Button size="small" @click="loadCreateSources">重试</Button>
+        </template>
+      </a-alert>
+      <template v-if="createKind === 'picker'">
+        <div v-if="createStep === 'entry'" class="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <a-card hoverable class="cursor-pointer" @click="chooseEntry('sync')">
+            <template #title>数据同步</template>
+            <div class="text-sm text-muted-foreground">按规则把数据搬到湖仓：批同步或流式同步（CDC / Kafka）。</div>
+          </a-card>
+          <a-card hoverable class="cursor-pointer" @click="chooseEntry('sql')">
+            <template #title>SQL 加工</template>
+            <div class="text-sm text-muted-foreground">选择同步源，自己定义清洗、关联、聚合和建模逻辑。</div>
+          </a-card>
+          <a-card hoverable class="cursor-pointer" @click="chooseEntry('acceleration')">
+            <template #title>数据加速</template>
+            <div class="text-sm text-muted-foreground">把已有湖仓表同步到 ClickHouse 做查询加速。</div>
+          </a-card>
+        </div>
+
+        <div v-else-if="createStep === 'sync-kind'" class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <a-card hoverable class="cursor-pointer" @click="chooseSyncKind('batch')">
+            <template #title>批同步</template>
+            <div class="text-sm text-muted-foreground">一次性、定时或按字段增量搬表，支持 MySQL / PostgreSQL 等批源。</div>
+          </a-card>
+          <a-card hoverable class="cursor-pointer" @click="chooseSyncKind('stream')">
+            <template #title>流式同步</template>
+            <div class="text-sm text-muted-foreground">持续消费数据库变更（CDC）或 Kafka 消息。</div>
+          </a-card>
+        </div>
+
+        <div v-else class="space-y-4">
+          <a-alert v-if="createSourcesLoading" :message="sources.length ? '正在刷新数据源' : '正在加载数据源'" show-icon type="info" />
+          <a-form v-else-if="sourceStepOptions.length" layout="vertical">
+            <a-form-item label="同步源">
+              <a-select v-model:value="createSourceId" :options="sourceStepOptions" option-filter-prop="label" :placeholder="sourceStepPlaceholder" show-search />
+            </a-form-item>
+          </a-form>
+          <a-empty v-else :description="createEntry === 'sql' ? '暂无可用数据源' : syncKind === 'batch' ? '暂无 MySQL 或 PostgreSQL 批同步数据源' : '暂无 Kafka、MySQL 或 MongoDB 数据源'" />
+        </div>
+
+        <div class="mt-5 flex justify-end gap-2">
+          <Button @click="closeCreate">取消</Button>
+          <Button v-if="createStep !== 'entry'" @click="stepBack">上一步</Button>
+          <Button v-if="createStep === 'source'" :disabled="!createSourceId" type="primary" @click="confirmCreateSource">下一步</Button>
+        </div>
+      </template>
+
       <JobAccelerationForm
         v-else-if="createKind === 'acceleration'"
         mode="create"
@@ -733,8 +894,9 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
         @saved="handleCreateSaved"
       />
       <JobCdcYamlForm
-        v-else-if="createKind === 'realtime_cdc'"
-        :initial-source-id="createSourceId"
+        v-else-if="createKind === 'cdc_yaml'"
+        :key="`cdc-${createSourceId ?? ''}`"
+        :initial-source-id="createSourceId ?? ''"
         mode="create"
         show-back
         @back="backFromCreateForm"
@@ -742,8 +904,10 @@ async function handleJobConfigSyncFailed(updated: SyncJob) {
         @saved="handleCreateSaved"
       />
       <JobSqlForm
-        v-else-if="createKind === 'sql_sync' || createKind === 'realtime_kafka'"
-        :initial-source-id="createKind === 'realtime_kafka' ? createSourceId : ''"
+        v-else-if="createKind === 'sql_sync'"
+        :key="`sql-${createPurpose ?? ''}-${createSourceId ?? ''}`"
+        :creation-purpose="createPurpose"
+        :initial-source-id="createSourceId ?? ''"
         mode="create"
         show-back
         @back="backFromCreateForm"
