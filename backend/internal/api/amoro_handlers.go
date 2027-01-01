@@ -181,6 +181,21 @@ func (h *Handler) amoroCreateOptimizer(c *gin.Context) {
 	})
 }
 
+func (h *Handler) amoroReleaseOptimizer(c *gin.Context) {
+	if h.amoro == nil {
+		writeError(c, http.StatusNotImplemented, errors.New("Amoro proxy 未配置"))
+		return
+	}
+	if !authorizeAmoroWrite(c) {
+		return
+	}
+	if err := h.amoro.ReleaseOptimizer(c.Request.Context(), c.Param("resourceId")); err != nil {
+		writeAmoroError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *Handler) amoroOptimizingProcesses(c *gin.Context) {
 	if h.amoro == nil {
 		writeError(c, http.StatusNotImplemented, errors.New("Amoro proxy 未配置"))

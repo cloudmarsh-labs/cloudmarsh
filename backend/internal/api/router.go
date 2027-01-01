@@ -107,6 +107,7 @@ func NewRouter(
 		secured.DELETE("/amoro/optimizer-groups/:id", handler.amoroDeleteOptimizerGroup)
 		secured.GET("/amoro/optimizers", handler.amoroOptimizers)
 		secured.POST("/amoro/optimizers", handler.amoroCreateOptimizer)
+		secured.DELETE("/amoro/optimizers/:resourceId", handler.amoroReleaseOptimizer)
 		secured.GET("/amoro/optimizing-processes", handler.amoroOptimizingProcesses)
 		secured.GET("/amoro/optimizing-tasks", handler.amoroOptimizingTasks)
 		secured.GET("/amoro/overview", handler.amoroOverview)

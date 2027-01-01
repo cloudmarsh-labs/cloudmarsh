@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"lakehouse-platform/backend/internal/config"
 )
@@ -217,6 +218,22 @@ func validateAmoroGroupName(value string) (string, error) {
 	}
 	if !amoroGroupNamePattern.MatchString(value) {
 		return "", errors.New("Amoro 优化组名称无效")
+	}
+	return value, nil
+}
+
+func validateAmoroResourceID(value string) (string, error) {
+	if strings.TrimSpace(value) == "" {
+		return "", errors.New("Amoro 资源 ID 不能为空")
+	}
+	if value != strings.TrimSpace(value) || value == "." || value == ".." || len(value) > 255 ||
+		strings.ContainsAny(value, "/\\%?#\x00\r\n\t") {
+		return "", errors.New("Amoro 资源 ID 无效")
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return "", errors.New("Amoro 资源 ID 无效")
+		}
 	}
 	return value, nil
 }
@@ -722,6 +739,17 @@ func (s *AmoroService) CreateOptimizer(ctx context.Context, optimizerGroup strin
 		"parallelism":    parallelism,
 	}
 	_, err = s.mutateAMS(ctx, http.MethodPost, "/optimize/optimizers", payload)
+	return err
+}
+
+// ReleaseOptimizer releases a single optimizer through AMS. It never deletes
+// the optimizer group and never issues any request for an invalid resource ID.
+func (s *AmoroService) ReleaseOptimizer(ctx context.Context, resourceID string) error {
+	resourceID, err := validateAmoroResourceID(resourceID)
+	if err != nil {
+		return err
+	}
+	_, err = s.mutateAMS(ctx, http.MethodDelete, "/optimize/optimizers/"+url.PathEscape(resourceID), nil)
 	return err
 }
 

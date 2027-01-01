@@ -20,6 +20,7 @@ var routerRoutes = []swaggerRoute{
 	{method: http.MethodPost, pattern: "/api/v1/amoro/optimizer-groups", secure: true},
 	{method: http.MethodGet, pattern: "/api/v1/amoro/optimizers", secure: true},
 	{method: http.MethodPost, pattern: "/api/v1/amoro/optimizers", secure: true},
+	{method: http.MethodDelete, pattern: "/api/v1/amoro/optimizers/{resourceId}", secure: true},
 	{method: http.MethodGet, pattern: "/api/v1/amoro/optimizing-processes", secure: true},
 	{method: http.MethodGet, pattern: "/api/v1/amoro/optimizing-tasks", secure: true},
 	{method: http.MethodPost, pattern: "/api/v1/jobs/{id}/preview", secure: true},

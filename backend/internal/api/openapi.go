@@ -333,6 +333,12 @@ func openAPIQueryParameters(route swaggerRoute) []gin.H {
 	case path == "/api/v1/amoro/optimizers":
 		parameters := []gin.H{openAPIQuery("group", "string", "all", "优化组名称；不传或 all 表示全部")}
 		return append(parameters, openAPIPagination()...)
+	case path == "/api/v1/amoro/optimizers/{resourceId}":
+		return []gin.H{{
+			"name": "resourceId", "in": "path", "required": true,
+			"description": "优化器资源 ID（来自优化器列表的 resourceId）",
+			"schema":      gin.H{"type": "string"},
+		}}
 	case path == "/api/v1/amoro/optimizing-processes":
 		parameters := []gin.H{
 			openAPIQuery("catalog", "string", "", "Catalog 名称（必须在当前配置范围内）"),

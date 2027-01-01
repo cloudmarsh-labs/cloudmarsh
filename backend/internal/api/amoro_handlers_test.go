@@ -472,3 +472,73 @@ func TestAmoroNewRoutesReturn501WithoutService(t *testing.T) {
 		}
 	}
 }
+
+func TestAmoroReleaseOptimizerHandler(t *testing.T) {
+	var calls []string
+	failAMS := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if failAMS {
+			http.Error(w, "upstream secret failure", http.StatusInternalServerError)
+			return
+		}
+		if r.Method != http.MethodDelete || r.URL.Path != "/api/ams/v1/optimize/optimizers/job-123" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	gin.SetMode(gin.TestMode)
+	h := &Handler{amoro: service.NewAmoroService(config.Config{AmoroRestURI: server.URL, AmoroWarehouse: "catalog"})}
+
+	newRouter := func(role domain.GlobalRole) *gin.Engine {
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			c.Set(currentAuthContextKey, service.AuthContext{GlobalRole: role})
+		})
+		router.DELETE("/api/v1/amoro/optimizers/:resourceId", h.amoroReleaseOptimizer)
+		return router
+	}
+	deleteRequest := func(router *gin.Engine, resourceID string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/api/v1/amoro/optimizers/"+resourceID, nil))
+		return response
+	}
+	super := newRouter(domain.GlobalRoleSuperAdmin)
+
+	response := deleteRequest(super, "job-123")
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("release status = %d, want 204, body = %s", response.Code, response.Body.String())
+	}
+	if len(calls) != 1 || calls[0] != "DELETE /api/ams/v1/optimize/optimizers/job-123" {
+		t.Fatalf("AMS calls = %#v, want one DELETE for job-123", calls)
+	}
+
+	before := len(calls)
+	response = deleteRequest(newRouter(domain.GlobalRoleUser), "job-123")
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("non-super-admin status = %d, want 403, body = %s", response.Code, response.Body.String())
+	}
+	for _, resourceID := range []string{"%2e%2e", "bad%20id", "bad%25id"} {
+		response = deleteRequest(super, resourceID)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("invalid resource ID %q status = %d, want 400, body = %s", resourceID, response.Code, response.Body.String())
+		}
+	}
+	if len(calls) != before {
+		t.Fatalf("blocked requests reached AMS: %#v", calls)
+	}
+
+	failAMS = true
+	response = deleteRequest(super, "job-123")
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("AMS failure status = %d, want 502, body = %s", response.Code, response.Body.String())
+	}
+	if len(calls) != before+1 {
+		t.Fatalf("AMS failure calls = %#v, want one new attempt", calls)
+	}
+	if strings.Contains(response.Body.String(), "upstream secret failure") {
+		t.Fatalf("AMS failure leaked upstream body: %s", response.Body.String())
+	}
+}
