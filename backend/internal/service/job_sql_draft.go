@@ -326,7 +326,13 @@ func buildSQLDraftBody(templates *ArtifactTemplateService, job domain.SyncJob, s
 	if templates == nil {
 		return "", errors.New("模板服务未初始化")
 	}
-	rawSQL, err := templates.buildPrimaryArtifact(job, source, table)
+	// Render with a value copy whose access key is replaced by a dedicated
+	// non-empty sentinel. The real access key must never reach draft rendering,
+	// and a legitimate identifier that happens to equal it (for example the
+	// default catalog name) must not be mistaken for a leaked credential.
+	draftTemplates := *templates
+	draftTemplates.cfg.S3AccessKey = sqlDraftRedactedAccessKeyID
+	rawSQL, err := draftTemplates.buildPrimaryArtifact(job, source, table)
 	if err != nil {
 		return "", asSQLDraftValidationError(err)
 	}
@@ -343,11 +349,13 @@ func buildSQLDraftBody(templates *ArtifactTemplateService, job domain.SyncJob, s
 			return "", invalidSQLDraft("源表名过长导致快照表名无法被自定义 SQL 复用，请缩短源表名后重试")
 		}
 	}
-	if err := validateSQLDraftBodySQL(body, templates.cfg, credentials...); err != nil {
+	if err := validateSQLDraftBodySQL(body, draftTemplates.cfg, credentials...); err != nil {
 		return "", err
 	}
 	return body, nil
 }
+
+const sqlDraftRedactedAccessKeyID = "__sql_draft_redacted_access_id__"
 
 // validateSQLDraftBodySQL is a defense-in-depth check on top of bootstrap
 // stripping: the draft response must never expose credentials or managed DDL.

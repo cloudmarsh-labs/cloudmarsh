@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -463,6 +464,87 @@ func TestValidateSQLDraftBodySQLRejectsLeaks(t *testing.T) {
 		"-- lakehouse-platform bootstrap:start\nSELECT 1;\n-- lakehouse-platform bootstrap:end",
 		"SELECT '" + cfg.AmoroPassword + "';",
 		"SELECT 'mysql-super-secret';",
+	} {
+		if err := validateSQLDraftBodySQL(leaked, cfg, sqlDraftTestSource()); err == nil {
+			t.Fatalf("validateSQLDraftBodySQL(%q) error = nil, want rejection", leaked)
+		}
+	}
+}
+
+func TestBuildSQLDraftBodyAllowsIdentifiersMatchingAccessKey(t *testing.T) {
+	templates := newSQLDraftTestTemplates()
+	templates.cfg.S3AccessKey = "lakehouse"
+	originalCfg := templates.cfg
+
+	t.Run("lakehouse identifiers and catalog", func(t *testing.T) {
+		job := domain.SyncJob{
+			ID:             "draft_lakehouse",
+			JobType:        domain.JobTypeSQLSync,
+			SourceID:       domain.LakehouseSourceID,
+			SourceCatalog:  "lakehouse",
+			SourceDatabase: "lakehouse_sample",
+			SourceTable:    "lakehouse",
+			TargetSourceID: domain.LakehouseSourceID,
+			TargetCatalog:  "lakehouse",
+			TargetDatabase: "lakehouse_sample",
+			TargetTable:    "lakehouse_orders_copy",
+			SyncMode:       domain.SyncModeOverwrite,
+			SQLMode:        domain.SQLModeTemplate,
+		}
+
+		body, err := buildSQLDraftBody(templates, job, domain.SourceInstance{}, domain.SourceTable{})
+		if err != nil {
+			t.Fatalf("buildSQLDraftBody() error = %v", err)
+		}
+		if !strings.Contains(body, "`lakehouse`.`lakehouse_sample`.`lakehouse`") {
+			t.Fatalf("draft should keep source identifiers:\n%s", body)
+		}
+		if !strings.Contains(body, "`lakehouse`.`lakehouse_sample`.`lakehouse_orders_copy`") {
+			t.Fatalf("draft should keep target identifiers:\n%s", body)
+		}
+	})
+
+	t.Run("external source database and table", func(t *testing.T) {
+		job := sqlDraftTestJob()
+		job.SourceDatabase = "lakehouse_sample"
+		job.SourceTable = "lakehouse"
+		job.TargetCatalog = "lakehouse"
+		source := sqlDraftTestSource()
+		source.DatabaseName = "lakehouse_sample"
+		table := sqlDraftTestTable()
+		table.DatabaseName = "lakehouse_sample"
+		table.TableName = "lakehouse"
+
+		body, err := buildSQLDraftBody(templates, job, source, table, source)
+		if err != nil {
+			t.Fatalf("buildSQLDraftBody() error = %v", err)
+		}
+		if !strings.Contains(body, "lakehouse") {
+			t.Fatalf("draft should keep lakehouse identifiers:\n%s", body)
+		}
+	})
+
+	if !reflect.DeepEqual(templates.cfg, originalCfg) {
+		t.Fatalf("template cfg mutated: got S3AccessKey=%q, want %q", templates.cfg.S3AccessKey, originalCfg.S3AccessKey)
+	}
+	if templates.cfg.S3AccessKey != "lakehouse" {
+		t.Fatalf("original S3AccessKey = %q, want lakehouse", templates.cfg.S3AccessKey)
+	}
+}
+
+func TestValidateSQLDraftBodySQLRejectsSentinelAndSecrets(t *testing.T) {
+	templates := newSQLDraftTestTemplates()
+	cfg := templates.cfg
+	cfg.S3AccessKey = "__sql_draft_redacted_access_id__"
+	clean := "INSERT INTO `lakehouse`.`analytics`.`orders` SELECT * FROM default_catalog.default_database.draft_x_orders_snapshot;"
+	if err := validateSQLDraftBodySQL(clean, cfg, sqlDraftTestSource()); err != nil {
+		t.Fatalf("validateSQLDraftBodySQL(clean) error = %v", err)
+	}
+	for _, leaked := range []string{
+		"SELECT '" + cfg.S3AccessKey + "';",
+		"SELECT '" + cfg.AmoroPassword + "';",
+		"SELECT '" + cfg.S3SecretKey + "';",
+		"SELECT '" + sqlDraftTestSource().Password + "';",
 	} {
 		if err := validateSQLDraftBodySQL(leaked, cfg, sqlDraftTestSource()); err == nil {
 			t.Fatalf("validateSQLDraftBodySQL(%q) error = nil, want rejection", leaked)
