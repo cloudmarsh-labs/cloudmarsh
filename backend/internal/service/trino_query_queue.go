@@ -111,6 +111,7 @@ type TrinoQueryQueue struct {
 	historyLimit int
 
 	mu       sync.Mutex
+	cond     *sync.Cond
 	sequence uint64
 	jobs     map[string]*trinoQueryQueueJob
 	active   []*trinoQueryQueueJob
@@ -129,7 +130,7 @@ func NewTrinoQueryQueue(cfg config.Config, runner *TrinoQueryService) *TrinoQuer
 		cfg.TrinoQueryQueueHistoryLimit = 200
 	}
 	cfg.NormalizeTrinoQueryQueue()
-	return &TrinoQueryQueue{
+	queue := &TrinoQueryQueue{
 		cfg:          cfg,
 		runner:       runner,
 		defaultGroup: cfg.TrinoQueryQueueDefaultGroup,
@@ -138,6 +139,8 @@ func NewTrinoQueryQueue(cfg config.Config, runner *TrinoQueryService) *TrinoQuer
 		stop:         make(chan struct{}),
 		now:          time.Now,
 	}
+	queue.cond = sync.NewCond(&queue.mu)
+	return queue
 }
 
 func (q *TrinoQueryQueue) Start() {
@@ -163,6 +166,7 @@ func (q *TrinoQueryQueue) Stop() {
 				job.cancel()
 			}
 		}
+		q.wakeGroupLocked("")
 	}
 	q.mu.Unlock()
 	q.workerWG.Wait()
@@ -416,16 +420,39 @@ func (q *TrinoQueryQueue) Submit(auth AuthContext, input TrinoQuerySubmitInput) 
 	return entry, nil
 }
 
-func (q *TrinoQueryQueue) wakeGroupLocked(_ string) {}
+func (q *TrinoQueryQueue) wakeGroupLocked(_ string) {
+	if q.cond != nil {
+		q.cond.Broadcast()
+	}
+}
 
 func (q *TrinoQueryQueue) worker() {
 	defer q.workerWG.Done()
 	for {
-		groupID, job, ctx, cancel := q.nextRun()
+		groupID, job, ctx, cancel := q.nextRunBlocking()
 		if job == nil {
 			return
 		}
 		q.executeJob(groupID, job, ctx, cancel)
+	}
+}
+
+func (q *TrinoQueryQueue) nextRunBlocking() (string, *trinoQueryQueueJob, context.Context, context.CancelFunc) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.cond == nil {
+		q.cond = sync.NewCond(&q.mu)
+	}
+	for {
+		if q.stopped {
+			return "", nil, nil, nil
+		}
+		job, groupID := q.selectNextJobLocked()
+		if job != nil {
+			ctx, cancel := q.prepareJobLocked(job)
+			return groupID, job, ctx, cancel
+		}
+		q.cond.Wait()
 	}
 }
 
@@ -502,6 +529,11 @@ func (q *TrinoQueryQueue) nextRun() (string, *trinoQueryQueueJob, context.Contex
 	if job == nil {
 		return "", nil, nil, nil
 	}
+	ctx, cancel := q.prepareJobLocked(job)
+	return groupID, job, ctx, cancel
+}
+
+func (q *TrinoQueryQueue) prepareJobLocked(job *trinoQueryQueueJob) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	job.cancel = cancel
 	started := q.now()
@@ -509,7 +541,7 @@ func (q *TrinoQueryQueue) nextRun() (string, *trinoQueryQueueJob, context.Contex
 	job.entry.StartedAt = &started
 	queuedMS := started.Sub(job.entry.SubmittedAt).Milliseconds()
 	job.entry.QueuedMS = &queuedMS
-	return groupID, job, ctx, cancel
+	return ctx, cancel
 }
 
 func (q *TrinoQueryQueue) workerCount() int {
